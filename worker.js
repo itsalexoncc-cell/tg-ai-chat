@@ -2102,6 +2102,95 @@ async function handleFinance(request, env, url) {
       return response({ ok: true });
     }
 
+    // Текущие настройки системного подключения пользователя (без выдачи ключа)
+    const mman = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/managed$/);
+    if (mman && m === "GET") {
+      const uid = mman[1];
+      const d = await loadManaged(env, uid);
+      if (!d) return response({ active: false });
+      return response(Object.assign({ active: true }, managedMeta(d)));
+    }
+
+    // Загрузка списка моделей напрямую от провайдера по сохранённому ключу пользователя
+    const mmod = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/managed\/models$/);
+    if (mmod && m === "GET") {
+      const uid = mmod[1];
+      const d = await loadManaged(env, uid);
+      if (!d) return response({ error: "У пользователя нет системного подключения" }, 404);
+      const meta = PROVIDER_META[d.provider] || { type: "oai", base: "" };
+      const base = String(d.base || meta.base || "").replace(/\/+$/, "");
+      if (!/^https:\/\//i.test(base)) return response({ error: "Некорректный адрес провайдера" }, 500);
+
+      let target, init;
+      if (meta.type === "anthropic") {
+        target = base + "/v1/models?limit=100";
+        init = { method: "GET", headers: { "x-api-key": d.key, "anthropic-version": "2023-06-01" } };
+      } else if (meta.type === "gemini") {
+        target = base + "/models?pageSize=200";
+        init = { method: "GET", headers: { "x-goog-api-key": d.key } };
+      } else {
+        target = base + "/models";
+        init = { method: "GET", headers: d.key ? { Authorization: "Bearer " + d.key } : {} };
+      }
+
+      let up;
+      try {
+        up = await fetch(target, init);
+      } catch {
+        return response({ error: "Провайдер ИИ недоступен" }, 502);
+      }
+      if (!up.ok) {
+        return response({ error: "Провайдер вернул ошибку " + up.status }, 502);
+      }
+      let j = {};
+      try { j = await up.json(); } catch { return response({ error: "Некорректный ответ провайдера" }, 502); }
+      let list = meta.type === "gemini"
+        ? (j.models || []).filter(x => (x.supportedGenerationMethods || []).includes("generateContent")).map(x => String(x.name || "").replace(/^models\//, ""))
+        : (j.data || []).map(x => x.id);
+      list = Array.from(new Set(list.filter(x => typeof x === "string" && x.length > 0 && x.length < 120))).sort();
+      return response({ models: list });
+    }
+
+    // Обновление списка моделей пользователя (ключ, провайдер и баланс сохраняются)
+    if (mman && m === "PUT") {
+      const uid = mman[1];
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const d = await loadManaged(env, uid);
+      if (!d) return response({ error: "У пользователя нет системного подключения" }, 404);
+
+      const models = Array.from(new Set(
+        (Array.isArray(body.models) ? body.models : [])
+          .filter(x => typeof x === "string" && x.trim().length > 0 && x.trim().length < 120)
+          .map(x => x.trim())
+      )).slice(0, 100);
+
+      if (!models.length) {
+        return response({ error: "Выберите хотя бы одну модель" }, 400);
+      }
+
+      const next = Object.assign({}, d, { models });
+      const enc = await encryptKey(JSON.stringify(next), env.ENCRYPTION_SECRET);
+      await env.DB.prepare(
+        "UPDATE user_managed SET payload = ?, iv = ?, updated_at = ? WHERE telegram_user_id = ?"
+      ).bind(enc.encrypted_key, enc.iv, Date.now(), uid).run();
+
+      if (body.notify === true) {
+        try {
+          const preview = "\nДоступные модели:\n• " + models.slice(0, 10).map(escHtml).join("\n• ") +
+            (models.length > 10 ? "\n…и ещё " + (models.length - 10) : "");
+          await tgCall(env, "sendMessage", {
+            chat_id: uid,
+            text: "🤖 <b>Список моделей обновлён!</b>" + preview + "\n\nИзменения уже применены — просто откройте приложение.",
+            parse_mode: "HTML",
+            reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: APP_URL } }]] }
+          });
+        } catch {}
+      }
+
+      return response(Object.assign({ ok: true }, managedMeta(next)));
+    }
+
     // Пакеты пополнения
     if (p === "/admin/finance/packages" && m === "GET") {
       return response({ packages: await getPackages(env), test_mode: await getStarsTestMode(env) });
