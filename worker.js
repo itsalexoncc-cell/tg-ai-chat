@@ -160,7 +160,17 @@ async function ensureSchema(env) {
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_managed_code ON user_managed (code)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, first_name TEXT, username TEXT, type TEXT NOT NULL DEFAULT 'review', text TEXT NOT NULL, anonymous INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new', created_at INTEGER NOT NULL)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback (created_at DESC)"),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_feedback_user_time ON feedback (user_id, created_at)")
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_feedback_user_time ON feedback (user_id, created_at)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_balances (telegram_user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, reserved INTEGER NOT NULL DEFAULT 0, total_granted INTEGER NOT NULL DEFAULT 0, total_spent INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS credit_transactions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, amount INTEGER NOT NULL, balance_after INTEGER NOT NULL, meta TEXT, created_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_tx_user_time ON credit_transactions (user_id, created_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS usage_logs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0, credits_charged INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'ok', created_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_usage_user_time ON usage_logs (user_id, created_at DESC)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_usage_time ON usage_logs (created_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS model_pricing (model TEXT PRIMARY KEY, price_in REAL NOT NULL DEFAULT 1, price_out REAL NOT NULL DEFAULT 1, cost_in_usd REAL NOT NULL DEFAULT 0, cost_out_usd REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, package_id TEXT NOT NULL, credits INTEGER NOT NULL, stars INTEGER NOT NULL, usd_value REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', is_test INTEGER NOT NULL DEFAULT 0, tg_charge_id TEXT, created_at INTEGER NOT NULL, paid_at INTEGER)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_payments_user_time ON payments (user_id, created_at DESC)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_payments_status_time ON payments (status, created_at DESC)")
   ]);
   // однократный перенос уже существующих пользователей (у кого сохранены ключи)
   try {
@@ -168,9 +178,29 @@ async function ensureSchema(env) {
       "INSERT OR IGNORE INTO users (telegram_user_id) SELECT DISTINCT telegram_user_id FROM user_keys"
     ).run();
   } catch {}
-  // привязка кодов к заявкам и пользователям (для уже существующей таблицы setup_codes)
+  // миграции для уже существующей таблицы setup_codes
   try { await env.DB.prepare("ALTER TABLE setup_codes ADD COLUMN target_user_id TEXT").run(); } catch {}
   try { await env.DB.prepare("ALTER TABLE setup_codes ADD COLUMN request_id TEXT").run(); } catch {}
+  try { await env.DB.prepare("ALTER TABLE setup_codes ADD COLUMN initial_credits INTEGER NOT NULL DEFAULT 0").run(); } catch {}
+  // однократная очистка старых записей балансов @itsalexon и @tvoipupsik8 и синхронизация total_granted
+  try {
+    const cleaned = await env.DB.prepare("SELECT value FROM app_config WHERE key = 'cleanup_v14_legacy_balances'").first();
+    if (!cleaned) {
+      const { results: legacyU } = await env.DB.prepare(
+        "SELECT telegram_user_id FROM users WHERE LOWER(REPLACE(COALESCE(username, ''), '@', '')) IN ('itsalexon', 'tvoipupsik8')"
+      ).all();
+      const cOps = [
+        env.DB.prepare("INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES ('cleanup_v14_legacy_balances', '1', CURRENT_TIMESTAMP)")
+      ];
+      for (const u of (legacyU || [])) {
+        cOps.push(env.DB.prepare("DELETE FROM user_balances WHERE telegram_user_id = ?").bind(u.telegram_user_id));
+        cOps.push(env.DB.prepare("DELETE FROM credit_transactions WHERE user_id = ?").bind(u.telegram_user_id));
+        cOps.push(env.DB.prepare("DELETE FROM user_managed WHERE telegram_user_id = ?").bind(u.telegram_user_id));
+      }
+      cOps.push(env.DB.prepare("UPDATE user_balances SET total_granted = balance + total_spent WHERE total_granted > balance + total_spent"));
+      await env.DB.batch(cOps);
+    }
+  } catch {}
   schemaReady = true;
 }
 
@@ -684,8 +714,123 @@ async function handleAdmin(request, env, url) {
   }
 }
 
-/* Необязательный webhook бота: /start регистрирует пользователя, my_chat_member отслеживает блокировки.
-   Включается, только если задан секрет WEBHOOK_SECRET. */
+/* Webhook бота: /start (приветственный бонус 200 000 VEYRA Credits + кнопка «Получить»),
+   callback_query (заявка на бонус админу), my_chat_member (отслеживание блокировок).
+   Включается, если задан секрет WEBHOOK_SECRET. */
+const WELCOME_BONUS_CREDITS = 200000;
+const WELCOME_BONUS_TEXT = "Заявка на приветственный бонус 200 000 VEYRA Credits";
+
+async function sendStartMessage(env, chatId, user) {
+  const uid = String(user.id);
+  const managed = await env.DB.prepare("SELECT 1 AS x FROM user_managed WHERE telegram_user_id = ?").bind(uid).first();
+  const bal = await env.DB.prepare("SELECT balance, total_granted FROM user_balances WHERE telegram_user_id = ?").bind(uid).first();
+  const hasAccess = !!managed || (bal && Number(bal.total_granted) > 0);
+
+  if (hasAccess) {
+    const lines = ["👋 <b>Добро пожаловать в VEYRA AI!</b>"];
+    if (bal) lines.push("", "Ваш баланс: <b>" + Number(bal.balance || 0).toLocaleString("ru-RU") + " VEYRA Credits</b>");
+    lines.push("", "Нажмите кнопку ниже, чтобы открыть приложение.");
+    await tgCall(env, "sendMessage", {
+      chat_id: chatId,
+      text: lines.join("\n"),
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: APP_URL } }]] }
+    });
+    return;
+  }
+
+  const pendingReq = await env.DB.prepare(
+    "SELECT id FROM feedback WHERE user_id = ? AND type = 'code' AND status != 'read' LIMIT 1"
+  ).bind(uid).first();
+
+  if (pendingReq) {
+    await tgCall(env, "sendMessage", {
+      chat_id: chatId,
+      text: "🎁 <b>Заявка на приветственный бонус 200 000 VEYRA Credits уже отправлена!</b>\n\nКак только доступ будет готов, бот пришлёт его сюда в чат.",
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: APP_URL } }]] }
+    });
+    return;
+  }
+
+  await tgCall(env, "sendMessage", {
+    chat_id: chatId,
+    text: "✨ <b>Добро пожаловать в VEYRA AI!</b>\n\nПолучи приветственный бонус — <b>200 000 VEYRA Credits</b>.\n\nНажми кнопку <b>«Получить»</b> ниже, чтобы отправить заявку и получить персональный доступ.",
+    parse_mode: "HTML",
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "🎁 Получить", callback_data: "claim_welcome_bonus" }],
+        [{ text: "Открыть VEYRA AI", web_app: { url: APP_URL } }]
+      ]
+    }
+  });
+}
+
+async function handleWelcomeBonusClaim(env, cq) {
+  const u = cq.from;
+  if (!u || !u.id) return;
+  const uid = String(u.id);
+  await touchUser(env, u);
+
+  const managed = await env.DB.prepare("SELECT 1 AS x FROM user_managed WHERE telegram_user_id = ?").bind(uid).first();
+  const bal = await env.DB.prepare("SELECT total_granted FROM user_balances WHERE telegram_user_id = ?").bind(uid).first();
+  if (managed || (bal && Number(bal.total_granted) > 0)) {
+    await tgCall(env, "answerCallbackQuery", {
+      callback_query_id: cq.id,
+      text: "Приветственный бонус уже активирован на вашем аккаунте.",
+      show_alert: true
+    });
+    return;
+  }
+
+  const existing = await env.DB.prepare(
+    "SELECT id, created_at, status FROM feedback WHERE user_id = ? AND type = 'code' ORDER BY created_at DESC LIMIT 1"
+  ).bind(uid).first();
+  const now = Date.now();
+  if (existing && (existing.status !== "read" || now - Number(existing.created_at) < 24 * 3600 * 1000)) {
+    await tgCall(env, "answerCallbackQuery", {
+      callback_query_id: cq.id,
+      text: "Ваша заявка уже отправлена! Как только доступ будет готов, бот пришлёт его сюда.",
+      show_alert: true
+    });
+    return;
+  }
+
+  const id = crypto.randomUUID();
+  const fullName = [u.first_name, u.last_name].filter(Boolean).join(" ").slice(0, 120) || null;
+  const username = u.username ? String(u.username).slice(0, 64) : null;
+
+  await env.DB.prepare(
+    "INSERT INTO feedback (id, user_id, first_name, username, type, text, anonymous, status, created_at) VALUES (?, ?, ?, ?, 'code', ?, 0, 'new', ?)"
+  ).bind(id, uid, fullName, username, WELCOME_BONUS_TEXT, now).run();
+
+  try {
+    await notifyAdminFeedback(env, {
+      type: "code",
+      text: WELCOME_BONUS_TEXT,
+      anonymous: false,
+      userId: uid,
+      fullName,
+      username
+    });
+  } catch {}
+
+  await tgCall(env, "answerCallbackQuery", {
+    callback_query_id: cq.id,
+    text: "Заявка на 200 000 VEYRA Credits отправлена!"
+  });
+
+  if (cq.message && cq.message.chat && cq.message.message_id) {
+    await tgCall(env, "editMessageText", {
+      chat_id: cq.message.chat.id,
+      message_id: cq.message.message_id,
+      text: "✅ <b>Заявка на приветственный бонус 200 000 VEYRA Credits отправлена!</b>\n\nОжидайте — скоро бот пришлёт вам персональный доступ прямо в этот чат.",
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: APP_URL } }]] }
+    });
+  }
+}
+
 async function handleWebhook(request, env) {
   if (!env.WEBHOOK_SECRET || request.method !== "POST") return new Response("Not found", { status: 404 });
   if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) {
@@ -695,9 +840,28 @@ async function handleWebhook(request, env) {
     const upd = await request.json();
     await ensureSchema(env);
 
+    const pcq = upd.pre_checkout_query;
+    if (pcq && pcq.id) {
+      await handlePreCheckoutQuery(env, pcq);
+      return new Response("ok");
+    }
+
+    const cq = upd.callback_query;
+    if (cq && cq.data === "claim_welcome_bonus") {
+      await handleWelcomeBonusClaim(env, cq);
+      return new Response("ok");
+    }
+
     const msg = upd.message;
     if (msg && msg.chat && msg.chat.type === "private" && msg.from && !msg.from.is_bot) {
       await touchUser(env, msg.from);
+      if (msg.successful_payment) {
+        await handleSuccessfulPayment(env, msg);
+        return new Response("ok");
+      }
+      if (typeof msg.text === "string" && /^\/start(\s|$)/i.test(msg.text.trim())) {
+        await sendStartMessage(env, msg.chat.id, msg.from);
+      }
     }
 
     const mc = upd.my_chat_member;
@@ -762,14 +926,195 @@ async function readLimited(request, max) {
   return out.buffer;
 }
 
+/* =====================================================================
+   СИСТЕМА БАЛАНСА VEYRA CREDITS И API GATEWAY
+   ===================================================================== */
+const HOLD_AMOUNT = 2000;
+const STALE_HOLD_MS = 180000;
+const STREAM_USAGE_PROVS = new Set(["openai", "deepseek", "openrouter", "groq", "xai", "mistral"]);
+
 /* то, что можно показать клиенту: без ключа и без адреса */
 function managedMeta(d) {
+  const ic = Math.max(0, Number(d.initial_credits != null ? d.initial_credits : d.limit) || 0);
   return {
     provider: d.provider,
     name: d.name || "",
-    limit: d.limit || 0,
+    limit: ic,
+    initial_credits: ic,
     models: Array.isArray(d.models) ? d.models : []
   };
+}
+
+async function getUserCredits(env, userId, managedData) {
+  const row = await env.DB.prepare(
+    "SELECT balance, reserved, total_granted, total_spent, updated_at FROM user_balances WHERE telegram_user_id = ?"
+  ).bind(userId).first();
+  if (row) {
+    const stale = Number(row.reserved) > 0 && Date.now() - Number(row.updated_at || 0) > STALE_HOLD_MS;
+    const reserved = stale ? 0 : Math.max(0, Number(row.reserved) || 0);
+    const balance = Math.max(0, Number(row.balance) || 0);
+    return {
+      enabled: true,
+      balance,
+      reserved,
+      available: Math.max(0, balance - reserved),
+      total_granted: Math.max(0, Number(row.total_granted) || 0),
+      total_spent: Math.max(0, Number(row.total_spent) || 0)
+    };
+  }
+  const initCr = managedData ? Math.max(0, Number(managedData.initial_credits != null ? managedData.initial_credits : managedData.limit) || 0) : 0;
+  if (initCr > 0) {
+    return { enabled: true, balance: initCr, reserved: 0, available: initCr, total_granted: initCr, total_spent: 0 };
+  }
+  return { enabled: false, balance: 0, reserved: 0, available: 0, total_granted: 0, total_spent: 0 };
+}
+
+async function grantUserCredits(env, userId, amount, type, metaObj) {
+  const add = Math.max(0, Math.round(Number(amount) || 0));
+  if (!add) return await getUserCredits(env, userId, null);
+  const now = Date.now();
+  await env.DB.prepare(`
+    INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, updated_at)
+    VALUES (?, ?, 0, ?, 0, ?)
+    ON CONFLICT(telegram_user_id) DO UPDATE SET
+      balance = balance + excluded.balance,
+      total_granted = total_granted + excluded.total_granted,
+      updated_at = excluded.updated_at
+  `).bind(userId, add, add, now).run();
+  const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
+  const balAfter = row ? Math.max(0, Number(row.balance) || 0) : add;
+  await env.DB.prepare(
+    "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).bind(crypto.randomUUID(), userId, type || "grant", add, balAfter, JSON.stringify(metaObj || {}), now).run();
+  return await getUserCredits(env, userId, null);
+}
+
+async function reserveCredits(env, userId, managedData) {
+  const now = Date.now();
+  let row = await env.DB.prepare(
+    "SELECT balance, reserved, updated_at FROM user_balances WHERE telegram_user_id = ?"
+  ).bind(userId).first();
+
+  if (!row) {
+    const initCr = Math.max(0, Number(managedData.initial_credits != null ? managedData.initial_credits : managedData.limit) || 0);
+    if (initCr <= 0 && !managedData.billing) return { enabled: false, hold: 0 };
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, updated_at) VALUES (?, ?, 0, ?, 0, ?)"
+    ).bind(userId, initCr, initCr, now).run();
+    row = await env.DB.prepare(
+      "SELECT balance, reserved, updated_at FROM user_balances WHERE telegram_user_id = ?"
+    ).bind(userId).first();
+  }
+  if (!row) return { enabled: false, hold: 0 };
+
+  // сбрасываем зависший резерв, если предыдущий поток оборвался аварийно
+  if (Number(row.reserved) > 0 && now - Number(row.updated_at || 0) > STALE_HOLD_MS) {
+    await env.DB.prepare("UPDATE user_balances SET reserved = 0, updated_at = ? WHERE telegram_user_id = ?").bind(now, userId).run();
+    row.reserved = 0;
+  }
+
+  const balance = Math.max(0, Number(row.balance) || 0);
+  const avail = balance - Math.max(0, Number(row.reserved) || 0);
+  if (avail <= 0) return { enabled: true, insufficient: true, balance, hold: 0 };
+
+  const hold = Math.min(HOLD_AMOUNT, Math.max(1, avail));
+  const claim = await env.DB.prepare(
+    "UPDATE user_balances SET reserved = reserved + ?, updated_at = ? WHERE telegram_user_id = ? AND (balance - reserved) >= ?"
+  ).bind(hold, now, userId, hold).run();
+
+  if (!claim.meta || !claim.meta.changes) {
+    const fresh = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
+    return { enabled: true, insufficient: true, balance: fresh ? Math.max(0, Number(fresh.balance) || 0) : 0, hold: 0 };
+  }
+  return { enabled: true, insufficient: false, balance, hold };
+}
+
+async function releaseHold(env, userId, hold) {
+  if (!hold || hold <= 0) return;
+  try {
+    await env.DB.prepare(
+      "UPDATE user_balances SET reserved = MAX(0, reserved - ?), updated_at = ? WHERE telegram_user_id = ?"
+    ).bind(hold, Date.now(), userId).run();
+  } catch {}
+}
+
+async function settleUsage(env, { userId, hold, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status }) {
+  try {
+    let inTok = Math.max(0, Math.round(Number(promptTokens) || 0));
+    let outTok = Math.max(0, Math.round(Number(completionTokens) || 0));
+    if (!gotUsage && inTok === 0 && outTok === 0) {
+      if (!outChars) {
+        await releaseHold(env, userId, hold);
+        return;
+      }
+      inTok = Math.max(1, Math.ceil((reqChars || 0) / 4));
+      outTok = Math.max(1, Math.ceil(outChars / 4));
+    }
+    // Базовый расход всегда 1:1 (1 токен провайдера = 1 VEYRA Credit)
+    const credits = Math.max(1, inTok + outTok);
+    const pw = await getProviderWallet(env);
+    const costUsd = ((inTok + outTok) * (pw.cost_per_1m_usd || 0)) / 1e6;
+    const now = Date.now();
+
+    await env.DB.prepare(
+      "UPDATE user_balances SET balance = MAX(0, balance - ?), reserved = MAX(0, reserved - ?), total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
+    ).bind(credits, Math.max(0, hold || 0), credits, now, userId).run();
+
+    const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
+    const balAfter = row ? Math.max(0, Number(row.balance) || 0) : 0;
+
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO usage_logs (id, user_id, provider, model, prompt_tokens, completion_tokens, credits_charged, cost_usd, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      ).bind(crypto.randomUUID(), userId, String(provider || ""), String(model || ""), inTok, outTok, credits, costUsd, status || "ok", now),
+      env.DB.prepare(
+        "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, ?, ?, ?)"
+      ).bind(crypto.randomUUID(), userId, -credits, balAfter, JSON.stringify({ provider, model, in: inTok, out: outTok }), now)
+    ]);
+  } catch {
+    await releaseHold(env, userId, hold);
+  }
+}
+
+function extractUsageFromEvent(j, providerType, acc) {
+  if (!j || typeof j !== "object") return;
+  if (providerType === "anthropic") {
+    if (j.type === "message_start" && j.message && j.message.usage) {
+      const u = j.message.usage;
+      acc.inTok = (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0);
+      acc.got = true;
+    } else if (j.type === "message_delta" && j.usage) {
+      acc.outTok = Number(j.usage.output_tokens) || acc.outTok;
+      acc.got = true;
+    } else if (j.type === "content_block_delta" && j.delta && typeof j.delta.text === "string") {
+      acc.outChars += j.delta.text.length;
+    }
+  } else if (providerType === "gemini") {
+    if (j.usageMetadata) {
+      acc.inTok = Number(j.usageMetadata.promptTokenCount) || acc.inTok;
+      acc.outTok = (Number(j.usageMetadata.candidatesTokenCount) || 0) + (Number(j.usageMetadata.thoughtsTokenCount) || 0);
+      acc.got = true;
+    }
+    const parts = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
+    if (Array.isArray(parts)) {
+      for (const p of parts) if (p && typeof p.text === "string") acc.outChars += p.text.length;
+    }
+  } else {
+    if (j.usage && (j.usage.prompt_tokens != null || j.usage.input_tokens != null)) {
+      acc.inTok = Number(j.usage.prompt_tokens != null ? j.usage.prompt_tokens : j.usage.input_tokens) || acc.inTok;
+      acc.outTok = Number(j.usage.completion_tokens != null ? j.usage.completion_tokens : j.usage.output_tokens) || acc.outTok;
+      acc.got = true;
+    }
+    const ch = j.choices && j.choices[0];
+    if (ch) {
+      const dl = ch.delta || ch.message || {};
+      if (typeof dl.content === "string") acc.outChars += dl.content.length;
+      else if (Array.isArray(dl.content)) {
+        for (const x of dl.content) if (x && typeof x.text === "string") acc.outChars += x.text.length;
+      }
+      if (typeof dl.reasoning_content === "string") acc.outChars += dl.reasoning_content.length;
+    }
+  }
 }
 
 async function loadManaged(env, userId) {
@@ -784,7 +1129,7 @@ async function loadManaged(env, userId) {
   }
 }
 
-async function managedProxy(request, env, userId, url) {
+async function managedProxy(request, env, userId, url, ctx) {
   const d = await loadManaged(env, userId);
   if (!d) return response({ error: "Системное подключение не настроено", code: "no_managed" }, 404);
 
@@ -793,8 +1138,10 @@ async function managedProxy(request, env, userId, url) {
   if (!/^https:\/\//i.test(base)) return response({ error: "Некорректный адрес провайдера" }, 500);
 
   const op = url.searchParams.get("op");
-  const model = url.searchParams.get("model") || "";
+  let model = url.searchParams.get("model") || "";
   let target, init;
+  let billing = { enabled: false, hold: 0 };
+  let reqChars = 0;
 
   if (op === "models") {
     if (meta.type === "anthropic") {
@@ -811,15 +1158,41 @@ async function managedProxy(request, env, userId, url) {
     const len = parseInt(request.headers.get("Content-Length") || "0");
     if (len > PROXY_MAX_BODY) return response({ error: "Запрос слишком большой: вложения и переписка весят больше " + Math.round(PROXY_MAX_BODY / 1048576) + " МБ", code: "too_large" }, 413);
     // читаем тело целиком с жёстким ограничением: без заголовка Content-Length (chunked) лимит иначе не сработал бы
-    const bodyBuf = await readLimited(request, PROXY_MAX_BODY);
+    let bodyBuf = await readLimited(request, PROXY_MAX_BODY);
     if (!bodyBuf) return response({ error: "Запрос слишком большой: вложения и переписка весят больше " + Math.round(PROXY_MAX_BODY / 1048576) + " МБ", code: "too_large" }, 413);
+
+    // проверка баланса VEYRA Credits и атомарный резерв перед отправкой провайдеру
+    billing = await reserveCredits(env, userId, d);
+    if (billing.enabled && billing.insufficient) {
+      return response({
+        error: "Недостаточно VEYRA Credits на балансе. Пополните баланс или примените промокод.",
+        code: "no_credits",
+        balance: billing.balance
+      }, 402);
+    }
+
+    // для OpenAI-совместимых провайдеров просим usage в стриме, чтобы списывать по факту
+    try {
+      const txt = decoder.decode(bodyBuf);
+      reqChars = txt.length;
+      const parsed = JSON.parse(txt);
+      if (!model && typeof parsed.model === "string") model = parsed.model;
+      if (billing.enabled && meta.type === "oai" && STREAM_USAGE_PROVS.has(d.provider) && parsed.stream && !parsed.stream_options) {
+        parsed.stream_options = { include_usage: true };
+        bodyBuf = encoder.encode(JSON.stringify(parsed)).buffer;
+      }
+    } catch {}
+
     const headers = { "Content-Type": "application/json" };
     if (meta.type === "anthropic") {
       target = base + "/v1/messages";
       headers["x-api-key"] = d.key;
       headers["anthropic-version"] = "2023-06-01";
     } else if (meta.type === "gemini") {
-      if (!/^[\w.\-]{1,100}$/.test(model)) return response({ error: "Некорректная модель" }, 400);
+      if (!/^[\w.\-]{1,100}$/.test(model)) {
+        await releaseHold(env, userId, billing.hold);
+        return response({ error: "Некорректная модель" }, 400);
+      }
       target = base + "/models/" + encodeURIComponent(model) + ":streamGenerateContent?alt=sse";
       headers["x-goog-api-key"] = d.key;
     } else {
@@ -835,19 +1208,101 @@ async function managedProxy(request, env, userId, url) {
   try {
     up = await fetch(target, init);
   } catch {
+    if (billing.enabled) await releaseHold(env, userId, billing.hold);
     return response({ error: "Провайдер ИИ недоступен", code: "upstream" }, 502);
   }
-  return new Response(up.body, {
-    status: up.status,
-    headers: {
-      "Content-Type": up.headers.get("Content-Type") || "application/json",
-      "Cache-Control": "no-store",
-      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
-      "Access-Control-Allow-Methods": CORS_METHODS,
-      "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
-      "Vary": "Origin"
+
+  const corsHeaders = {
+    "Content-Type": up.headers.get("Content-Type") || "application/json",
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+    "Access-Control-Allow-Methods": CORS_METHODS,
+    "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+    "Vary": "Origin"
+  };
+
+  if (!billing.enabled || op !== "chat") {
+    return new Response(up.body, { status: up.status, headers: corsHeaders });
+  }
+
+  // ошибка провайдера — ничего не списываем, возвращаем резерв
+  if (!up.ok || !up.body) {
+    await releaseHold(env, userId, billing.hold);
+    return new Response(up.body, { status: up.status, headers: corsHeaders });
+  }
+
+  const ct = String(up.headers.get("Content-Type") || "");
+  if (/application\/json/i.test(ct)) {
+    const rawText = await up.text();
+    const acc = { inTok: 0, outTok: 0, outChars: 0, got: false };
+    try { extractUsageFromEvent(JSON.parse(rawText), meta.type, acc); } catch {}
+    const settleP = settleUsage(env, {
+      userId, hold: billing.hold, provider: d.provider, model,
+      promptTokens: acc.inTok, completionTokens: acc.outTok,
+      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok"
+    });
+    if (ctx && ctx.waitUntil) ctx.waitUntil(settleP);
+    else await settleP;
+    return new Response(rawText, { status: up.status, headers: corsHeaders });
+  }
+
+  // Стриминг: отдаём чанки мгновенно, параллельно перехватываем usage и фиксируем списание при завершении/отмене
+  const reader = up.body.getReader();
+  const sseDec = new TextDecoder();
+  let sseBuf = "";
+  const acc = { inTok: 0, outTok: 0, outChars: 0, got: false };
+  let settled = false;
+
+  const parseSseBuf = (flush) => {
+    const lines = sseBuf.split(/\r?\n/);
+    sseBuf = flush ? "" : (lines.pop() || "");
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      const v = line.slice(5).trim();
+      if (!v || v === "[DONE]") continue;
+      try { extractUsageFromEvent(JSON.parse(v), meta.type, acc); } catch {}
+    }
+  };
+
+  const finalize = (st) => {
+    if (settled) return;
+    settled = true;
+    try { sseBuf += sseDec.decode(); parseSseBuf(true); } catch {}
+    const p = settleUsage(env, {
+      userId, hold: billing.hold, provider: d.provider, model,
+      promptTokens: acc.inTok, completionTokens: acc.outTok,
+      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok"
+    });
+    if (ctx && ctx.waitUntil) ctx.waitUntil(p);
+  };
+
+  const stream = new ReadableStream({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          finalize("ok");
+          controller.close();
+          return;
+        }
+        controller.enqueue(value);
+        try {
+          sseBuf += sseDec.decode(value, { stream: true });
+          if (sseBuf.length > 65536) parseSseBuf(false);
+          else if (sseBuf.indexOf("\n") >= 0) parseSseBuf(false);
+        } catch {}
+      } catch (err) {
+        finalize("error");
+        try { controller.error(err); } catch {}
+      }
+    },
+    async cancel() {
+      try { await reader.cancel(); } catch {}
+      finalize("cancelled");
     }
   });
+
+  return new Response(stream, { status: up.status, headers: corsHeaders });
 }
 
 /* =====================================================================
@@ -904,23 +1359,38 @@ async function handleFiles(request, env) {
   }
 }
 
-async function handleSetup(request, env, url) {
+async function handleSetup(request, env, url, ctx) {
   try {
     const a = await authUser(request, env);
     if (a.error) return a.error;
     await ensureSchema(env);
     const p = url.pathname, m = request.method;
 
+    // баланс, пакеты, режим оплаты и история операций VEYRA Credits текущего пользователя
+    if (p === "/credits" && m === "GET") {
+      const [d, txRes, allPkgs, testMode] = await Promise.all([
+        loadManaged(env, a.userId),
+        env.DB.prepare(
+          "SELECT id, type, amount, balance_after, meta, created_at FROM credit_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 200"
+        ).bind(a.userId).all(),
+        getPackages(env),
+        getStarsTestMode(env)
+      ]);
+      const credits = await getUserCredits(env, a.userId, d);
+      const pkgs = allPkgs.filter(x => x.active !== false);
+      return response(Object.assign(credits, { transactions: txRes.results, packages: pkgs, test_mode: testMode }));
+    }
+
     // проверка кода без списания: есть ли уже системное подключение (нужно для подтверждения перезаписи)
     if (p === "/setup/check" && m === "POST") {
       const code = normCode((await request.json()).code);
       if (!code) return response({ error: "Неверный код" }, 400);
       const row = await env.DB.prepare(
-        "SELECT provider FROM setup_codes WHERE code = ? AND revoked = 0 AND uses < max_uses AND expires_at > ?"
+        "SELECT provider, initial_credits FROM setup_codes WHERE code = ? AND revoked = 0 AND uses < max_uses AND expires_at > ?"
       ).bind(code, Date.now()).first();
       if (!row) return response({ error: "Код недействителен, уже использован или истёк" }, 400);
       const ex = await env.DB.prepare("SELECT 1 AS x FROM user_managed WHERE telegram_user_id = ?").bind(a.userId).first();
-      return response({ provider: row.provider, existing: !!ex });
+      return response({ provider: row.provider, initial_credits: Number(row.initial_credits) || 0, existing: !!ex });
     }
 
     // погашение кода: данные (в том числе ключ) остаются на сервере и НЕ возвращаются клиенту
@@ -932,14 +1402,20 @@ async function handleSetup(request, env, url) {
       ).bind(code, Date.now()).run();
       if (!r.meta || !r.meta.changes) return response({ error: "Код недействителен, уже использован или истёк" }, 400);
       try {
-        const row = await env.DB.prepare("SELECT payload, iv FROM setup_codes WHERE code = ?").bind(code).first();
-        // перешифровываем тем же секретом и кладём в единственный скрытый слот пользователя (перезапись)
+        const row = await env.DB.prepare("SELECT payload, iv, initial_credits FROM setup_codes WHERE code = ?").bind(code).first();
         await env.DB.prepare(`
           INSERT INTO user_managed (telegram_user_id, code, payload, iv, updated_at) VALUES (?, ?, ?, ?, ?)
           ON CONFLICT(telegram_user_id) DO UPDATE SET code = excluded.code, payload = excluded.payload, iv = excluded.iv, updated_at = excluded.updated_at
         `).bind(a.userId, code, row.payload, row.iv, Date.now()).run();
         const d = JSON.parse(await decryptKey(row.payload, row.iv, env.ENCRYPTION_SECRET));
-        return response(managedMeta(d));
+        const initCr = Math.max(0, Number(row.initial_credits || d.initial_credits || d.limit || 0));
+        let credits;
+        if (initCr > 0) {
+          credits = await grantUserCredits(env, a.userId, initCr, "grant", { code, provider: d.provider });
+        } else {
+          credits = await getUserCredits(env, a.userId, d);
+        }
+        return response(Object.assign(managedMeta(d), { credits }));
       } catch (err) {
         // не удалось сохранить — возвращаем использование кода
         await env.DB.prepare("UPDATE setup_codes SET uses = MAX(0, uses - 1) WHERE code = ?").bind(code).run();
@@ -947,20 +1423,21 @@ async function handleSetup(request, env, url) {
       }
     }
 
-    // статус системного подключения (без ключа и адреса)
+    // статус системного подключения (без ключа и адреса) + баланс VEYRA Credits
     if (p === "/managed" && m === "GET") {
       const d = await loadManaged(env, a.userId);
-      return response(d ? Object.assign({ active: true }, managedMeta(d)) : { active: false });
+      const credits = await getUserCredits(env, a.userId, d);
+      return response(d ? Object.assign({ active: true, credits }, managedMeta(d)) : { active: false, credits });
     }
 
-    // сброс системного подключения самим пользователем
+    // сброс системного подключения самим пользователем (баланс VEYRA Credits сохраняется)
     if (p === "/managed" && m === "DELETE") {
       await env.DB.prepare("DELETE FROM user_managed WHERE telegram_user_id = ?").bind(a.userId).run();
       return response({ ok: true });
     }
 
-    // проксирование запроса к провайдеру: ключ подставляется на сервере
-    if (p === "/managed/proxy" && m === "POST") return await managedProxy(request, env, a.userId, url);
+    // проксирование запроса к провайдеру: ключ подставляется на сервере, кредиты контролируются здесь же
+    if (p === "/managed/proxy" && m === "POST") return await managedProxy(request, env, a.userId, url, ctx);
 
     if (!a.isAdmin) return response({ error: "Forbidden" }, 403);
 
@@ -969,12 +1446,15 @@ async function handleSetup(request, env, url) {
       if (!validProvider(b.provider)) return response({ error: "Неверный провайдер" }, 400);
       const key = typeof b.key === "string" ? b.key.trim() : "";
       if (key.length > 10000) return response({ error: "Ключ слишком длинный" }, 400);
+      const initialCredits = Math.max(0, parseInt(b.initial_credits != null ? b.initial_credits : b.limit) || 0);
       const payload = {
         provider: b.provider,
         key,
         base: typeof b.base === "string" ? b.base.trim().slice(0, 300) : "",
         name: typeof b.name === "string" ? b.name.trim().slice(0, 40) : "",
-        limit: Math.max(0, parseInt(b.limit) || 0),
+        limit: initialCredits,
+        initial_credits: initialCredits,
+        billing: initialCredits > 0,
         models: (Array.isArray(b.models) ? b.models : []).filter(x => typeof x === "string" && x.length < 120).slice(0, 100)
       };
       const maxUses = Math.min(100, Math.max(1, parseInt(b.max_uses) || 1));
@@ -984,26 +1464,43 @@ async function handleSetup(request, env, url) {
       const reqId = typeof b.request_id === "string" && /^[\w-]{8,64}$/.test(b.request_id.trim()) ? b.request_id.trim() : null;
       const code = genCode(), now = Date.now();
       await env.DB.prepare(
-        "INSERT INTO setup_codes (code, payload, iv, provider, note, max_uses, created_at, expires_at, target_user_id, request_id) VALUES (?,?,?,?,?,?,?,?,?,?)"
-      ).bind(code, enc.encrypted_key, enc.iv, b.provider, String(b.note || "").slice(0, 60), maxUses, now, now + days * 864e5, targetUid, reqId).run();
+        "INSERT INTO setup_codes (code, payload, iv, provider, note, max_uses, created_at, expires_at, target_user_id, request_id, initial_credits) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+      ).bind(code, enc.encrypted_key, enc.iv, b.provider, String(b.note || "").slice(0, 60), maxUses, now, now + days * 864e5, targetUid, reqId, initialCredits).run();
       return response({ code });
     }
 
     if (p === "/admin/setup-codes" && m === "GET") {
       const { results } = await env.DB.prepare(
-        "SELECT code, provider, note, max_uses, uses, revoked, created_at, expires_at, target_user_id, request_id FROM setup_codes ORDER BY created_at DESC LIMIT 30"
+        "SELECT code, provider, note, max_uses, uses, revoked, created_at, expires_at, target_user_id, request_id, initial_credits FROM setup_codes ORDER BY created_at DESC LIMIT 30"
       ).all();
       return response({ items: results });
     }
 
     const mm = p.match(/^\/admin\/setup-codes\/([A-Z0-9-]{11})$/);
     if (mm && m === "DELETE") {
+      const code = mm[1];
+      const purge = url.searchParams.get("purge") === "1";
       // отзыв / удаление кода отключает и всех, кто его уже активировал
-      const ops = [env.DB.prepare("DELETE FROM user_managed WHERE code = ?").bind(mm[1])];
-      if (url.searchParams.get("purge") === "1") {
-        ops.push(env.DB.prepare("DELETE FROM setup_codes WHERE code = ?").bind(mm[1]));
+      const ops = [env.DB.prepare("DELETE FROM user_managed WHERE code = ?").bind(code)];
+      if (purge) {
+        // при полном удалении использованного кода удаляем также запись о балансе пользователя
+        const [codeRow, managedRes, txRes] = await Promise.all([
+          env.DB.prepare("SELECT target_user_id, uses FROM setup_codes WHERE code = ?").bind(code).first(),
+          env.DB.prepare("SELECT telegram_user_id FROM user_managed WHERE code = ?").bind(code).all(),
+          env.DB.prepare("SELECT DISTINCT user_id FROM credit_transactions WHERE type = 'grant' AND meta LIKE ?").bind('%"code":"' + code + '"%').all()
+        ]);
+        const affected = new Set();
+        for (const r of (managedRes.results || [])) if (r.telegram_user_id) affected.add(String(r.telegram_user_id));
+        for (const r of (txRes.results || [])) if (r.user_id) affected.add(String(r.user_id));
+        if (codeRow && codeRow.target_user_id && Number(codeRow.uses) > 0) affected.add(String(codeRow.target_user_id));
+        for (const uid of affected) {
+          ops.push(env.DB.prepare("DELETE FROM user_balances WHERE telegram_user_id = ?").bind(uid));
+          ops.push(env.DB.prepare("DELETE FROM credit_transactions WHERE user_id = ?").bind(uid));
+          ops.push(env.DB.prepare("DELETE FROM user_managed WHERE telegram_user_id = ?").bind(uid));
+        }
+        ops.push(env.DB.prepare("DELETE FROM setup_codes WHERE code = ?").bind(code));
       } else {
-        ops.push(env.DB.prepare("UPDATE setup_codes SET revoked = 1 WHERE code = ?").bind(mm[1]));
+        ops.push(env.DB.prepare("UPDATE setup_codes SET revoked = 1 WHERE code = ?").bind(code));
       }
       await env.DB.batch(ops);
       return response({ ok: true });
@@ -1082,6 +1579,560 @@ async function handleSetup(request, env, url) {
         }
         await env.DB.batch(ops);
       } catch {}
+      return response({ ok: true });
+    }
+
+    return response({ error: "Not found" }, 404);
+  } catch (e) {
+    return response({ error: "Server error" }, 500);
+  }
+}
+
+
+/* =====================================================================
+   ПАКЕТЫ КРЕДИТОВ, TELEGRAM STARS (LIVE + TEST) И ФИНАНСОВАЯ АДМИНКА
+   ===================================================================== */
+const PACKAGES_CONFIG_KEY = "credit_packages";
+const STARS_TEST_MODE_KEY = "stars_test_mode";
+const STAR_USD_RATE_KEY = "star_usd_rate";
+const PROVIDER_WALLET_KEY = "provider_wallet";
+const DEFAULT_STAR_USD_RATE = 0.013;
+
+const DEFAULT_PACKAGES = [
+  { id: "pack_200k", title: "Стартовый", credits: 200000, stars: 50, badge: "Базовый", active: true },
+  { id: "pack_500k", title: "Оптимальный", credits: 500000, stars: 100, badge: "Популярный", active: true },
+  { id: "pack_1500k", title: "Про", credits: 1500000, stars: 250, badge: "Выгода 17%", active: true },
+  { id: "pack_5000k", title: "Максимум", credits: 5000000, stars: 750, badge: "Выгода 40%", active: true }
+];
+
+function sanitizePackages(raw) {
+  if (!Array.isArray(raw) || !raw.length) return DEFAULT_PACKAGES.map(x => Object.assign({}, x));
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < raw.length && out.length < 12; i++) {
+    const p = raw[i];
+    if (!p || typeof p !== "object") continue;
+    let id = String(p.id || ("pack_" + (i + 1))).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32);
+    if (!id || seen.has(id)) id = "pack_" + (i + 1) + "_" + Math.floor(Math.random() * 999);
+    seen.add(id);
+    const credits = Math.max(1000, Math.min(1000000000, Math.round(Number(p.credits) || 0)));
+    const stars = Math.max(1, Math.min(1000000, Math.round(Number(p.stars) || 0)));
+    const title = String(p.title || "").trim().slice(0, 40) || (credits.toLocaleString("ru-RU") + " Cr");
+    const badge = String(p.badge || "").trim().slice(0, 24);
+    const active = p.active !== false;
+    out.push({ id, title, credits, stars, badge, active });
+  }
+  return out.length ? out : DEFAULT_PACKAGES.map(x => Object.assign({}, x));
+}
+
+async function getPackages(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(PACKAGES_CONFIG_KEY).first();
+    if (row && row.value) return sanitizePackages(JSON.parse(row.value));
+  } catch {}
+  return DEFAULT_PACKAGES.map(x => Object.assign({}, x));
+}
+
+async function getStarsTestMode(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(STARS_TEST_MODE_KEY).first();
+    if (row && row.value != null) return row.value === "1" || row.value === "true";
+  } catch {}
+  return true; // по умолчанию включён тестовый режим, чтобы можно было безопасно всё проверить
+}
+
+async function getStarUsdRate(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(STAR_USD_RATE_KEY).first();
+    const v = row ? Number(row.value) : NaN;
+    if (Number.isFinite(v) && v > 0 && v < 10) return v;
+  } catch {}
+  return DEFAULT_STAR_USD_RATE;
+}
+
+async function getProviderWallet(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(PROVIDER_WALLET_KEY).first();
+    if (row && row.value) {
+      const j = JSON.parse(row.value);
+      return {
+        base_tokens: Math.max(0, Math.round(Number(j.base_tokens) || 0)),
+        set_at: Math.max(0, Number(j.set_at) || 0),
+        cost_per_1m_usd: Math.max(0, Number(j.cost_per_1m_usd) || 0)
+      };
+    }
+  } catch {}
+  return { base_tokens: 0, set_at: 0, cost_per_1m_usd: 0 };
+}
+
+async function adjustUserCredits(env, userId, delta, type, metaObj) {
+  const d = Math.round(Number(delta) || 0);
+  if (!d) return await getUserCredits(env, userId, null);
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    "SELECT balance FROM user_balances WHERE telegram_user_id = ?"
+  ).bind(userId).first();
+  const curBal = row ? Math.max(0, Number(row.balance) || 0) : 0;
+  const newBal = Math.max(0, curBal + d);
+  const actualDelta = newBal - curBal;
+
+  if (!row) {
+    await env.DB.prepare(
+      "INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, updated_at) VALUES (?, ?, 0, ?, 0, ?)"
+    ).bind(userId, newBal, actualDelta > 0 ? actualDelta : 0, now).run();
+  } else {
+    await env.DB.prepare(
+      "UPDATE user_balances SET balance = ?, total_granted = MAX(0, total_granted + ?), updated_at = ? WHERE telegram_user_id = ?"
+    ).bind(newBal, actualDelta, now, userId).run();
+  }
+
+  const txType = type || (actualDelta >= 0 ? "admin_grant" : "admin_debit");
+  await env.DB.prepare(
+    "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).bind(crypto.randomUUID(), userId, txType, actualDelta, newBal, JSON.stringify(metaObj || {}), now).run();
+
+  return await getUserCredits(env, userId, null);
+}
+
+async function handlePreCheckoutQuery(env, pcq) {
+  const payload = String(pcq.invoice_payload || "");
+  if (!payload.startsWith("vp:")) {
+    await tgCall(env, "answerPreCheckoutQuery", {
+      pre_checkout_query_id: pcq.id,
+      ok: false,
+      error_message: "Некорректный платёж."
+    });
+    return;
+  }
+  const pid = payload.slice(3);
+  const row = await env.DB.prepare(
+    "SELECT id, user_id, stars, status, is_test FROM payments WHERE id = ?"
+  ).bind(pid).first();
+  if (!row || row.status !== "pending" || row.is_test || pcq.currency !== "XTR" || Number(pcq.total_amount) !== Number(row.stars)) {
+    await tgCall(env, "answerPreCheckoutQuery", {
+      pre_checkout_query_id: pcq.id,
+      ok: false,
+      error_message: "Счёт устарел или уже оплачен. Создайте новый."
+    });
+    return;
+  }
+  await tgCall(env, "answerPreCheckoutQuery", { pre_checkout_query_id: pcq.id, ok: true });
+}
+
+async function handleSuccessfulPayment(env, msg) {
+  const sp = msg.successful_payment;
+  if (!sp || sp.currency !== "XTR") return;
+  const payload = String(sp.invoice_payload || "");
+  if (!payload.startsWith("vp:")) return;
+  const pid = payload.slice(3);
+  const uid = String(msg.from.id);
+  const now = Date.now();
+  const chargeId = String(sp.telegram_payment_charge_id || "").slice(0, 200);
+
+  const upd = await env.DB.prepare(
+    "UPDATE payments SET status = 'paid', tg_charge_id = ?, paid_at = ? WHERE id = ? AND status = 'pending' AND is_test = 0"
+  ).bind(chargeId, now, pid).run();
+  if (!upd.meta || !upd.meta.changes) return; // защита от двойного начисления
+
+  const row = await env.DB.prepare("SELECT user_id, credits, stars, package_id FROM payments WHERE id = ?").bind(pid).first();
+  if (!row) return;
+  const targetUid = String(row.user_id || uid);
+  const creditsObj = await grantUserCredits(env, targetUid, row.credits, "purchase", {
+    payment_id: pid,
+    package_id: row.package_id,
+    stars: row.stars,
+    tg_charge_id: chargeId
+  });
+
+  await tgCall(env, "sendMessage", {
+    chat_id: targetUid,
+    text: "✅ <b>Оплата прошла успешно!</b>\n\nНачислено: <b>+" + Number(row.credits).toLocaleString("ru-RU") + " VEYRA Credits</b>\nТекущий баланс: <b>" + Number(creditsObj.balance).toLocaleString("ru-RU") + " VEYRA Credits</b>",
+    parse_mode: "HTML",
+    reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: APP_URL } }]] }
+  });
+
+  const adminId = env.ADMIN_ID ? String(env.ADMIN_ID).trim() : "";
+  if (adminId && adminId !== targetUid) {
+    const who = [msg.from.first_name, msg.from.username ? "@" + msg.from.username : "", "ID <code>" + escHtml(targetUid) + "</code>"].filter(Boolean).join(" · ");
+    await tgCall(env, "sendMessage", {
+      chat_id: adminId,
+      text: "⭐ <b>Новая оплата Telegram Stars!</b>\n👤 " + who + "\nСумма: <b>" + row.stars + " ⭐</b> → +" + Number(row.credits).toLocaleString("ru-RU") + " VEYRA Credits",
+      parse_mode: "HTML"
+    });
+  }
+}
+
+async function handlePayments(request, env, url) {
+  try {
+    const a = await authUser(request, env);
+    if (a.error) return a.error;
+    await ensureSchema(env);
+    const p = url.pathname, m = request.method;
+
+    if (p === "/payments/invoice" && m === "POST") {
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const pkgId = String(body.package_id || "").trim();
+      const pkgs = await getPackages(env);
+      const pkg = pkgs.find(x => x.id === pkgId && x.active !== false);
+      if (!pkg) return response({ error: "Выбранный пакет недоступен" }, 400);
+
+      const testMode = await getStarsTestMode(env);
+      const useTest = testMode || (a.isAdmin && body.force_test === true);
+      const rate = await getStarUsdRate(env);
+      const usdValue = Number((pkg.stars * rate).toFixed(4));
+      const pid = crypto.randomUUID();
+      const now = Date.now();
+
+      await env.DB.prepare(
+        "INSERT INTO payments (id, user_id, package_id, credits, stars, usd_value, status, is_test, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)"
+      ).bind(pid, a.userId, pkg.id, pkg.credits, pkg.stars, usdValue, useTest ? 1 : 0, now).run();
+
+      if (useTest) {
+        return response({ mode: "test", payment_id: pid, package: pkg });
+      }
+
+      const inv = await tgCall(env, "createInvoiceLink", {
+        title: (pkg.title ? pkg.title + " · " : "") + Number(pkg.credits).toLocaleString("ru-RU") + " Credits",
+        description: "Пополнение баланса VEYRA AI на " + Number(pkg.credits).toLocaleString("ru-RU") + " VEYRA Credits",
+        payload: "vp:" + pid,
+        provider_token: "",
+        currency: "XTR",
+        prices: [{ label: "VEYRA Credits", amount: pkg.stars }]
+      });
+      if (!inv.ok || !inv.result) {
+        await env.DB.prepare("UPDATE payments SET status = 'failed' WHERE id = ?").bind(pid).run();
+        return response({ error: "Telegram: " + (inv.description || "не удалось создать счёт Stars") }, 400);
+      }
+      return response({ mode: "stars", payment_id: pid, invoice_url: inv.result, package: pkg });
+    }
+
+    if (p === "/payments/test-complete" && m === "POST") {
+      const testMode = await getStarsTestMode(env);
+      if (!testMode && !a.isAdmin) {
+        return response({ error: "Тестовый режим оплаты отключён" }, 403);
+      }
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const pid = String(body.payment_id || "").trim();
+      if (!/^[\w-]{8,64}$/.test(pid)) return response({ error: "Некорректный платёж" }, 400);
+
+      const now = Date.now();
+      const upd = await env.DB.prepare(
+        "UPDATE payments SET status = 'paid', tg_charge_id = ?, paid_at = ? WHERE id = ? AND user_id = ? AND status = 'pending' AND is_test = 1"
+      ).bind("test_" + pid.slice(0, 8), now, pid, a.userId).run();
+
+      if (!upd.meta || !upd.meta.changes) {
+        return response({ error: "Тестовый платёж не найден или уже проведён" }, 400);
+      }
+      const row = await env.DB.prepare("SELECT credits, stars, package_id FROM payments WHERE id = ?").bind(pid).first();
+      const credits = await grantUserCredits(env, a.userId, row.credits, "test_purchase", {
+        payment_id: pid,
+        package_id: row.package_id,
+        stars: row.stars,
+        is_test: true
+      });
+      try {
+        await tgCall(env, "sendMessage", {
+          chat_id: a.userId,
+          text: "🧪 <b>Тестовая оплата прошла успешно!</b>\n\nНачислено: <b>+" + Number(row.credits).toLocaleString("ru-RU") + " VEYRA Credits</b> (имитация " + row.stars + " ⭐)\nТекущий баланс: <b>" + Number(credits.balance).toLocaleString("ru-RU") + " VEYRA Credits</b>",
+          parse_mode: "HTML"
+        });
+      } catch {}
+      return response({ ok: true, credits, added: row.credits, stars: row.stars });
+    }
+
+    if (p === "/payments/status" && m === "GET") {
+      const pid = String(url.searchParams.get("id") || "").trim();
+      if (!/^[\w-]{8,64}$/.test(pid)) return response({ error: "Некорректный платёж" }, 400);
+      const row = await env.DB.prepare(
+        "SELECT status, credits, stars, is_test, paid_at FROM payments WHERE id = ? AND user_id = ?"
+      ).bind(pid, a.userId).first();
+      if (!row) return response({ error: "Платёж не найден" }, 404);
+      const d = await loadManaged(env, a.userId);
+      const credits = await getUserCredits(env, a.userId, d);
+      return response({ status: row.status, added: row.credits, stars: row.stars, is_test: !!row.is_test, paid_at: row.paid_at, credits });
+    }
+
+    return response({ error: "Not found" }, 404);
+  } catch (e) {
+    return response({ error: "Server error" }, 500);
+  }
+}
+
+async function handleFinance(request, env, url) {
+  try {
+    const a = await authUser(request, env);
+    if (a.error) return a.error;
+    if (!a.isAdmin) return response({ error: "Forbidden" }, 403);
+    await ensureSchema(env);
+    const p = url.pathname, m = request.method;
+
+    const buildStats = async (days) => {
+      const since = days > 0 ? Date.now() - days * 86400000 : 0;
+      const [testMode, starRate, pw, realPay, usage, bals] = await Promise.all([
+        getStarsTestMode(env),
+        getStarUsdRate(env),
+        getProviderWallet(env),
+        env.DB.prepare(
+          "SELECT COUNT(*) AS cnt, COALESCE(SUM(stars), 0) AS stars, COALESCE(SUM(usd_value), 0) AS usd, COUNT(DISTINCT user_id) AS buyers FROM payments WHERE status = 'paid' AND is_test = 0 AND created_at >= ?"
+        ).bind(since).first(),
+        env.DB.prepare(
+          "SELECT COUNT(*) AS reqs, COALESCE(SUM(prompt_tokens), 0) AS pin, COALESCE(SUM(completion_tokens), 0) AS pout, COALESCE(SUM(credits_charged), 0) AS cr, COALESCE(SUM(cost_usd), 0) AS cost FROM usage_logs WHERE created_at >= ?"
+        ).bind(since).first(),
+        env.DB.prepare(
+          "SELECT COUNT(*) AS users, COALESCE(SUM(balance), 0) AS bal, COALESCE(SUM(total_granted), 0) AS granted, COALESCE(SUM(total_spent), 0) AS spent FROM user_balances"
+        ).first()
+      ]);
+
+      let spentSinceSet = 0;
+      if (pw.base_tokens > 0 && pw.set_at > 0) {
+        const spRow = await env.DB.prepare(
+          "SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tok FROM usage_logs WHERE created_at >= ?"
+        ).bind(pw.set_at).first();
+        spentSinceSet = Math.max(0, Number(spRow && spRow.tok) || 0);
+      }
+
+      const periodTokens = (Number(usage && usage.pin) || 0) + (Number(usage && usage.pout) || 0);
+      const revStars = Number(realPay && realPay.stars) || 0;
+      const revUsd = Number((revStars * starRate).toFixed(4));
+      const apiCostUsd = pw.cost_per_1m_usd > 0
+        ? Number(((periodTokens * pw.cost_per_1m_usd) / 1e6).toFixed(6))
+        : Number((Number(usage && usage.cost) || 0).toFixed(6));
+      const profitUsd = Number((revUsd - apiCostUsd).toFixed(4));
+      const paidCnt = Number(realPay && realPay.cnt) || 0;
+
+      return {
+        days,
+        test_mode: testMode,
+        star_usd_rate: starRate,
+        provider_wallet: {
+          base_tokens: pw.base_tokens,
+          set_at: pw.set_at,
+          spent_since_set: spentSinceSet,
+          remaining_tokens: Math.max(0, pw.base_tokens - spentSinceSet),
+          cost_per_1m_usd: pw.cost_per_1m_usd
+        },
+        revenue_stars: revStars,
+        revenue_usd: revUsd,
+        paid_count: paidCnt,
+        paying_users: Number(realPay && realPay.buyers) || 0,
+        avg_check_stars: paidCnt > 0 ? Math.round(revStars / paidCnt) : 0,
+        requests_count: Number(usage && usage.reqs) || 0,
+        prompt_tokens: Number(usage && usage.pin) || 0,
+        completion_tokens: Number(usage && usage.pout) || 0,
+        period_tokens: periodTokens,
+        credits_spent: Number(usage && usage.cr) || 0,
+        api_cost_usd: apiCostUsd,
+        profit_usd: profitUsd,
+        wallet_users: Number(bals && bals.users) || 0,
+        total_balances: Number(bals && bals.bal) || 0,
+        total_granted_all: Number(bals && bals.granted) || 0,
+        total_spent_all: Number(bals && bals.spent) || 0
+      };
+    };
+
+    const queryUsers = () => env.DB.prepare(`
+      SELECT
+        u.telegram_user_id AS user_id,
+        u.first_name,
+        u.username,
+        COALESCE(b.balance, 0) AS balance,
+        COALESCE(b.reserved, 0) AS reserved,
+        COALESCE(b.total_granted, 0) AS total_granted,
+        COALESCE(b.total_spent, 0) AS total_spent,
+        CASE WHEN b.telegram_user_id IS NOT NULL THEN 1 ELSE 0 END AS has_wallet,
+        CASE WHEN m.telegram_user_id IS NOT NULL THEN 1 ELSE 0 END AS has_managed,
+        m.code AS managed_code,
+        COALESCE(b.updated_at, 0) AS updated_at
+      FROM users u
+      LEFT JOIN user_balances b ON b.telegram_user_id = u.telegram_user_id
+      LEFT JOIN user_managed m ON m.telegram_user_id = u.telegram_user_id
+      WHERE b.telegram_user_id IS NOT NULL OR m.telegram_user_id IS NOT NULL
+      ORDER BY has_wallet DESC, has_managed DESC, balance DESC, u.last_seen DESC
+      LIMIT 200
+    `).all();
+
+    const queryPayments = (payDays) => {
+      const since = payDays > 0 ? Date.now() - payDays * 86400000 : 0;
+      return env.DB.prepare(`
+        SELECT p.id, p.user_id, u.first_name, u.username, p.package_id, p.credits, p.stars, p.usd_value, p.is_test, p.created_at, p.paid_at
+        FROM payments p
+        LEFT JOIN users u ON u.telegram_user_id = p.user_id
+        WHERE p.status = 'paid' AND p.created_at >= ?
+        ORDER BY COALESCE(p.paid_at, p.created_at) DESC
+        LIMIT 150
+      `).bind(since).all();
+    };
+
+    // Все вкладки финансов за один запрос (для мгновенной фоновой предзагрузки)
+    if (p === "/admin/finance/all" && m === "GET") {
+      const rawDays = url.searchParams.get("days");
+      const days = rawDays === "0" ? 0 : Math.max(0, Math.min(3650, parseInt(rawDays) || 30));
+      const payDays = Math.max(0, Math.min(3650, parseInt(url.searchParams.get("pay_days")) || 0));
+      const [stats, usersRes, payRes, packages] = await Promise.all([
+        buildStats(days),
+        queryUsers(),
+        queryPayments(payDays),
+        getPackages(env)
+      ]);
+      return response({
+        stats,
+        users: usersRes.results,
+        payments: payRes.results,
+        packages,
+        test_mode: stats.test_mode
+      });
+    }
+
+    // Статистика: кошелёк провайдера, выданные/израсходованные кредиты и прибыль
+    if (p === "/admin/finance/stats" && m === "GET") {
+      const rawDays = url.searchParams.get("days");
+      const days = rawDays === "0" ? 0 : Math.max(0, Math.min(3650, parseInt(rawDays) || 30));
+      return response(await buildStats(days));
+    }
+
+    // Сохранение баланса кошелька провайдера и параметров расчёта прибыли
+    if (p === "/admin/finance/provider-wallet" && m === "PUT") {
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const cur = await getProviderWallet(env);
+      const next = { base_tokens: cur.base_tokens, set_at: cur.set_at, cost_per_1m_usd: cur.cost_per_1m_usd };
+
+      if (body.base_tokens != null && body.base_tokens !== "") {
+        const val = Math.max(0, Math.min(1000000000000, Math.round(Number(body.base_tokens) || 0)));
+        if (body.mode === "add") {
+          let spent = 0;
+          if (cur.base_tokens > 0 && cur.set_at > 0) {
+            const spRow = await env.DB.prepare(
+              "SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tok FROM usage_logs WHERE created_at >= ?"
+            ).bind(cur.set_at).first();
+            spent = Math.max(0, Number(spRow && spRow.tok) || 0);
+          }
+          next.base_tokens = Math.max(0, cur.base_tokens - spent) + val;
+          next.set_at = Date.now();
+        } else {
+          next.base_tokens = val;
+          next.set_at = Date.now();
+        }
+      }
+      if (body.cost_per_1m_usd != null && body.cost_per_1m_usd !== "") {
+        const c = Number(body.cost_per_1m_usd);
+        if (!Number.isFinite(c) || c < 0 || c > 10000) return response({ error: "Некорректная цена за 1M токенов" }, 400);
+        next.cost_per_1m_usd = Number(c.toFixed(4));
+      }
+      await env.DB.prepare(`
+        INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+      `).bind(PROVIDER_WALLET_KEY, JSON.stringify(next)).run();
+
+      let starRate = await getStarUsdRate(env);
+      if (body.star_usd_rate != null && body.star_usd_rate !== "") {
+        const r = Number(body.star_usd_rate);
+        if (!Number.isFinite(r) || r <= 0 || r >= 10) return response({ error: "Некорректный курс Stars → USD" }, 400);
+        starRate = r;
+        await env.DB.prepare(`
+          INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+        `).bind(STAR_USD_RATE_KEY, String(r)).run();
+      }
+      return response({ ok: true, provider_wallet: next, star_usd_rate: starRate });
+    }
+
+    // История всех оплат (реальные + тестовые)
+    if (p === "/admin/finance/payments" && m === "GET") {
+      const days = Math.max(0, Math.min(3650, parseInt(url.searchParams.get("days")) || 0));
+      const [payRes, testMode] = await Promise.all([queryPayments(days), getStarsTestMode(env)]);
+      return response({ items: payRes.results, test_mode: testMode });
+    }
+
+    // Пользователи и их балансы
+    if (p === "/admin/finance/users" && m === "GET") {
+      const { results } = await queryUsers();
+      return response({ items: results });
+    }
+
+    // История операций конкретного пользователя
+    const mtx = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/tx$/);
+    if (mtx && m === "GET") {
+      const uid = mtx[1];
+      const { results } = await env.DB.prepare(
+        "SELECT id, type, amount, balance_after, meta, created_at FROM credit_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 200"
+      ).bind(uid).all();
+      return response({ items: results });
+    }
+
+    // Ручное начисление / списание кредитов пользователю
+    const madj = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/adjust$/);
+    if (madj && m === "POST") {
+      const uid = madj[1];
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const amount = Math.round(Number(body.amount) || 0);
+      if (!amount || Math.abs(amount) > 1000000000) {
+        return response({ error: "Укажите ненулевую сумму кредитов" }, 400);
+      }
+      const reason = String(body.reason || "").trim().slice(0, 120);
+      await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_user_id) VALUES (?)").bind(uid).run();
+      const credits = await adjustUserCredits(env, uid, amount, amount > 0 ? "admin_grant" : "admin_debit", { reason, by: a.userId });
+
+      if (body.notify !== false && amount > 0) {
+        try {
+          await tgCall(env, "sendMessage", {
+            chat_id: uid,
+            text: "🎁 <b>Начисление VEYRA Credits</b>\n\nНа ваш баланс начислено: <b>+" + amount.toLocaleString("ru-RU") + " VEYRA Credits</b>" +
+              (reason ? "\nКомментарий: " + escHtml(reason) : "") +
+              "\nТекущий баланс: <b>" + Number(credits.balance).toLocaleString("ru-RU") + " VEYRA Credits</b>",
+            parse_mode: "HTML"
+          });
+        } catch {}
+      }
+      return response({ ok: true, credits });
+    }
+
+    // Удаление записи о балансе пользователя
+    const mdelb = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/balance$/);
+    if (mdelb && m === "DELETE") {
+      const uid = mdelb[1];
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM user_balances WHERE telegram_user_id = ?").bind(uid),
+        env.DB.prepare("DELETE FROM credit_transactions WHERE user_id = ?").bind(uid),
+        env.DB.prepare("DELETE FROM user_managed WHERE telegram_user_id = ?").bind(uid)
+      ]);
+      return response({ ok: true });
+    }
+
+    // Пакеты пополнения
+    if (p === "/admin/finance/packages" && m === "GET") {
+      return response({ packages: await getPackages(env), test_mode: await getStarsTestMode(env) });
+    }
+
+    if (p === "/admin/finance/packages" && m === "PUT") {
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const pkgs = body.reset ? DEFAULT_PACKAGES.map(x => Object.assign({}, x)) : sanitizePackages(body.packages);
+      await env.DB.prepare(`
+        INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+      `).bind(PACKAGES_CONFIG_KEY, JSON.stringify(pkgs)).run();
+      return response({ ok: true, packages: pkgs });
+    }
+
+    // Переключатель тестового режима Telegram Stars
+    if (p === "/admin/finance/test-mode" && m === "PUT") {
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const enabled = !!body.enabled;
+      await env.DB.prepare(`
+        INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+      `).bind(STARS_TEST_MODE_KEY, enabled ? "1" : "0").run();
+      return response({ ok: true, test_mode: enabled });
+    }
+
+    // Очистка тестовых платежей из статистики
+    if (p === "/admin/finance/test-payments" && m === "DELETE") {
+      await env.DB.prepare("DELETE FROM payments WHERE is_test = 1").run();
       return response({ ok: true });
     }
 
@@ -1203,7 +2254,7 @@ async function handleFeedback(request, env, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin");
 
     if (origin && origin !== ALLOWED_ORIGIN) {
@@ -1250,8 +2301,16 @@ export default {
       return handleAdmin(request, env, url);
     }
 
-    if (url.pathname === "/admin/users" || url.pathname.startsWith("/setup/") || url.pathname.startsWith("/managed") || url.pathname.startsWith("/admin/setup-codes")) {
-      return handleSetup(request, env, url);
+    if (url.pathname.startsWith("/payments/")) {
+      return handlePayments(request, env, url);
+    }
+
+    if (url.pathname.startsWith("/admin/finance/")) {
+      return handleFinance(request, env, url);
+    }
+
+    if (url.pathname === "/credits" || url.pathname === "/admin/users" || url.pathname.startsWith("/setup/") || url.pathname.startsWith("/managed") || url.pathname.startsWith("/admin/setup-codes")) {
+      return handleSetup(request, env, url, ctx);
     }
 
     if (url.pathname !== "/keys") {
@@ -1266,6 +2325,19 @@ export default {
       const provider = url.searchParams.get("provider");
 
       if (request.method === "GET") {
+        if (url.searchParams.get("all") === "1") {
+          const { results } = await env.DB.prepare(
+            "SELECT provider, encrypted_key, iv FROM user_keys WHERE telegram_user_id = ?"
+          ).bind(userId).all();
+          const keys = {};
+          await Promise.all((results || []).map(async row => {
+            try {
+              keys[row.provider] = await decryptKey(row.encrypted_key, row.iv, env.ENCRYPTION_SECRET);
+            } catch {}
+          }));
+          return response({ keys });
+        }
+
         if (!validProvider(provider)) {
           return response({ error: "Invalid provider" }, 400);
         }
