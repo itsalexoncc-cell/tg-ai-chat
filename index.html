@@ -1557,6 +1557,40 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   :root{--glass-blur:none;--flt-bg:linear-gradient(150deg,#2f3244,#23253a);--flt-bg-hi:linear-gradient(150deg,#363a4e,#292c40);--flt-btn:linear-gradient(150deg,#3d4158,#2f3248)}
   :root[data-theme="light"]{--flt-bg:linear-gradient(150deg,#fbfcff,#eef1fa);--flt-bg-hi:linear-gradient(150deg,#fff,#f0f3fb);--flt-btn:linear-gradient(150deg,#fff,#f3f5fc)}
 }
+
+/* ===== Затемнение: экран и боковое меню больше не «потухают» ===== */
+#scrim{background:rgba(0,0,0,.40);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+:root[data-theme="light"] #scrim{background:rgba(30,41,59,.14)}
+#dlg,#dlg2{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+#dlg,#dlg2{background:rgba(0,0,0,.42)}
+:root[data-theme="light"] #dlg,:root[data-theme="light"] #dlg2{background:rgba(30,41,59,.18)}
+#dlg.context{background:transparent}
+:root[data-theme="light"] #dlg.context{background:transparent}
+:root[data-theme="light"] #drawer{background:var(--flt-bg-hi)}
+
+/* ===== Окна открываются зумом, без рывков ===== */
+@keyframes dlgIn{from{opacity:0;transform:scale(.86)}to{opacity:1;transform:scale(1)}}
+@keyframes dlgBg{from{opacity:0}to{opacity:1}}
+@keyframes popIn{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:scale(1)}}
+#dlg.on:not(.context),#dlg2.on{animation:dlgBg .22s ease backwards}
+#dlg.on:not(.context) .dcard,#dlg2.on .dcard,#dlg2.on .dcard.nt{
+  animation:dlgIn .36s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity}
+#pop.on .pcard{transform-origin:top right;animation:popIn .28s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity}
+
+/* ===== Кнопки-иконки с корзиной: ровно по центру ===== */
+.btn.sm.pk-dl,.btn.sm.rc-del,.btn.sm.rc-tr{padding:0!important;display:grid;place-items:center;line-height:0;min-width:0}
+.btn.sm.pk-dl,.btn.sm.rc-del{width:30px;height:30px}
+.btn.sm.rc-tr{width:28px;height:28px}
+
+/* ===== Вкладки парят и не уезжают при прокрутке ===== */
+.fin-tabs,.fb-tabs{
+  position:sticky;z-index:7;top:calc(max(12px,var(--sat)) + 52px);
+  margin-top:0;padding-top:8px}
+.fin-tabs::before,.fb-tabs::before{
+  content:"";position:absolute;z-index:-1;left:-16px;right:-16px;top:-8px;bottom:-4px;pointer-events:none;
+  background:linear-gradient(to bottom,var(--fade) 62%,transparent);
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 72%,transparent);mask-image:linear-gradient(to bottom,#000 72%,transparent)}
 </style>
 </head>
 <body>
