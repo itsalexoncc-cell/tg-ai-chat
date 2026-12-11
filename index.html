@@ -785,8 +785,8 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 
 /* ---- Отзывы и предложения ---- */
 .dcard.fb{width:min(100%,380px);max-height:100%;overflow-y:auto;padding:20px;border-radius:26px;-webkit-overflow-scrolling:touch}
-.dcard.fb.fin-user-dialog{height:min(68vh,520px);display:flex;flex-direction:column;overflow:hidden}
-.fin-dialog-content{flex:1;min-height:0;overflow-y:auto;margin-top:12px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.dcard.fb.fin-user-dialog{height:auto;max-height:min(78vh,640px);overflow-y:auto}
+.fin-dialog-content{min-height:72px;max-height:54vh;overflow-y:auto;margin-top:12px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 .fb-h{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .fb-h h4{margin:0;font-size:19px;font-weight:700}
 .fb-h .ib{width:34px;height:34px;color:var(--muted)}
@@ -1512,6 +1512,8 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 }
 #scrim{-webkit-backdrop-filter:blur(8px) saturate(140%);backdrop-filter:blur(8px) saturate(140%)}
 #dlg:not(.context),#dlg2{-webkit-backdrop-filter:blur(10px) saturate(150%);backdrop-filter:blur(10px) saturate(150%)}
+#dlg.finance-dialog{-webkit-backdrop-filter:none;backdrop-filter:none}
+#dlg.finance-dialog .dcard.fin-dialog{background:var(--card2);-webkit-backdrop-filter:none;backdrop-filter:none}
 
 /* Закреплённые шапки страниц */
 .sh > .ib,.sh h2,.sh .tsw,
@@ -1589,12 +1591,15 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 :root[data-theme="light"] #drawer{background:var(--flt-bg-hi)}
 
 /* ===== Окна открываются зумом, без рывков ===== */
-@keyframes dlgIn{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes dlgIn{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:scale(1)}}
 @keyframes dlgBg{from{opacity:0}to{opacity:1}}
 @keyframes popIn{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:scale(1)}}
+@keyframes finDialogIn{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:scale(1)}}
 #dlg.on:not(.context),#dlg2.on{animation:dlgBg .22s ease backwards}
 #dlg.on:not(.context) .dcard,#dlg2.on .dcard,#dlg2.on .dcard.nt{
-  animation:dlgIn .28s cubic-bezier(.2,.8,.2,1) backwards;will-change:transform,opacity}
+  animation:dlgIn .24s cubic-bezier(.2,.8,.2,1) backwards;will-change:transform,opacity}
+#dlg.finance-dialog .dcard.fin-dialog{
+  animation:finDialogIn .24s cubic-bezier(.2,.8,.2,1) both;will-change:transform,opacity}
 #pop.on .pcard{transform-origin:top right;animation:popIn .28s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity}
 
 /* ===== Кнопки-иконки с корзиной: ровно по центру ===== */
@@ -1643,6 +1648,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 @media (prefers-reduced-motion:reduce){
   .pvw,.pv .chev,.fade-in{transition:none;animation:none}
   #dlg.on:not(.context),#dlg.on:not(.context) .dcard,#dlg2.on,#dlg2.on .dcard{animation:none}
+  #dlg.finance-dialog .dcard.fin-dialog{animation:none}
   .sk::after{animation:none}
 }
 </style>
@@ -6613,7 +6619,7 @@ function openAdjustDialog(uid,name,dir){
   const isAdd=dir>=0;
   d.classList.remove('context');
   d.innerHTML=
-    '<div class="dcard fb" role="dialog" aria-modal="true">'+
+    '<div class="dcard fb fin-dialog" role="dialog" aria-modal="true">'+
       '<div class="fb-h"><h4>'+(isAdd?'Начислить кредиты':'Списать кредиты')+'</h4><button class="ib" data-fa="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
       '<p class="hint" style="margin:8px 2px 10px">'+esc(name)+(uid?' · ID '+esc(uid):'')+'</p>'+
       (!uid?'<input id="faUid" inputmode="numeric" placeholder="Telegram ID пользователя" autocomplete="off">':'')+
@@ -6623,8 +6629,8 @@ function openAdjustDialog(uid,name,dir){
       (isAdd?'<label class="fb-anon" style="margin:0 2px 12px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="faNotify" checked><span>Уведомить пользователя в боте</span></label>':'')+
       '<button class="btn '+(isAdd?'pri':'dan')+' cn-b" data-fa="go">'+(isAdd?'Начислить':'Списать')+'</button>'+
     '</div>';
-  d.classList.add('on');
-  const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';popLayer(close)};
+  d.classList.add('finance-dialog','on');
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';popLayer(close)};
   pushLayer(close);
   d.onclick=async e=>{
     if(e.target===d){close();return}
@@ -6653,9 +6659,9 @@ function openAdjustDialog(uid,name,dir){
 async function openUserTxModal(uid,name){
   const d=$('#dlg');if(d.classList.contains('on'))return;
   d.classList.remove('context');
-  d.innerHTML='<div class="dcard fb fin-user-dialog" role="dialog" aria-modal="true"><div class="fb-h"><h4>История: '+esc(name)+'</h4><button class="ib" data-ft="close">'+ic('x',20)+'</button></div><div id="ftList" class="fin-dialog-content"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
-  d.classList.add('on');
-  const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;popLayer(close)};
+  d.innerHTML='<div class="dcard fb fin-user-dialog fin-dialog" role="dialog" aria-modal="true"><div class="fb-h"><h4>История: '+esc(name)+'</h4><button class="ib" data-ft="close">'+ic('x',20)+'</button></div><div id="ftList" class="fin-dialog-content"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
+  d.classList.add('finance-dialog','on');
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;popLayer(close)};
   pushLayer(close);
   d.onclick=e=>{
     const tgBtn=e.target.closest('[data-txg]');
@@ -6664,19 +6670,18 @@ async function openUserTxModal(uid,name){
   };
   try{
     const j=await upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/tx');
-    const l=$('#ftList');if(l)l.innerHTML='<div class="fade-in">'+renderTxList(j.items||[])+'</div>';
+    const l=$('#ftList');if(l)l.innerHTML=renderTxList(j.items||[]);
   }catch(err){close();showError(err,{where:'cloud',title:'Не удалось загрузить историю',noNav:true})}
 }
 async function openUserModelsModal(uid,name){
   const d=$('#dlg');if(d.classList.contains('on'))return;
   d.classList.remove('context');
-  d.innerHTML='<div class="dcard fb fin-user-dialog" role="dialog" aria-modal="true"><div class="fb-h"><h4>Модели: '+esc(name)+'</h4><button class="ib" data-um="close">'+ic('x',20)+'</button></div><div id="umBody" class="fin-dialog-content"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
-  d.classList.add('on');
-  const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;d.oninput=null;d.onkeydown=null;d.style.paddingBottom='';popLayer(close)};
+  d.innerHTML='<div class="dcard fb fin-user-dialog fin-dialog" role="dialog" aria-modal="true"><div class="fb-h"><h4>Модели: '+esc(name)+'</h4><button class="ib" data-um="close">'+ic('x',20)+'</button></div><div id="umBody" class="fin-dialog-content"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
+  d.classList.add('finance-dialog','on');
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.oninput=null;d.onkeydown=null;d.style.paddingBottom='';popLayer(close)};
   pushLayer(close);
 
   const st={provider:'',all:[],on:new Set(),filter:''};
-  let animateFirstRender=true;
   const updHint=()=>{
     const h=$('#umBody .hint');
     if(!h)return;
@@ -6708,11 +6713,6 @@ async function openUserModelsModal(uid,name){
       '</div>'+
       '<label class="fb-anon" style="margin:12px 2px 12px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="umNotify"><span>Уведомить пользователя в боте</span></label>'+
       '<button class="btn pri cn-b" data-um="save">Сохранить</button>';
-    if(animateFirstRender){
-      host.classList.add('fade-in');
-      setTimeout(()=>host.classList.remove('fade-in'),340);
-      animateFirstRender=false;
-    }
   };
 
   const addCustom=()=>{
