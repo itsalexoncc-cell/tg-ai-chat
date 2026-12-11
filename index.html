@@ -785,6 +785,8 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 
 /* ---- Отзывы и предложения ---- */
 .dcard.fb{width:min(100%,380px);max-height:100%;overflow-y:auto;padding:20px;border-radius:26px;-webkit-overflow-scrolling:touch}
+.dcard.fb.fin-user-dialog{height:min(68vh,520px);display:flex;flex-direction:column;overflow:hidden}
+.fin-dialog-content{flex:1;min-height:0;overflow-y:auto;margin-top:12px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 .fb-h{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .fb-h h4{margin:0;font-size:19px;font-weight:700}
 .fb-h .ib{width:34px;height:34px;color:var(--muted)}
@@ -1129,13 +1131,13 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 
 /* Парящие верхние кнопки на страницах Настройки / Ручная настройка API / Панель управления / Обращения */
 #settings,#manual,#upd,#fbPage{display:block}
-#settings .sh,#manual .sh,#upd .sh,#fbPage .sh{
+#settings .sh,#manual .sh,#upd .sh{
   position:absolute;top:0;left:0;right:0;z-index:8;
   display:flex;align-items:center;gap:8px;
   padding:max(12px,var(--sat)) 16px 10px;
   pointer-events:none;background:transparent;
 }
-#settings .sh > *,#manual .sh > *,#upd .sh > *,#fbPage .sh > *{pointer-events:auto}
+#settings .sh > *,#manual .sh > *,#upd .sh > *{pointer-events:auto}
 .sh > .ib{
   flex:none;width:40px;height:40px;border-radius:50%;
   background:rgba(46,49,60,.74);
@@ -1173,6 +1175,24 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   padding:calc(max(12px,var(--sat)) + 60px) 16px max(34px,var(--sab));
   overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
 }
+#fbPage .fb-sticky,#finPage .fin-sticky{
+  position:absolute;top:0;left:0;right:0;z-index:8;
+  padding:max(12px,var(--sat)) 16px 6px;
+  isolation:isolate;
+}
+#fbPage .fb-sticky::before,#finPage .fin-sticky::before{
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(to bottom,var(--fade) 78%,transparent);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 76%,transparent);mask-image:linear-gradient(to bottom,#000 76%,transparent)
+}
+#fbPage .fb-sticky .sh,#finPage .fin-sticky .sh{
+  position:relative;inset:auto;z-index:auto;
+  display:flex;align-items:center;gap:8px;
+  padding:0;pointer-events:none;background:transparent;
+}
+#fbPage .fb-sticky .sh > *,#finPage .fin-sticky .sh > *{pointer-events:auto}
+#fbPageBody{padding-top:calc(max(12px,var(--sat)) + 108px)}
 #manBody{padding-top:calc(max(12px,var(--sat)) + 64px)}
 #setBody > h3:first-child,#updBody > h3:first-child,#updBody > .uh-row:first-child{margin-top:6px}
 /* Скрываем веб-кнопки «Назад» внутри Telegram, чтобы не дублировать нативную кнопку BackButton */
@@ -1242,13 +1262,13 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 #wallet,#finPage{position:absolute;inset:0;background:var(--bg);z-index:38;transform:translateX(102%);transition:transform .28s cubic-bezier(.2,.8,.2,1);display:block}
 #finPage{z-index:39}
 #wallet.open,#finPage.open{transform:none}
-#wallet .sh,#finPage .sh{
+#wallet .sh{
   position:absolute;top:0;left:0;right:0;z-index:8;
   display:flex;align-items:center;gap:8px;
   padding:max(12px,var(--sat)) 16px 10px;
   pointer-events:none;background:transparent;
 }
-#wallet .sh > *,#finPage .sh > *{pointer-events:auto}
+#wallet .sh > *{pointer-events:auto}
 #walBody,#finBody{
   position:absolute;inset:0;overflow-y:auto;
   padding:calc(max(12px,var(--sat)) + 60px) 16px max(34px,var(--sab));
@@ -1569,12 +1589,12 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 :root[data-theme="light"] #drawer{background:var(--flt-bg-hi)}
 
 /* ===== Окна открываются зумом, без рывков ===== */
-@keyframes dlgIn{from{opacity:0;transform:scale(.86)}to{opacity:1;transform:scale(1)}}
+@keyframes dlgIn{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
 @keyframes dlgBg{from{opacity:0}to{opacity:1}}
 @keyframes popIn{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:scale(1)}}
 #dlg.on:not(.context),#dlg2.on{animation:dlgBg .22s ease backwards}
 #dlg.on:not(.context) .dcard,#dlg2.on .dcard,#dlg2.on .dcard.nt{
-  animation:dlgIn .36s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity}
+  animation:dlgIn .28s cubic-bezier(.2,.8,.2,1) backwards;will-change:transform,opacity}
 #pop.on .pcard{transform-origin:top right;animation:popIn .28s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity}
 
 /* ===== Кнопки-иконки с корзиной: ровно по центру ===== */
@@ -1582,20 +1602,10 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .btn.sm.pk-dl,.btn.sm.rc-del{width:30px;height:30px}
 .btn.sm.rc-tr{width:28px;height:28px}
 
-/* ===== Вкладки парят и не уезжают при прокрутке =====
-   sticky-смещение считается от внутреннего края контейнера прокрутки (после его padding),
-   поэтому у #finBody / #fbPageBody верхнего padding нет: отступ под шапку задан margin-top самой панели вкладок.
-   Так вкладки стоят ровно там же, где и были до прокрутки, и просто «примерзают» под шапкой. */
-#finBody,#fbPageBody{padding-top:0}
+/* ===== Вкладки закреплены вместе с заголовком страницы ===== */
+#finBody{padding-top:calc(max(12px,var(--sat)) + 108px)}
 .fin-tabs,.fb-tabs{
-  position:sticky;z-index:7;
-  top:calc(max(12px,var(--sat)) + 52px);
-  margin-top:calc(max(12px,var(--sat)) + 52px);padding-top:8px}
-.fin-tabs::before,.fb-tabs::before{
-  content:"";position:absolute;z-index:-1;left:-16px;right:-16px;top:-8px;bottom:-4px;pointer-events:none;
-  background:linear-gradient(to bottom,var(--fade) 62%,transparent);
-  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
-  -webkit-mask-image:linear-gradient(to bottom,#000 72%,transparent);mask-image:linear-gradient(to bottom,#000 72%,transparent)}
+  position:relative;margin:4px 0 0;padding:4px 0 2px}
 
 /* ===== Страницы поверх чата: закрытые не участвуют в отрисовке, открытие и закрытие без рывков =====
    visibility переключается мгновенно при открытии и с задержкой на время анимации при закрытии. */
@@ -1606,7 +1616,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   visibility:visible;transition-delay:0s,0s}
 
 /* Мягкая подложка под парящей шапкой страниц (как у шапки чата): прокручиваемые карточки не наезжают на кнопки и на системную зону Telegram */
-#settings .sh::before,#manual .sh::before,#upd .sh::before,#fbPage .sh::before,#wallet .sh::before,#finPage .sh::before{
+#settings .sh::before,#manual .sh::before,#upd .sh::before,#wallet .sh::before{
   content:"";position:absolute;left:0;right:0;top:0;bottom:0;z-index:-1;pointer-events:none;
   background:linear-gradient(to bottom,var(--fade) 62%,transparent);
   -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
@@ -1632,6 +1642,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .fsw.rdy{opacity:1}
 @media (prefers-reduced-motion:reduce){
   .pvw,.pv .chev,.fade-in{transition:none;animation:none}
+  #dlg.on:not(.context),#dlg.on:not(.context) .dcard,#dlg2.on,#dlg2.on .dcard{animation:none}
   .sk::after{animation:none}
 }
 </style>
@@ -1687,9 +1698,11 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   </section>
 
   <section id="fbPage">
-    <div class="sh"><button class="ib" id="fbBack" aria-label="Назад"></button><h2>Обращения</h2><span class="fb-badge" id="fbPageBadge" hidden></span><button class="ib" id="fbRefresh" aria-label="Обновить" style="margin-left:auto"></button></div>
-    <div id="fbPageBody">
+    <div class="fb-sticky">
+      <div class="sh"><button class="ib" id="fbBack" aria-label="Назад"></button><h2>Обращения</h2><span class="fb-badge" id="fbPageBadge" hidden></span><button class="ib" id="fbRefresh" aria-label="Обновить" style="margin-left:auto"></button></div>
       <div class="fb-tabs" id="fbTabs"></div>
+    </div>
+    <div id="fbPageBody">
       <div id="fbReqPane">
         <div class="uh-row" id="fbReqHead" style="margin-top:4px"><h3 id="fbReqTitle">Заявки и коды</h3><div style="display:flex;align-items:center;gap:8px;margin-left:auto"><button class="btn sm" id="fbReqReadAll" data-fba="readall" data-scope="req" hidden>Прочитать все</button><button class="fb-arch-link" id="fbArchBtn" data-fba="arch">Архив</button></div></div>
         <div id="fbReqList"></div>
@@ -1708,9 +1721,11 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   </section>
 
   <section id="finPage">
-    <div class="sh"><button class="ib" id="finBack" aria-label="Назад"></button><h2>Финансы</h2><div class="tsw fsw" id="finTestSw"><span class="ico ftest" data-fmode="1" aria-label="Тестовый режим">🧪</span><button class="sw" id="finTestToggle" role="switch" aria-checked="false" aria-label="Переключатель режима оплаты"><i></i></button><span class="ico flive" data-fmode="0" aria-label="Обычный режим Stars">⭐</span></div><button class="ib" id="finRefresh" aria-label="Обновить"></button></div>
-    <div id="finBody">
+    <div class="fin-sticky">
+      <div class="sh"><button class="ib" id="finBack" aria-label="Назад"></button><h2>Финансы</h2><div class="tsw fsw" id="finTestSw"><span class="ico ftest" data-fmode="1" aria-label="Тестовый режим">🧪</span><button class="sw" id="finTestToggle" role="switch" aria-checked="false" aria-label="Переключатель режима оплаты"><i></i></button><span class="ico flive" data-fmode="0" aria-label="Обычный режим Stars">⭐</span></div><button class="ib" id="finRefresh" aria-label="Обновить"></button></div>
       <div class="fin-tabs" id="finTabs"></div>
+    </div>
+    <div id="finBody">
       <div id="finContent"></div>
     </div>
   </section>
@@ -5721,7 +5736,7 @@ $('#fbPageBody').addEventListener('input',e=>{
 });
 $('#fbPageBody').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='qNew'){e.preventDefault();qModelAdd()}});
 $('#fbPageBody').addEventListener('change',e=>{if(e.target.id==='qProv'){QM.all=[];QM.on=new Set();qModelsRender()}});
-$('#fbPageBody').addEventListener('click',async e=>{
+$('#fbPage').addEventListener('click',async e=>{
   const ub=e.target.closest('[data-u]');
   if(ub){
     const ua=ub.dataset.u;
@@ -6638,7 +6653,7 @@ function openAdjustDialog(uid,name,dir){
 async function openUserTxModal(uid,name){
   const d=$('#dlg');if(d.classList.contains('on'))return;
   d.classList.remove('context');
-  d.innerHTML='<div class="dcard fb" role="dialog" aria-modal="true"><div class="fb-h"><h4>История: '+esc(name)+'</h4><button class="ib" data-ft="close">'+ic('x',20)+'</button></div><div id="ftList" style="margin-top:12px"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
+  d.innerHTML='<div class="dcard fb fin-user-dialog" role="dialog" aria-modal="true"><div class="fb-h"><h4>История: '+esc(name)+'</h4><button class="ib" data-ft="close">'+ic('x',20)+'</button></div><div id="ftList" class="fin-dialog-content"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
   d.classList.add('on');
   const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;popLayer(close)};
   pushLayer(close);
@@ -6649,18 +6664,19 @@ async function openUserTxModal(uid,name){
   };
   try{
     const j=await upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/tx');
-    const l=$('#ftList');if(l)l.innerHTML=renderTxList(j.items||[]);
+    const l=$('#ftList');if(l)l.innerHTML='<div class="fade-in">'+renderTxList(j.items||[])+'</div>';
   }catch(err){close();showError(err,{where:'cloud',title:'Не удалось загрузить историю',noNav:true})}
 }
 async function openUserModelsModal(uid,name){
   const d=$('#dlg');if(d.classList.contains('on'))return;
   d.classList.remove('context');
-  d.innerHTML='<div class="dcard fb" role="dialog" aria-modal="true"><div class="fb-h"><h4>Модели: '+esc(name)+'</h4><button class="ib" data-um="close">'+ic('x',20)+'</button></div><div id="umBody" style="margin-top:10px"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
+  d.innerHTML='<div class="dcard fb fin-user-dialog" role="dialog" aria-modal="true"><div class="fb-h"><h4>Модели: '+esc(name)+'</h4><button class="ib" data-um="close">'+ic('x',20)+'</button></div><div id="umBody" class="fin-dialog-content"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
   d.classList.add('on');
   const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;d.oninput=null;d.onkeydown=null;d.style.paddingBottom='';popLayer(close)};
   pushLayer(close);
 
   const st={provider:'',all:[],on:new Set(),filter:''};
+  let animateFirstRender=true;
   const updHint=()=>{
     const h=$('#umBody .hint');
     if(!h)return;
@@ -6692,6 +6708,11 @@ async function openUserModelsModal(uid,name){
       '</div>'+
       '<label class="fb-anon" style="margin:12px 2px 12px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="umNotify"><span>Уведомить пользователя в боте</span></label>'+
       '<button class="btn pri cn-b" data-um="save">Сохранить</button>';
+    if(animateFirstRender){
+      host.classList.add('fade-in');
+      setTimeout(()=>host.classList.remove('fade-in'),340);
+      animateFirstRender=false;
+    }
   };
 
   const addCustom=()=>{
@@ -6806,7 +6827,7 @@ $('#finRefresh').addEventListener('click',()=>{hap();loadFinAll(false)});
 $('#finBody').addEventListener('input',e=>{
   if(e.target.id==='finSearch'){FIN.q=e.target.value;renderFin();const s=$('#finSearch');if(s){s.focus();s.setSelectionRange(s.value.length,s.value.length)}}
 });
-$('#finBody').addEventListener('click',async e=>{
+$('#finPage').addEventListener('click',async e=>{
   const b=e.target.closest('[data-fin]');if(!b)return;
   const a=b.dataset.fin;
   if(a==='tab'){FIN.tab=b.dataset.t;hap();renderFin();if(!FIN.ts[FIN.tab])loadFin(false);else if(Date.now()-FIN.ts[FIN.tab]>FIN_TTL)loadFin(true)}
