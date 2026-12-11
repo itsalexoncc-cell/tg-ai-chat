@@ -1582,15 +1582,58 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .btn.sm.pk-dl,.btn.sm.rc-del{width:30px;height:30px}
 .btn.sm.rc-tr{width:28px;height:28px}
 
-/* ===== Вкладки парят и не уезжают при прокрутке ===== */
+/* ===== Вкладки парят и не уезжают при прокрутке =====
+   sticky-смещение считается от внутреннего края контейнера прокрутки (после его padding),
+   поэтому у #finBody / #fbPageBody верхнего padding нет: отступ под шапку задан margin-top самой панели вкладок.
+   Так вкладки стоят ровно там же, где и были до прокрутки, и просто «примерзают» под шапкой. */
+#finBody,#fbPageBody{padding-top:0}
 .fin-tabs,.fb-tabs{
-  position:sticky;z-index:7;top:calc(max(12px,var(--sat)) + 52px);
-  margin-top:0;padding-top:8px}
+  position:sticky;z-index:7;
+  top:calc(max(12px,var(--sat)) + 52px);
+  margin-top:calc(max(12px,var(--sat)) + 52px);padding-top:8px}
 .fin-tabs::before,.fb-tabs::before{
   content:"";position:absolute;z-index:-1;left:-16px;right:-16px;top:-8px;bottom:-4px;pointer-events:none;
   background:linear-gradient(to bottom,var(--fade) 62%,transparent);
   -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
   -webkit-mask-image:linear-gradient(to bottom,#000 72%,transparent);mask-image:linear-gradient(to bottom,#000 72%,transparent)}
+
+/* ===== Страницы поверх чата: закрытые не участвуют в отрисовке, открытие и закрытие без рывков =====
+   visibility переключается мгновенно при открытии и с задержкой на время анимации при закрытии. */
+#settings,#manual,#upd,#fbPage,#wallet,#finPage{
+  visibility:hidden;
+  transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear .28s}
+#settings.open,#manual.open,#upd.open,#fbPage.open,#wallet.open,#finPage.open{
+  visibility:visible;transition-delay:0s,0s}
+
+/* Мягкая подложка под парящей шапкой страниц (как у шапки чата): прокручиваемые карточки не наезжают на кнопки и на системную зону Telegram */
+#settings .sh::before,#manual .sh::before,#upd .sh::before,#fbPage .sh::before,#wallet .sh::before,#finPage .sh::before{
+  content:"";position:absolute;left:0;right:0;top:0;bottom:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(to bottom,var(--fade) 62%,transparent);
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 62%,transparent);mask-image:linear-gradient(to bottom,#000 62%,transparent)}
+
+/* ===== Плавное раскрытие карточек API-ключей (без перерисовки списка) ===== */
+.pvw{display:grid;grid-template-rows:0fr;opacity:0;
+  transition:grid-template-rows .36s cubic-bezier(.2,.8,.2,1),opacity .28s ease}
+.pvw.on{grid-template-rows:1fr;opacity:1}
+.pvx{min-height:0;overflow:hidden}
+.pv .chev{transition:transform .32s cubic-bezier(.2,.8,.2,1)}
+
+/* ===== Загрузка данных без скачков: заглушки той же формы и мягкое появление ===== */
+.sk{position:relative;overflow:hidden;border-radius:26px;margin-bottom:14px;background:var(--flt-bg);box-shadow:var(--flt-sh-sm)}
+.sk::after{content:"";position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.10),transparent);animation:skSlide 1.3s ease-in-out infinite}
+:root[data-theme="light"] .sk::after{background:linear-gradient(90deg,transparent,rgba(255,255,255,.65),transparent)}
+@keyframes skSlide{to{transform:translateX(100%)}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.fade-in{animation:fadeUp .26s cubic-bezier(.2,.8,.2,1) both}
+.fb-tbadge[hidden]{display:none}
+.fsw{opacity:0;transition:opacity .25s ease}
+.fsw.rdy{opacity:1}
+@media (prefers-reduced-motion:reduce){
+  .pvw,.pv .chev,.fade-in{transition:none;animation:none}
+  .sk::after{animation:none}
+}
 </style>
 </head>
 <body>
@@ -1719,6 +1762,30 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>(window.crypto&&crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
 const hap=t=>{try{tg&&tg.HapticFeedback&&tg.HapticFeedback.impactOccurred(t||'light')}catch(e){}};
+/* Записывает разметку, только если она изменилась: фоновое обновление данных не перерисовывает экран и не мигает */
+function setHtml(el,html,fade){
+  if(!el)return false;
+  if(el.__h===html&&(html===''||el.firstChild))return false;
+  const first=el.__h===undefined||el.__sk;
+  el.__h=html;el.__sk=false;el.innerHTML=html;
+  if(fade&&html&&(first||fade==='force')){
+    el.classList.remove('fade-in');void el.offsetWidth;el.classList.add('fade-in');
+    clearTimeout(el.__ft);el.__ft=setTimeout(()=>el.classList.remove('fade-in'),340);
+  }
+  return true;
+}
+/* заглушки-скелеты: те же размеры, что у будущих карточек, поэтому при появлении данных ничего не прыгает */
+function skel(heights){
+  return heights.map(h=>'<div class="sk" style="height:'+h+'px"></div>').join('');
+}
+function setSkel(el,heights){
+  if(!el)return;
+  const html=skel(heights);
+  if(el.__h===html)return;
+  el.__h=html;el.__sk=true;el.innerHTML=html;
+}
+/* выполнить работу, когда браузер свободен (не во время анимации открытия страниц) */
+const idle=(fn,t)=>{try{if(window.requestIdleCallback)return requestIdleCallback(fn,{timeout:t||800})}catch(e){}return setTimeout(fn,60)};
 
 /* ---------- icons ---------- */
 const I={
@@ -4721,8 +4788,8 @@ function renderUsage(){
     return '<div class="uc" data-pid="'+p.id+'"><div class="uh"><b>'+esc(provName(p.id))+'</b>'+(p.balance&&c.key?'<button class="ib" data-act="bal" aria-label="Обновить">'+ic('refresh',18)+'</button>':'')+'</div>'+
       '<div class="ul">Вход: <em>'+fmt(c.used.in)+'</em> · Выход: <em>'+fmt(c.used.out)+'</em> · Всего: <em>'+fmt(tot)+'</em></div>'+line+bar+top+'</div>';
   }).join('');
-  if(!walBtn&&!own.length){el.innerHTML='<div class="uc"><div class="ul">Пока нет данных. Добавьте API ключ ниже.</div></div>';return}
-  el.innerHTML=walBtn+ownHtml+(own.length?'<p class="hint">Баланс OpenRouter и DeepSeek приходит с сервиса, у остальных считается по лимиту.</p>':'');
+  if(!walBtn&&!own.length){setHtml(el,'<div class="uc"><div class="ul">Пока нет данных. Добавьте API ключ ниже.</div></div>');return}
+  setHtml(el,walBtn+ownHtml+(own.length?'<p class="hint">Баланс OpenRouter и DeepSeek приходит с сервиса, у остальных считается по лимиту.</p>':''));
 }
 function renderUsageSafe(){try{renderUsage()}catch(e){}}
 function modelsHtml(p){
@@ -4740,19 +4807,67 @@ function modelsHtml(p){
       :'<div class="mempty">Список пуст. Нажмите «Модели», чтобы загрузить, или добавьте свою.</div>')+
     '</div>';
 }
+/* тело карточки провайдера: поля ключа, адрес, список моделей */
+function pvBodyHtml(p){
+  const c=S.providers[p.id];
+  return '<div class="pvb">'+
+    (p.custom?'<label>Название (необязательно)</label><input data-f="name" maxlength="40" autocomplete="off" placeholder="Например: Together AI" value="'+esc(c.name||'')+'">':'')+
+    '<div class="kl"><div class="kf"><label>API ключ</label><div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="'+(p.custom?'если требуется':'sk-…')+'"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div></div>'+
+    '<div class="lf"><label>Лимит</label><input inputmode="numeric" data-f="limit" value="'+(c.limit||'')+'" placeholder="0"></div></div>'+
+    '<label>Base URL'+(p.custom?' (обязательно)':' (необязательно)')+'</label><input data-f="base" autocapitalize="off" spellcheck="false" placeholder="'+esc(p.base||'https://example.com/v1')+'" value="'+esc(c.base)+'">'+
+    modelsHtml(p)+
+    '<div class="btns">'+(p.balance?'<button class="btn sm" data-act="bal">Проверить баланс</button>':'')+'<button class="btn ghost sm" data-act="resetu">Сбросить счётчик</button><button class="btn dan sm" data-act="clearkey" aria-label="Очистить поля ключа" style="margin-left:auto;padding:0;width:36px;height:36px;display:grid;place-items:center">'+ic('trash',18)+'</button></div></div>';
+}
 function renderProvs(){
   const el=$('#provs');if(!el)return;
   el.innerHTML=VISIBLE.map(p=>{
-    const c=S.providers[p.id],open=openProv.has(p.id);
-    return '<div class="pv'+(open?' open':'')+'" data-pv="'+p.id+'"><button class="pvh" data-act="tog"><span class="dot'+(isAvail(p.id)?' on':'')+'"></span><span class="pvn">'+esc(provName(p.id))+'</span><span class="chev">'+ic('chev',18)+'</span></button>'+
-    (open?'<div class="pvb">'+
-      (p.custom?'<label>Название (необязательно)</label><input data-f="name" maxlength="40" autocomplete="off" placeholder="Например: Together AI" value="'+esc(c.name||'')+'">':'')+
-      '<div class="kl"><div class="kf"><label>API ключ</label><div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="'+(p.custom?'если требуется':'sk-…')+'"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div></div>'+
-      '<div class="lf"><label>Лимит</label><input inputmode="numeric" data-f="limit" value="'+(c.limit||'')+'" placeholder="0"></div></div>'+
-      '<label>Base URL'+(p.custom?' (обязательно)':' (необязательно)')+'</label><input data-f="base" autocapitalize="off" spellcheck="false" placeholder="'+esc(p.base||'https://example.com/v1')+'" value="'+esc(c.base)+'">'+
-      modelsHtml(p)+
-      '<div class="btns">'+(p.balance?'<button class="btn sm" data-act="bal">Проверить баланс</button>':'')+'<button class="btn ghost sm" data-act="resetu">Сбросить счётчик</button><button class="btn dan sm" data-act="clearkey" aria-label="Очистить поля ключа" style="margin-left:auto;padding:0;width:36px;height:36px;display:grid;place-items:center">'+ic('trash',18)+'</button></div></div>':'')+'</div>';
+    const open=openProv.has(p.id);
+    return '<div class="pv'+(open?' open':'')+'" data-pv="'+p.id+'"><button class="pvh" data-act="tog" aria-expanded="'+open+'"><span class="dot'+(isAvail(p.id)?' on':'')+'"></span><span class="pvn">'+esc(provName(p.id))+'</span><span class="chev">'+ic('chev',18)+'</span></button>'+
+    (open?'<div class="pvw on"><div class="pvx">'+pvBodyHtml(p)+'</div></div>':'')+'</div>';
   }).join('');
+}
+/* обновляет содержимое одной раскрытой карточки на месте: без перерисовки всего списка и без потери прокрутки */
+function pvRefresh(pid){
+  const pv=document.querySelector('#provs [data-pv="'+pid+'"]');
+  if(!pv){renderProvs();return}
+  const hd=pv.querySelector('.pvn');if(hd)hd.textContent=provName(pid);
+  const dot=pv.querySelector('.dot');if(dot)dot.classList.toggle('on',isAvail(pid));
+  const x=pv.querySelector(':scope > .pvw > .pvx');
+  if(x&&openProv.has(pid))x.innerHTML=pvBodyHtml(PROV[pid]);
+}
+/* плавное раскрытие / сворачивание: меняем только эту карточку, высота анимируется через grid 0fr → 1fr */
+function pvToggle(pv,pid){
+  const hd=pv.querySelector(':scope > .pvh');
+  let w=pv.querySelector(':scope > .pvw');
+  if(openProv.has(pid)){
+    openProv.delete(pid);
+    pv.classList.remove('open');if(hd)hd.setAttribute('aria-expanded','false');
+    if(w){
+      w.classList.remove('on');
+      const kill=()=>{if(!openProv.has(pid)&&w.parentNode)w.remove()};
+      w.addEventListener('transitionend',e=>{if(e.target===w&&e.propertyName==='grid-template-rows')kill()},{once:false});
+      setTimeout(kill,520);   // запасной вариант, если transitionend не придёт (экономия заряда, скрытая вкладка)
+    }
+    return;
+  }
+  openProv.add(pid);
+  pv.classList.add('open');if(hd)hd.setAttribute('aria-expanded','true');
+  if(!w){
+    w=document.createElement('div');w.className='pvw';
+    w.innerHTML='<div class="pvx">'+pvBodyHtml(PROV[pid])+'</div>';
+    pv.appendChild(w);
+  }
+  void w.offsetHeight;   // фиксируем начальное состояние (0fr), иначе переход не запустится
+  requestAnimationFrame(()=>{if(openProv.has(pid))w.classList.add('on')});
+  /* если карточка раскрылась у нижнего края экрана — мягко подводим её в зону видимости */
+  setTimeout(()=>{
+    const sc=$('#manBody');if(!sc||!openProv.has(pid))return;
+    const r=pv.getBoundingClientRect(),sr=sc.getBoundingClientRect();
+    if(r.bottom>sr.bottom-8){
+      const to=Math.min(sc.scrollTop+(r.bottom-sr.bottom)+20,sc.scrollTop+Math.max(0,r.top-sr.top-70));
+      if(to>sc.scrollTop)sc.scrollTo({top:to,behavior:'smooth'});
+    }
+  },120);
 }
 function updModelCount(pv,pid){
   const el=pv.querySelector('.mcnt');
@@ -4765,7 +4880,7 @@ function addModel(pv,pid){
   if(all.indexOf(v)<0)all.push(v);
   en.add(v);
   c.models=all;c.enabled=all.filter(x=>en.has(x));
-  save();renderProvs();toast('Модель добавлена');
+  save();pvRefresh(pid);toast('Модель добавлена');
 }
 const onSet=(ev,fn)=>[$('#setBody'),$('#manBody')].forEach(h=>h.addEventListener(ev,fn));
 onSet('input',e=>{
@@ -4809,9 +4924,9 @@ onSet('click',async e=>{
   const b=e.target.closest('[data-act]');if(!b)return;
   const a=b.dataset.act,pv=b.closest('[data-pv]'),pu=b.closest('[data-pid]');
   const pid=pv?pv.dataset.pv:(pu?pu.dataset.pid:'');
-  if(a==='tog'){openProv.has(pid)?openProv.delete(pid):openProv.add(pid);renderProvs()}
+  if(a==='tog'){if(pv)pvToggle(pv,pid)}
   else if(a==='eye'){const i=b.parentElement.querySelector('input');i.type=i.type==='password'?'text':'password'}
-  else if(a==='load'){b.disabled=true;const sp=b.querySelector('span');if(sp)sp.textContent='Загрузка…';await loadModels(pid);renderProvs()}
+  else if(a==='load'){b.disabled=true;const sp=b.querySelector('span');if(sp)sp.textContent='Загрузка…';await loadModels(pid);pvRefresh(pid)}
   else if(a==='mtog'){
     const m=b.dataset.m,set=new Set(getModels(pid)),c=S.providers[pid];
     if(set.has(m))set.delete(m);else set.add(m);
@@ -4850,7 +4965,7 @@ onSet('click',async e=>{
     const c=S.providers[pid];
     c.key='';c.base='';c.limit=0;delete c.models;delete c.enabled;if(PROV[pid].custom)c.name='';
     delete c.bal;
-    clearWebCaps(pid);save();saveCloudKey(pid,'');renderProvs();renderUsage();
+    clearWebCaps(pid);save();saveCloudKey(pid,'');pvRefresh(pid);renderUsage();
   }
   else if(a==='resetu'){S.providers[pid].used={in:0,out:0};S.providers[pid].by={};save();renderUsage();toast('Счётчик сброшен')}
   else if(a==='resetall'){const ok=await dialog({title:'Сбросить все счётчики?',ok:'Сбросить'});if(ok){PROVIDERS.forEach(p=>{S.providers[p.id].used={in:0,out:0};S.providers[p.id].by={}});save();renderUsage()}}
@@ -4998,6 +5113,12 @@ function upHist(){
   }).join('');
 }
 async function upLoad(silent){
+  if(UP.inflight)return UP.inflight;
+  const run=upLoadRun(silent);
+  UP.inflight=run;
+  try{await run}finally{UP.inflight=null}
+}
+async function upLoadRun(silent){
   try{
     const j=await upApi('GET','/admin/broadcasts');
     UP.items=j.items||[];UP.users=j.users||null;UP.ts=Date.now();
@@ -5113,6 +5234,12 @@ function buildQSection(){
   qModelsRender();qTargetRender();
 }
 async function qLoad(silent){
+  if(Q_CODES.inflight)return Q_CODES.inflight;
+  const run=qLoadRun(silent);
+  Q_CODES.inflight=run;
+  try{await run}finally{Q_CODES.inflight=null}
+}
+async function qLoadRun(silent){
   Q_CODES.loading=true;
   try{
     const j=await upApi('GET','/admin/setup-codes');
@@ -5474,9 +5601,17 @@ function fbRender(){
   const revs=FB.items.filter(x=>x.type!=='code');
   const reqUnread=reqs.filter(x=>x.status!=='read').length;
   const revUnread=revs.filter(x=>x.status!=='read').length;
-  tabsEl.innerHTML=
-    '<button class="fb-tab'+(FB.tab==='req'?' on':'')+'" data-fba="tab" data-tab="req"><span>Заявки</span>'+(reqUnread?'<span class="fb-tbadge">'+reqUnread+'</span>':'')+'</button>'+
-    '<button class="fb-tab'+(FB.tab==='rev'?' on':'')+'" data-fba="tab" data-tab="rev"><span>Отзывы</span>'+(revUnread?'<span class="fb-tbadge">'+revUnread+'</span>':'')+'</button>';
+  /* вкладки создаём один раз и дальше меняем только класс и счётчик: кнопки не пересоздаются и не мигают */
+  if(!tabsEl.firstChild)tabsEl.innerHTML=
+    '<button class="fb-tab" data-fba="tab" data-tab="req"><span>Заявки</span><span class="fb-tbadge" hidden></span></button>'+
+    '<button class="fb-tab" data-fba="tab" data-tab="rev"><span>Отзывы</span><span class="fb-tbadge" hidden></span></button>';
+  [['req',reqUnread],['rev',revUnread]].forEach(t=>{
+    const b=tabsEl.querySelector('[data-tab="'+t[0]+'"]');if(!b)return;
+    b.classList.toggle('on',FB.tab===t[0]);
+    const bd=b.querySelector('.fb-tbadge');
+    if(bd){const v=t[1]?String(t[1]):'';if(bd.textContent!==v)bd.textContent=v;bd.hidden=!v}
+  });
+  const paneChanged=tabsEl.__tab!==FB.tab||tabsEl.__arch!==FB.arch;tabsEl.__tab=FB.tab;tabsEl.__arch=FB.arch;
   if(reqPane)reqPane.hidden=FB.tab!=='req';
   if(revPane)revPane.hidden=FB.tab!=='rev';
   if(reqAllBtn)reqAllBtn.hidden=FB.arch||!reqUnread;
@@ -5502,23 +5637,24 @@ function fbRender(){
   }
   if(qSec)qSec.hidden=FB.arch;
 
-  if((FB.loading||Q_CODES.loading)&&!reqs.length&&!Q_CODES.items.length){
-    reqList.innerHTML='<div class="fb-empty">Загрузка заявок и кодов…</div>';
+  const fadeMode=paneChanged?'force':true;
+  if((FB.loading||Q_CODES.loading)&&!FB.loaded&&!Q_CODES.loaded){
+    setSkel(reqList,[112,112]);
   }else if(FB.arch){
-    reqList.innerHTML=archEntries.length?archEntries.map(e=>fbEntryCard(e,now)).join(''):'<div class="fb-empty" style="padding:26px 16px">Использованных кодов в архиве пока нет.</div>';
+    setHtml(reqList,archEntries.length?archEntries.map(e=>fbEntryCard(e,now)).join(''):'<div class="fb-empty" style="padding:26px 16px">Использованных кодов в архиве пока нет.</div>',fadeMode);
   }else{
-    reqList.innerHTML=activeEntries.length?activeEntries.map(e=>fbEntryCard(e,now)).join(''):'<div class="fb-empty" style="padding:22px 16px">Активных заявок и кодов пока нет.</div>';
+    setHtml(reqList,activeEntries.length?activeEntries.map(e=>fbEntryCard(e,now)).join(''):'<div class="fb-empty" style="padding:22px 16px">Активных заявок и кодов пока нет.</div>',fadeMode);
   }
 
   // Вкладка «Отзывы»: единый список без подвкладок, тип (Отзыв / Предложение / Ошибка) указан в каждой карточке
-  if(FB.loading&&!revs.length){
-    revList.innerHTML='<div class="fb-empty">Загрузка отзывов…</div>';
+  if(FB.loading&&!FB.loaded&&!FB.notReady){
+    setSkel(revList,[128,128]);
   }else if(FB.notReady){
-    revList.innerHTML='<div class="fb-empty">На сервере ещё не добавлены маршруты отзывов. Обновите Cloudflare Worker, чтобы получать сообщения пользователей.</div>';
+    setHtml(revList,'<div class="fb-empty">На сервере ещё не добавлены маршруты отзывов. Обновите Cloudflare Worker, чтобы получать сообщения пользователей.</div>');
   }else if(!revs.length){
-    revList.innerHTML='<div class="fb-empty">Отзывов и сообщений об ошибках пока нет.</div>';
+    setHtml(revList,'<div class="fb-empty">Отзывов и сообщений об ошибках пока нет.</div>',fadeMode);
   }else{
-    revList.innerHTML=revs.map(x=>{
+    setHtml(revList,revs.map(x=>{
       const isNew=x.status!=='read';
       const t=(x.type==='idea'||x.type==='bug'||x.type==='review')?x.type:'review';
       return '<div class="uc fb-card'+(isNew?' unread':'')+'">'+
@@ -5530,11 +5666,18 @@ function fbRender(){
           '<button class="btn sm" data-fba="copy" data-id="'+esc(x.id)+'">Копировать</button>'+
           '<button class="btn dan sm" data-fba="del" data-id="'+esc(x.id)+'" aria-label="Удалить обращение" style="margin-left:auto;padding:0;width:32px;height:32px;display:grid;place-items:center">'+ic('trash',16)+'</button>'+
         '</div></div>';
-    }).join('');
+    }).join(''),fadeMode);
   }
 }
 async function fbLoad(silent){
-  FB.loading=true;FB.notReady=false;fbRender();
+  if(FB.inflight)return FB.inflight;
+  const run=fbLoadRun(silent);
+  FB.inflight=run;
+  try{await run}finally{FB.inflight=null}
+}
+async function fbLoadRun(silent){
+  FB.loading=true;FB.notReady=false;
+  if(!FB.loaded)fbRender();   // если данные уже есть — экран не трогаем до прихода свежих
   try{
     const j=await upApi('GET','/admin/feedback');
     FB.items=Array.isArray(j.items)?j.items:[];
@@ -6096,6 +6239,7 @@ function syncFinTestSw(){
   if(!sw)return;
   const live=!FIN.testMode;
   sw.classList.toggle('live',live);
+  sw.classList.toggle('rdy',!!(FIN.ts.stats||FIN.ts.packs||FIN.ts.payments||FIN.ts.users||FIN.tried));
   if(bt){
     bt.setAttribute('aria-checked',String(live));
     bt.setAttribute('aria-label',live?'Обычный режим Stars':'Тестовый режим оплаты');
@@ -6128,11 +6272,15 @@ async function setFinTestMode(nextTest){
 function renderFinTabs(){
   const el=$('#finTabs');if(!el)return;
   const tabs=[['stats','Сводка'],['users','Балансы'],['payments','Оплаты'],['packs','Пакеты']];
-  el.innerHTML=tabs.map(t=>'<button class="fin-tab'+(FIN.tab===t[0]?' on':'')+'" data-fin="tab" data-t="'+t[0]+'">'+t[1]+'</button>').join('');
+  if(!el.firstChild)el.innerHTML=tabs.map(t=>'<button class="fin-tab" data-fin="tab" data-t="'+t[0]+'">'+t[1]+'</button>').join('');
+  el.querySelectorAll('.fin-tab').forEach(b=>b.classList.toggle('on',b.dataset.t===FIN.tab));
 }
 function renderFin(){
   renderFinTabs();syncFinTestSw();
   const el=$('#finContent');if(!el)return;
+  const tabChanged=el.__tab!==FIN.tab;el.__tab=FIN.tab;
+  const put=h=>{setHtml(el,h,tabChanged?'force':true)};
+  const putSk=h=>{setHtml(el,h);el.__sk=true};
 
   if(FIN.tab==='stats'){
     const s=FIN.stats;
@@ -6141,7 +6289,7 @@ function renderFin(){
       '<div class="fin-bar1">'+
         '<button class="fin-actbtn" data-fin="permenu"><span>Период: '+esc(perObj[1])+'</span>'+ic('chev',15)+'</button>'+
       '</div>';
-    if(!s){el.innerHTML=barHtml+'<div class="fb-empty">Загрузка сводки…</div>';return}
+    if(!s){putSk(barHtml+skel([300,290]));return}
 
     const pw=s.provider_wallet||{base_tokens:0,set_at:0,spent_since_set:0,remaining_tokens:0,cost_per_1m_usd:0};
     const hasPw=pw.base_tokens>0;
@@ -6167,7 +6315,7 @@ function renderFin(){
       ?(fmt(s.period_tokens)+' ток. × $'+pw.cost_per_1m_usd+' / 1M')
       :(fmt(s.period_tokens)+' ток. · укажите $/1M в «Расчёт»');
 
-    el.innerHTML=
+    put(
       barHtml+
       '<div class="fin-card">'+
         '<div class="fin-ch"><h4>Кошелёк провайдера и кредиты</h4><button class="btn sm" data-fin="pwedit">Расчёт</button></div>'+
@@ -6188,19 +6336,19 @@ function renderFin(){
           '<div class="fin-row"><div class="fin-row-l">Расходы API<small>'+esc(costHint)+'</small></div><div class="fin-row-r'+(s.api_cost_usd>0?' neg':'')+'">'+(s.api_cost_usd>0?'−':'')+fmtUsd(s.api_cost_usd)+'</div></div>'+
           '<div class="fin-row"><div class="fin-row-l">Курс и списание<small>Базовая ставка 1 токен = 1 Credit</small></div><div class="fin-row-r">1 ⭐ = $'+s.star_usd_rate+'</div></div>'+
         '</div>'+
-      '</div>';
+      '</div>');
     return;
   }
 
   if(FIN.tab==='users'){
     const q=(FIN.q||'').trim().toLowerCase();
     const list=FIN.users.filter(u=>!q||String(u.user_id).indexOf(q)>=0||String(u.first_name||'').toLowerCase().indexOf(q)>=0||String(u.username||'').toLowerCase().indexOf(q)>=0);
-    el.innerHTML=
+    put(
       '<div class="row" style="margin:2px 0 12px;gap:8px">'+
         '<label class="search" style="flex:1"><span>'+ic('search',16)+'</span><input id="finSearch" value="'+esc(FIN.q)+'" placeholder="Поиск по имени, @username, ID" autocomplete="off"></label>'+
         '<button class="btn pri sm" data-fin="adjbyid" style="height:44px;padding:0 14px;white-space:nowrap">+ По ID</button>'+
       '</div>'+
-      (FIN.loading&&!FIN.users.length?'<div class="fb-empty">Загрузка пользователей…</div>':
+      (FIN.loading&&!FIN.ts.users?skel([110,110,110]):
         !list.length?'<div class="fb-empty">Пользователи не найдены.</div>':
         list.map(u=>{
           const sub=[u.username?'@'+String(u.username).replace(/^@/,''):'','ID '+u.user_id,u.has_managed?'промокод':'свой API'].filter(Boolean).join(' · ');
@@ -6212,7 +6360,7 @@ function renderFin(){
               (u.has_managed?'<button class="btn sm" data-fin="umodels" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(u.first_name||('ID '+u.user_id))+'">Модели</button>':'')+
               '<button class="btn sm" data-fin="utx" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(u.first_name||('ID '+u.user_id))+'">История</button>'+
             '</div></div>';
-        }).join(''));
+        }).join('')));
     return;
   }
 
@@ -6225,16 +6373,16 @@ function renderFin(){
         '<button class="fin-actbtn" data-fin="paypermenu"><span>'+esc(perObj[1])+'</span>'+ic('chev',15)+'</button>'+
         (hasTests?'<button class="btn dan sm" data-fin="cleartests">Очистить тесты</button>':'')+
       '</div>';
-    if(FIN.loading&&!list.length){el.innerHTML=barHtml+'<div class="fb-empty">Загрузка оплат…</div>';return}
-    if(!list.length){el.innerHTML=barHtml+'<div class="fb-empty">Оплат за выбранный период пока нет.</div>';return}
-    el.innerHTML=barHtml+'<div class="tx-list">'+list.map(p=>{
+    if(FIN.loading&&!FIN.ts.payments){putSk(barHtml+skel([66,66,66]));return}
+    if(!list.length){put(barHtml+'<div class="fb-empty">Оплат за выбранный период пока нет.</div>');return}
+    put(barHtml+'<div class="tx-list">'+list.map(p=>{
       const who=[p.first_name||('ID '+p.user_id),p.username?'@'+String(p.username).replace(/^@/,''):''].filter(Boolean).join(' · ');
       const isT=!!p.is_test;
       return '<div class="tx"><div class="tx-l">'+
         '<div style="display:flex;align-items:center;gap:6px"><b style="min-width:0">'+esc(who)+'</b><span class="pay-tag '+(isT?'test':'real')+'">'+(isT?'🧪 Тест':'⭐ Оплата')+'</span></div>'+
         '<small>'+esc(fbDate(p.paid_at||p.created_at))+' · +'+fmtCr(p.credits)+' Cr</small></div>'+
         '<div class="tx-r"><b class="pos">'+fmtCr(p.stars)+' ⭐</b><small>'+fmtUsd(p.usd_value)+'</small></div></div>';
-    }).join('')+'</div>';
+    }).join('')+'</div>');
     return;
   }
 
@@ -6252,7 +6400,7 @@ function renderFin(){
         }).join('')+'</div>'
       :'<div class="hint" style="text-align:center">Нет активных пакетов</div>';
 
-    el.innerHTML=
+    put(
       '<h3>Пакеты VEYRA Credits</h3>'+
       '<div class="pk-adm-grid">'+
       FIN.packages.map((p,i)=>
@@ -6282,7 +6430,7 @@ function renderFin(){
         '</div>'+
         '<div class="wp-h">Пополнить через Telegram Stars</div>'+
         prevCards+
-      '</div>';
+      '</div>');
   }
 }
 
@@ -6316,10 +6464,12 @@ async function loadFinAll(silent){
         showError(e,{where:'cloud',title:'Не удалось загрузить данные финансов',noNav:true});
       }
     }finally{
-      FIN.loading=false;FIN.inflightAll=null;
+      FIN.loading=false;FIN.inflightAll=null;FIN.tried=true;
       if(rb)rb.classList.remove('spin');
       syncFinTestSw();
+      /* открытую страницу обновляем сразу (если что-то изменилось), закрытую — тихо, в момент простоя, чтобы к открытию всё уже было готово */
       if($('#finPage')&&$('#finPage').classList.contains('open'))renderFin();
+      else idle(()=>{try{renderFin()}catch(e){}});
     }
   })();
   FIN.inflightAll=p;
@@ -6352,10 +6502,12 @@ async function loadFin(silent,tabOverride){
     }catch(e){
       if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить данные финансов',noNav:true});
     }finally{
-      FIN.loading=false;FIN.inflight[tab]=null;
+      FIN.loading=false;FIN.inflight[tab]=null;FIN.tried=true;
       if(rb)rb.classList.remove('spin');
       syncFinTestSw();
+      /* открытую страницу обновляем сразу (если что-то изменилось), закрытую — тихо, в момент простоя, чтобы к открытию всё уже было готово */
       if($('#finPage')&&$('#finPage').classList.contains('open'))renderFin();
+      else idle(()=>{try{renderFin()}catch(e){}});
     }
   })();
   FIN.inflight[tab]=p;
@@ -6740,7 +6892,15 @@ async function redeemCode(raw){
 }
 
 /* ---------- фоновая предзагрузка после синхронизации ключей ---------- */
-let bgReady=false,bgWalStarted=false,bgAdminStarted=false;
+let bgReady=false,bgWalStarted=false,bgAdminStarted=false,bgPrebuilt=false;
+/* Страницы панели управления собираются заранее, пока они закрыты и за экраном: к моменту открытия остаётся только плавный выезд */
+function bgPrebuildAdmin(){
+  if(!isAdmin||bgPrebuilt)return;
+  bgPrebuilt=true;
+  [buildUpd,buildQSection,fbRender,renderFin].forEach((fn,i)=>{
+    setTimeout(()=>idle(()=>{try{fn()}catch(e){}}),200+i*140);
+  });
+}
 function bgPreloadAdmin(){
   if(!isAdmin||bgAdminStarted||!tg||!tg.initData)return;
   bgAdminStarted=true;
@@ -6749,6 +6909,7 @@ function bgPreloadAdmin(){
     if(!FB.loaded)fbLoad(true).catch(()=>{});
     if(!Q_CODES.loaded)qLoad(true).catch(()=>{});
     if(!UP.ts)upLoad(true).catch(()=>{});
+    bgPrebuildAdmin();
   },120);
 }
 function startBgPreload(){
@@ -6834,6 +6995,7 @@ try{tg&&tg.onEvent&&tg.onEvent('viewportChanged',kbFix)}catch(e){}
     const res=await Promise.all([loadCloudKeys(),Promise.race([configP,new Promise(r=>setTimeout(r,1500))])]);
     failed=res[0]||0;
   }catch(e){failed=1}
+  if(!failed)startBgPreload();   // сеть — самое долгое: стартуем фоновую подгрузку сразу после синхронизации ключей, пока идёт анимация экрана загрузки
   newChat();
   if(failed){bootHide(true);return}   // не удалось связаться с облаком — не считаем пользователя новым
   const urlSp=(()=>{try{return new URLSearchParams(location.search).get('startapp')||''}catch(e){return ''}})();
