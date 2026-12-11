@@ -786,7 +786,7 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 /* ---- Отзывы и предложения ---- */
 .dcard.fb{width:min(100%,380px);max-height:100%;overflow-y:auto;padding:20px;border-radius:26px;-webkit-overflow-scrolling:touch}
 .dcard.fb.fin-user-dialog{height:auto;max-height:min(78vh,640px);overflow-y:auto}
-.fin-dialog-content{min-height:72px;max-height:54vh;overflow-y:auto;margin-top:12px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.fin-dialog-content{min-height:72px;max-height:54vh;overflow-y:auto;margin:12px -6px 0;padding:2px 6px 14px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 .fb-h{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .fb-h h4{margin:0;font-size:19px;font-weight:700}
 .fb-h .ib{width:34px;height:34px;color:var(--muted)}
@@ -1074,6 +1074,12 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .uc,.pv{margin-bottom:14px}
 .uc{padding:14px 16px}
 .gb{padding:8px 16px 18px}
+.general-toggle{margin:6px 0 0}
+.general-toggle .chev{transition:transform .32s cubic-bezier(.2,.8,.2,1)}
+.general-toggle.open .chev{transform:rotate(180deg)}
+.general-panel .gb{margin-top:8px}
+.general-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.general-actions .btn{min-width:0;padding:10px 8px;line-height:1.25;white-space:normal}
 .btns{margin-top:14px}
 .manbtn{padding:15px 18px;transition:transform .14s ease}
 .manbtn:active{transform:scale(.98)}
@@ -2885,8 +2891,7 @@ function renderMsgs(){
   const c=cur;
 
   if(!c.messages.length&&!errMsg){
-    box.innerHTML='<div class="empty"><div class="empty-in"><div class="empty-t">Чем могу помочь?</div>'+
-      emptyWebHintHtml()+'</div></div>';
+    box.innerHTML='<div class="empty"><div class="empty-in"><div class="empty-t">Чем могу помочь?</div></div></div>';
     return;
   }
 
@@ -4736,6 +4741,7 @@ document.addEventListener('keydown',e=>{
 
 /* ---------- settings ---------- */
 const openProv=new Set();
+let settingsGeneralOpen=false;
 function openSettings(){
   if($('#settings').classList.contains('open'))return;
   renderSettings();$('#settings').classList.add('open');pushLayer(closeSettings);
@@ -4757,10 +4763,11 @@ function renderSettings(){
    '<h3>Токены и баланс</h3><div id="usage"></div>'+
    '<h3>Свои API-ключи</h3><button class="manbtn" data-act="openmanual"><span>Ручная настройка API</span><span class="chev" id="manChev"></span></button>'+
    '<p class="hint">Ключи, модели и лимиты провайдеров.</p>'+
-   '<h3>Общее</h3><div class="gb"><label>Свой промпт (для всех чатов)</label><textarea rows="3" data-g="system" placeholder="Например: отвечай на английском">'+esc(S.system)+'</textarea>'+
+   '<button class="manbtn general-toggle'+(settingsGeneralOpen?' open':'')+'" data-act="general" aria-expanded="'+settingsGeneralOpen+'" aria-controls="generalPanel"><span>Промт и Чаты</span><span class="chev" id="generalChev">'+ic('chev',18)+'</span></button>'+
+   '<div class="pvw general-panel'+(settingsGeneralOpen?' on':'')+'" id="generalPanel"'+(settingsGeneralOpen?'':' inert aria-hidden="true"')+'><div class="pvx"><div class="gb"><label>Свой промпт (для всех чатов)</label><textarea rows="3" data-g="system" placeholder="Например: отвечай на английском">'+esc(S.system)+'</textarea>'+
    '<p class="hint" style="margin:6px 0 0">Добавляется ко всем запросам.</p>'+
    '<label>Максимум токенов в ответе (Claude, Gemini)</label><input inputmode="numeric" data-g="maxTokens" value="'+esc(S.maxTokens)+'">'+
-   '<div class="btns"><button class="btn" data-act="resetall">Сбросить все счётчики</button><button class="btn dan" data-act="clearchats">Удалить все чаты</button></div></div>'+
+   '<div class="btns general-actions"><button class="btn" data-act="resetall">Сбросить все счётчики</button><button class="btn dan" data-act="clearchats">Удалить все чаты</button></div></div></div></div>'+
    (!isAdmin?'<h3>Обратная связь</h3><button class="manbtn" data-act="openfb"><span>Отзыв или предложение</span><span class="chev" id="fbChev"></span></button>'+
    '<p class="hint">Отзывы, идеи и сообщения об ошибках.</p>':'')+adminHtml();
 
@@ -4768,6 +4775,18 @@ function renderSettings(){
   const ch=$('#manChev');if(ch)ch.innerHTML=ic('next',18);
   const fc=$('#fbChev');if(fc)fc.innerHTML=ic('next',18);
   syncFbBadges();
+}
+function toggleSettingsGeneral(btn){
+  const panel=$('#generalPanel');if(!panel)return;
+  settingsGeneralOpen=!settingsGeneralOpen;
+  btn.classList.toggle('open',settingsGeneralOpen);
+  btn.setAttribute('aria-expanded',String(settingsGeneralOpen));
+  panel.setAttribute('aria-hidden',String(!settingsGeneralOpen));
+  panel.inert=!settingsGeneralOpen;
+  if(settingsGeneralOpen){
+    void panel.offsetHeight;
+    requestAnimationFrame(()=>{if(settingsGeneralOpen)panel.classList.add('on')});
+  }else panel.classList.remove('on');
 }
 /* ---------- страница «Ручная настройка API» ---------- */
 let manualFromConn=false;
@@ -4958,7 +4977,8 @@ onSet('click',async e=>{
   const b=e.target.closest('[data-act]');if(!b)return;
   const a=b.dataset.act,pv=b.closest('[data-pv]'),pu=b.closest('[data-pid]');
   const pid=pv?pv.dataset.pv:(pu?pu.dataset.pid:'');
-  if(a==='tog'){if(pv)pvToggle(pv,pid)}
+  if(a==='general'){toggleSettingsGeneral(b)}
+  else if(a==='tog'){if(pv)pvToggle(pv,pid)}
   else if(a==='eye'){const i=b.parentElement.querySelector('input');i.type=i.type==='password'?'text':'password'}
   else if(a==='load'){b.disabled=true;const sp=b.querySelector('span');if(sp)sp.textContent='Загрузка…';await loadModels(pid);pvRefresh(pid)}
   else if(a==='mtog'){
