@@ -553,3 +553,262 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   background:rgba(127,127,140,.15);
   color:var(--muted);
 }
+
+/* =====================================================================
+   v42: Единая раздвигающаяся карточка «Промт и Чаты», аккордеон тем,
+        страница «Обновления» (#relPage: Рассылка + Патчи GitHub)
+   ===================================================================== */
+
+/* «Промт и Чаты»: одна цельная карточка, плавно раздвигается вместе с заголовком */
+#setBody .pv.general-card{
+  margin:6px 0 14px;
+  border:0;
+  border-radius:26px;
+  background:var(--flt-bg);
+  box-shadow:var(--flt-sh);
+  -webkit-backdrop-filter:var(--glass-blur);
+  backdrop-filter:var(--glass-blur);
+  overflow:visible;
+}
+#setBody .pv.general-card .general-toggle{
+  margin:0;
+  padding:15px 18px;
+  width:100%;
+  border-radius:26px;
+  background:transparent!important;
+  box-shadow:none!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+}
+#setBody .pv.general-card .general-toggle::before,
+#setBody .pv.general-card .general-toggle::after{
+  content:none!important;
+}
+#setBody .pv.general-card .general-panel{
+  margin:0!important;
+  transition:grid-template-rows .34s cubic-bezier(.2,.8,.2,1),opacity .26s ease;
+}
+#setBody .pv.general-card .general-panel.on{
+  margin-bottom:0!important;
+}
+#setBody .pv.general-card .general-panel .pvx{
+  padding:0!important;
+}
+#setBody .pv.general-card .general-panel .gb{
+  margin:0!important;
+  padding:6px 16px 18px!important;
+  border-radius:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+  border-top:1px solid var(--line);
+}
+#setBody .pv.general-card .general-panel .gb::before{
+  content:none!important;
+}
+
+/* Тумблеры уведомлений внутри страницы «Обращения» */
+#fbPage .ntf-box.ntf-inline{
+  margin:2px 0 12px;
+  padding:2px 14px!important;
+}
+#fbPage .ntf-box.ntf-inline .ntf-row{
+  padding:9px 2px;
+}
+
+/* Раскрывающийся список «Сезонное оформление» в Панели управления */
+#updBody .pv.th-acc{
+  margin:0 0 14px;
+  overflow:hidden;
+}
+#updBody .pv.th-acc .pvh{
+  padding:15px 18px;
+  gap:10px;
+}
+#updBody .pv.th-acc .th-acc-t{
+  font-size:16px;
+  font-weight:500;
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+#updBody .pv.th-acc .th-acc-cur{
+  margin-left:auto;
+  padding:3px 10px;
+  border-radius:999px;
+  font-size:12px;
+  font-weight:600;
+  background:rgba(127,127,140,.16);
+  color:var(--muted);
+  max-width:44%;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+#updBody .pv.th-acc .pvh .chev{
+  margin-left:2px;
+}
+#updBody .pv.th-acc .th-acc-bar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:8px 14px 6px;
+  border-top:1px solid var(--line);
+}
+#updBody .pv.th-acc .th-acc-cnt{
+  font-size:12px;
+  color:var(--muted);
+}
+#updBody .pv.th-acc #uThemes{
+  padding:0 6px 8px;
+}
+#updBody .pv.th-acc .th-list.th-unified{
+  margin:0;
+  padding:2px;
+  background:transparent;
+  box-shadow:none;
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  border-radius:20px;
+}
+
+/* Отдельная страница «Обновления» (#relPage: Рассылка + Патчи) */
+#app #relPage{
+  position:absolute;
+  inset:0;
+  background:var(--base-bg,var(--bg));
+  z-index:38;
+  transform:translateX(102%);
+  visibility:hidden;
+  transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear .28s;
+  display:block;
+  --bg:var(--base-bg);
+  --fade:var(--base-fade);
+  --acc:var(--base-acc);
+  --amb:var(--base-amb);
+  --flt-bg:var(--base-flt-bg);
+  --flt-bg-hi:var(--base-flt-bg-hi);
+  --flt-btn:var(--base-flt-btn);
+  --sel-bg:var(--base-sel-bg);
+  --pri-bg:var(--base-pri-bg);
+  --dan-bg:var(--base-dan-bg);
+  --deb-bg:var(--base-deb-bg);
+  --rim:var(--base-rim);
+  --flt-sh:var(--base-flt-sh);
+  --flt-sh-sm:var(--base-flt-sh-sm);
+  --flt-sh-lg:var(--base-flt-sh-lg);
+  --sel-sh:var(--base-sel-sh);
+  --pri-sh:var(--base-pri-sh);
+  --dan-sh:var(--base-dan-sh);
+  --deb-sh:var(--base-deb-sh);
+}
+#app #relPage.open{
+  transform:none;
+  visibility:visible;
+  transition-delay:0s,0s;
+}
+#relPage .rel-sticky{
+  position:absolute;top:0;left:0;right:0;z-index:8;
+  padding:max(12px,var(--sat)) 16px 6px;
+  isolation:isolate;
+}
+#relPage .rel-sticky::before{
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(to bottom,var(--fade) 78%,transparent);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 76%,transparent);mask-image:linear-gradient(to bottom,#000 76%,transparent);
+}
+#relPage .rel-sticky .sh{
+  position:relative;inset:auto;z-index:auto;
+  display:flex;align-items:center;gap:8px;
+  padding:0;pointer-events:none;background:transparent;
+}
+#relPage .rel-sticky .sh > *{pointer-events:auto}
+#relPageBody{
+  position:absolute;inset:0;overflow-y:auto;
+  padding:calc(max(12px,var(--sat)) + 108px) 16px max(34px,var(--sab));
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+}
+#relPageBody h3{
+  margin:20px 0 8px 6px;
+  font-size:13px;color:#8a8a8a;font-weight:600;
+  text-transform:uppercase;letter-spacing:.05em;
+}
+:root[data-theme="light"] #relPageBody h3{color:var(--muted)}
+#relPageBody .uh-row h3{margin:0 0 0 6px}
+#relCastPane > h3:first-child,#relPatchPane > h3:first-child{margin-top:4px}
+#relPageBody .atts{padding-top:10px}
+#relPageBody .atts:empty{display:none}
+:root.has-tg-back #relBack{display:none}
+
+/* Патчер GitHub во вкладке «Патчи» */
+.pt-st{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px 14px;border-radius:18px;
+  background:var(--deb-bg);box-shadow:var(--deb-sh);
+  margin:10px 0 6px;font-size:12.5px;
+}
+.pt-st-l{display:flex;align-items:center;gap:8px;min-width:0}
+.pt-st-l b{display:block;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pt-st-l small{display:block;font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pt-dot{width:9px;height:9px;border-radius:50%;flex:none;background:#f59e0b}
+.pt-dot.ok{background:#4ade80}
+.pt-ta{
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:12.5px!important;line-height:1.45;
+  white-space:pre;overflow-x:auto;tab-size:2;
+}
+.pt-tools{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin:8px 2px 4px;
+}
+.pt-tools .btn.sm{height:30px;padding:0 11px;font-size:12px}
+.pt-prev{margin-top:12px}
+.pt-ok-banner,.pt-err-banner{
+  padding:10px 14px;border-radius:18px;font-size:13px;line-height:1.4;margin-bottom:10px;
+}
+.pt-ok-banner{background:rgba(74,222,128,.14);color:#4ade80}
+.pt-err-banner{background:rgba(255,107,107,.14);color:#ff8a8a}
+:root[data-theme="light"] .pt-ok-banner{background:#dff3e4;color:#1f7a3a}
+:root[data-theme="light"] .pt-err-banner{background:#fde8e8;color:#b4232b}
+.pt-errs{margin:6px 0 0;padding-left:18px;font-size:12.5px;line-height:1.45}
+.pt-errs li{margin:3px 0}
+.pt-flist{display:flex;flex-direction:column;gap:8px}
+.pt-f{
+  padding:10px 12px;border-radius:18px;
+  background:var(--deb-bg);box-shadow:var(--deb-sh);
+}
+.pt-fh{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pt-fh b{font-size:13px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pt-tag{flex:none;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
+.pt-tag.mod{background:rgba(96,165,250,.18);color:#7db4ff}
+.pt-tag.add{background:rgba(74,222,128,.16);color:#4ade80}
+.pt-tag.del{background:rgba(255,107,107,.16);color:#ff8a8a}
+.pt-tag.cache{background:rgba(251,191,36,.18);color:#f5b942}
+:root[data-theme="light"] .pt-tag.mod{background:#e3efff;color:#1769c2}
+:root[data-theme="light"] .pt-tag.add{background:#dff3e4;color:#1f7a3a}
+:root[data-theme="light"] .pt-tag.del{background:#fde8e8;color:#b4232b}
+:root[data-theme="light"] .pt-tag.cache{background:#fff1d6;color:#9a5b00}
+.pt-fmeta{font-size:11.5px;color:var(--muted);margin-top:4px;display:flex;gap:10px;align-items:center}
+.pt-fmeta .padd{color:#4ade80;font-weight:600}
+.pt-fmeta .pdel{color:#ff8a8a;font-weight:600}
+:root[data-theme="light"] .pt-fmeta .padd{color:#1f7a3a}
+:root[data-theme="light"] .pt-fmeta .pdel{color:#b4232b}
+.pt-diff{margin-top:6px}
+.pt-diff summary{font-size:12px;color:var(--muted);cursor:pointer;user-select:none}
+.pt-diff pre{
+  margin:6px 0 0;padding:8px 10px;border-radius:12px;
+  background:rgba(0,0,0,.28);font-size:11.5px;line-height:1.4;
+  overflow-x:auto;white-space:pre;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+:root[data-theme="light"] .pt-diff pre{background:rgba(15,23,42,.06)}
+.pt-sha{
+  display:inline-block;padding:1px 7px;border-radius:999px;
+  background:rgba(127,127,140,.16);font-size:11px;font-weight:600;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  color:var(--muted);
+}
