@@ -293,7 +293,10 @@ const GITHUB_REPO = "itsalexoncc-cell/tg-ai-chat";
 const SEASON_THEME_KEY = "seasonal_theme";
 const THEMES_CACHE_KEY = "seasonal_themes_cache";
 const THEME_FILE_RE = /^theme-[a-z0-9_-]{1,50}\.css$/i;
-const THEME_EFFECTS = new Set(["none", "snow", "petals", "leaves", "stars", "rain"]);
+const THEME_EFFECTS = new Set([
+  "none", "snow", "petals", "leaves", "stars", "rain",
+  "halloween", "easter", "solstice"
+]);
 
 async function getActiveSeasonalTheme(env) {
   try {
@@ -323,51 +326,108 @@ function parseThemeMeta(file, cssText, sha) {
   const fallback = file.replace(/^theme-/i, "").replace(/\.css$/i, "").replace(/[-_]+/g, " ");
   const name = (pick("name") || (fallback.charAt(0).toUpperCase() + fallback.slice(1))).slice(0, 60);
   const desc = pick("desc").slice(0, 140);
+  const dates = pick("dates").slice(0, 48);
+  const rawOrder = parseInt(pick("order"), 10);
+  const order = Number.isFinite(rawOrder) ? rawOrder : (file === "theme-winter.css" ? 1 : 99);
   const rawEff = pick("effect").toLowerCase();
   const effect = THEME_EFFECTS.has(rawEff) ? rawEff : "none";
   const rawAcc = pick("accent");
   const accent = /^#[0-9a-f]{3,8}$/i.test(rawAcc) ? rawAcc : "";
-  return { file, name, desc, effect, accent, sha: String(sha || "").slice(0, 10) };
+  return { file, name, desc, dates, order, effect, accent, sha: String(sha || "").slice(0, 10) };
+}
+
+async function fetchThemeCssText(repo, branch, file, downloadUrl) {
+  const urls = [];
+  if (downloadUrl) urls.push(downloadUrl);
+  urls.push(`https://raw.githubusercontent.com/${repo}/${encodeURIComponent(branch || "main")}/${encodeURIComponent(file)}`);
+  urls.push(APP_URL + encodeURIComponent(file) + "?t=" + Date.now());
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (compatible; veyra-ai-worker/1.0)" } });
+      if (r.ok) return await r.text();
+    } catch {}
+  }
+  return "";
+}
+
+async function listGithubThemesViaWeb(repo, branch) {
+  const pageUrl = branch ? `https://github.com/${repo}/tree/${encodeURIComponent(branch)}` : `https://github.com/${repo}`;
+  const res = await fetch(pageUrl, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "Accept": "text/html,application/xhtml+xml,application/json"
+    }
+  });
+  if (!res.ok) throw new Error("GitHub Web вернул " + res.status);
+  const html = await res.text();
+  const found = new Set();
+  const repoEsc = repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const reJson = /"path"\s*:\s*"(theme-[a-z0-9_-]{1,50}\.css)"/gi;
+  let m;
+  while ((m = reJson.exec(html)) !== null) found.add(m[1]);
+  const reLink = new RegExp("/" + repoEsc + "/blob/[^/\"'<>]+/(theme-[a-z0-9_-]{1,50}\\.css)(?:[\"'?#\\s<>]|$)", "gi");
+  while ((m = reLink.exec(html)) !== null) found.add(m[1]);
+  return Array.from(found).slice(0, 20).map(name => ({ name, sha: "", download_url: "" }));
 }
 
 async function listGithubThemes(env, forceRefresh) {
   const repo = String(env.GITHUB_REPO || GITHUB_REPO).trim();
-  const branch = String(env.GITHUB_BRANCH || "").trim();
+  const branch = String(env.GITHUB_BRANCH || "main").trim();
   let cached = null;
   try {
     const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(THEMES_CACHE_KEY).first();
     if (row && row.value) cached = JSON.parse(row.value);
   } catch {}
-  if (!forceRefresh && cached && Array.isArray(cached.items) && Date.now() - Number(cached.ts || 0) < 60000) {
-    return { items: cached.items, repo, cached: true };
+  if (!forceRefresh && cached && Array.isArray(cached.items) && cached.items.length && Date.now() - Number(cached.ts || 0) < 300000) {
+    return { items: cached.items, repo, cached: true, source: "cache" };
   }
 
-  const headers = { "User-Agent": "veyra-ai-worker", "Accept": "application/vnd.github+json" };
-  if (env.GITHUB_TOKEN) headers.Authorization = "Bearer " + env.GITHUB_TOKEN;
+  let themeFiles = null;
+  let source = "api";
+  let lastErr = "";
 
-  const refQuery = branch ? ("?ref=" + encodeURIComponent(branch)) : "";
-  const res = await fetch(`https://api.github.com/repos/${repo}/contents${refQuery}`, { headers });
-  if (!res.ok) {
-    if (cached && Array.isArray(cached.items)) return { items: cached.items, repo, stale: true };
-    throw new Error("GitHub API вернул " + res.status);
+  // 1) GitHub REST API (может ограничивать 60 req/час на общих IP Cloudflare без GITHUB_TOKEN)
+  try {
+    const headers = { "User-Agent": "veyra-ai-worker", "Accept": "application/vnd.github+json" };
+    if (env.GITHUB_TOKEN) headers.Authorization = "Bearer " + env.GITHUB_TOKEN;
+    const refQuery = branch ? ("?ref=" + encodeURIComponent(branch)) : "";
+    const res = await fetch(`https://api.github.com/repos/${repo}/contents${refQuery}`, { headers });
+    if (res.ok) {
+      const files = await res.json();
+      themeFiles = (Array.isArray(files) ? files : [])
+        .filter(f => f && f.type === "file" && THEME_FILE_RE.test(f.name))
+        .slice(0, 20);
+    } else {
+      lastErr = "GitHub API " + res.status;
+    }
+  } catch (e) {
+    lastErr = (e && e.message) || "GitHub API error";
   }
-  const files = await res.json();
-  const themeFiles = (Array.isArray(files) ? files : [])
-    .filter(f => f && f.type === "file" && THEME_FILE_RE.test(f.name))
-    .slice(0, 20);
+
+  // 2) Резервный способ без лимита API: чтение корня публичного репозитория с github.com
+  if (!themeFiles) {
+    try {
+      themeFiles = await listGithubThemesViaWeb(repo, branch);
+      source = "web";
+      lastErr = "";
+    } catch (e) {
+      lastErr = (lastErr ? lastErr + "; " : "") + ((e && e.message) || "GitHub Web error");
+    }
+  }
+
+  if (!themeFiles) {
+    if (cached && Array.isArray(cached.items)) {
+      return { items: cached.items, repo, stale: true, source: "cache", github_error: lastErr };
+    }
+    return { items: [], repo, stale: true, source: "none", github_error: lastErr };
+  }
 
   const items = await Promise.all(themeFiles.map(async f => {
-    try {
-      const rawUrl = f.download_url || `https://raw.githubusercontent.com/${repo}/${encodeURIComponent(branch || "main")}/${encodeURIComponent(f.name)}`;
-      const r = await fetch(rawUrl, { headers: { "User-Agent": "veyra-ai-worker" } });
-      const txt = r.ok ? await r.text() : "";
-      return parseThemeMeta(f.name, txt, f.sha);
-    } catch {
-      return parseThemeMeta(f.name, "", f.sha);
-    }
+    const txt = await fetchThemeCssText(repo, branch, f.name, f.download_url);
+    return parseThemeMeta(f.name, txt, f.sha || String(Date.now()).slice(-8));
   }));
 
-  items.sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  items.sort((a, b) => (Number(a.order || 99) - Number(b.order || 99)) || a.name.localeCompare(b.name, "ru"));
   try {
     await env.DB.prepare(`
       INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
@@ -375,7 +435,7 @@ async function listGithubThemes(env, forceRefresh) {
     `).bind(THEMES_CACHE_KEY, JSON.stringify({ ts: Date.now(), items })).run();
   } catch {}
 
-  return { items, repo, cached: false };
+  return { items, repo, cached: false, source };
 }
 
 async function handleThemes(request, env, url) {
@@ -391,7 +451,14 @@ async function handleThemes(request, env, url) {
         getActiveSeasonalTheme(env),
         listGithubThemes(env, force)
       ]);
-      return response({ active, items: listed.items, repo: listed.repo, stale: !!listed.stale });
+      return response({
+        active,
+        items: listed.items,
+        repo: listed.repo,
+        stale: !!listed.stale,
+        source: listed.source || "api",
+        github_error: listed.github_error || ""
+      });
     }
 
     if (request.method === "PUT") {
