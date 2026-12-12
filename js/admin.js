@@ -812,7 +812,16 @@ function syncNotifySw(){
 
 /* ---------- Сезонное оформление (автоподхват theme-*.css из корня GitHub) ---------- */
 const TH={items:[],loaded:false,loading:false,ts:0,repo:'',stale:false,inflight:null};
-const TH_EFF_LBL={snow:'Снег ❄️',petals:'Лепестки 🌸',leaves:'Листья 🍂',stars:'Искры ✨',rain:'Дождь 🌧️'};
+const TH_EFF_LBL={
+  snow:'Снег ❄️',
+  petals:'Сакура 🌸',
+  easter:'Пасха 🐣',
+  solstice:'Блики ☀️',
+  leaves:'Листья 🍂',
+  halloween:'Мыши и искры 🎃',
+  stars:'Искры ✨',
+  rain:'Дождь 🌧️'
+};
 
 function renderThemesAdmin(){
   const el=$('#uThemes');if(!el)return;
@@ -1062,3 +1071,48 @@ $('#updBody').addEventListener('click',async e=>{
     }catch(err){showError(err,{where:'cloud',title:'Не удалось очистить историю'})}
   }
 });
+function renderUnifiedThemesList(container, activeFile, items, onSelect){
+  container.className='th-list th-unified';
+  container.innerHTML='';
+  const all=[{file:'',name:'Стандартная',desc:'Базовое оформление Liquid Glass',dates:'Всегда',effect:'none',accent:''}].concat(items||[]);
+  all.forEach(t=>{
+    const on=(t.file||'')===(activeFile||'');
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className='th-item'+(on?' on':'');
+    const dot=document.createElement('span');
+    dot.className='th-dot'+(t.accent?' swatch':'');
+    if(t.accent)dot.style.background=t.accent;
+    else dot.textContent='✦';
+    const info=document.createElement('span');
+    info.className='th-info';
+    const title=document.createElement('b');
+    title.textContent=t.name;
+    if(t.dates){
+      const dt=document.createElement('span');
+      dt.className='th-date';
+      dt.textContent=t.dates;
+      title.appendChild(dt);
+    }
+    if(t.effect&&t.effect!=='none'&&TH_EFF_LBL[t.effect]){
+      const ef=document.createElement('span');
+      ef.className='th-eff';
+      ef.textContent=TH_EFF_LBL[t.effect];
+      title.appendChild(ef);
+    }
+    const sub=document.createElement('small');
+    sub.textContent=t.desc||'';
+    info.appendChild(title);
+    info.appendChild(sub);
+    btn.appendChild(dot);
+    btn.appendChild(info);
+    if(on){
+      const b=document.createElement('span');
+      b.className='th-badge';
+      b.textContent='Активна';
+      btn.appendChild(b);
+    }
+    btn.onclick=()=>onSelect(t);
+    container.appendChild(btn);
+  });
+}
