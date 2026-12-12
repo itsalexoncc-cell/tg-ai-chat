@@ -842,6 +842,38 @@ function renderThemesAdmin(){
     :'';
   setHtml(el,'<div class="th-list">'+defCard+itemsHtml+'</div>'+emptyNote);
 }
+const TH_DEF_REPO='itsalexoncc-cell/tg-ai-chat';
+function parseThemeMetaClient(file,cssText,sha){
+  const head=String(cssText||'').slice(0,2000);
+  const pick=k=>{const m=head.match(new RegExp('@theme-'+k+'\\s*:\\s*([^\\r\\n*]+)','i'));return m?m[1].trim():''};
+  const fb=file.replace(/^theme-/i,'').replace(/\.css$/i,'').replace(/[-_]+/g,' ');
+  const name=(pick('name')||(fb.charAt(0).toUpperCase()+fb.slice(1))).slice(0,60);
+  const desc=pick('desc').slice(0,140);
+  const rawEff=pick('effect').toLowerCase();
+  const effect=TH_EFF_LBL[rawEff]?rawEff:'none';
+  const rawAcc=pick('accent');
+  const accent=/^#[0-9a-f]{3,8}$/i.test(rawAcc)?rawAcc:'';
+  return {file:file,name:name,desc:desc,effect:effect,accent:accent,sha:String(sha||'').slice(0,10)};
+}
+async function fetchThemesFromBrowser(repo){
+  const r=await fetch('https://api.github.com/repos/'+(repo||TH_DEF_REPO)+'/contents',{headers:{Accept:'application/vnd.github+json'}});
+  if(!r.ok)throw new Error('GitHub API: '+r.status);
+  const files=await r.json();
+  const list=(Array.isArray(files)?files:[]).filter(f=>f&&f.type==='file'&&SEASON_FILE_RE.test(f.name)).slice(0,20);
+  const items=await Promise.all(list.map(async f=>{
+    let txt='';
+    try{
+      const cr=await fetch('./'+encodeURIComponent(f.name)+'?t='+Date.now());
+      if(cr.ok)txt=await cr.text();
+    }catch(_){}
+    if(!txt&&f.download_url){
+      try{const dr=await fetch(f.download_url);if(dr.ok)txt=await dr.text()}catch(_){}
+    }
+    return parseThemeMetaClient(f.name,txt,f.sha);
+  }));
+  items.sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+  return items;
+}
 async function loadThemesAdmin(force,silent){
   if(TH.inflight&&!force)return TH.inflight;
   const run=(async()=>{
@@ -850,12 +882,27 @@ async function loadThemesAdmin(force,silent){
     if(rb)rb.classList.add('spin');
     if(!TH.loaded)renderThemesAdmin();
     try{
-      const j=await upApi('GET','/admin/themes'+(force?'?refresh=1':''));
-      TH.items=Array.isArray(j.items)?j.items:[];
-      TH.repo=j.repo||'';
-      TH.stale=!!j.stale;
+      let j=null,workerErr=null;
+      try{
+        j=await upApi('GET','/admin/themes'+(force?'?refresh=1':''));
+      }catch(e){workerErr=e}
+      let items=(j&&Array.isArray(j.items))?j.items:[];
+      const repo=(j&&j.repo)||TH.repo||TH_DEF_REPO;
+      if(j&&'active' in j)applySeasonalTheme(j.active||null,true);
+      // Если сервер не смог достучаться до GitHub API (лимит общих IP Cloudflare), подгружаем список напрямую с устройства
+      if(!items.length&&(workerErr||(j&&j.github_error))){
+        try{
+          items=await fetchThemesFromBrowser(repo);
+          workerErr=null;
+        }catch(be){
+          if(!workerErr)workerErr=be;
+        }
+      }
+      if(workerErr&&!items.length)throw workerErr;
+      TH.items=items;
+      TH.repo=repo;
+      TH.stale=!!(j&&j.stale);
       TH.loaded=true;TH.ts=Date.now();
-      if('active' in j)applySeasonalTheme(j.active||null,true);
       if(force&&!silent)toast(TH.items.length?'Найдено тем в GitHub: '+TH.items.length:'Файлы theme-*.css в корне GitHub не найдены');
     }catch(e){
       if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить темы из GitHub',noNav:true});
@@ -1015,5 +1062,3 @@ $('#updBody').addEventListener('click',async e=>{
     }catch(err){showError(err,{where:'cloud',title:'Не удалось очистить историю'})}
   }
 });
-
-
