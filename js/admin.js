@@ -823,6 +823,9 @@ const TH_EFF_LBL={
   rain:'Дождь 🌧️'
 };
 
+function sortThemesList(list){
+  return (list||[]).slice().sort((a,b)=>((Number(a.order)||99)-(Number(b.order)||99))||String(a.name||'').localeCompare(String(b.name||''),'ru'));
+}
 function renderThemesAdmin(){
   const el=$('#uThemes');if(!el)return;
   if(TH.loading&&!TH.loaded){
@@ -833,23 +836,24 @@ function renderThemesAdmin(){
   const defCard=
     '<button class="th-item'+(!activeFile?' on':'')+'" data-u="thset" data-file="">'+
       '<span class="th-dot">'+ic('sun',16)+'</span>'+
-      '<span class="th-info"><b>Обычное оформление</b><small>Стандартная тема Liquid Glass</small></span>'+
+      '<span class="th-info"><b><span>Обычное оформление</span><span class="th-date">Всегда</span></b><small>Стандартная тема Liquid Glass</small></span>'+
       (!activeFile?'<span class="th-badge">Активна</span>':'')+
     '</button>';
-  const itemsHtml=TH.items.map(t=>{
+  const itemsHtml=sortThemesList(TH.items).map(t=>{
     const isOn=activeFile===t.file;
+    const dt=t.dates?'<span class="th-date">'+esc(t.dates)+'</span>':'';
     const eff=t.effect&&t.effect!=='none'&&TH_EFF_LBL[t.effect]?'<span class="th-eff">'+esc(TH_EFF_LBL[t.effect])+'</span>':'';
     const dotStyle=t.accent?' style="background:'+esc(t.accent)+'"':'';
     return '<button class="th-item'+(isOn?' on':'')+'" data-u="thset" data-file="'+esc(t.file)+'">'+
       '<span class="th-dot'+(t.accent?' swatch':'')+'"'+dotStyle+'>'+(t.accent?'':ic('lang',15))+'</span>'+
-      '<span class="th-info"><b>'+esc(t.name)+eff+'</b><small>'+esc(t.desc||t.file)+'</small></span>'+
+      '<span class="th-info"><b><span>'+esc(t.name)+'</span>'+dt+eff+'</b><small>'+esc(t.desc||t.file)+'</small></span>'+
       (isOn?'<span class="th-badge">Активна</span>':'')+
     '</button>';
   }).join('');
   const emptyNote=!TH.items.length
     ?'<p class="hint" style="margin:6px 4px 2px">В корне GitHub пока нет файлов <code>theme-*.css</code>. Загрузите, например, <code>theme-winter.css</code> и нажмите «Обновить».</p>'
     :'';
-  setHtml(el,'<div class="th-list">'+defCard+itemsHtml+'</div>'+emptyNote);
+  setHtml(el,'<div class="th-list th-unified">'+defCard+itemsHtml+'</div>'+emptyNote);
 }
 const TH_DEF_REPO='itsalexoncc-cell/tg-ai-chat';
 function parseThemeMetaClient(file,cssText,sha){
@@ -858,11 +862,14 @@ function parseThemeMetaClient(file,cssText,sha){
   const fb=file.replace(/^theme-/i,'').replace(/\.css$/i,'').replace(/[-_]+/g,' ');
   const name=(pick('name')||(fb.charAt(0).toUpperCase()+fb.slice(1))).slice(0,60);
   const desc=pick('desc').slice(0,140);
+  const dates=pick('dates').slice(0,48);
+  const rawOrder=parseInt(pick('order'),10);
+  const order=Number.isFinite(rawOrder)?rawOrder:(file==='theme-winter.css'?1:99);
   const rawEff=pick('effect').toLowerCase();
   const effect=TH_EFF_LBL[rawEff]?rawEff:'none';
   const rawAcc=pick('accent');
   const accent=/^#[0-9a-f]{3,8}$/i.test(rawAcc)?rawAcc:'';
-  return {file:file,name:name,desc:desc,effect:effect,accent:accent,sha:String(sha||'').slice(0,10)};
+  return {file:file,name:name,desc:desc,dates:dates,order:order,effect:effect,accent:accent,sha:String(sha||'').slice(0,10)};
 }
 async function fetchThemesFromBrowser(repo){
   const r=await fetch('https://api.github.com/repos/'+(repo||TH_DEF_REPO)+'/contents',{headers:{Accept:'application/vnd.github+json'}});
@@ -880,8 +887,7 @@ async function fetchThemesFromBrowser(repo){
     }
     return parseThemeMetaClient(f.name,txt,f.sha);
   }));
-  items.sort((a,b)=>a.name.localeCompare(b.name,'ru'));
-  return items;
+  return sortThemesList(items);
 }
 async function loadThemesAdmin(force,silent){
   if(TH.inflight&&!force)return TH.inflight;
@@ -908,7 +914,7 @@ async function loadThemesAdmin(force,silent){
         }
       }
       if(workerErr&&!items.length)throw workerErr;
-      TH.items=items;
+      TH.items=sortThemesList(items);
       TH.repo=repo;
       TH.stale=!!(j&&j.stale);
       TH.loaded=true;TH.ts=Date.now();
@@ -1071,48 +1077,3 @@ $('#updBody').addEventListener('click',async e=>{
     }catch(err){showError(err,{where:'cloud',title:'Не удалось очистить историю'})}
   }
 });
-function renderUnifiedThemesList(container, activeFile, items, onSelect){
-  container.className='th-list th-unified';
-  container.innerHTML='';
-  const all=[{file:'',name:'Стандартная',desc:'Базовое оформление Liquid Glass',dates:'Всегда',effect:'none',accent:''}].concat(items||[]);
-  all.forEach(t=>{
-    const on=(t.file||'')===(activeFile||'');
-    const btn=document.createElement('button');
-    btn.type='button';
-    btn.className='th-item'+(on?' on':'');
-    const dot=document.createElement('span');
-    dot.className='th-dot'+(t.accent?' swatch':'');
-    if(t.accent)dot.style.background=t.accent;
-    else dot.textContent='✦';
-    const info=document.createElement('span');
-    info.className='th-info';
-    const title=document.createElement('b');
-    title.textContent=t.name;
-    if(t.dates){
-      const dt=document.createElement('span');
-      dt.className='th-date';
-      dt.textContent=t.dates;
-      title.appendChild(dt);
-    }
-    if(t.effect&&t.effect!=='none'&&TH_EFF_LBL[t.effect]){
-      const ef=document.createElement('span');
-      ef.className='th-eff';
-      ef.textContent=TH_EFF_LBL[t.effect];
-      title.appendChild(ef);
-    }
-    const sub=document.createElement('small');
-    sub.textContent=t.desc||'';
-    info.appendChild(title);
-    info.appendChild(sub);
-    btn.appendChild(dot);
-    btn.appendChild(info);
-    if(on){
-      const b=document.createElement('span');
-      b.className='th-badge';
-      b.textContent='Активна';
-      btn.appendChild(b);
-    }
-    btn.onclick=()=>onSelect(t);
-    container.appendChild(btn);
-  });
-}
