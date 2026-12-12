@@ -487,11 +487,6 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .dcard .mbox .mfilter input{width:auto;max-width:70%;background:transparent!important;border:0!important;box-shadow:none!important;border-radius:0!important;padding:6px 0!important;color:var(--muted);font-size:15px}
 :root[data-theme="light"] .dcard .mbox .mfilter input{color:var(--text)}
 .dcard .mbox .mlist{max-height:220px}
-/* =====================================================================
-   ПАТЧ ДЛЯ css/surfaces.css — добавить в конец файла.
-   Объединяет все сезонные темы в ОДИН цельный стеклянный список с тонкими
-   разделителями (вместо 7 отдельных карточек).
-   ===================================================================== */
 .th-list.th-unified{
   gap:0;
   padding:4px;
