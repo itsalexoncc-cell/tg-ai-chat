@@ -703,7 +703,7 @@ function stopSeasonFx(){
   }
 }
 function isAdminViewOpen(){
-  return ['#upd','#fbPage','#finPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
+  return ['#upd','#fbPage','#finPage','#relPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
 }
 function syncAdminThemeScope(){
   const open=isAdminViewOpen();
@@ -721,7 +721,7 @@ function syncAdminThemeScope(){
 }
 if(window.MutationObserver){
   const adminThemeObs=new MutationObserver(syncAdminThemeScope);
-  ['#upd','#fbPage','#finPage'].forEach(sel=>{
+  ['#upd','#fbPage','#finPage','#relPage'].forEach(sel=>{
     const el=$(sel);
     if(el)adminThemeObs.observe(el,{attributes:true,attributeFilter:['class']});
   });
