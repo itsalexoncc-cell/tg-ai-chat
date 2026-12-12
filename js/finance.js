@@ -1,0 +1,631 @@
+'use strict';
+/* ---------- Финансовая админ-панель (Этап 6) ---------- */
+const FIN={tab:'stats',days:30,payDays:0,stats:null,users:[],q:'',payments:[],packages:[],testMode:true,loading:false,ts:{stats:0,users:0,payments:0,packs:0},inflightAll:null,inflight:{}};const FIN_TTL=45000;
+const FIN_PERS=[[1,'Сегодня'],[7,'7 дней'],[30,'30 дней'],[0,'Всё время']];
+const fmtUsd=n=>{const v=Number(n)||0,a=Math.abs(v);return (v<0?'−':'')+'$'+a.toFixed(a>0&&a<1?4:2)};
+
+function syncFinTestSw(){
+  const sw=$('#finTestSw'),bt=$('#finTestToggle');
+  if(!sw)return;
+  const live=!FIN.testMode;
+  sw.classList.toggle('live',live);
+  sw.classList.toggle('rdy',!!(FIN.ts.stats||FIN.ts.packs||FIN.ts.payments||FIN.ts.users||FIN.tried));
+  if(bt){
+    bt.setAttribute('aria-checked',String(live));
+    bt.setAttribute('aria-label',live?'Обычный режим Stars':'Тестовый режим оплаты');
+  }
+}
+let finModeBusy=false;
+async function setFinTestMode(nextTest){
+  nextTest=!!nextTest;
+  if(finModeBusy||nextTest===FIN.testMode)return;
+  finModeBusy=true;
+  const prev=FIN.testMode;
+  FIN.testMode=nextTest;
+  if(FIN.stats)FIN.stats.test_mode=FIN.testMode;
+  syncFinTestSw();hap();
+  try{
+    const j=await upApi('PUT','/admin/finance/test-mode',{enabled:nextTest});
+    FIN.testMode=!!j.test_mode;
+    if(FIN.stats)FIN.stats.test_mode=FIN.testMode;
+    WAL.ts=0;if(WAL.data)WAL.data.test_mode=FIN.testMode;if(S.walMeta)S.walMeta.test_mode=FIN.testMode;save();
+    syncFinTestSw();if(FIN.tab==='packs'&&$('#finPage').classList.contains('open'))renderFin();
+    toast(FIN.testMode?'🧪 Тестовый режим оплаты включён':'⭐ Обычный режим Telegram Stars включён!');
+  }catch(err){
+    FIN.testMode=prev;
+    if(FIN.stats)FIN.stats.test_mode=prev;
+    syncFinTestSw();
+    showError(err,{where:'cloud',title:'Не удалось переключить режим',noNav:true});
+  }
+  finModeBusy=false;
+}
+function renderFinTabs(){
+  const el=$('#finTabs');if(!el)return;
+  const tabs=[['stats','Сводка'],['users','Балансы'],['payments','Оплаты'],['packs','Пакеты']];
+  if(!el.firstChild)el.innerHTML=tabs.map(t=>'<button class="fin-tab" data-fin="tab" data-t="'+t[0]+'">'+t[1]+'</button>').join('');
+  el.querySelectorAll('.fin-tab').forEach(b=>b.classList.toggle('on',b.dataset.t===FIN.tab));
+}
+function renderFin(){
+  renderFinTabs();syncFinTestSw();
+  const el=$('#finContent');if(!el)return;
+  const tabChanged=el.__tab!==FIN.tab;el.__tab=FIN.tab;
+  const put=h=>{setHtml(el,h,tabChanged?'force':true)};
+  const putSk=h=>{setHtml(el,h);el.__sk=true};
+
+  if(FIN.tab==='stats'){
+    const s=FIN.stats;
+    const perObj=FIN_PERS.find(x=>x[0]===FIN.days)||FIN_PERS[2];
+    const barHtml=
+      '<div class="fin-bar1">'+
+        '<button class="fin-actbtn" data-fin="permenu"><span>Период: '+esc(perObj[1])+'</span>'+ic('chev',15)+'</button>'+
+      '</div>';
+    if(!s){putSk(barHtml+skel([300,290]));return}
+
+    const pw=s.provider_wallet||{base_tokens:0,set_at:0,spent_since_set:0,remaining_tokens:0,cost_per_1m_usd:0};
+    const hasPw=pw.base_tokens>0;
+    const pc=hasPw?Math.min(100,pw.remaining_tokens/pw.base_tokens*100):0;
+    const lowCov=hasPw&&s.total_balances>pw.remaining_tokens;
+
+    const pwHero=hasPw
+      ?'<div class="fin-hero">'+
+          '<div class="fin-big'+(pc<15||pw.remaining_tokens<=0?' neg':'')+'">~ '+fmtCr(pw.remaining_tokens)+'</div>'+
+          '<div class="fin-big-sub">токенов осталось у провайдера · из '+fmtCr(pw.base_tokens)+(pw.spent_since_set?' (−'+fmtCr(pw.spent_since_set)+')':'')+'</div>'+
+          '<div class="bar" style="margin-top:10px"><i class="'+(pc<15||pw.remaining_tokens<=0?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>'+
+          (lowCov?'<div class="fin-warn">У пользователей на балансе ('+fmtCr(s.total_balances)+') больше кредитов, чем осталось у провайдера.</div>':'')+
+        '</div>'
+      :'<div class="fin-hero">'+
+          '<div class="fin-big-sub" style="margin-top:0">Внесите текущий остаток токенов у вашего провайдера — приложение будет автоматически вычитать из него каждый запрос.</div>'+
+          '<div class="fin-inrow"><input id="pwQuickBal" inputmode="numeric" placeholder="Например: 5000000" autocomplete="off"><button class="btn pri" data-fin="pwquick">Сохранить</button></div>'+
+        '</div>';
+
+    const profVal=Number(s.profit_usd)||0;
+    const profCls=profVal>0?'pos':(profVal<0?'neg':'');
+    const margin=s.revenue_usd>0?Math.round((profVal/s.revenue_usd)*100):null;
+    const costHint=pw.cost_per_1m_usd>0
+      ?(fmt(s.period_tokens)+' ток. × $'+pw.cost_per_1m_usd+' / 1M')
+      :(fmt(s.period_tokens)+' ток. · укажите $/1M в «Расчёт»');
+
+    put(
+      barHtml+
+      '<div class="fin-card">'+
+        '<div class="fin-ch"><h4>Кошелёк провайдера и кредиты</h4><button class="btn sm" data-fin="pwedit">Расчёт</button></div>'+
+        pwHero+
+        '<div class="fin-split">'+
+          '<div class="fin-stat"><small>Выдано кредитов</small><b>'+fmtCr(s.total_granted_all)+'</b><span>На руках: '+fmtCr(s.total_balances)+' ('+s.wallet_users+' чел.)</span></div>'+
+          '<div class="fin-stat"><small>Израсходовано ('+esc(perObj[1].toLowerCase())+')</small><b>'+fmtCr(s.credits_spent)+'</b><span>Всего: '+fmtCr(s.total_spent_all)+' · '+s.requests_count+' запр.</span></div>'+
+        '</div>'+
+      '</div>'+
+      '<div class="fin-card">'+
+        '<div class="fin-ch"><h4>Сводка по прибыли · '+esc(perObj[1])+'</h4></div>'+
+        '<div class="fin-hero">'+
+          '<div class="fin-big '+profCls+'">'+(profVal>0?'+':'')+fmtUsd(profVal)+(margin!==null?'<span class="fin-margin'+(margin<0?' neg':'')+'">'+margin+'%</span>':'')+'</div>'+
+          '<div class="fin-big-sub">Чистая прибыль за выбранный период</div>'+
+        '</div>'+
+        '<div class="fin-ledger">'+
+          '<div class="fin-row"><div class="fin-row-l">Выручка (Telegram Stars)<small>'+s.paid_count+' опл. · '+s.paying_users+' покуп.'+(s.paid_count?' · ср. чек '+s.avg_check_stars+' ⭐':'')+'</small></div><div class="fin-row-r pos">+'+fmtUsd(s.revenue_usd)+' ('+fmtCr(s.revenue_stars)+' ⭐)</div></div>'+
+          '<div class="fin-row"><div class="fin-row-l">Расходы API<small>'+esc(costHint)+'</small></div><div class="fin-row-r'+(s.api_cost_usd>0?' neg':'')+'">'+(s.api_cost_usd>0?'−':'')+fmtUsd(s.api_cost_usd)+'</div></div>'+
+          '<div class="fin-row"><div class="fin-row-l">Курс и списание<small>Базовая ставка 1 токен = 1 Credit</small></div><div class="fin-row-r">1 ⭐ = $'+s.star_usd_rate+'</div></div>'+
+        '</div>'+
+      '</div>');
+    return;
+  }
+
+  if(FIN.tab==='users'){
+    const q=(FIN.q||'').trim().toLowerCase();
+    const list=FIN.users.filter(u=>!q||String(u.user_id).indexOf(q)>=0||String(u.first_name||'').toLowerCase().indexOf(q)>=0||String(u.username||'').toLowerCase().indexOf(q)>=0);
+    put(
+      '<div class="row" style="margin:2px 0 12px;gap:8px">'+
+        '<label class="search" style="flex:1"><span>'+ic('search',16)+'</span><input id="finSearch" value="'+esc(FIN.q)+'" placeholder="Поиск по имени, @username, ID" autocomplete="off"></label>'+
+        '<button class="btn pri sm" data-fin="adjbyid" style="height:44px;padding:0 14px;white-space:nowrap">+ По ID</button>'+
+      '</div>'+
+      (FIN.loading&&!FIN.ts.users?skel([110,110,110]):
+        !list.length?'<div class="fb-empty">Пользователи не найдены.</div>':
+        list.map(u=>{
+          const sub=[u.username?'@'+String(u.username).replace(/^@/,''):'','ID '+u.user_id,u.has_managed?'промокод':'свой API'].filter(Boolean).join(' · ');
+          return '<div class="fin-u"><div class="fin-u-top"><div class="fin-u-who"><b>'+esc(u.first_name||('ID '+u.user_id))+'</b><small>'+esc(sub)+'</small></div>'+
+            '<div class="fin-u-bal">'+fmtCr(u.balance)+'<small>потр. '+fmt(u.total_spent)+'</small></div></div>'+
+            '<div class="rc-acts">'+
+              '<button class="btn pri sm" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(u.first_name||('ID '+u.user_id))+'" data-dir="1">+ Начислить</button>'+
+              '<button class="btn sm" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(u.first_name||('ID '+u.user_id))+'" data-dir="-1">− Списать</button>'+
+              (u.has_managed?'<button class="btn sm" data-fin="umodels" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(u.first_name||('ID '+u.user_id))+'">Модели</button>':'')+
+              '<button class="btn sm" data-fin="utx" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(u.first_name||('ID '+u.user_id))+'">История</button>'+
+            '</div></div>';
+        }).join('')));
+    return;
+  }
+
+  if(FIN.tab==='payments'){
+    const perObj=FIN_PERS.find(x=>x[0]===FIN.payDays)||FIN_PERS[3];
+    const list=FIN.payments||[];
+    const hasTests=list.some(x=>x.is_test);
+    const barHtml=
+      '<div class="fin-bar1">'+
+        '<button class="fin-actbtn" data-fin="paypermenu"><span>'+esc(perObj[1])+'</span>'+ic('chev',15)+'</button>'+
+        (hasTests?'<button class="btn dan sm" data-fin="cleartests">Очистить тесты</button>':'')+
+      '</div>';
+    if(FIN.loading&&!FIN.ts.payments){putSk(barHtml+skel([66,66,66]));return}
+    if(!list.length){put(barHtml+'<div class="fb-empty">Оплат за выбранный период пока нет.</div>');return}
+    put(barHtml+'<div class="tx-list">'+list.map(p=>{
+      const who=[p.first_name||('ID '+p.user_id),p.username?'@'+String(p.username).replace(/^@/,''):''].filter(Boolean).join(' · ');
+      const isT=!!p.is_test;
+      return '<div class="tx"><div class="tx-l">'+
+        '<div style="display:flex;align-items:center;gap:6px"><b style="min-width:0">'+esc(who)+'</b><span class="pay-tag '+(isT?'test':'real')+'">'+(isT?'🧪 Тест':'⭐ Оплата')+'</span></div>'+
+        '<small>'+esc(fbDate(p.paid_at||p.created_at))+' · +'+fmtCr(p.credits)+' Cr</small></div>'+
+        '<div class="tx-r"><b class="pos">'+fmtCr(p.stars)+' ⭐</b><small>'+fmtUsd(p.usd_value)+'</small></div></div>';
+    }).join('')+'</div>');
+    return;
+  }
+
+  if(FIN.tab==='packs'){
+    const visPkgs=FIN.packages.filter(p=>p.active!==false);
+    const prevCards=visPkgs.length
+      ?'<div class="pkg-grid">'+visPkgs.map((p,idx)=>{
+          const badgeText=(p.badge&&String(p.badge).trim())||(idx===0||p.id==='pack_200k'?'Базовый':'');
+          const isBase=!!(badgeText&&/базов/i.test(badgeText));
+          const pop=!!(badgeText&&/попул/i.test(badgeText));
+          return '<div class="pkg'+(pop?' pop':'')+'">'+
+            (badgeText?'<span class="pkg-b'+(isBase?' base':'')+'">'+esc(badgeText)+'</span>':'')+
+            '<div><div class="pkg-t">'+esc(p.title||'Пакет')+'</div><div class="pkg-cr">'+fmtCr(p.credits)+'<small>VEYRA Credits</small></div></div>'+
+            '<span class="pkg-st">'+p.stars+' ⭐</span></div>';
+        }).join('')+'</div>'
+      :'<div class="hint" style="text-align:center">Нет активных пакетов</div>';
+
+    put(
+      '<h3>Пакеты VEYRA Credits</h3>'+
+      '<div class="pk-adm-grid">'+
+      FIN.packages.map((p,i)=>
+        '<div class="pk-adm">'+
+          '<div class="pk-adm-top">'+
+            '<div class="pk-adm-t">'+esc(p.title||'Пакет')+'</div>'+
+            '<div class="pk-adm-cr">'+fmtCr(p.credits)+'</div>'+
+            '<div class="pk-adm-sub">'+p.stars+' ⭐'+(p.badge?' · '+esc(p.badge):'')+(p.active===false?' · скрыт':'')+'</div>'+
+          '</div>'+
+          '<div class="pk-adm-acts">'+
+            '<button class="btn sm pk-ed" data-fin="pkedit" data-i="'+i+'">Изм.</button>'+
+            '<button class="btn dan sm pk-dl" data-fin="pkdel" data-i="'+i+'" aria-label="Удалить пакет">'+ic('trash',14)+'</button>'+
+          '</div>'+
+        '</div>'
+      ).join('')+
+      '</div>'+
+      '<div class="btns one"><button class="btn pri" data-fin="pkadd">+ Добавить пакет</button><button class="btn" data-fin="pkreset">По умолчанию</button></div>'+
+      '<h3>Превью кошелька пользователя</h3>'+
+      '<div class="wal-prev">'+
+        '<div class="uc wal-hero">'+
+          '<div class="wal-lbl">Текущий баланс</div>'+
+          '<div class="wal-num">200 000</div>'+
+          '<div class="wal-unit">VEYRA Credits</div>'+
+          '<div class="wal-sub"><span>Начислено: 200 000</span><span>Потрачено: 0</span></div>'+
+          '<div class="bar" style="margin-top:10px"><i style="width:100%"></i></div>'+
+          (FIN.testMode?'<div class="wal-mode">🧪 Тестовый режим · реальные ⭐ не списываются</div>':'')+
+        '</div>'+
+        '<div class="wp-h">Пополнить через Telegram Stars</div>'+
+        prevCards+
+      '</div>');
+  }
+}
+
+async function loadFinAll(silent){
+  if(FIN.inflightAll)return FIN.inflightAll;
+  const open=$('#finPage')&&$('#finPage').classList.contains('open');
+  const rb=$('#finRefresh');
+  if(rb&&!silent)rb.classList.add('spin');
+  FIN.loading=true;
+  if(open&&!FIN.ts[FIN.tab])renderFin();
+  const p=(async()=>{
+    try{
+      const j=await upApi('GET','/admin/finance/all?days='+FIN.days+'&pay_days='+FIN.payDays);
+      const now=Date.now();
+      if(j.stats){FIN.stats=j.stats;FIN.ts.stats=now}
+      if(Array.isArray(j.users)){FIN.users=j.users;FIN.ts.users=now}
+      if(Array.isArray(j.payments)){FIN.payments=j.payments;FIN.ts.payments=now}
+      if(Array.isArray(j.packages)){FIN.packages=j.packages;FIN.ts.packs=now}
+      if(j.test_mode!=null)FIN.testMode=!!j.test_mode;
+    }catch(e){
+      // совместимость со старой версией воркера без /admin/finance/all
+      if(e&&e.status===404){
+        const now=Date.now();
+        await Promise.all([
+          upApi('GET','/admin/finance/stats?days='+FIN.days).then(j=>{FIN.stats=j;FIN.testMode=!!j.test_mode;FIN.ts.stats=now}).catch(()=>{}),
+          upApi('GET','/admin/finance/users').then(j=>{FIN.users=Array.isArray(j.items)?j.items:[];FIN.ts.users=now}).catch(()=>{}),
+          upApi('GET','/admin/finance/payments?days='+FIN.payDays).then(j=>{FIN.payments=Array.isArray(j.items)?j.items:[];FIN.ts.payments=now}).catch(()=>{}),
+          upApi('GET','/admin/finance/packages').then(j=>{FIN.packages=Array.isArray(j.packages)?j.packages:[];FIN.ts.packs=now}).catch(()=>{})
+        ]);
+      }else if(!silent){
+        showError(e,{where:'cloud',title:'Не удалось загрузить данные финансов',noNav:true});
+      }
+    }finally{
+      FIN.loading=false;FIN.inflightAll=null;FIN.tried=true;
+      if(rb)rb.classList.remove('spin');
+      syncFinTestSw();
+      /* открытую страницу обновляем сразу (если что-то изменилось), закрытую — тихо, в момент простоя, чтобы к открытию всё уже было готово */
+      if($('#finPage')&&$('#finPage').classList.contains('open'))renderFin();
+      else idle(()=>{try{renderFin()}catch(e){}});
+    }
+  })();
+  FIN.inflightAll=p;
+  return p;
+}
+async function loadFin(silent,tabOverride){
+  const tab=tabOverride||FIN.tab;
+  if(FIN.inflight[tab])return FIN.inflight[tab];
+  const open=$('#finPage')&&$('#finPage').classList.contains('open');
+  const rb=$('#finRefresh');
+  const hasData=!!FIN.ts[tab];
+  if(rb&&!silent)rb.classList.add('spin');
+  FIN.loading=true;
+  if(open&&!hasData)renderFin();
+  const p=(async()=>{
+    try{
+      if(tab==='stats'){
+        const j=await upApi('GET','/admin/finance/stats?days='+FIN.days);
+        FIN.stats=j;FIN.testMode=!!j.test_mode;FIN.ts.stats=Date.now();
+      }else if(tab==='users'){
+        const j=await upApi('GET','/admin/finance/users');
+        FIN.users=Array.isArray(j.items)?j.items:[];FIN.ts.users=Date.now();
+      }else if(tab==='payments'){
+        const j=await upApi('GET','/admin/finance/payments?days='+FIN.payDays);
+        FIN.payments=Array.isArray(j.items)?j.items:[];FIN.testMode=!!j.test_mode;FIN.ts.payments=Date.now();
+      }else if(tab==='packs'){
+        const j=await upApi('GET','/admin/finance/packages');
+        FIN.packages=Array.isArray(j.packages)?j.packages:[];FIN.testMode=!!j.test_mode;FIN.ts.packs=Date.now();
+      }
+    }catch(e){
+      if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить данные финансов',noNav:true});
+    }finally{
+      FIN.loading=false;FIN.inflight[tab]=null;FIN.tried=true;
+      if(rb)rb.classList.remove('spin');
+      syncFinTestSw();
+      /* открытую страницу обновляем сразу (если что-то изменилось), закрытую — тихо, в момент простоя, чтобы к открытию всё уже было готово */
+      if($('#finPage')&&$('#finPage').classList.contains('open'))renderFin();
+      else idle(()=>{try{renderFin()}catch(e){}});
+    }
+  })();
+  FIN.inflight[tab]=p;
+  return p;
+}
+function openFinPage(){
+  if(!isAdmin||$('#finPage').classList.contains('open'))return;
+  $('#finPage').classList.add('open');pushLayer(closeFinPage);
+  renderFin();
+  const stale=!FIN.ts[FIN.tab]||(Date.now()-FIN.ts[FIN.tab]>FIN_TTL);
+  const anyMissing=!FIN.ts.stats||!FIN.ts.users||!FIN.ts.payments||!FIN.ts.packs;
+  if(anyMissing)loadFinAll(!!FIN.ts[FIN.tab]);
+  else if(stale)loadFin(true);
+}
+function closeFinPage(){
+  if(!$('#finPage').classList.contains('open'))return;
+  $('#finPage').classList.remove('open');popLayer(closeFinPage);
+}
+function openProviderWalletModal(){
+  const d=$('#dlg');if(d.classList.contains('on'))return;
+  const s=FIN.stats||{};
+  const pw=s.provider_wallet||{base_tokens:0,remaining_tokens:0,cost_per_1m_usd:0};
+  let mode='set';
+  d.classList.remove('context');
+  d.innerHTML=
+    '<div class="dcard fb" role="dialog" aria-modal="true">'+
+      '<div class="fb-h"><h4>Кошелёк провайдера и расчёт</h4><button class="ib" data-pw="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
+      '<div class="fb-types" style="grid-template-columns:1fr 1fr;margin:12px 0 8px">'+
+        '<button class="fb-type on" data-pwm="set">Задать остаток</button>'+
+        '<button class="fb-type" data-pwm="add">Добавить токены</button>'+
+      '</div>'+
+      '<label style="display:block;margin:6px 0 5px;color:var(--muted);font-size:13px" id="pwBalLbl">Текущий баланс у провайдера (токенов)</label>'+
+      '<input id="pwBal" inputmode="numeric" value="'+(pw.remaining_tokens||pw.base_tokens||'')+'" placeholder="Например: 5000000" autocomplete="off">'+
+      '<div class="fin-grid2">'+
+        '<div><label style="display:block;margin:0 0 5px;color:var(--muted);font-size:13px">Цена $/1M токенов</label><input id="pwCost" inputmode="decimal" value="'+(pw.cost_per_1m_usd||0)+'" placeholder="0.50"></div>'+
+        '<div><label style="display:block;margin:0 0 5px;color:var(--muted);font-size:13px">Курс 1 ⭐ ($)</label><input id="pwRate" inputmode="decimal" value="'+(s.star_usd_rate||0.013)+'" placeholder="0.013"></div>'+
+      '</div>'+
+      '<p class="hint" style="margin:4px 2px 12px">После сохранения все новые запросы пользователей будут вычитаться из этого баланса. Цена $/1M нужна для расчёта расходов API и чистой прибыли.</p>'+
+      '<button class="btn pri cn-b" data-pw="save">Сохранить</button>'+
+    '</div>';
+  d.classList.add('on');
+  const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';popLayer(close)};
+  pushLayer(close);
+  d.onclick=async e=>{
+    if(e.target===d){close();return}
+    const mb=e.target.closest('[data-pwm]');
+    if(mb){
+      mode=mb.dataset.pwm==='add'?'add':'set';
+      d.querySelectorAll('[data-pwm]').forEach(x=>x.classList.toggle('on',x===mb));
+      const lbl=$('#pwBalLbl'),inpBal=$('#pwBal');
+      if(lbl)lbl.textContent=mode==='add'?'Сколько токенов добавить к остатку':'Текущий баланс у провайдера (токенов)';
+      if(inpBal)inpBal.value=mode==='add'?'':(pw.remaining_tokens||pw.base_tokens||'');
+      hap();return;
+    }
+    const b=e.target.closest('[data-pw]');if(!b)return;
+    if(b.dataset.pw==='close'){close();return}
+    if(b.dataset.pw==='save'){
+      const rawBal=$('#pwBal').value.trim();
+      const rawCost=String($('#pwCost').value||'').replace(',','.').trim();
+      const rawRate=String($('#pwRate').value||'').replace(',','.').trim();
+      const payload={mode:mode};
+      if(rawBal!==''){
+        const bv=parseInt(rawBal.replace(/\s+/g,''));
+        if(!Number.isFinite(bv)||bv<0){infoBox('Проверьте баланс','Введите число токенов, например 5000000.');return}
+        payload.base_tokens=bv;
+      }
+      if(rawCost!==''){
+        const cv=parseFloat(rawCost);
+        if(!Number.isFinite(cv)||cv<0){infoBox('Проверьте цену','Введите стоимость 1 млн токенов в USD, например 0.50.');return}
+        payload.cost_per_1m_usd=cv;
+      }
+      if(rawRate!==''){
+        const rv=parseFloat(rawRate);
+        if(!Number.isFinite(rv)||rv<=0){infoBox('Проверьте курс','Например: 0.013');return}
+        payload.star_usd_rate=rv;
+      }
+      b.disabled=true;
+      try{
+        await upApi('PUT','/admin/finance/provider-wallet',payload);
+        close();hap('medium');toast('Кошелёк провайдера обновлён');
+        loadFin(true);
+      }catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось сохранить настройки',noNav:true})}
+    }
+  };
+}
+function openAdjustDialog(uid,name,dir){
+  const d=$('#dlg');if(d.classList.contains('on'))return;
+  const isAdd=dir>=0;
+  d.classList.remove('context');
+  d.innerHTML=
+    '<div class="dcard fb fin-dialog" role="dialog" aria-modal="true">'+
+      '<div class="fb-h"><h4>'+(isAdd?'Начислить кредиты':'Списать кредиты')+'</h4><button class="ib" data-fa="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
+      '<p class="hint" style="margin:8px 2px 10px">'+esc(name)+(uid?' · ID '+esc(uid):'')+'</p>'+
+      (!uid?'<input id="faUid" inputmode="numeric" placeholder="Telegram ID пользователя" autocomplete="off">':'')+
+      '<input id="faAmt" inputmode="numeric" placeholder="Количество VEYRA Credits" value="'+(isAdd?'200000':'')+'" autocomplete="off">'+
+      '<div class="fin-chips">'+[50000,200000,500000,1000000].map(v=>'<button class="fb-chip" data-fa="preset" data-v="'+v+'">+'+fmt(v)+'</button>').join('')+'</div>'+
+      '<input id="faReason" maxlength="120" placeholder="Комментарий (необязательно)" autocomplete="off">'+
+      (isAdd?'<label class="fb-anon" style="margin:0 2px 12px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="faNotify" checked><span>Уведомить пользователя в боте</span></label>':'')+
+      '<button class="btn '+(isAdd?'pri':'dan')+' cn-b" data-fa="go">'+(isAdd?'Начислить':'Списать')+'</button>'+
+    '</div>';
+  d.classList.add('finance-dialog','on');
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';popLayer(close)};
+  pushLayer(close);
+  d.onclick=async e=>{
+    if(e.target===d){close();return}
+    const b=e.target.closest('[data-fa]');if(!b)return;
+    const a=b.dataset.fa;
+    if(a==='close'){close();return}
+    if(a==='preset'){const i=$('#faAmt');if(i)i.value=b.dataset.v;hap();return}
+    if(a==='go'){
+      const targetId=(uid||($('#faUid')&&$('#faUid').value.trim())||'').trim();
+      if(!/^\d{3,20}$/.test(targetId)){infoBox('Неверный ID','Введите числовой Telegram ID пользователя.');return}
+      const rawAmt=Math.abs(parseInt($('#faAmt').value)||0);
+      if(!rawAmt){infoBox('Укажите сумму','Введите количество VEYRA Credits.');return}
+      const delta=isAdd?rawAmt:-rawAmt;
+      const reason=($('#faReason')&&$('#faReason').value.trim())||'';
+      const notify=isAdd&&!!($('#faNotify')&&$('#faNotify').checked);
+      b.disabled=true;
+      try{
+        await upApi('POST','/admin/finance/users/'+encodeURIComponent(targetId)+'/adjust',{amount:delta,reason:reason,notify:notify});
+        close();hap('medium');toast(isAdd?'Начислено +'+fmtCr(rawAmt)+' Cr':'Списано −'+fmtCr(rawAmt)+' Cr');
+        FIN.ts.stats=0;FIN.ts.users=0;loadFin(true,'users');loadFin(true,'stats');
+        if(user&&String(user.id)===targetId){WAL.ts=0;loadWallet(true).catch(()=>{})}
+      }catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось изменить баланс',noNav:true})}
+    }
+  };
+}
+async function openUserTxModal(uid,name){
+  const d=$('#dlg');if(d.classList.contains('on'))return;
+  d.classList.remove('context');
+  d.innerHTML='<div class="dcard fb fin-user-dialog fin-dialog" role="dialog" aria-modal="true"><div class="fb-h"><h4>История: '+esc(name)+'</h4><button class="ib" data-ft="close">'+ic('x',20)+'</button></div><div id="ftList" class="fin-dialog-content"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
+  d.classList.add('finance-dialog','on');
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;popLayer(close)};
+  pushLayer(close);
+  d.onclick=e=>{
+    const tgBtn=e.target.closest('[data-txg]');
+    if(tgBtn){toggleTxGroup(tgBtn);return}
+    if(e.target===d||e.target.closest('[data-ft="close"]'))close();
+  };
+  try{
+    const j=await upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/tx');
+    const l=$('#ftList');if(l)l.innerHTML=renderTxList(j.items||[]);
+  }catch(err){close();showError(err,{where:'cloud',title:'Не удалось загрузить историю',noNav:true})}
+}
+async function openUserModelsModal(uid,name){
+  const d=$('#dlg');if(d.classList.contains('on'))return;
+  d.classList.remove('context');
+  d.innerHTML='<div class="dcard fb fin-user-dialog fin-dialog" role="dialog" aria-modal="true"><div class="fb-h"><h4>Модели: '+esc(name)+'</h4><button class="ib" data-um="close">'+ic('x',20)+'</button></div><div id="umBody" class="fin-dialog-content"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
+  d.classList.add('finance-dialog','on');
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.oninput=null;d.onkeydown=null;d.style.paddingBottom='';popLayer(close)};
+  pushLayer(close);
+
+  const st={provider:'',all:[],on:new Set(),filter:''};
+  const updHint=()=>{
+    const h=$('#umBody .hint');
+    if(!h)return;
+    const pObj=PROV[st.provider];
+    h.innerHTML='Провайдер: <b>'+esc((pObj&&pObj.name)||st.provider||'Системный')+'</b> · выбрано <b>'+st.on.size+'</b>';
+  };
+  const render=()=>{
+    const host=$('#umBody');if(!host)return;
+    const pObj=PROV[st.provider];
+    const pTitle=(pObj&&pObj.name)||st.provider||'Системный';
+    const q=st.filter.trim().toLowerCase();
+    const rows=st.all.map(m=>
+      '<div class="mrow'+(st.on.has(m)?' on':'')+'" data-um="tog" data-m="'+esc(m)+'" role="checkbox" aria-checked="'+st.on.has(m)+'"'+(q&&m.toLowerCase().indexOf(q)<0?' hidden':'')+'>'+
+        '<span class="cb">'+ic('check',14)+'</span><span class="mt">'+esc(m)+'</span>'+
+        '<button class="mx" data-um="del" data-m="'+esc(m)+'" aria-label="Убрать">'+ic('x',14)+'</button>'+
+      '</div>'
+    ).join('');
+    host.innerHTML=
+      '<p class="hint" style="margin:0 2px 8px">Провайдер: <b>'+esc(pTitle)+'</b> · выбрано <b>'+st.on.size+'</b></p>'+
+      '<div class="mbox" style="margin-top:4px">'+
+        '<div class="mtop">'+
+          '<button class="btn" data-um="load" aria-label="Загрузить список моделей">'+ic('download',18)+'<span>Загрузить</span></button>'+
+          '<input id="umNew" placeholder="Своя модель" autocapitalize="off" autocomplete="off" spellcheck="false">'+
+          '<button class="btn plus" data-um="add" aria-label="Добавить модель">'+ic('plus',20)+'</button>'+
+        '</div>'+
+        (st.all.length
+          ?'<div class="mfilter">'+ic('filter',16)+'<input id="umFilter" value="'+esc(st.filter)+'" size="'+Math.max(6,st.filter.length+1)+'" placeholder="Фильтр" autocapitalize="off" autocomplete="off" spellcheck="false"></div><div class="mlist">'+rows+'</div>'
+          :'<div class="mempty">Список пуст. Нажмите «Загрузить», чтобы получить модели провайдера, или добавьте модель вручную.</div>')+
+      '</div>'+
+      '<label class="fb-anon" style="margin:12px 2px 12px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="umNotify"><span>Уведомить пользователя в боте</span></label>'+
+      '<button class="btn pri cn-b" data-um="save">Сохранить</button>';
+  };
+
+  const addCustom=()=>{
+    const ni=$('#umNew'),v=ni?ni.value.trim():'';if(!v)return;
+    if(st.all.indexOf(v)<0)st.all.unshift(v);
+    st.on.add(v);render();hap();
+  };
+
+  d.oninput=e=>{
+    if(e.target.id!=='umFilter')return;
+    st.filter=e.target.value;
+    e.target.size=Math.max(6,st.filter.length+1);
+    const q=st.filter.trim().toLowerCase();
+    d.querySelectorAll('#umBody .mrow').forEach(r=>{r.hidden=!!q&&r.dataset.m.toLowerCase().indexOf(q)<0});
+  };
+  d.onkeydown=e=>{if(e.key==='Enter'&&e.target.id==='umNew'){e.preventDefault();addCustom()}};
+  d.onclick=async e=>{
+    if(e.target===d){close();return}
+    const b=e.target.closest('[data-um]');if(!b)return;
+    const a=b.dataset.um;
+    if(a==='close'){close();return}
+    if(a==='tog'){
+      const m=b.dataset.m;
+      if(st.on.has(m))st.on.delete(m);else st.on.add(m);
+      b.classList.toggle('on',st.on.has(m));
+      b.setAttribute('aria-checked',String(st.on.has(m)));
+      updHint();hap();
+    }else if(a==='del'){
+      const m=b.dataset.m;
+      st.all=st.all.filter(x=>x!==m);st.on.delete(m);
+      const row=b.closest('.mrow');if(row)row.remove();
+      updHint();hap();
+    }else if(a==='add'){addCustom()}
+    else if(a==='load'){
+      b.disabled=true;const sp=b.querySelector('span');if(sp)sp.textContent='Загрузка…';
+      try{
+        const j=await upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/managed/models');
+        const loaded=Array.isArray(j.models)?j.models:[];
+        const extra=st.all.filter(m=>loaded.indexOf(m)<0);
+        st.all=Array.from(st.on).concat(loaded.filter(m=>!st.on.has(m)),extra.filter(m=>!st.on.has(m)));
+        render();toast('Загружено моделей: '+loaded.length);
+      }catch(err){b.disabled=false;if(sp)sp.textContent='Загрузить';showError(err,{where:'cloud',title:'Не удалось загрузить модели',noNav:true})}
+    }else if(a==='save'){
+      const models=st.all.filter(m=>st.on.has(m));
+      if(!models.length){infoBox('Выберите модели','Отметьте галочкой хотя бы одну модель, чтобы пользователь мог продолжать общение.');return}
+      const notify=!!($('#umNotify')&&$('#umNotify').checked);
+      b.disabled=true;b.textContent='Сохранение…';
+      try{
+        await upApi('PUT','/admin/finance/users/'+encodeURIComponent(uid)+'/managed',{models:models,notify:notify});
+        close();hap('medium');toast('Модели обновлены ('+models.length+')');
+        if(user&&String(user.id)===String(uid)){syncManaged().then(()=>{save();renderTop()}).catch(()=>{})}
+      }catch(err){b.disabled=false;b.textContent='Сохранить';showError(err,{where:'cloud',title:'Не удалось сохранить модели',noNav:true})}
+    }
+  };
+
+  try{
+    const j=await upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/managed');
+    if(!j.active){close();infoBox('Нет системного подключения','У этого пользователя не активирован промокод — он пользуется своими ключами.');return}
+    st.provider=j.provider||'';
+    const curM=Array.isArray(j.models)?j.models:[];
+    const defM=(PROV[st.provider]&&PROV[st.provider].models)||[];
+    st.all=Array.from(new Set(curM.concat(defM)));
+    st.on=new Set(curM);
+    render();
+  }catch(err){close();showError(err,{where:'cloud',title:'Не удалось загрузить подключение',noNav:true})}
+}
+function openPkgModal(idx){
+  const d=$('#dlg');if(d.classList.contains('on'))return;
+  const ex=idx!=null?FIN.packages[idx]:null;
+  d.classList.remove('context');
+  d.innerHTML=
+    '<div class="dcard fb" role="dialog" aria-modal="true">'+
+      '<div class="fb-h"><h4>'+(ex?'Редактировать пакет':'Новый пакет')+'</h4><button class="ib" data-pk="close">'+ic('x',20)+'</button></div>'+
+      '<label style="display:block;margin:10px 0 5px;color:var(--muted);font-size:13px">Название</label><input id="pkTitle" value="'+esc(ex?ex.title:'')+'" placeholder="Например: Оптимальный" maxlength="40">'+
+      '<div class="fin-grid2">'+
+        '<div><label style="display:block;margin:0 0 5px;color:var(--muted);font-size:13px">VEYRA Credits</label><input id="pkCr" inputmode="numeric" value="'+(ex?ex.credits:'500000')+'"></div>'+
+        '<div><label style="display:block;margin:0 0 5px;color:var(--muted);font-size:13px">Цена (⭐ Stars)</label><input id="pkSt" inputmode="numeric" value="'+(ex?ex.stars:'100')+'"></div>'+
+      '</div>'+
+      '<label style="display:block;margin:0 0 5px;color:var(--muted);font-size:13px">Бейдж (необязательно)</label><input id="pkBadge" value="'+esc(ex?ex.badge:'')+'" placeholder="Например: Базовый или Выгода 20%" maxlength="24">'+
+      '<button class="btn pri cn-b" data-pk="save">Сохранить</button>'+
+    '</div>';
+  d.classList.add('on');
+  const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';popLayer(close)};
+  pushLayer(close);
+  d.onclick=async e=>{
+    if(e.target===d){close();return}
+    const b=e.target.closest('[data-pk]');if(!b)return;
+    if(b.dataset.pk==='close'){close();return}
+    if(b.dataset.pk==='save'){
+      const title=$('#pkTitle').value.trim(),cr=parseInt($('#pkCr').value)||0,st=parseInt($('#pkSt').value)||0,badge=$('#pkBadge').value.trim();
+      if(cr<1000||st<1){infoBox('Проверьте поля','Минимум 1 000 кредитов и 1 ⭐.');return}
+      const next=FIN.packages.map(x=>Object.assign({},x));
+      const obj={id:ex?ex.id:('pack_'+Date.now().toString(36)),title:title||(fmtCr(cr)+' Cr'),credits:cr,stars:st,badge:badge,active:true};
+      if(ex)next[idx]=obj;else next.push(obj);
+      b.disabled=true;
+      try{
+        const j=await upApi('PUT','/admin/finance/packages',{packages:next});
+        FIN.packages=j.packages||next;FIN.ts.packs=Date.now();WAL.ts=0;close();renderFin();toast('Пакеты сохранены');
+      }catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось сохранить пакеты',noNav:true})}
+    }
+  };
+}
+$('#finBack').innerHTML=ic('back',24);
+$('#finBack').addEventListener('click',closeFinPage);
+$('#finTestSw').addEventListener('click',e=>{
+  const m=e.target.closest('[data-fmode]');
+  if(m)setFinTestMode(m.dataset.fmode==='1');
+  else setFinTestMode(!FIN.testMode);
+});
+$('#finRefresh').innerHTML=ic('refresh',20);
+$('#finRefresh').addEventListener('click',()=>{hap();loadFinAll(false)});
+$('#finBody').addEventListener('input',e=>{
+  if(e.target.id==='finSearch'){FIN.q=e.target.value;renderFin();const s=$('#finSearch');if(s){s.focus();s.setSelectionRange(s.value.length,s.value.length)}}
+});
+$('#finPage').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-fin]');if(!b)return;
+  const a=b.dataset.fin;
+  if(a==='tab'){FIN.tab=b.dataset.t;hap();renderFin();if(!FIN.ts[FIN.tab])loadFin(false);else if(Date.now()-FIN.ts[FIN.tab]>FIN_TTL)loadFin(true)}
+  else if(a==='permenu'){
+    const items=FIN_PERS.map(x=>({id:String(x[0]),label:x[1],icon:FIN.days===x[0]?'check':''}));
+    const v=await sheet(b,items);
+    if(v!=null&&+v!==FIN.days){FIN.days=+v;hap();loadFin(false)}
+  }
+  else if(a==='paypermenu'){
+    const items=FIN_PERS.map(x=>({id:String(x[0]),label:x[1],icon:FIN.payDays===x[0]?'check':''}));
+    const v=await sheet(b,items);
+    if(v!=null&&+v!==FIN.payDays){FIN.payDays=+v;hap();loadFin(false)}
+  }
+  else if(a==='pwquick'){
+    const i=$('#pwQuickBal'),v=parseInt(String(i&&i.value||'').replace(/\s+/g,''))||0;
+    if(v<=0){infoBox('Укажите баланс','Введите количество токенов у провайдера, например 5000000.');return}
+    b.disabled=true;
+    try{
+      await upApi('PUT','/admin/finance/provider-wallet',{base_tokens:v,mode:'set'});
+      hap('medium');toast('Баланс провайдера сохранён');
+      loadFin(true);
+    }catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось сохранить баланс',noNav:true})}
+  }
+  else if(a==='pwedit'){openProviderWalletModal()}
+  else if(a==='cleartests'){
+    const ok=await dialog({title:'Очистить тестовые оплаты?',text:'Удалятся записи о тестовых платежах из истории. Реальные платежи и балансы не затронутся.',ok:'Очистить',danger:true});
+    if(!ok)return;
+    try{await upApi('DELETE','/admin/finance/test-payments');toast('Тестовые оплаты очищены');FIN.ts.payments=0;FIN.ts.stats=0;loadFin(true,'payments');loadFin(true,'stats')}
+    catch(err){showError(err,{where:'cloud',title:'Не удалось очистить',noNav:true})}
+  }
+  else if(a==='adj'){openAdjustDialog(b.dataset.uid,b.dataset.nm,+b.dataset.dir)}
+  else if(a==='adjbyid'){openAdjustDialog('','Пользователь по ID',1)}
+  else if(a==='utx'){openUserTxModal(b.dataset.uid,b.dataset.nm)}
+  else if(a==='umodels'){openUserModelsModal(b.dataset.uid,b.dataset.nm)}
+  else if(a==='pkadd'){openPkgModal(null)}
+  else if(a==='pkedit'){openPkgModal(+b.dataset.i)}
+  else if(a==='pkdel'){
+    const i=+b.dataset.i,p=FIN.packages[i];if(!p)return;
+    if(FIN.packages.length<=1){infoBox('Нельзя удалить последний пакет','Должен остаться хотя бы один пакет пополнения.');return}
+    const ok=await dialog({title:'Удалить пакет?',text:'«'+p.title+'» ('+p.stars+' ⭐) будет удалён.',ok:'Удалить',danger:true});
+    if(!ok)return;
+    const next=FIN.packages.filter((_,k)=>k!==i);
+    try{const j=await upApi('PUT','/admin/finance/packages',{packages:next});FIN.packages=j.packages||next;FIN.ts.packs=Date.now();WAL.ts=0;renderFin();toast('Пакет удалён')}
+    catch(err){showError(err,{where:'cloud',title:'Не удалось удалить пакет',noNav:true})}
+  }
+  else if(a==='pkreset'){
+    const ok=await dialog({title:'Сбросить пакеты по умолчанию?',ok:'Сбросить'});
+    if(!ok)return;
+    try{const j=await upApi('PUT','/admin/finance/packages',{reset:true});FIN.packages=j.packages||[];FIN.ts.packs=Date.now();WAL.ts=0;renderFin();toast('Пакеты восстановлены')}
+    catch(err){showError(err,{where:'cloud',title:'Не удалось сбросить пакеты',noNav:true})}
+  }
+});

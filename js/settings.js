@@ -1,0 +1,854 @@
+'use strict';
+/* ---------- форма отзывов и предложений (для пользователей) ---------- */
+const FB_TYPES=[
+  {id:'review',label:'Отзыв',ph:'Поделитесь впечатлениями о приложении…'},
+  {id:'idea',label:'Предложение',ph:'Какой функции не хватает или что можно улучшить?'},
+  {id:'bug',label:'Ошибка',ph:'Опишите, что пошло не так и как это повторить…'}
+];
+let fbLastSent=0;
+function openFeedback(){
+  const d=$('#dlg');
+  if(connOpen||d.classList.contains('on'))return;
+  let type='review';
+  d.classList.remove('context');
+  d.innerHTML=
+    '<div class="dcard fb" role="dialog" aria-modal="true">'+
+      '<div class="fb-h"><h4>Отзыв или предложение</h4><button class="ib" data-fb="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
+      '<div class="fb-types">'+FB_TYPES.map(t=>'<button class="fb-type'+(t.id===type?' on':'')+'" data-fbt="'+t.id+'">'+t.label+'</button>').join('')+'</div>'+
+      '<textarea class="fb-ta" id="fbText" maxlength="2000" placeholder="'+esc(FB_TYPES[0].ph)+'"></textarea>'+
+      '<div class="fb-meta"><label class="fb-anon"><input type="checkbox" id="fbAnon"><span>Отправить анонимно</span></label><span id="fbCnt">0 / 2000</span></div>'+
+      '<button class="btn pri cn-b" id="fbSendBtn" data-fb="send">Отправить</button>'+
+    '</div>';
+  d.classList.add('on');
+  const ta=$('#fbText'),cnt=$('#fbCnt');
+  const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';popLayer(close)};
+  pushLayer(close);
+  ta.addEventListener('input',()=>{cnt.textContent=ta.value.length+' / 2000'});
+  d.onclick=async e=>{
+    if(e.target===d){close();return}
+    const tb=e.target.closest('[data-fbt]');
+    if(tb){
+      type=tb.dataset.fbt;
+      d.querySelectorAll('[data-fbt]').forEach(x=>x.classList.toggle('on',x===tb));
+      const meta=FB_TYPES.find(x=>x.id===type)||FB_TYPES[0];
+      ta.placeholder=meta.ph;
+      hap();
+      return;
+    }
+    const b=e.target.closest('[data-fb]');if(!b)return;
+    if(b.dataset.fb==='close'){close();return}
+    if(b.dataset.fb==='send'){
+      const text=ta.value.trim();
+      if(text.length<3){infoBox('Слишком короткое сообщение','Напишите хотя бы несколько слов, чтобы мы поняли ваш отзыв или предложение.');return}
+      const left=Math.ceil((30000-(Date.now()-fbLastSent))/1000);
+      if(fbLastSent&&left>0){toast('Подождите '+left+' сек. перед следующей отправкой');return}
+      const anonymous=!!($('#fbAnon')&&$('#fbAnon').checked);
+      b.disabled=true;b.textContent='Отправка…';
+      try{
+        await cloudJson('POST','/feedback',{type:type,text:text,anonymous:anonymous});
+        fbLastSent=Date.now();
+        if(isAdmin){unreadFeedback++;syncFbBadges()}
+        close();
+        hap('medium');
+        toast('Спасибо! Ваше сообщение отправлено');
+      }catch(err){
+        b.disabled=false;b.textContent='Отправить';
+        if(err&&err.status===404){
+          infoBox('Отзывы пока не подключены','Сервер приложения ещё не обновлён для приёма отзывов. Попробуйте чуть позже.');
+        }else{
+          showError(err,{where:'cloud',title:'Не удалось отправить сообщение',noNav:true});
+        }
+      }
+    }
+  };
+  setTimeout(()=>{try{ta.focus()}catch(e){}},80);
+}
+async function submitCodeRequest(comment){
+  const left=Math.ceil((30000-(Date.now()-fbLastSent))/1000);
+  if(fbLastSent&&left>0){toast('Подождите '+left+' сек. перед следующей отправкой');return false}
+  try{
+    await cloudJson('POST','/feedback',{type:'code',text:comment||'Заявка на получение кода быстрой настройки',anonymous:false});
+    fbLastSent=Date.now();
+    if(isAdmin){unreadFeedback++;syncFbBadges()}
+    hap('medium');
+    return true;
+  }catch(err){
+    if(err&&err.status===404){
+      infoBox('Заявки пока не подключены','Сервер приложения ещё не обновлён для приёма заявок. Попробуйте чуть позже.');
+    }else{
+      showError(err,{where:'cloud',title:'Не удалось отправить заявку',noNav:true});
+    }
+    return false;
+  }
+}
+function openCodeRequest(){
+  if(connOpen){openConn('request');return}
+  const d=$('#dlg');
+  if(d.classList.contains('on'))return;
+  d.classList.remove('context');
+  d.innerHTML=
+    '<div class="dcard fb" role="dialog" aria-modal="true">'+
+      '<div class="fb-h"><h4>Заявка на получение кода</h4><button class="ib" data-cr="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
+      '<p class="hint" style="margin:10px 2px 12px">Заявка придёт администратору с вашим профилем Telegram. Когда код будет готов, бот пришлёт его вам прямо в чат.</p>'+
+      '<textarea class="fb-ta" id="crText" maxlength="500" placeholder="Комментарий (необязательно): например, как вас зовут или какие модели нужны…"></textarea>'+
+      '<div class="fb-meta"><span>Поле можно оставить пустым</span><span id="crCnt">0 / 500</span></div>'+
+      '<button class="btn pri cn-b" id="crSendBtn" data-cr="send">Отправить заявку</button>'+
+    '</div>';
+  d.classList.add('on');
+  const ta=$('#crText'),cnt=$('#crCnt');
+  const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';popLayer(close)};
+  pushLayer(close);
+  ta.addEventListener('input',()=>{cnt.textContent=ta.value.length+' / 500'});
+  d.onclick=async e=>{
+    if(e.target===d){close();return}
+    const b=e.target.closest('[data-cr]');if(!b)return;
+    if(b.dataset.cr==='close'){close();return}
+    if(b.dataset.cr==='send'){
+      b.disabled=true;b.textContent='Отправка…';
+      const ok=await submitCodeRequest(ta.value.trim());
+      if(ok){
+        close();
+        await notice({icon:'ok',title:'Заявка отправлена',text:'Администратор получил вашу заявку на код настройки. Когда код будет готов, бот пришлёт его вам прямо в чат Telegram.'});
+      }else{
+        b.disabled=false;b.textContent='Отправить заявку';
+      }
+    }
+  };
+}
+
+/* swipe gestures */
+let sx=0,sy=0,st=0;
+document.addEventListener('touchstart',e=>{const t=e.touches[0];sx=t.clientX;sy=t.clientY;st=Date.now()},{passive:true});
+document.addEventListener('touchend',e=>{
+  const t=e.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy;
+  if(Math.abs(dy)>70||Date.now()-st>700)return;
+  if(V.open)return;
+  if(!dOpen&&!bootVisible()&&!$('#settings').classList.contains('open')&&!$('#upd').classList.contains('open')&&!$('#fbPage').classList.contains('open')&&!$('#wallet').classList.contains('open')&&!$('#finPage').classList.contains('open')&&!popOpen&&sx<44&&dx>70)openDrawer();
+  else if(dOpen&&dx<-70)closeDrawer();
+},{passive:true});
+
+/* ---------- полноэкранный просмотр фото ---------- */
+const V={el:$('#viewer'),st:$('#vstage'),img:$('#vimg'),ids:[],i:0,s:1,x:0,y:0,open:false};
+const vclamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function vApply(anim){
+  V.img.style.transition=(anim?'transform .22s cubic-bezier(.2,.8,.2,1),':'')+'opacity .15s';
+  V.img.style.transform='translate('+V.x+'px,'+V.y+'px) scale('+V.s+')';
+}
+function vBounds(){
+  const w=V.img.offsetWidth*V.s,h=V.img.offsetHeight*V.s;
+  const mx=Math.max(0,(w-V.st.clientWidth)/2),my=Math.max(0,(h-V.st.clientHeight)/2);
+  V.x=vclamp(V.x,-mx,mx);V.y=vclamp(V.y,-my,my);
+}
+async function vShow(i){
+  V.i=i;V.s=1;V.x=0;V.y=0;vApply(false);
+  V.el.style.background='';
+  $('#vcount').textContent=V.ids.length>1?(i+1)+' / '+V.ids.length:'';
+  $('#vPrev').hidden=$('#vNext').hidden=V.ids.length<2;
+  V.img.style.opacity='0';
+  const id=V.ids[i];let u=urlCache.get(id);
+  if(!u){const b=await fileGet(id);if(b)u=getUrl(id,b)}
+  if(!V.open||V.i!==i)return;
+  if(!u){closeViewer();infoBox('Фото недоступно','Это изображение больше не хранится на устройстве. Такое бывает, если память приложения была очищена.');return}
+  V.img.onload=()=>{V.img.style.opacity='1'};
+  V.img.src=u;
+  if(V.img.complete)V.img.style.opacity='1';
+}
+function openViewer(ids,i){
+  if(V.open)return;
+  V.ids=ids;V.open=true;V.el.classList.add('on');pushLayer(closeViewer);vShow(i);
+}
+function closeViewer(){
+  if(!V.open)return;
+  V.open=false;V.el.classList.remove('on');popLayer(closeViewer);
+  vp.clear();vg=null;
+  setTimeout(()=>{if(!V.open)V.img.removeAttribute('src')},230);
+}
+const vp=new Map();let vg=null,vTap={t:0,x:0,y:0};
+const vcen=()=>{
+  const a=Array.from(vp.values());
+  return {n:a.length,x:a.reduce((t,p)=>t+p.x,0)/a.length,y:a.reduce((t,p)=>t+p.y,0)/a.length,
+    d:a.length>1?Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y):0};
+};
+function vStart(){const c=vcen();vg={n:c.n,cx:c.x,cy:c.y,d:c.d,s:V.s,x:V.x,y:V.y,t:Date.now(),moved:false}}
+V.st.addEventListener('pointerdown',e=>{
+  try{V.st.setPointerCapture(e.pointerId)}catch(_){}
+  vp.set(e.pointerId,{x:e.clientX,y:e.clientY});vStart();
+});
+V.st.addEventListener('pointermove',e=>{
+  if(!vp.has(e.pointerId)||!vg)return;
+  vp.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  const c=vcen();
+  if(c.n>=2&&vg.n>=2&&vg.d>0){            // щипок: масштаб + сдвиг
+    V.s=vclamp(vg.s*c.d/vg.d,1,6);V.x=vg.x+(c.x-vg.cx);V.y=vg.y+(c.y-vg.cy);vg.moved=true;
+  }else if(c.n===1&&vg.n===1){            // один палец
+    const dx=c.x-vg.cx,dy=c.y-vg.cy;
+    if(Math.abs(dx)+Math.abs(dy)>8)vg.moved=true;
+    if(!vg.moved)return;
+    V.x=vg.x+dx;V.y=vg.y+dy;
+    if(V.s<=1.01)V.el.style.background='rgba(0,0,0,'+(1-Math.min(.6,Math.abs(V.y)/500))+')';
+  }else return;
+  vApply(false);
+});
+function vEnd(e){
+  if(!vp.has(e.pointerId))return;
+  vp.delete(e.pointerId);
+  if(vp.size>0){vStart();return}
+  const g=vg;vg=null;if(!g)return;
+  if(V.s<=1.02){
+    const dx=V.x,dy=V.y;
+    if(g.moved&&g.n===1){
+      if(Math.abs(dy)>110&&Math.abs(dy)>Math.abs(dx)){closeViewer();return}              // свайп вниз/вверх — закрыть
+      if(Math.abs(dx)>70&&Math.abs(dx)>Math.abs(dy)&&V.ids.length>1){                   // свайп вбок — соседнее фото
+        const n=V.i+(dx<0?1:-1);
+        if(n>=0&&n<V.ids.length){vShow(n);return}
+      }
+    }
+    V.s=1;V.x=0;V.y=0;V.el.style.background='';vApply(true);
+  }else{vBounds();vApply(true)}
+  if(!g.moved&&e.type==='pointerup'&&Date.now()-g.t<350){
+    const now=Date.now(),r=V.img.getBoundingClientRect();
+    const onImg=e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;
+    if(now-vTap.t<320&&Math.hypot(e.clientX-vTap.x,e.clientY-vTap.y)<30){              // двойной тап — зум
+      vTap.t=0;
+      if(V.s>1.05){V.s=1;V.x=0;V.y=0}
+      else{
+        const rc=V.st.getBoundingClientRect(),k=2.5;
+        V.s=k;V.x=-(k-1)*(e.clientX-(rc.left+rc.width/2));V.y=-(k-1)*(e.clientY-(rc.top+rc.height/2));vBounds();
+      }
+      vApply(true);return;
+    }
+    vTap={t:now,x:e.clientX,y:e.clientY};
+    if(!onImg&&V.s<=1.02)closeViewer();                                                   // тап по тёмному фону — закрыть
+  }
+}
+V.st.addEventListener('pointerup',vEnd);
+V.st.addEventListener('pointercancel',vEnd);
+V.st.addEventListener('wheel',e=>{
+  e.preventDefault();
+  V.s=vclamp(V.s*(e.deltaY<0?1.15:1/1.15),1,6);
+  if(V.s<=1.01){V.s=1;V.x=0;V.y=0}
+  vBounds();vApply(false);
+},{passive:false});
+$('#vClose').addEventListener('click',closeViewer);
+$('#vSave').innerHTML=ic('download',22);
+$('#vSave').addEventListener('click',()=>{const a=findAtt(V.ids[V.i]);if(a)downloadAtt(a,null)});
+$('#vPrev').addEventListener('click',()=>{if(V.i>0)vShow(V.i-1)});
+$('#vNext').addEventListener('click',()=>{if(V.i<V.ids.length-1)vShow(V.i+1)});
+document.addEventListener('keydown',e=>{
+  if(!V.open)return;
+  if(e.key==='Escape')closeViewer();
+  else if(e.key==='ArrowLeft'&&V.i>0)vShow(V.i-1);
+  else if(e.key==='ArrowRight'&&V.i<V.ids.length-1)vShow(V.i+1);
+});
+
+/* ---------- settings ---------- */
+const openProv=new Set();
+let settingsGeneralOpen=false;
+function openSettings(){
+  if($('#settings').classList.contains('open'))return;
+  renderSettings();$('#settings').classList.add('open');pushLayer(closeSettings);
+  VISIBLE.forEach(p=>{if(p.balance&&S.providers[p.id].key)fetchBal(p.id,true)});
+  if(isAvail('managed'))syncManaged().then(()=>{save();renderUsageSafe()}).catch(()=>{});
+}
+function closeSettings(){
+  if(!$('#settings').classList.contains('open'))return;
+  $('#settings').classList.remove('open');popLayer(closeSettings);
+  if(cur.model&&!avail().includes(cur.model)){const a=avail();cur.model=a.includes(S.lastModel)?S.lastModel:(a[0]||'')}
+  else if(!cur.model){const a=avail();cur.model=a.includes(S.lastModel)?S.lastModel:(a[0]||'')}
+  save();renderTop();
+  if(!hasSetup())openConn();
+}
+$('#setBack').addEventListener('click',closeSettings);
+
+function renderSettings(){
+  $('#setBody').innerHTML=
+   '<h3>Токены и баланс</h3><div id="usage"></div>'+
+   '<h3>Свои API-ключи</h3><button class="manbtn" data-act="openmanual"><span>Ручная настройка API</span><span class="chev" id="manChev"></span></button>'+
+   '<p class="hint">Ключи, модели и лимиты провайдеров.</p>'+
+   '<button class="manbtn general-toggle'+(settingsGeneralOpen?' open':'')+'" data-act="general" aria-expanded="'+settingsGeneralOpen+'" aria-controls="generalPanel"><span>Промт и Чаты</span><span class="chev" id="generalChev">'+ic('chev',18)+'</span></button>'+
+   '<div class="pvw general-panel'+(settingsGeneralOpen?' on':'')+'" id="generalPanel"'+(settingsGeneralOpen?'':' inert aria-hidden="true"')+'><div class="pvx"><div class="gb"><label>Свой промпт (для всех чатов)</label><textarea rows="3" data-g="system" placeholder="Например: отвечай на английском">'+esc(S.system)+'</textarea>'+
+   '<p class="hint" style="margin:6px 0 0">Добавляется ко всем запросам.</p>'+
+   '<label>Максимум токенов в ответе (Claude, Gemini)</label><input inputmode="numeric" data-g="maxTokens" value="'+esc(S.maxTokens)+'">'+
+   '<div class="btns general-actions"><button class="btn" data-act="resetall">Сбросить все счётчики</button><button class="btn dan" data-act="clearchats">Удалить все чаты</button></div></div></div></div>'+
+   (!isAdmin?'<h3>Обратная связь</h3><button class="manbtn" data-act="openfb"><span>Отзыв или предложение</span><span class="chev" id="fbChev"></span></button>'+
+   '<p class="hint">Отзывы, идеи и сообщения об ошибках.</p>':'')+adminHtml();
+
+  renderUsage();
+  const ch=$('#manChev');if(ch)ch.innerHTML=ic('next',18);
+  const fc=$('#fbChev');if(fc)fc.innerHTML=ic('next',18);
+  syncFbBadges();
+}
+function toggleSettingsGeneral(btn){
+  const panel=$('#generalPanel');if(!panel)return;
+  settingsGeneralOpen=!settingsGeneralOpen;
+  btn.classList.toggle('open',settingsGeneralOpen);
+  btn.setAttribute('aria-expanded',String(settingsGeneralOpen));
+  panel.setAttribute('aria-hidden',String(!settingsGeneralOpen));
+  panel.inert=!settingsGeneralOpen;
+  if(settingsGeneralOpen){
+    void panel.offsetHeight;
+    requestAnimationFrame(()=>{if(settingsGeneralOpen)panel.classList.add('on')});
+  }else panel.classList.remove('on');
+}
+/* ---------- страница «Ручная настройка API» ---------- */
+let manualFromConn=false;
+function openManual(fromConn){
+  if($('#manual').classList.contains('open'))return;
+  manualFromConn=fromConn===true;
+  $('#manBody').innerHTML='<div id="provs"></div>'+
+   '<p class="hint">Отметьте нужные модели галочками. Ключи шифруются и хранятся в облаке.</p>';
+  renderProvs();
+  $('#manual').classList.add('open');pushLayer(closeManual);
+  VISIBLE.forEach(p=>{if(p.balance&&S.providers[p.id].key)fetchBal(p.id,true)});
+}
+function closeManual(){
+  if(!$('#manual').classList.contains('open'))return;
+  $('#manual').classList.remove('open');popLayer(closeManual);
+  const a=avail();
+  if(!cur.model||!a.includes(cur.model))cur.model=a.includes(S.lastModel)?S.lastModel:(a[0]||'');
+  save();renderTop();renderUsageSafe();
+  /* пришли из окна «Подключение API» и ничего не настроили — возвращаемся к нему, минуя обычные настройки */
+  if(manualFromConn){manualFromConn=false;if(!hasSetup())closeSettings()}
+}
+$('#manBack').innerHTML=ic('back',24);
+$('#manBack').addEventListener('click',closeManual);
+function adminHtml(){
+  if(!isAdmin)return '';
+  return '<h3>Администратор</h3><div class="gb" style="padding:14px"><button class="btn pri" data-act="openupd" style="display:flex;align-items:center;justify-content:center;gap:8px;width:100%"><span>Панель управления</span><span class="fb-badge on-pri" id="adminFbBadge"'+(unreadFeedback>0?'':' hidden')+'>'+unreadFeedback+'</span></button></div>';
+}
+async function adminRequest(method,text){
+  const res=await fetch(CLOUD_API+'/admin/system-prompt',{method:method,
+    headers:{'X-Telegram-Init-Data':tg.initData,'Content-Type':'application/json'},
+    body:method==='PUT'?JSON.stringify({text:text}):undefined});
+  let j={};try{j=await res.json()}catch(e){}
+  if(!res.ok)throw cloudErr(res,j);
+  return j;
+}
+function fmtCr(n){return Math.max(0,Math.round(Number(n)||0)).toLocaleString('ru-RU')}
+function renderUsage(){
+  const el=$('#usage');if(!el)return;
+  const own=VISIBLE.filter(p=>{const c=S.providers[p.id];return isAvail(p.id)||c.used.in+c.used.out>0});
+  const walBtn=isAdmin?'':'<button class="manbtn wal-btn" data-act="openwal"><span class="wal-mid"><span class="wal-ic-o">'+ic('wallet',20)+'</span><span>Кошелёк</span></span><span class="chev">'+ic('next',18)+'</span></button>';
+  const ownHtml=own.map(p=>{
+    const c=S.providers[p.id],tot=c.used.in+c.used.out;
+    let line='',bar='';
+    if(p.balance&&c.bal){line='<div class="ul">Баланс: <em>'+esc(c.bal.text)+'</em></div>'}
+    if(c.limit>0){
+      const rem=Math.max(0,c.limit-tot),pc=Math.min(100,rem/c.limit*100);
+      line+='<div class="ul">Остаток по лимиту: <em>'+fmt(rem)+'</em> из '+fmt(c.limit)+' токенов</div>';
+      bar='<div class="bar"><i class="'+(pc<15?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>';
+    }
+    const top=Object.keys(c.by).sort((a,b)=>(c.by[b].in+c.by[b].out)-(c.by[a].in+c.by[a].out)).slice(0,4)
+      .map(m=>'<div class="ul sub">'+esc(m)+' — '+fmt(c.by[m].in+c.by[m].out)+'</div>').join('');
+    return '<div class="uc" data-pid="'+p.id+'"><div class="uh"><b>'+esc(provName(p.id))+'</b>'+(p.balance&&c.key?'<button class="ib" data-act="bal" aria-label="Обновить">'+ic('refresh',18)+'</button>':'')+'</div>'+
+      '<div class="ul">Вход: <em>'+fmt(c.used.in)+'</em> · Выход: <em>'+fmt(c.used.out)+'</em> · Всего: <em>'+fmt(tot)+'</em></div>'+line+bar+top+'</div>';
+  }).join('');
+  if(!walBtn&&!own.length){setHtml(el,'<div class="uc"><div class="ul">Пока нет данных. Добавьте API ключ ниже.</div></div>');return}
+  setHtml(el,walBtn+ownHtml+(own.length?'<p class="hint">Баланс OpenRouter и DeepSeek приходит с сервиса, у остальных считается по лимиту.</p>':''));
+}
+function renderUsageSafe(){try{renderUsage()}catch(e){}}
+function modelsHtml(p){
+  const all=allModels(p.id),on=new Set(getModels(p.id));
+  const rows=all.map(m=>'<div class="mrow'+(on.has(m)?' on':'')+'" data-act="mtog" data-m="'+esc(m)+'" role="checkbox" aria-checked="'+on.has(m)+'">'+
+    '<span class="cb">'+ic('check',14)+'</span><span class="mt">'+esc(m)+'</span>'+
+    '<button class="mx" data-act="mdel" data-m="'+esc(m)+'" aria-label="Убрать из списка">'+ic('x',14)+'</button></div>').join('');
+  return '<div class="mbox">'+
+    '<div class="mtop"><button class="btn" data-act="load" aria-label="Загрузить список моделей">'+ic('download',18)+'<span>Модели</span></button>'+
+      '<input data-f="newmodel" placeholder="Своя модель" autocapitalize="off" autocomplete="off" spellcheck="false">'+
+      '<button class="btn plus" data-act="madd" aria-label="Добавить модель">'+ic('plus',20)+'</button></div>'+
+    (all.length
+      ?'<div class="mfilter">'+ic('filter',16)+'<input data-f="mfilter" size="6" placeholder="Фильтр" autocapitalize="off" autocomplete="off" spellcheck="false"></div>'+
+       '<div class="mlist">'+rows+'</div>'
+      :'<div class="mempty">Список пуст. Нажмите «Модели», чтобы загрузить, или добавьте свою.</div>')+
+    '</div>';
+}
+/* тело карточки провайдера: поля ключа, адрес, список моделей */
+function pvBodyHtml(p){
+  const c=S.providers[p.id];
+  return '<div class="pvb">'+
+    (p.custom?'<label>Название (необязательно)</label><input data-f="name" maxlength="40" autocomplete="off" placeholder="Например: Together AI" value="'+esc(c.name||'')+'">':'')+
+    '<div class="kl"><div class="kf"><label>API ключ</label><div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="'+(p.custom?'если требуется':'sk-…')+'"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div></div>'+
+    '<div class="lf"><label>Лимит</label><input inputmode="numeric" data-f="limit" value="'+(c.limit||'')+'" placeholder="0"></div></div>'+
+    '<label>Base URL'+(p.custom?' (обязательно)':' (необязательно)')+'</label><input data-f="base" autocapitalize="off" spellcheck="false" placeholder="'+esc(p.base||'https://example.com/v1')+'" value="'+esc(c.base)+'">'+
+    modelsHtml(p)+
+    '<div class="btns">'+(p.balance?'<button class="btn sm" data-act="bal">Проверить баланс</button>':'')+'<button class="btn ghost sm" data-act="resetu">Сбросить счётчик</button><button class="btn dan sm" data-act="clearkey" aria-label="Очистить поля ключа" style="margin-left:auto;padding:0;width:36px;height:36px;display:grid;place-items:center">'+ic('trash',18)+'</button></div></div>';
+}
+function renderProvs(){
+  const el=$('#provs');if(!el)return;
+  el.innerHTML=VISIBLE.map(p=>{
+    const open=openProv.has(p.id);
+    return '<div class="pv'+(open?' open':'')+'" data-pv="'+p.id+'"><button class="pvh" data-act="tog" aria-expanded="'+open+'"><span class="dot'+(isAvail(p.id)?' on':'')+'"></span><span class="pvn">'+esc(provName(p.id))+'</span><span class="chev">'+ic('chev',18)+'</span></button>'+
+    (open?'<div class="pvw on"><div class="pvx">'+pvBodyHtml(p)+'</div></div>':'')+'</div>';
+  }).join('');
+}
+/* обновляет содержимое одной раскрытой карточки на месте: без перерисовки всего списка и без потери прокрутки */
+function pvRefresh(pid){
+  const pv=document.querySelector('#provs [data-pv="'+pid+'"]');
+  if(!pv){renderProvs();return}
+  const hd=pv.querySelector('.pvn');if(hd)hd.textContent=provName(pid);
+  const dot=pv.querySelector('.dot');if(dot)dot.classList.toggle('on',isAvail(pid));
+  const x=pv.querySelector(':scope > .pvw > .pvx');
+  if(x&&openProv.has(pid))x.innerHTML=pvBodyHtml(PROV[pid]);
+}
+/* плавное раскрытие / сворачивание: меняем только эту карточку, высота анимируется через grid 0fr → 1fr */
+function pvToggle(pv,pid){
+  const hd=pv.querySelector(':scope > .pvh');
+  let w=pv.querySelector(':scope > .pvw');
+  if(openProv.has(pid)){
+    openProv.delete(pid);
+    pv.classList.remove('open');if(hd)hd.setAttribute('aria-expanded','false');
+    if(w){
+      w.classList.remove('on');
+      const kill=()=>{if(!openProv.has(pid)&&w.parentNode)w.remove()};
+      w.addEventListener('transitionend',e=>{if(e.target===w&&e.propertyName==='grid-template-rows')kill()},{once:false});
+      setTimeout(kill,520);   // запасной вариант, если transitionend не придёт (экономия заряда, скрытая вкладка)
+    }
+    return;
+  }
+  openProv.add(pid);
+  pv.classList.add('open');if(hd)hd.setAttribute('aria-expanded','true');
+  if(!w){
+    w=document.createElement('div');w.className='pvw';
+    w.innerHTML='<div class="pvx">'+pvBodyHtml(PROV[pid])+'</div>';
+    pv.appendChild(w);
+  }
+  void w.offsetHeight;   // фиксируем начальное состояние (0fr), иначе переход не запустится
+  requestAnimationFrame(()=>{if(openProv.has(pid))w.classList.add('on')});
+  /* если карточка раскрылась у нижнего края экрана — мягко подводим её в зону видимости */
+  setTimeout(()=>{
+    const sc=$('#manBody');if(!sc||!openProv.has(pid))return;
+    const r=pv.getBoundingClientRect(),sr=sc.getBoundingClientRect();
+    if(r.bottom>sr.bottom-8){
+      const to=Math.min(sc.scrollTop+(r.bottom-sr.bottom)+20,sc.scrollTop+Math.max(0,r.top-sr.top-70));
+      if(to>sc.scrollTop)sc.scrollTo({top:to,behavior:'smooth'});
+    }
+  },120);
+}
+function updModelCount(pv,pid){
+  const el=pv.querySelector('.mcnt');
+  if(el)el.innerHTML='выбрано <b>'+getModels(pid).length+'</b> из '+allModels(pid).length;
+}
+function addModel(pv,pid){
+  const ni=pv.querySelector('[data-f="newmodel"]'),v=ni?ni.value.trim():'';
+  if(!v)return;
+  const c=S.providers[pid],all=allModels(pid).slice(),en=new Set(getModels(pid));
+  if(all.indexOf(v)<0)all.push(v);
+  en.add(v);
+  c.models=all;c.enabled=all.filter(x=>en.has(x));
+  save();pvRefresh(pid);toast('Модель добавлена');
+}
+const onSet=(ev,fn)=>[$('#setBody'),$('#manBody')].forEach(h=>h.addEventListener(ev,fn));
+onSet('input',e=>{
+  const t=e.target;
+  if(t.dataset.g){
+    if(t.dataset.g==='maxTokens')S.maxTokens=Math.max(0,parseInt(t.value)||4096);else S[t.dataset.g]=t.value;
+    save();return;
+  }
+  const pv=t.closest('[data-pv]');if(!pv||!t.dataset.f)return;
+  const pid=pv.dataset.pv,c=S.providers[pid],f=t.dataset.f;
+  if(f==='mfilter'){
+    t.size=Math.max(6,t.value.length+1);
+    const q=t.value.trim().toLowerCase();
+    pv.querySelectorAll('.mrow').forEach(r=>{r.hidden=!!q&&r.dataset.m.toLowerCase().indexOf(q)<0});
+    return;
+  }
+  if(f==='newmodel')return;
+  if(f==='key'){c.key=t.value.trim();return}
+  else if(f==='base')c.base=t.value.trim();
+  else if(f==='name'){c.name=t.value.trim().slice(0,40);const hn=pv.querySelector('.pvn');if(hn)hn.textContent=provName(pid)}
+  else if(f==='limit')c.limit=Math.max(0,parseInt(t.value)||0);
+  save();
+  const d=pv.querySelector('.dot');if(d)d.classList.toggle('on',isAvail(pid));
+  renderUsage();
+});
+onSet('keydown',e=>{
+  if(e.key!=='Enter')return;
+  const t=e.target;
+  if(t.dataset&&t.dataset.f==='newmodel'){e.preventDefault();const pv=t.closest('[data-pv]');if(pv)addModel(pv,pv.dataset.pv)}
+});
+onSet('change',e=>{
+  const t=e.target;if(t.dataset.f!=='key')return;
+  const pv=t.closest('[data-pv]');if(!pv)return;
+  const pid=pv.dataset.pv,key=t.value.trim();
+  S.providers[pid].key=key;
+  saveCloudKey(pid,key);
+  const d=pv.querySelector('.dot');if(d)d.classList.toggle('on',isAvail(pid));
+  renderUsage();
+});
+onSet('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;
+  const a=b.dataset.act,pv=b.closest('[data-pv]'),pu=b.closest('[data-pid]');
+  const pid=pv?pv.dataset.pv:(pu?pu.dataset.pid:'');
+  if(a==='general'){toggleSettingsGeneral(b)}
+  else if(a==='tog'){if(pv)pvToggle(pv,pid)}
+  else if(a==='eye'){const i=b.parentElement.querySelector('input');i.type=i.type==='password'?'text':'password'}
+  else if(a==='load'){b.disabled=true;const sp=b.querySelector('span');if(sp)sp.textContent='Загрузка…';await loadModels(pid);pvRefresh(pid)}
+  else if(a==='mtog'){
+    const m=b.dataset.m,set=new Set(getModels(pid)),c=S.providers[pid];
+    if(set.has(m))set.delete(m);else set.add(m);
+    c.enabled=allModels(pid).filter(x=>set.has(x));save();
+    b.classList.toggle('on',set.has(m));b.setAttribute('aria-checked',String(set.has(m)));
+    updModelCount(pv,pid);hap();
+  }
+  else if(a==='mdel'){
+    const m=b.dataset.m,c=S.providers[pid],set=new Set(getModels(pid));
+    c.models=allModels(pid).filter(x=>x!==m);set.delete(m);
+    c.enabled=c.models.filter(x=>set.has(x));save();
+    const row=b.closest('.mrow');if(row)row.remove();
+    updModelCount(pv,pid);
+  }
+  else if(a==='madd'){addModel(pv,pid)}
+  else if(a==='openupd'){openUpd()}
+  else if(a==='openwal'){openWallet()}
+  else if(a==='openwalhist'){openWallet(true)}
+  else if(a==='openfb'){openFeedback()}
+  else if(a==='reqcode'){openCodeRequest()}
+  else if(a==='openmanual'){openManual()}
+  else if(a==='bal'){fetchBal(pid,false)}
+  else if(a==='crref'){b.disabled=true;syncManaged().then(()=>{save();renderUsageSafe();toast('Баланс обновлён')}).catch(err=>showError(err,{where:'cloud',title:'Не удалось обновить баланс',noNav:true})).finally(()=>{b.disabled=false})}
+  else if(a==='setredeem'){
+    const i=$('#setCode'),v=i?i.value.trim():'';
+    if(!v){infoBox('Вставьте код','Скопируйте код быстрой настройки или ссылку, которую вам прислали, и вставьте в поле.');return}
+    b.disabled=true;
+    try{if(await redeemCode(v)){toast('Готово! Системное подключение обновлено');renderSettings()}}
+    catch(err){showError(err,{where:'cloud',title:'Не удалось применить код',noNav:true})}
+    b.disabled=false;
+  }
+  else if(a==='resetmanaged'){await resetManagedConn(b)}
+  else if(a==='clearkey'){
+    const ok=await dialog({title:'Очистить поля?',text:'Удалятся ключ и Base URL, лимит сбросится.',ok:'Очистить',danger:true});
+    if(!ok)return;
+    const c=S.providers[pid];
+    c.key='';c.base='';c.limit=0;delete c.models;delete c.enabled;if(PROV[pid].custom)c.name='';
+    delete c.bal;
+    clearWebCaps(pid);save();saveCloudKey(pid,'');pvRefresh(pid);renderUsage();
+  }
+  else if(a==='resetu'){S.providers[pid].used={in:0,out:0};S.providers[pid].by={};save();renderUsage();toast('Счётчик сброшен')}
+  else if(a==='resetall'){const ok=await dialog({title:'Сбросить все счётчики?',ok:'Сбросить'});if(ok){PROVIDERS.forEach(p=>{S.providers[p.id].used={in:0,out:0};S.providers[p.id].by={}});save();renderUsage()}}
+  else if(a==='clearchats'){const ok=await dialog({title:'Удалить все чаты?',text:'Это действие нельзя отменить.',ok:'Удалить',danger:true});if(ok){stopGen();S.chats.forEach(c=>fileDel(chatFileIds(c)));S.chats=[];save();newChat();toast('Чаты удалены')}}
+});
+
+async function fetchBal(pid,silent){
+  const p=PROV[pid],c=S.providers[pid];if(!c.key||!p.balance)return;
+  const base=(c.base||p.base).replace(/\/+$/,''),H={Authorization:'Bearer '+c.key};
+  try{
+    let text='';
+    if(p.balance==='deepseek'){
+      const r=await fetch(base+'/user/balance',{headers:H});
+      if(!r.ok)throw await apiErr(r);
+      const j=await r.json();
+      text=(j.balance_infos||[]).map(b=>b.total_balance+' '+b.currency).join(' · ')||'—';
+    }else{
+      let r=await fetch(base+'/credits',{headers:H});
+      if(r.ok){const d=(await r.json()).data;text='$'+(d.total_credits-d.total_usage).toFixed(2)}
+      else{r=await fetch(base+'/key',{headers:H});if(!r.ok)throw await apiErr(r);const j=await r.json();
+        const d=j.data;text=d.limit_remaining!=null?'$'+Number(d.limit_remaining).toFixed(2):'потрачено $'+Number(d.usage).toFixed(2)}
+    }
+    c.bal={text:text,t:Date.now()};save();
+  }catch(e){
+    delete c.bal;
+    if(!silent)showError(e,{where:'models',provider:p.name,title:'Не удалось проверить баланс',noNav:true});
+  }
+  renderUsage();
+}
+async function loadModels(pid){
+  const p=provOf(pid),c=S.providers[pid],mg=pid==='managed';
+  if(!isAvail(pid)){infoBox('Сначала подключите сервис',p.custom?'Укажите адрес сервиса (Base URL), а затем загрузите список моделей.':'Вставьте API-ключ, а затем загрузите список моделей.');return}
+  const base=mg?'':(c.base||p.base).replace(/\/+$/,'');
+  try{
+    let list=[];
+    if(mg){
+      const r=await managedFetch('models');
+      if(!r.ok)throw await apiErr(r);const j=await r.json();
+      list=p.type==='gemini'
+        ?(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).indexOf('generateContent')>=0).map(m=>m.name.replace(/^models\//,''))
+        :(j.data||[]).map(m=>m.id);
+    }else if(p.type==='oai'){
+      const r=await fetch(base+'/models',{headers:c.key?{Authorization:'Bearer '+c.key}:{}});
+      if(!r.ok)throw await apiErr(r);const j=await r.json();list=(j.data||[]).map(m=>m.id);
+    }else if(p.type==='anthropic'){
+      const r=await fetch(base+'/v1/models?limit=100',{headers:{'x-api-key':c.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}});
+      if(!r.ok)throw await apiErr(r);const j=await r.json();list=(j.data||[]).map(m=>m.id);
+    }else{
+      const r=await fetch(base+'/models?pageSize=200&key='+encodeURIComponent(c.key));
+      if(!r.ok)throw await apiErr(r);const j=await r.json();
+      list=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).indexOf('generateContent')>=0).map(m=>m.name.replace(/^models\//,''));
+    }
+    list=Array.from(new Set(list.filter(Boolean))).sort();
+    if(!list.length){infoBox('Список моделей пуст','Сервис не вернул ни одной модели. Проверьте ключ и адрес сервиса или добавьте модель вручную кнопкой «+».');return}
+    // что было отмечено до загрузки, остаётся отмеченным; остальное пользователь отмечает галочками
+    const prev=new Set(getModels(pid));
+    const extra=Array.from(prev).filter(m=>list.indexOf(m)<0);
+    c.models=list.concat(extra).sort();
+    c.enabled=c.models.filter(m=>prev.has(m));
+    clearWebCaps(pid);
+    openProv.add(pid);save();
+    toast('Загружено моделей: '+list.length+'. Отметьте нужные галочками');
+  }catch(e){showError(e,{where:'models',provider:provName(pid),title:'Не удалось загрузить список моделей',noNav:true})}
+}
+
+
+/* ---------- Кошелёк VEYRA Credits и пополнение (Этапы 4 и 5) ---------- */
+const WAL={data:null,loading:false,scrollHist:false,ts:0,inflight:null};
+const TX_LBL={
+  grant:'Промокод / бонус',
+  purchase:'Покупка (Telegram Stars)',
+  test_purchase:'Тестовая покупка',
+  admin_grant:'Начисление админом',
+  admin_debit:'Списание админом',
+  spend:'Запрос к ИИ'
+};
+function txDesc(tx){
+  let meta={};try{meta=JSON.parse(tx.meta||'{}')||{}}catch(e){}
+  if(tx.type==='spend'){
+    const m=meta.model?String(meta.model).split('/').pop():'Модель';
+    const io=(meta.in||meta.out)?(' · '+fmt(meta.in||0)+' / '+fmt(meta.out||0)+' ток.'):'';
+    return {t:m,s:fbDate(tx.created_at)+io};
+  }
+  if(tx.type==='purchase'||tx.type==='test_purchase'){
+    return {t:TX_LBL[tx.type]+(meta.stars?' ('+meta.stars+' ⭐)':''),s:fbDate(tx.created_at)};
+  }
+  if(tx.type==='grant'&&meta.code){
+    return {t:'Промокод '+meta.code,s:fbDate(tx.created_at)};
+  }
+  return {t:TX_LBL[tx.type]||tx.type,s:fbDate(tx.created_at)+(meta.reason?' · '+meta.reason:'')};
+}
+function toggleTxGroup(btn){
+  const grp=btn&&btn.closest('.tx-grp');if(!grp)return;
+  const open=!grp.classList.contains('open');
+  grp.classList.toggle('open',open);
+  btn.setAttribute('aria-expanded',String(open));
+  const det=grp.querySelector('.tx-gd');
+  if(det)det.hidden=!open;
+  hap();
+}
+function renderTxList(list){
+  if(!list||!list.length)return '<div class="hint" style="text-align:center;padding:18px 8px">Операций пока нет.</div>';
+  const rows=[],groups=new Map();
+  list.forEach(tx=>{
+    if(tx.type==='spend'){
+      let meta={};try{meta=JSON.parse(tx.meta||'{}')||{}}catch(e){}
+      const fullM=meta.model?String(meta.model):'Модель';
+      const shortM=fullM.split('/').pop()||'Модель';
+      let g=groups.get(fullM);
+      if(!g){
+        g={kind:'group',key:fullM,name:shortM,credits:0,inTok:0,outTok:0,count:0,ts:Number(tx.created_at)||0,items:[]};
+        groups.set(fullM,g);
+        rows.push(g);
+      }
+      const amt=Math.abs(Number(tx.amount)||0);
+      const inT=Number(meta.in)||0,outT=Number(meta.out)||0;
+      g.credits+=amt;g.inTok+=inT;g.outTok+=outT;g.count++;
+      if((Number(tx.created_at)||0)>g.ts)g.ts=Number(tx.created_at)||0;
+      g.items.push({amt:amt,inTok:inT,outTok:outT,bal:tx.balance_after,ts:tx.created_at});
+    }else{
+      rows.push({kind:'tx',tx:tx,ts:Number(tx.created_at)||0});
+    }
+  });
+  rows.sort((a,b)=>b.ts-a.ts);
+  return '<div class="tx-list">'+rows.map(r=>{
+    if(r.kind==='group'){
+      const totTok=r.inTok+r.outTok;
+      const sub=[r.count+' запр.',totTok?(fmt(totTok)+' ток.'):''].filter(Boolean).join(' · ');
+      const det=r.items.map(it=>{
+        const io=(it.inTok||it.outTok)?(fmt(it.inTok)+' / '+fmt(it.outTok)+' ток.'):'';
+        return '<div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+(io?'<small>'+esc(io)+'</small>':'')+'</div>'+
+          '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+fmtCr(it.bal)+'</small></div></div>';
+      }).join('');
+      return '<div class="tx-grp">'+
+        '<button class="tx-gh" data-txg aria-expanded="false">'+
+          '<div class="tx-l"><b>'+esc(r.name)+'</b><small>'+esc(sub)+'</small></div>'+
+          '<div class="tx-r"><b class="neg">−'+fmtCr(r.credits)+'</b><small>всего</small></div>'+
+          '<span class="tx-chev">'+ic('chev',16)+'</span>'+
+        '</button>'+
+        '<div class="tx-gd" hidden>'+det+'</div>'+
+      '</div>';
+    }
+    const tx=r.tx,d=txDesc(tx),amt=Number(tx.amount)||0,pos=amt>=0;
+    return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
+      '<div class="tx-r"><b class="'+(pos?'pos':'neg')+'">'+(pos?'+':'−')+fmtCr(Math.abs(amt))+'</b>'+
+      '<small>Остаток: '+fmtCr(tx.balance_after)+'</small></div></div>';
+  }).join('')+'</div>';
+}
+async function resetManagedConn(btn){
+  if(!isAvail('managed'))return;
+  const ok=await dialog({title:'Сбросить системный ключ?',text:'Скрытое системное подключение ('+provName('managed')+') будет удалено из вашего аккаунта, а его счётчик токенов обнулится.',ok:'Сбросить',danger:true});
+  if(!ok)return;
+  if(btn)btn.disabled=true;
+  try{
+    await cloudJson('DELETE','/managed');
+    const c=S.providers.managed;
+    c.meta=null;c.key='';c.base='';c.name='';c.limit=0;
+    c.used={in:0,out:0};c.by={};delete c.models;delete c.enabled;delete c.bal;
+    clearWebCaps('managed');
+    if(S.lastModel&&S.lastModel.indexOf('managed|')===0)S.lastModel='';
+    const av=avail();
+    if(cur&&(!cur.model||!av.includes(cur.model)))cur.model=av.includes(S.lastModel)?S.lastModel:(av[0]||'');
+    try{const stored=JSON.parse(JSON.stringify(S));PROVIDERS.forEach(p=>{if(stored.providers[p.id])stored.providers[p.id].key=''});localStorage.setItem(KEY,JSON.stringify(stored))}catch(e){}
+    save();renderTop();renderSettings();syncDrawerWal();
+    if($('#wallet')&&$('#wallet').classList.contains('open'))await loadWallet(true);
+    hap('medium');toast('Системное подключение сброшено');
+  }catch(err){
+    if(btn)btn.disabled=false;
+    showError(err,{where:'cloud',title:'Не удалось сбросить системный ключ',noNav:true});
+  }
+}
+function renderWallet(){
+  const el=$('#walBody');if(!el)return;
+  const d=WAL.data,c=S.providers.managed;
+  const cr=d||c.credits||{balance:0,total_granted:0,total_spent:0};
+  const bal=Math.max(0,Number(cr.balance)||0),gr=Math.max(bal,Number(cr.total_granted)||0);
+  const pc=gr>0?Math.min(100,bal/gr*100):0;
+  const cachedMeta=(S.walMeta&&typeof S.walMeta==='object')?S.walMeta:null;
+  const pkgs=(d&&Array.isArray(d.packages))?d.packages:(cachedMeta&&Array.isArray(cachedMeta.packages)?cachedMeta.packages:[]);
+  const testMode=d?!!d.test_mode:!!(cachedMeta&&cachedMeta.test_mode);
+
+  const pkgHtml=pkgs.length
+    ?'<div class="pkg-grid">'+pkgs.map((p,idx)=>{
+        const badgeText=(p.badge&&String(p.badge).trim())||(idx===0||p.id==='pack_200k'?'Базовый':'');
+        const isBase=!!(badgeText&&/базов/i.test(badgeText));
+        const pop=!!(badgeText&&/попул/i.test(badgeText));
+        return '<button class="pkg'+(pop?' pop':'')+'" data-w="buy" data-pkg="'+esc(p.id)+'">'+
+          (badgeText?'<span class="pkg-b'+(isBase?' base':'')+'">'+esc(badgeText)+'</span>':'')+
+          '<div><div class="pkg-t">'+esc(p.title||'Пакет')+'</div><div class="pkg-cr">'+fmtCr(p.credits)+'<small>VEYRA Credits</small></div></div>'+
+          '<span class="pkg-st">'+p.stars+' ⭐</span></button>';
+      }).join('')+'</div>'
+    :(WAL.loading?'<div class="hint" style="text-align:center">Загрузка пакетов…</div>':'<div class="hint">Пакеты пополнения пока не настроены.</div>');
+
+  const quickHtml=
+    '<h3>Быстрая настройка</h3><div class="gb"><label>Промокод или ссылка</label>'+
+    '<input id="walCode" class="cn-promo" placeholder="Промокод" autocomplete="off" autocapitalize="off" spellcheck="false">'+
+    '<div class="btns" style="flex-wrap:nowrap;align-items:center"><button class="btn pri" data-w="redeem" style="flex:1;text-align:center">Применить код</button>'+
+    (isAvail('managed')?'<button class="btn dan" data-w="resetmanaged" aria-label="Сбросить системное подключение" title="Сбросить системное подключение" style="flex:none;width:40px;height:40px;padding:0;border-radius:50%;display:grid;place-items:center">'+ic('trash',18)+'</button>':'')+
+    '</div>'+
+    (!isAdmin?'<div class="btns" style="margin-top:8px"><button class="btn" data-w="reqcode" style="width:100%;text-align:center">Отправить заявку на код</button></div>':'')+
+    '<p class="hint" style="margin:8px 0 0">'+(isAvail('managed')?'Активно системное подключение ('+esc(provName('managed'))+'). Нажмите на корзину, чтобы сбросить его.':'Данные сохраняются в скрытое системное подключение.')+'</p></div>';
+
+  el.innerHTML=
+    '<div class="uc wal-hero">'+
+      '<div class="wal-lbl">Текущий баланс</div>'+
+      '<div class="wal-num">'+fmtCr(bal)+'</div>'+
+      '<div class="wal-unit">VEYRA Credits</div>'+
+      '<div class="wal-sub"><span>Начислено: '+fmtCr(cr.total_granted)+'</span><span>Потрачено: '+fmtCr(cr.total_spent)+'</span></div>'+
+      (gr>0?'<div class="bar" style="margin-top:12px"><i class="'+(pc<15||bal<=0?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>':'')+
+      (testMode?'<div class="wal-mode">🧪 Тестовый режим · реальные ⭐ не списываются</div>':'')+
+    '</div>'+
+    '<h3>Пополнить через Telegram Stars</h3>'+pkgHtml+
+    '<p class="hint">'+(testMode?'Сейчас включён тестовый режим оплаты: вы можете нажать на любой пакет и проверить зачисление без списания реальных Telegram Stars.':'Кредиты зачисляются автоматически сразу после подтверждения оплаты в Telegram Stars.')+'</p>'+
+    quickHtml+
+    '<h3 id="walHistHead">История операций</h3>'+(WAL.loading&&!d?'<div class="hint" style="text-align:center">Загрузка истории…</div>':renderTxList(d&&d.transactions));
+
+  if(WAL.scrollHist){
+    WAL.scrollHist=false;
+    const hh=$('#walHistHead');
+    if(hh)setTimeout(()=>hh.scrollIntoView({behavior:'smooth',block:'start'}),80);
+  }
+}
+async function loadWallet(silent){
+  if(WAL.inflight)return WAL.inflight;
+  WAL.loading=true;
+  const walOpen=$('#wallet')&&$('#wallet').classList.contains('open');
+  const rb=$('#walRefresh');
+  if(rb&&!silent)rb.classList.add('spin');
+  if(walOpen&&!WAL.data)renderWallet();
+  const p=(async()=>{
+    try{
+      const j=await cloudJson('GET','/credits');
+      WAL.data=j;WAL.ts=Date.now();
+      S.providers.managed.credits={enabled:j.enabled,balance:j.balance,reserved:j.reserved,available:j.available,total_granted:j.total_granted,total_spent:j.total_spent};
+      if(Array.isArray(j.packages))S.walMeta={packages:j.packages,test_mode:!!j.test_mode};
+      save();renderUsageSafe();syncDrawerWal();
+    }catch(e){
+      if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить кошелёк',noNav:true});
+    }finally{
+      WAL.loading=false;WAL.inflight=null;
+      if(rb)rb.classList.remove('spin');
+      if($('#wallet')&&$('#wallet').classList.contains('open'))renderWallet();
+    }
+  })();
+  WAL.inflight=p;
+  return p;
+}
+function openWallet(scrollHist){
+  WAL.scrollHist=!!scrollHist;
+  if($('#wallet').classList.contains('open')){
+    if(!WAL.ts||Date.now()-WAL.ts>15000)loadWallet(true);
+    return;
+  }
+  $('#wallet').classList.add('open');pushLayer(closeWallet);
+  renderWallet();
+  if(!WAL.data)loadWallet(false);
+  else if(Date.now()-WAL.ts>25000)loadWallet(true);
+}
+function closeWallet(){
+  if(!$('#wallet').classList.contains('open'))return;
+  $('#wallet').classList.remove('open');popLayer(closeWallet);
+}
+async function buyPackage(pkgId,btn){
+  if(btn)btn.disabled=true;
+  try{
+    const inv=await cloudJson('POST','/payments/invoice',{package_id:pkgId});
+    const pkg=inv.package||{};
+    if(inv.mode==='test'){
+      const act=await notice({icon:'ok',title:'Тестовая оплата',
+        text:'Пакет «'+(pkg.title||'VEYRA Credits')+'»: +'+fmtCr(pkg.credits)+' VEYRA Credits за '+pkg.stars+' ⭐.\n\nРеальные Telegram Stars НЕ спишутся — это полная имитация оплаты и зачисления на баланс.',
+        actions:[{id:'pay',label:'Подтвердить тест (+'+fmtCr(pkg.credits)+' Cr)',kind:'pri'},{id:'cancel',label:'Отмена',kind:'ghost'}],dismiss:'cancel'});
+      if(act==='pay'){
+        const res=await cloudJson('POST','/payments/test-complete',{payment_id:inv.payment_id});
+        if(res.credits){S.providers.managed.credits=res.credits;save();renderUsageSafe();syncDrawerWal()}
+        hap('medium');toast('Тест пройден: +'+fmtCr(res.added)+' VEYRA Credits');
+        await loadWallet(true);
+      }
+    }else if(inv.mode==='stars'&&inv.invoice_url){
+      if(tg&&tg.openInvoice){
+        tg.openInvoice(inv.invoice_url,async status=>{
+          if(status==='paid'){
+            hap('medium');toast('Оплата прошла! Зачисляем кредиты…');
+            for(let k=0;k<6;k++){
+              await sleepMs(700);
+              try{
+                const st=await cloudJson('GET','/payments/status?id='+encodeURIComponent(inv.payment_id));
+                if(st.status==='paid'){
+                  if(st.credits){S.providers.managed.credits=st.credits;save();renderUsageSafe();syncDrawerWal()}
+                  await loadWallet(true);
+                  toast('Начислено +'+fmtCr(st.added)+' VEYRA Credits!');
+                  return;
+                }
+              }catch(e){}
+            }
+            await loadWallet(true);
+          }else if(status==='failed'){
+            warnBox('Оплата не прошла','Telegram не завершил платёж. Попробуйте ещё раз.');
+          }
+        });
+      }else{
+        infoBox('Откройте в Telegram','Оплата через Telegram Stars работает только внутри клиента Telegram.');
+      }
+    }
+  }catch(err){
+    showError(err,{where:'cloud',title:'Не удалось оформить оплату',noNav:true});
+  }
+  if(btn)btn.disabled=false;
+}
+$('#walBack').innerHTML=ic('back',24);
+$('#walBack').addEventListener('click',closeWallet);
+$('#walRefresh').innerHTML=ic('refresh',20);
+$('#walRefresh').addEventListener('click',()=>{hap();loadWallet(false)});
+$('#walBody').addEventListener('click',async e=>{
+  const tgBtn=e.target.closest('[data-txg]');
+  if(tgBtn){toggleTxGroup(tgBtn);return}
+  const b=e.target.closest('[data-w]');if(!b)return;
+  const a=b.dataset.w;
+  if(a==='buy'){await buyPackage(b.dataset.pkg,b)}
+  else if(a==='reqcode'){openCodeRequest()}
+  else if(a==='resetmanaged'){await resetManagedConn(b)}
+  else if(a==='redeem'){
+    const ci=$('#walCode'),v=ci?ci.value.trim():'';
+    if(!v){infoBox('Введите промокод','Вставьте промокод или ссылку быстрой настройки.');return}
+    b.disabled=true;
+    try{if(await redeemCode(v)){if(ci)ci.value='';toast('Готово! Системное подключение обновлено');await loadWallet(true)}}
+    catch(err){showError(err,{where:'cloud',title:'Не удалось применить промокод',noNav:true})}
+    b.disabled=false;
+  }
+});
+
