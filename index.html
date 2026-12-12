@@ -8,7 +8,7 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="css/core.css?v=35">
 <link rel="stylesheet" href="css/components.css?v=35">
-<link rel="stylesheet" href="css/surfaces.css?v=40">
+<link rel="stylesheet" href="css/surfaces.css?v=42">
 <link rel="stylesheet" href="css/glass.css?v=35">
 </head>
 <body>
@@ -68,14 +68,31 @@
     </div>
     <div id="fbPageBody">
       <div id="fbReqPane">
+        <div class="gb ntf-box ntf-inline">
+          <div class="ntf-row"><div class="ntf-lbl"><b>Уведомления о заявках</b><small>Присылать в бот при новой заявке на код</small></div><button class="ntf-sw" id="ntfReq" data-u="ntftog" data-k="req" role="switch" aria-checked="true" aria-label="Уведомления о заявках"><i></i></button></div>
+        </div>
         <div class="uh-row" id="fbReqHead" style="margin-top:4px"><h3 id="fbReqTitle">Заявки и коды</h3><div style="display:flex;align-items:center;gap:8px;margin-left:auto"><button class="btn sm" id="fbReqReadAll" data-fba="readall" data-scope="req" hidden>Прочитать все</button><button class="fb-arch-link" id="fbArchBtn" data-fba="arch">Архив</button></div></div>
         <div id="fbReqList"></div>
         <div id="qSection"></div>
       </div>
       <div id="fbRevPane" hidden>
+        <div class="gb ntf-box ntf-inline">
+          <div class="ntf-row"><div class="ntf-lbl"><b>Уведомления об отзывах</b><small>Отзывы, предложения и сообщения об ошибках</small></div><button class="ntf-sw" id="ntfRev" data-u="ntftog" data-k="rev" role="switch" aria-checked="true" aria-label="Уведомления об отзывах"><i></i></button></div>
+        </div>
         <div class="uh-row" id="fbRevHead" style="margin-top:4px"><h3>Отзывы</h3><button class="btn sm" id="fbRevReadAll" data-fba="readall" data-scope="rev" hidden>Прочитать все</button></div>
         <div id="fbRevList"></div>
       </div>
+    </div>
+  </section>
+
+  <section id="relPage">
+    <div class="rel-sticky">
+      <div class="sh"><button class="ib" id="relBack" aria-label="Назад"></button><h2>Обновления</h2></div>
+      <div class="fb-tabs" id="relTabs"></div>
+    </div>
+    <div id="relPageBody">
+      <div id="relCastPane"></div>
+      <div id="relPatchPane" hidden></div>
     </div>
   </section>
 
@@ -134,10 +151,10 @@
 <input type="file" id="upFile" hidden multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4">
 <input type="file" id="file" hidden multiple>
 
-<script defer src="js/core.js?v=41"></script>
+<script defer src="js/core.js?v=42"></script>
 <script defer src="js/chat.js?v=32"></script>
 <script defer src="js/settings.js?v=32"></script>
-<script defer src="js/admin.js?v=40"></script>
+<script defer src="js/admin.js?v=42"></script>
 <script defer src="js/finance.js?v=32"></script>
 <script defer src="js/init.js?v=32"></script>
 </body>
