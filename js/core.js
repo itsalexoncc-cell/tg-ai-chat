@@ -728,7 +728,6 @@ if(window.MutationObserver){
 }
 // Случайный вариант раскладки сезонных украшений (например, сугробов) на текущую сессию
 try{document.documentElement.dataset.snowLayout=String(Math.floor(Math.random()*3))}catch(e){}
-
 function startSeasonFx(effect){
   effect=String(effect||'none').toLowerCase();
   if(effect==='none'||(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)){
@@ -746,7 +745,7 @@ function startSeasonFx(effect){
   cv.hidden=false;
   const ctx=cv.getContext('2d');if(!ctx)return;
   const resize=()=>{
-    /* dpr=1 снижает нагрузку на GPU в 4 раза — для мягких снежинок и частиц этого достаточно */
+    /* dpr=1 снижает нагрузку на GPU до 4x — идеально для лёгких фоновых частиц */
     SFX.w=window.innerWidth;SFX.h=window.innerHeight;
     cv.width=SFX.w;cv.height=SFX.h;
     ctx.setTransform(1,0,0,1,0,0);
@@ -760,52 +759,278 @@ function startSeasonFx(effect){
       else if(SFX.mode!=='none'&&!SFX.raf&&SFX.tick&&!isAdminViewOpen()){SFX.last=0;SFX.raf=requestAnimationFrame(SFX.tick)}
     });
   }
-  const count=effect==='rain'?34:effect==='stars'?28:effect==='leaves'?18:effect==='petals'?24:26;
-  SFX.parts=[];
-  for(let i=0;i<count;i++){
-    const op=0.28+Math.random()*0.52;
-    const hue=Math.random();
-    let colD='',colL='';
-    if(effect==='snow'){
-      colD='rgba(240,249,255,'+op.toFixed(2)+')';
-      colL='rgba(148,184,224,'+(op*0.85).toFixed(2)+')';
+
+  /* Режимы коротких вылетов строго вдоль краёв экрана (не заходят в центр) */
+  const EDGE_MODES=new Set(['leaves','halloween','petals','easter','solstice']);
+  const isEdge=EDGE_MODES.has(effect);
+
+  function spawnEdgeParticle(p,initial){
+    const W=SFX.w||360, H=SFX.h||640;
+    const side=Math.random()<0.5?-1:1;          // -1 = левый край, +1 = правый край
+    const maxReach=Math.min(72,Math.max(28,W*0.16)); // максимум 16% от края — центр всегда чист
+    p.side=side;
+    p.reach=maxReach*(0.48+Math.random()*0.52);
+    p.swirl=5+Math.random()*9;
+    p.ph=Math.random()*Math.PI*2;
+    p.rot=Math.random()*Math.PI*2;
+    p.vrot=(Math.random()<0.5?-1:1)*(1.8+Math.random()*2.6);
+    p.flip=Math.random()*Math.PI*2;
+    p.vflip=2.2+Math.random()*2.8;
+    p.life=0;
+    p.wait=initial?(Math.random()*2.8):(0.7+Math.random()*2.6);
+
+    if(effect==='leaves'){
+      p.kind=Math.random()<0.55?'maple':'oak';
+      p.y0=H*(0.06+Math.random()*0.72);
+      p.dy=55+Math.random()*75;                 // плавно вниз по дуге
+      p.maxLife=2.0+Math.random()*1.3;          // короткий цикл 2–3.3 сек
+      p.r=5.2+Math.random()*3.6;
+      const pal=['#f59e0b','#ea580c','#d97706','#b45309','#be123c'];
+      p.col=pal[Math.floor(Math.random()*pal.length)];
+      p.op=0.68+Math.random()*0.26;
+    }else if(effect==='halloween'){
+      const isBat=p.slot<2;                     // максимум 2 редкие летучие мыши
+      p.kind=isBat?'bat':'ember';
+      if(isBat){
+        p.y0=H*(0.10+Math.random()*0.52);
+        p.dy=(Math.random()-0.5)*70;
+        p.maxLife=2.0+Math.random()*1.1;
+        p.wait=initial?(1.2+Math.random()*3.5):(2.6+Math.random()*4.2);
+        p.r=7+Math.random()*3.5;
+        p.col='#1f1630';
+        p.op=0.78;
+      }else{
+        p.y0=H*(0.45+Math.random()*0.50);
+        p.dy=-(75+Math.random()*95);            // искорки-угольки медленно поднимаются вверх
+        p.maxLife=1.9+Math.random()*1.3;
+        p.r=1.8+Math.random()*1.9;
+        p.col=Math.random()<0.82?'#ff7518':'#a3e635';
+        p.op=0.72+Math.random()*0.25;
+      }
     }else if(effect==='petals'){
-      colD=colL=hue>0.5?('rgba(249,168,212,'+op.toFixed(2)+')'):('rgba(253,186,216,'+op.toFixed(2)+')');
-    }else if(effect==='leaves'){
-      colD=colL=hue>0.6?('rgba(245,158,11,'+op.toFixed(2)+')'):hue>0.3?('rgba(234,88,12,'+op.toFixed(2)+')'):('rgba(217,119,6,'+op.toFixed(2)+')');
-    }else if(effect==='rain'){
-      colD='rgba(186,230,253,'+(op*0.42).toFixed(2)+')';
-      colL='rgba(59,130,246,'+(op*0.35).toFixed(2)+')';
+      p.kind='sakura';
+      p.y0=H*(0.04+Math.random()*0.72);
+      p.dy=70+Math.random()*90;                 // диагональный тёплый ветер
+      p.maxLife=2.1+Math.random()*1.3;
+      p.r=4.6+Math.random()*3.0;
+      const pal=['#fbcfe8','#f9a8d4','#fde2ec','#fed7aa'];
+      p.col=pal[Math.floor(Math.random()*pal.length)];
+      p.op=0.68+Math.random()*0.26;
+    }else if(effect==='easter'){
+      const rnd=Math.random();
+      p.kind=rnd<0.45?'confetti':rnd<0.75?'daisy':'sunbeam';
+      p.y0=H*(0.08+Math.random()*0.76);
+      p.dy=p.kind==='sunbeam'?(-20+Math.random()*40):(45+Math.random()*65);
+      p.maxLife=2.0+Math.random()*1.4;
+      p.r=p.kind==='sunbeam'?(6+Math.random()*5):(3.2+Math.random()*2.6);
+      const pal=['#6ee7b7','#fde68a','#c4b5fd','#7dd3fc','#fbcfe8'];
+      p.col=pal[Math.floor(Math.random()*pal.length)];
+      p.op=p.kind==='sunbeam'?(0.26+Math.random()*0.18):(0.68+Math.random()*0.25);
+    }else{ /* solstice */
+      p.kind='solstice';
+      p.y0=H*(0.30+Math.random()*0.64);
+      p.dy=-(55+Math.random()*85);              // светлячки всплывают снизу вверх; боке мягко плывёт
+      p.maxLife=2.2+Math.random()*1.4;
+      p.r=2.2+Math.random()*2.4;
+      p.col=Math.random()<0.7?'#fde047':'#fb923c';
+      p.op=0.62+Math.random()*0.30;
     }
-    SFX.parts.push({
-      x:Math.random()*SFX.w,
-      y:Math.random()*SFX.h,
-      r:effect==='rain'?(10+Math.random()*10):(effect==='leaves'?(5+Math.random()*5):(effect==='petals'?(4+Math.random()*4):(1.6+Math.random()*2.6))),
-      vy:effect==='rain'?(260+Math.random()*140):(effect==='stars'?0:(18+Math.random()*28)),
-      vx:effect==='rain'?-35:(effect==='stars'?0:(-9+Math.random()*18)),
-      ph:Math.random()*Math.PI*2,
-      sp:0.6+Math.random()*1.3,
-      rot:Math.random()*Math.PI*2,
-      vrot:(Math.random()-.5)*1.3,
-      op:op,
-      colD:colD,
-      colL:colL
-    });
   }
-  const FRAME_MS=32;   // ~30 FPS вместо 60–120 Гц: экономия батареи до 4× без потери плавности
+
+  SFX.parts=[];
+  if(isEdge){
+    /* Всего 9–11 слотов, причём часть отдыхает в cooldown -> одновременно ~4–6 лёгких частиц */
+    const count=effect==='halloween'?10:effect==='solstice'?9:10;
+    for(let i=0;i<count;i++){
+      const p={slot:i};
+      spawnEdgeParticle(p,true);
+      SFX.parts.push(p);
+    }
+  }else{
+    const count=effect==='rain'?32:effect==='stars'?26:24;
+    for(let i=0;i<count;i++){
+      const op=0.28+Math.random()*0.50;
+      SFX.parts.push({
+        x:Math.random()*SFX.w,
+        y:Math.random()*SFX.h,
+        r:effect==='rain'?(10+Math.random()*9):(1.6+Math.random()*2.5),
+        vy:effect==='rain'?(260+Math.random()*130):(effect==='stars'?0:(18+Math.random()*26)),
+        vx:effect==='rain'?-35:(effect==='stars'?0:(-8+Math.random()*16)),
+        ph:Math.random()*Math.PI*2,
+        sp:0.6+Math.random()*1.2,
+        op:op,
+        colD:effect==='rain'?('rgba(186,230,253,'+(op*0.42).toFixed(2)+')'):('rgba(240,249,255,'+op.toFixed(2)+')'),
+        colL:effect==='rain'?('rgba(59,130,246,'+(op*0.35).toFixed(2)+')'):('rgba(148,184,224,'+(op*0.85).toFixed(2)+')')
+      });
+    }
+  }
+
+  /* Векторные быстрые отрисовщики без shadowBlur */
+  function drawLeaf(ctx,r,kind){
+    ctx.beginPath();
+    if(kind==='maple'){
+      ctx.moveTo(0,-r);
+      ctx.lineTo(r*0.35,-r*0.25);
+      ctx.lineTo(r*0.95,-r*0.35);
+      ctx.lineTo(r*0.5,r*0.18);
+      ctx.lineTo(r*0.72,r*0.72);
+      ctx.lineTo(0,r*0.42);
+      ctx.lineTo(-r*0.72,r*0.72);
+      ctx.lineTo(-r*0.5,r*0.18);
+      ctx.lineTo(-r*0.95,-r*0.35);
+      ctx.lineTo(-r*0.35,-r*0.25);
+      ctx.closePath();
+    }else{
+      ctx.ellipse(0,0,r*0.92,r*0.48,0,0,Math.PI*2);
+    }
+    ctx.fill();
+  }
+  function drawBat(ctx,r,flap){
+    const wy=Math.sin(flap)*r*0.45;
+    ctx.beginPath();
+    ctx.moveTo(0,-r*0.18);
+    ctx.quadraticCurveTo(r*0.45,-r*0.7+wy,r,wy);
+    ctx.quadraticCurveTo(r*0.55,r*0.25,r*0.22,r*0.15);
+    ctx.lineTo(0,r*0.35);
+    ctx.lineTo(-r*0.22,r*0.15);
+    ctx.quadraticCurveTo(-r*0.55,r*0.25,-r,wy);
+    ctx.quadraticCurveTo(-r*0.45,-r*0.7+wy,0,-r*0.18);
+    ctx.closePath();
+    ctx.fill();
+  }
+  function drawSakuraPetal(ctx,r){
+    ctx.beginPath();
+    ctx.moveTo(0,-r);
+    ctx.bezierCurveTo(r*0.75,-r*0.6,r*0.7,r*0.55,0,r*0.88);
+    ctx.bezierCurveTo(-r*0.7,r*0.55,-r*0.75,-r*0.6,0,-r);
+    ctx.fill();
+  }
+  function drawDaisy(ctx,r){
+    ctx.fillStyle='#ffffff';
+    for(let k=0;k<5;k++){
+      const a=k*1.2566;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a)*r*0.58,Math.sin(a)*r*0.58,r*0.42,0,Math.PI*2);
+      ctx.fill();
+    }
+    ctx.fillStyle='#facc15';
+    ctx.beginPath();ctx.arc(0,0,r*0.34,0,Math.PI*2);ctx.fill();
+  }
+
+  let canvasDirty=true;
+  const FRAME_MS=38; // ~26 FPS: минимальный расход батареи при плавном движении
   function tick(now){
     if(SFX.mode!==effect||document.hidden||isAdminViewOpen()){SFX.raf=0;return}
     SFX.raf=requestAnimationFrame(tick);
     if(SFX.last&&now-SFX.last<FRAME_MS)return;
-    const dt=SFX.last?Math.min(0.08,Math.max(0.016,(now-SFX.last)/1000)):0.033;
+    const dt=SFX.last?Math.min(0.08,Math.max(0.016,(now-SFX.last)/1000)):0.038;
     SFX.last=now;
-    ctx.clearRect(0,0,SFX.w,SFX.h);
     const light=currentTheme==='light';
+
+    if(isEdge){
+      let anyVisible=false;
+      for(let i=0;i<SFX.parts.length;i++){
+        const p=SFX.parts[i];
+        if(p.wait>0){p.wait-=dt;continue}
+        p.life+=dt;
+        if(p.life>=p.maxLife){spawnEdgeParticle(p,false);continue}
+        anyVisible=true;
+      }
+      if(!anyVisible){
+        if(canvasDirty){ctx.clearRect(0,0,SFX.w,SFX.h);canvasDirty=false}
+        return;
+      }
+      ctx.clearRect(0,0,SFX.w,SFX.h);
+      canvasDirty=true;
+
+      for(let i=0;i<SFX.parts.length;i++){
+        const p=SFX.parts[i];
+        if(p.wait>0||p.life<=0)continue;
+        const t=p.life/p.maxLife;                    // 0 -> 1
+        const env=Math.sin(t*Math.PI);               // 0 у края -> 1 в пике дуги -> 0 обратно за край
+        p.rot+=p.vrot*dt;
+        p.flip+=p.vflip*dt;
+        const swirl=Math.sin(t*Math.PI*2+p.ph)*p.swirl*env;
+        const depth=env*p.reach+swirl;
+        const x=p.side<0?(-10+depth):(SFX.w+10-depth);
+        const y=p.y0+p.dy*t+Math.cos(t*Math.PI*2+p.ph)*6*env;
+        const alpha=p.op*Math.min(1,env*1.6);
+        if(alpha<0.03)continue;
+
+        ctx.save();
+        ctx.globalAlpha=alpha;
+        if(effect==='leaves'){
+          ctx.translate(x,y);ctx.rotate(p.rot);
+          ctx.scale(0.35+0.65*Math.abs(Math.cos(p.flip)),1);
+          ctx.fillStyle=p.col;
+          drawLeaf(ctx,p.r,p.kind);
+        }else if(effect==='halloween'){
+          if(p.kind==='bat'){
+            ctx.translate(x,y);
+            ctx.rotate(p.side<0?-0.18:0.18);
+            ctx.fillStyle=light?'#3b0764':'#1e1233';
+            drawBat(ctx,p.r,p.life*14+p.ph);
+          }else{
+            const pulse=0.65+0.35*Math.sin(p.life*9+p.ph);
+            ctx.fillStyle=p.col;
+            ctx.globalAlpha=alpha*0.24*pulse;
+            ctx.beginPath();ctx.arc(x,y,p.r*2.4,0,Math.PI*2);ctx.fill();
+            ctx.globalAlpha=alpha*pulse;
+            ctx.beginPath();ctx.arc(x,y,p.r,0,Math.PI*2);ctx.fill();
+          }
+        }else if(effect==='petals'){
+          ctx.translate(x,y);ctx.rotate(p.rot);
+          ctx.scale(0.38+0.62*Math.abs(Math.cos(p.flip)),1);
+          ctx.fillStyle=p.col;
+          drawSakuraPetal(ctx,p.r);
+        }else if(effect==='easter'){
+          ctx.translate(x,y);
+          if(p.kind==='daisy'){
+            ctx.rotate(p.rot*0.6);
+            drawDaisy(ctx,p.r);
+          }else if(p.kind==='sunbeam'){
+            ctx.fillStyle=light?'#fde047':'#fef08a';
+            ctx.beginPath();ctx.arc(0,0,p.r*1.8,0,Math.PI*2);ctx.fill();
+            ctx.globalAlpha=alpha*0.65;
+            ctx.beginPath();ctx.arc(0,0,p.r*0.9,0,Math.PI*2);ctx.fill();
+          }else{
+            ctx.rotate(p.rot);
+            ctx.scale(0.35+0.65*Math.abs(Math.cos(p.flip)),1);
+            ctx.fillStyle=p.col;
+            ctx.fillRect(-p.r*0.75,-p.r*0.42,p.r*1.5,p.r*0.84);
+          }
+        }else if(effect==='solstice'){
+          const pulse=0.55+0.45*Math.sin(p.life*5.5+p.ph);
+          if(light){
+            /* Светлая тема: мягкие золотистые блики боке */
+            const br=p.r*3.0;
+            ctx.fillStyle='#fbbf24';
+            ctx.globalAlpha=alpha*0.20*pulse;
+            ctx.beginPath();ctx.arc(x,y,br,0,Math.PI*2);ctx.fill();
+            ctx.fillStyle='#fef3c7';
+            ctx.globalAlpha=alpha*0.36*pulse;
+            ctx.beginPath();ctx.arc(x,y,br*0.52,0,Math.PI*2);ctx.fill();
+          }else{
+            /* Тёмная тема: мерцающие светлячки, всплывающие снизу вверх */
+            ctx.fillStyle=p.col;
+            ctx.globalAlpha=alpha*0.24*pulse;
+            ctx.beginPath();ctx.arc(x,y,p.r*2.6,0,Math.PI*2);ctx.fill();
+            ctx.fillStyle='#fef9c3';
+            ctx.globalAlpha=alpha*pulse;
+            ctx.beginPath();ctx.arc(x,y,p.r*0.9,0,Math.PI*2);ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+      return;
+    }
+
+    /* Классические режимы (snow, stars, rain) */
+    ctx.clearRect(0,0,SFX.w,SFX.h);
     if(effect==='rain')ctx.lineWidth=1.1;
     for(let i=0;i<SFX.parts.length;i++){
       const p=SFX.parts[i];
       p.ph+=p.sp*dt;
-      p.rot+=p.vrot*dt;
       if(effect==='stars'){
         const a=p.op*(0.35+0.65*(0.5+0.5*Math.sin(p.ph*2.2)));
         ctx.fillStyle=light?('rgba(59,130,246,'+a.toFixed(2)+')'):('rgba(255,250,220,'+a.toFixed(2)+')');
@@ -813,23 +1038,13 @@ function startSeasonFx(effect){
         continue;
       }
       p.y+=p.vy*dt;
-      p.x+=(p.vx+Math.sin(p.ph)*15)*dt;
+      p.x+=(p.vx+Math.sin(p.ph)*14)*dt;
       if(p.y>SFX.h+16){p.y=-14;p.x=Math.random()*SFX.w}
       if(p.x>SFX.w+16)p.x=-14;
       if(p.x<-16)p.x=SFX.w+14;
       if(effect==='snow'){
         ctx.fillStyle=light?p.colL:p.colD;
         ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();
-      }else if(effect==='petals'){
-        ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.rot);
-        ctx.fillStyle=p.colD;
-        ctx.beginPath();ctx.ellipse(0,0,p.r,p.r*0.58,0,0,Math.PI*2);ctx.fill();
-        ctx.restore();
-      }else if(effect==='leaves'){
-        ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.rot);
-        ctx.fillStyle=p.colD;
-        ctx.beginPath();ctx.ellipse(0,0,p.r,p.r*0.52,0,0,Math.PI*2);ctx.fill();
-        ctx.restore();
       }else if(effect==='rain'){
         ctx.strokeStyle=light?p.colL:p.colD;
         ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x-2.5,p.y+p.r);ctx.stroke();
