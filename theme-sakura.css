@@ -1,0 +1,235 @@
+/* @theme-name: Весна: Сакура 🌸 */
+/* @theme-desc: Конец марта – начало апреля · Лепестки на ветру, перламутр и роса */
+/* @theme-effect: petals */
+/* @theme-accent: #f472b6 */
+/* @theme-order: 2 */
+/* @theme-dates: конец марта – начало апреля */
+
+:root{
+  --bg:#190f18;
+  --fade:rgba(25,15,24,.64);
+  --acc:#f472b6;
+  --amb:
+    radial-gradient(62% 40% at 14% 6%,rgba(244,114,182,.42),transparent 72%),
+    radial-gradient(54% 36% at 92% 24%,rgba(251,146,60,.26),transparent 72%),
+    radial-gradient(64% 42% at 10% 66%,rgba(192,132,252,.24),transparent 74%),
+    radial-gradient(56% 36% at 90% 92%,rgba(249,168,212,.26),transparent 72%),
+    radial-gradient(48% 30% at 45% 100%,rgba(253,186,116,.20),transparent 72%);
+  --flt-bg:linear-gradient(150deg,rgba(253,242,248,.16),rgba(249,168,212,.06) 45%,rgba(254,215,170,.10)),linear-gradient(rgba(42,20,38,.42),rgba(42,20,38,.42));
+  --flt-bg-hi:linear-gradient(150deg,rgba(253,242,248,.20),rgba(249,168,212,.08) 45%,rgba(254,215,170,.12)),linear-gradient(rgba(42,20,38,.30),rgba(42,20,38,.30));
+  --flt-btn:linear-gradient(150deg,rgba(253,242,248,.22),rgba(249,168,212,.09) 45%,rgba(254,215,170,.14)),linear-gradient(rgba(44,22,40,.26),rgba(44,22,40,.26));
+  --sel-bg:linear-gradient(150deg,rgba(244,114,182,.44),rgba(190,24,93,.28)),linear-gradient(rgba(42,20,38,.36),rgba(42,20,38,.36));
+  --pri-bg:linear-gradient(160deg,rgba(244,114,182,.94),rgba(219,39,119,.90));
+  --pri-sh:0 8px 22px -10px rgba(244,114,182,.48),inset 0 0 0 .5px rgba(255,241,245,.32),inset 1px 1px 1px -.5px rgba(255,255,255,.52),inset -1px -1px 1px -.5px rgba(253,186,116,.24),inset 0 -8px 14px -8px rgba(131,24,67,.42);
+  --rim:inset 0 0 0 .5px rgba(251,207,232,.20),inset 1px 1px 1px -.5px rgba(255,255,255,.36),inset -1px -1px 1px -.5px rgba(253,186,116,.18),inset 0 0 16px -9px rgba(249,168,212,.16);
+  --pat:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%22240%22%20height=%22240%22%20viewBox=%220%200%20240%20240%22%3E%3Cg%20fill=%22none%22%20stroke=%22%23f9a8d4%22%20stroke-width=%22.95%22%20opacity=%22.11%22%3E%3C%21--%20%D0%9A%D0%BB%D0%B0%D1%81%D1%81%D0%B8%D1%87%D0%B5%D1%81%D0%BA%D0%B8%D0%B9%20%D1%8F%D0%BF%D0%BE%D0%BD%D1%81%D0%BA%D0%B8%D0%B9%20%D1%83%D0%B7%D0%BE%D1%80%20%D0%A1%D0%B5%D0%B9%D0%B3%D0%B0%D0%B9%D1%85%D0%B0%20(%D0%B2%D0%BE%D0%BB%D0%BD%D1%8B%20%D0%B4%D1%83%D0%B3%D0%B0%D0%BC%D0%B8)%20--%3E%3Cpath%20d=%22M0,60%20A40,40%200%200,1%2080,60%20M12,60%20A28,28%200%200,1%2068,60%20M24,60%20A16,16%200%200,1%2056,60%22/%3E%3Cpath%20d=%22M80,60%20A40,40%200%200,1%20160,60%20M92,60%20A28,28%200%200,1%20148,60%20M104,60%20A16,16%200%200,1%20136,60%22/%3E%3Cpath%20d=%22M160,60%20A40,40%200%200,1%20240,60%20M172,60%20A28,28%200%200,1%20228,60%20M184,60%20A16,16%200%200,1%20216,60%22/%3E%3Cpath%20d=%22M-40,120%20A40,40%200%200,1%2040,120%20M40,120%20A40,40%200%200,1%20120,120%20M52,120%20A28,28%200%200,1%20108,120%20M120,120%20A40,40%200%200,1%20200,120%20M132,120%20A28,28%200%200,1%20188,120%20M200,120%20A40,40%200%200,1%20280,120%22/%3E%3Cpath%20d=%22M0,180%20A40,40%200%200,1%2080,180%20M12,180%20A28,28%200%200,1%2068,180%20M80,180%20A40,40%200%200,1%20160,180%20M92,180%20A28,28%200%200,1%20148,180%20M160,180%20A40,40%200%200,1%20240,180%20M172,180%20A28,28%200%200,1%20228,180%22/%3E%3Cpath%20d=%22M-40,240%20A40,40%200%200,1%2040,240%20M40,240%20A40,40%200%200,1%20120,240%20M120,240%20A40,40%200%200,1%20200,240%20M200,240%20A40,40%200%200,1%20280,240%22/%3E%3C%21--%20%D0%A2%D0%BE%D0%BD%D0%BA%D0%B0%D1%8F%20%D0%B2%D0%B5%D1%82%D0%BE%D1%87%D0%BA%D0%B0%20%D1%81%D0%B0%D0%BA%D1%83%D1%80%D1%8B%20%D1%81%20%D1%86%D0%B2%D0%B5%D1%82%D0%BA%D0%B0%D0%BC%D0%B8%20--%3E%3Cpath%20d=%22M18,92%20C66,86%20112,72%20154,48%22%20stroke=%22%23fbcfe8%22%20stroke-width=%221.05%22%20stroke-linecap=%22round%22/%3E%3Cg%20stroke=%22%23fbcfe8%22%20stroke-width=%221.0%22%3E%3C%21--%20%D0%A6%D0%B2%D0%B5%D1%82%D0%BE%D0%BA%201%20--%3E%3Ccircle%20cx=%2272%22%20cy=%2280%22%20r=%222.2%22/%3E%3Cpath%20d=%22M72,77%20C68,69%2076,69%2072,77%20M75,79%20C83,75%2083,83%2075,79%20M74,82%20C79,89%2071,91%2072,83%20M69,82%20C62,88%2060,80%2069,80%20M69,78%20C62,72%2069,67%2071,77%22/%3E%3C%21--%20%D0%A6%D0%B2%D0%B5%D1%82%D0%BE%D0%BA%202%20--%3E%3Ccircle%20cx=%22188%22%20cy=%22156%22%20r=%222.2%22/%3E%3Cpath%20d=%22M188,153%20C184,145%20192,145%20188,153%20M191,155%20C199,151%20199,159%20191,155%20M190,158%20C195,165%20187,167%20188,159%20M185,158%20C178,164%20176,156%20185,156%20M185,154%20C178,148%20185,143%20187,153%22/%3E%3C%21--%20%D0%9F%D0%B0%D1%80%D1%8F%D1%89%D0%B8%D0%B5%20%D0%BB%D0%B5%D0%BF%D0%B5%D1%81%D1%82%D0%BA%D0%B8%20--%3E%3Cpath%20d=%22M132,198%20C137,192%20145,194%20142,202%20C137,204%20132,202%20132,198%20Z%22/%3E%3Cpath%20d=%22M36,204%20C40,198%2048,200%2045,207%20C40,209%2036,207%2036,204%20Z%22/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+  --sk-a:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2258%22%20height=%2216%22%20viewBox=%220%200%2058%2016%22%3E%3Cg%3E%3Cellipse%20cx=%2214%22%20cy=%2213%22%20rx=%226.5%22%20ry=%222.8%22%20transform=%22rotate(-10%2014%2013)%22%20fill=%22%23fbcfe8%22%20opacity=%22.92%22/%3E%3Cellipse%20cx=%2224%22%20cy=%2212%22%20rx=%227%22%20ry=%223.2%22%20transform=%22rotate(8%2024%2012)%22%20fill=%22%23f9a8d4%22%20opacity=%22.95%22/%3E%3Cellipse%20cx=%2234%22%20cy=%2213%22%20rx=%226%22%20ry=%222.8%22%20transform=%22rotate(-6%2034%2013)%22%20fill=%22%23fde2ec%22%20opacity=%22.92%22/%3E%3Cellipse%20cx=%2244%22%20cy=%2213.5%22%20rx=%225.5%22%20ry=%222.5%22%20transform=%22rotate(14%2044%2013.5)%22%20fill=%22%23f472b6%22%20opacity=%22.82%22/%3E%3Cellipse%20cx=%2220%22%20cy=%2210.2%22%20rx=%224.8%22%20ry=%222.2%22%20transform=%22rotate(-14%2020%2010.2)%22%20fill=%22%23fff1f5%22%20opacity=%22.88%22/%3E%3C/g%3E%3C/svg%3E");
+  --sk-b:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2248%22%20height=%2214%22%20viewBox=%220%200%2048%2014%22%3E%3Cg%3E%3Cellipse%20cx=%2212%22%20cy=%2211.2%22%20rx=%225.5%22%20ry=%222.4%22%20transform=%22rotate(-12%2012%2011.2)%22%20fill=%22%23f9a8d4%22%20opacity=%22.92%22/%3E%3Cellipse%20cx=%2222%22%20cy=%2210.4%22%20rx=%226.5%22%20ry=%222.8%22%20transform=%22rotate(6%2022%2010.4)%22%20fill=%22%23fbcfe8%22%20opacity=%22.95%22/%3E%3Cellipse%20cx=%2233%22%20cy=%2211.2%22%20rx=%225.8%22%20ry=%222.5%22%20transform=%22rotate(-8%2033%2011.2)%22%20fill=%22%23fed7aa%22%20opacity=%22.78%22/%3E%3Cellipse%20cx=%2226%22%20cy=%228.8%22%20rx=%224.2%22%20ry=%222.0%22%20transform=%22rotate(12%2026%208.8)%22%20fill=%22%23fff5f7%22%20opacity=%22.9%22/%3E%3C/g%3E%3C/svg%3E");
+  --sk-c:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2244%22%20height=%2218%22%20viewBox=%220%200%2044%2018%22%3E%3Cg%3E%3C%21--%20%D0%9C%D1%8F%D0%B3%D0%BA%D0%B0%D1%8F%20%D0%BA%D1%83%D1%87%D0%BA%D0%B0%20%D0%BB%D0%B5%D0%BF%D0%B5%D1%81%D1%82%D0%BA%D0%BE%D0%B2%20%2B%20%D0%BC%D0%B0%D0%BB%D0%B5%D0%BD%D1%8C%D0%BA%D0%B8%D0%B9%20%D1%80%D0%B0%D1%81%D0%BA%D1%80%D1%8B%D0%B2%D1%88%D0%B8%D0%B9%D1%81%D1%8F%20%D1%86%D0%B2%D0%B5%D1%82%D0%BE%D0%BA%20%D1%81%D0%B0%D0%BA%D1%83%D1%80%D1%8B%20%D0%BD%D0%B0%20%D1%83%D0%B3%D0%BE%D0%BB%D0%BA%D0%B5%20--%3E%3Cellipse%20cx=%2212%22%20cy=%2215%22%20rx=%225.5%22%20ry=%222.3%22%20transform=%22rotate(-8%2012%2015)%22%20fill=%22%23fbcfe8%22%20opacity=%22.9%22/%3E%3Cellipse%20cx=%2221%22%20cy=%2214.5%22%20rx=%225.8%22%20ry=%222.5%22%20transform=%22rotate(10%2021%2014.5)%22%20fill=%22%23f9a8d4%22%20opacity=%22.92%22/%3E%3Cg%20transform=%22translate(32,9)%22%3E%3Cellipse%20cx=%220%22%20cy=%22-4.5%22%20rx=%222.7%22%20ry=%224.1%22%20fill=%22%23fbcfe8%22/%3E%3Cellipse%20cx=%224.3%22%20cy=%22-1.4%22%20rx=%222.7%22%20ry=%224.1%22%20transform=%22rotate(72%204.3%20-1.4)%22%20fill=%22%23f9a8d4%22/%3E%3Cellipse%20cx=%222.6%22%20cy=%223.6%22%20rx=%222.7%22%20ry=%224.1%22%20transform=%22rotate(144%202.6%203.6)%22%20fill=%22%23fbcfe8%22/%3E%3Cellipse%20cx=%22-2.6%22%20cy=%223.6%22%20rx=%222.7%22%20ry=%224.1%22%20transform=%22rotate(216%20-2.6%203.6)%22%20fill=%22%23f9a8d4%22/%3E%3Cellipse%20cx=%22-4.3%22%20cy=%22-1.4%22%20rx=%222.7%22%20ry=%224.1%22%20transform=%22rotate(288%20-4.3%20-1.4)%22%20fill=%22%23fde2ec%22/%3E%3Ccircle%20cx=%220%22%20cy=%220%22%20r=%222.0%22%20fill=%22%23fbbf24%22/%3E%3Ccircle%20cx=%220%22%20cy=%220%22%20r=%22.9%22%20fill=%22%23f43f5e%22/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+  --sk-d:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2276%22%20height=%2218%22%20viewBox=%220%200%2076%2018%22%3E%3Cg%3E%3Cellipse%20cx=%2214%22%20cy=%2215%22%20rx=%226.2%22%20ry=%222.6%22%20transform=%22rotate(-9%2014%2015)%22%20fill=%22%23fbcfe8%22%20opacity=%22.9%22/%3E%3Cellipse%20cx=%2225%22%20cy=%2214.2%22%20rx=%227%22%20ry=%223.0%22%20transform=%22rotate(7%2025%2014.2)%22%20fill=%22%23f9a8d4%22%20opacity=%22.94%22/%3E%3Cellipse%20cx=%2237%22%20cy=%2215%22%20rx=%226.2%22%20ry=%222.6%22%20transform=%22rotate(-6%2037%2015)%22%20fill=%22%23fff1f5%22%20opacity=%22.92%22/%3E%3Cellipse%20cx=%2247%22%20cy=%2214.6%22%20rx=%225.5%22%20ry=%222.4%22%20transform=%22rotate(12%2047%2014.6)%22%20fill=%22%23fed7aa%22%20opacity=%22.82%22/%3E%3Cg%20transform=%22translate(61,9.2)%22%3E%3Cellipse%20cx=%220%22%20cy=%22-4.8%22%20rx=%222.9%22%20ry=%224.3%22%20fill=%22%23fbcfe8%22/%3E%3Cellipse%20cx=%224.5%22%20cy=%22-1.5%22%20rx=%222.9%22%20ry=%224.3%22%20transform=%22rotate(72%204.5%20-1.5)%22%20fill=%22%23f9a8d4%22/%3E%3Cellipse%20cx=%222.8%22%20cy=%223.8%22%20rx=%222.9%22%20ry=%224.3%22%20transform=%22rotate(144%202.8%203.8)%22%20fill=%22%23fde2ec%22/%3E%3Cellipse%20cx=%22-2.8%22%20cy=%223.8%22%20rx=%222.9%22%20ry=%224.3%22%20transform=%22rotate(216%20-2.8%203.8)%22%20fill=%22%23f9a8d4%22/%3E%3Cellipse%20cx=%22-4.5%22%20cy=%22-1.5%22%20rx=%222.9%22%20ry=%224.3%22%20transform=%22rotate(288%20-4.5%20-1.5)%22%20fill=%22%23fbcfe8%22/%3E%3Ccircle%20cx=%220%22%20cy=%220%22%20r=%222.1%22%20fill=%22%23fbbf24%22/%3E%3Ccircle%20cx=%220%22%20cy=%220%22%20r=%22.95%22%20fill=%22%23e11d48%22/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+  --sk-sh:drop-shadow(0 1px 3px rgba(131,24,67,.30));
+  --sk-tx-l:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2258%22%20height=%2244%22%20viewBox=%220%200%2058%2044%22%3E%3Cdefs%3E%3ClinearGradient%20id=%22p%22%20x1=%220%25%22%20y1=%220%25%22%20x2=%22100%25%22%20y2=%22100%25%22%3E%3Cstop%20offset=%220%25%22%20stop-color=%22%23fbcfe8%22%20stop-opacity=%22.34%22/%3E%3Cstop%20offset=%2245%25%22%20stop-color=%22%23fed7aa%22%20stop-opacity=%22.18%22/%3E%3Cstop%20offset=%22100%25%22%20stop-color=%22%23ffffff%22%20stop-opacity=%220%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width=%2258%22%20height=%2244%22%20fill=%22url(%23p)%22/%3E%3Ccircle%20cx=%2213%22%20cy=%2214%22%20r=%222.4%22%20fill=%22%23fff1f5%22%20fill-opacity=%22.22%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.7%22%20stroke-width=%22.65%22/%3E%3Ccircle%20cx=%2212.2%22%20cy=%2213.1%22%20r=%22.8%22%20fill=%22%23ffffff%22%20fill-opacity=%22.9%22/%3E%3Ccircle%20cx=%2222%22%20cy=%2228%22%20r=%221.6%22%20fill=%22%23fff1f5%22%20fill-opacity=%22.20%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.6%22%20stroke-width=%22.55%22/%3E%3Ccircle%20cx=%2221.5%22%20cy=%2227.4%22%20r=%22.55%22%20fill=%22%23ffffff%22%20fill-opacity=%22.85%22/%3E%3C/svg%3E");
+  --sk-tx-r:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2258%22%20height=%2244%22%20viewBox=%220%200%2058%2044%22%3E%3Cdefs%3E%3ClinearGradient%20id=%22p%22%20x1=%22100%25%22%20y1=%22100%25%22%20x2=%220%25%22%20y2=%220%25%22%3E%3Cstop%20offset=%220%25%22%20stop-color=%22%23fed7aa%22%20stop-opacity=%22.30%22/%3E%3Cstop%20offset=%2250%25%22%20stop-color=%22%23fbcfe8%22%20stop-opacity=%22.16%22/%3E%3Cstop%20offset=%22100%25%22%20stop-color=%22%23ffffff%22%20stop-opacity=%220%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width=%2258%22%20height=%2244%22%20fill=%22url(%23p)%22/%3E%3Ccircle%20cx=%2244%22%20cy=%2228%22%20r=%222.2%22%20fill=%22%23fff1f5%22%20fill-opacity=%22.22%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.7%22%20stroke-width=%22.65%22/%3E%3Ccircle%20cx=%2243.3%22%20cy=%2227.2%22%20r=%22.75%22%20fill=%22%23ffffff%22%20fill-opacity=%22.9%22/%3E%3Ccircle%20cx=%2236%22%20cy=%2213%22%20r=%221.5%22%20fill=%22%23fff1f5%22%20fill-opacity=%22.18%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.55%22%20stroke-width=%22.5%22/%3E%3C/svg%3E");
+  --sk-tx-c:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2244%22%20height=%2244%22%20viewBox=%220%200%2044%2044%22%3E%3Cdefs%3E%3ClinearGradient%20id=%22p%22%20x1=%220%25%22%20y1=%220%25%22%20x2=%22100%25%22%20y2=%22100%25%22%3E%3Cstop%20offset=%220%25%22%20stop-color=%22%23fbcfe8%22%20stop-opacity=%22.32%22/%3E%3Cstop%20offset=%2250%25%22%20stop-color=%22%23ffffff%22%20stop-opacity=%22.08%22/%3E%3Cstop%20offset=%22100%25%22%20stop-color=%22%23fed7aa%22%20stop-opacity=%22.28%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle%20cx=%2222%22%20cy=%2222%22%20r=%2222%22%20fill=%22url(%23p)%22/%3E%3Ccircle%20cx=%2212%22%20cy=%2213%22%20r=%221.8%22%20fill=%22%23ffffff%22%20fill-opacity=%22.25%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.72%22%20stroke-width=%22.55%22/%3E%3Ccircle%20cx=%2211.4%22%20cy=%2212.4%22%20r=%22.6%22%20fill=%22%23ffffff%22%20fill-opacity=%22.9%22/%3E%3C/svg%3E");
+  --sk-rim:inset 0 0 0 1px rgba(251,207,232,.26),inset 1px 1px 6px rgba(255,241,245,.30),inset -1px -1px 6px rgba(253,186,116,.20);
+}
+
+:root[data-theme="light"]{
+  --bg:#f8eef2;
+  --fade:rgba(248,238,242,.68);
+  --acc:#db2777;
+  --amb:
+    radial-gradient(62% 40% at 14% 6%,rgba(244,114,182,.26),transparent 72%),
+    radial-gradient(54% 36% at 94% 24%,rgba(253,186,116,.26),transparent 72%),
+    radial-gradient(62% 42% at 8% 64%,rgba(249,168,212,.26),transparent 74%),
+    radial-gradient(56% 36% at 92% 92%,rgba(251,207,232,.30),transparent 72%),
+    radial-gradient(50% 30% at 42% 100%,rgba(255,247,237,.58),transparent 72%);
+  --flt-bg:linear-gradient(150deg,rgba(255,255,255,.78),rgba(253,242,248,.46) 45%,rgba(255,247,240,.62));
+  --flt-bg-hi:linear-gradient(150deg,rgba(255,255,255,.84),rgba(253,242,248,.52) 45%,rgba(255,247,240,.68));
+  --flt-btn:linear-gradient(150deg,rgba(255,255,255,.88),rgba(253,242,248,.56) 45%,rgba(255,247,240,.72));
+  --pri-bg:linear-gradient(160deg,rgba(236,72,153,.92),rgba(219,39,119,.90));
+  --sel-bg:linear-gradient(150deg,rgba(244,114,182,.34),rgba(251,146,60,.18)),linear-gradient(rgba(255,255,255,.46),rgba(255,255,255,.46));
+  --deb-bg:linear-gradient(rgba(166,116,138,.16),rgba(166,116,138,.09));
+  --pat:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%22240%22%20height=%22240%22%20viewBox=%220%200%20240%20240%22%3E%3Cg%20fill=%22none%22%20stroke=%22%23db2777%22%20stroke-width=%22.95%22%20opacity=%22.10%22%3E%3C%21--%20%D0%9A%D0%BB%D0%B0%D1%81%D1%81%D0%B8%D1%87%D0%B5%D1%81%D0%BA%D0%B8%D0%B9%20%D1%8F%D0%BF%D0%BE%D0%BD%D1%81%D0%BA%D0%B8%D0%B9%20%D1%83%D0%B7%D0%BE%D1%80%20%D0%A1%D0%B5%D0%B9%D0%B3%D0%B0%D0%B9%D1%85%D0%B0%20(%D0%B2%D0%BE%D0%BB%D0%BD%D1%8B%20%D0%B4%D1%83%D0%B3%D0%B0%D0%BC%D0%B8)%20--%3E%3Cpath%20d=%22M0,60%20A40,40%200%200,1%2080,60%20M12,60%20A28,28%200%200,1%2068,60%20M24,60%20A16,16%200%200,1%2056,60%22/%3E%3Cpath%20d=%22M80,60%20A40,40%200%200,1%20160,60%20M92,60%20A28,28%200%200,1%20148,60%20M104,60%20A16,16%200%200,1%20136,60%22/%3E%3Cpath%20d=%22M160,60%20A40,40%200%200,1%20240,60%20M172,60%20A28,28%200%200,1%20228,60%20M184,60%20A16,16%200%200,1%20216,60%22/%3E%3Cpath%20d=%22M-40,120%20A40,40%200%200,1%2040,120%20M40,120%20A40,40%200%200,1%20120,120%20M52,120%20A28,28%200%200,1%20108,120%20M120,120%20A40,40%200%200,1%20200,120%20M132,120%20A28,28%200%200,1%20188,120%20M200,120%20A40,40%200%200,1%20280,120%22/%3E%3Cpath%20d=%22M0,180%20A40,40%200%200,1%2080,180%20M12,180%20A28,28%200%200,1%2068,180%20M80,180%20A40,40%200%200,1%20160,180%20M92,180%20A28,28%200%200,1%20148,180%20M160,180%20A40,40%200%200,1%20240,180%20M172,180%20A28,28%200%200,1%20228,180%22/%3E%3Cpath%20d=%22M-40,240%20A40,40%200%200,1%2040,240%20M40,240%20A40,40%200%200,1%20120,240%20M120,240%20A40,40%200%200,1%20200,240%20M200,240%20A40,40%200%200,1%20280,240%22/%3E%3C%21--%20%D0%A2%D0%BE%D0%BD%D0%BA%D0%B0%D1%8F%20%D0%B2%D0%B5%D1%82%D0%BE%D1%87%D0%BA%D0%B0%20%D1%81%D0%B0%D0%BA%D1%83%D1%80%D1%8B%20%D1%81%20%D1%86%D0%B2%D0%B5%D1%82%D0%BA%D0%B0%D0%BC%D0%B8%20--%3E%3Cpath%20d=%22M18,92%20C66,86%20112,72%20154,48%22%20stroke=%22%23be185d%22%20stroke-width=%221.05%22%20stroke-linecap=%22round%22/%3E%3Cg%20stroke=%22%23be185d%22%20stroke-width=%221.0%22%3E%3C%21--%20%D0%A6%D0%B2%D0%B5%D1%82%D0%BE%D0%BA%201%20--%3E%3Ccircle%20cx=%2272%22%20cy=%2280%22%20r=%222.2%22/%3E%3Cpath%20d=%22M72,77%20C68,69%2076,69%2072,77%20M75,79%20C83,75%2083,83%2075,79%20M74,82%20C79,89%2071,91%2072,83%20M69,82%20C62,88%2060,80%2069,80%20M69,78%20C62,72%2069,67%2071,77%22/%3E%3C%21--%20%D0%A6%D0%B2%D0%B5%D1%82%D0%BE%D0%BA%202%20--%3E%3Ccircle%20cx=%22188%22%20cy=%22156%22%20r=%222.2%22/%3E%3Cpath%20d=%22M188,153%20C184,145%20192,145%20188,153%20M191,155%20C199,151%20199,159%20191,155%20M190,158%20C195,165%20187,167%20188,159%20M185,158%20C178,164%20176,156%20185,156%20M185,154%20C178,148%20185,143%20187,153%22/%3E%3C%21--%20%D0%9F%D0%B0%D1%80%D1%8F%D1%89%D0%B8%D0%B5%20%D0%BB%D0%B5%D0%BF%D0%B5%D1%81%D1%82%D0%BA%D0%B8%20--%3E%3Cpath%20d=%22M132,198%20C137,192%20145,194%20142,202%20C137,204%20132,202%20132,198%20Z%22/%3E%3Cpath%20d=%22M36,204%20C40,198%2048,200%2045,207%20C40,209%2036,207%2036,204%20Z%22/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+  --sk-sh:drop-shadow(0 1px 2px rgba(219,39,119,.18));
+  --sk-tx-l:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2258%22%20height=%2244%22%20viewBox=%220%200%2058%2044%22%3E%3Cdefs%3E%3ClinearGradient%20id=%22p%22%20x1=%220%25%22%20y1=%220%25%22%20x2=%22100%25%22%20y2=%22100%25%22%3E%3Cstop%20offset=%220%25%22%20stop-color=%22%23f472b6%22%20stop-opacity=%22.34%22/%3E%3Cstop%20offset=%2245%25%22%20stop-color=%22%23fb923c%22%20stop-opacity=%22.18%22/%3E%3Cstop%20offset=%22100%25%22%20stop-color=%22%23ffffff%22%20stop-opacity=%220%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width=%2258%22%20height=%2244%22%20fill=%22url(%23p)%22/%3E%3Ccircle%20cx=%2213%22%20cy=%2214%22%20r=%222.4%22%20fill=%22%23ffffff%22%20fill-opacity=%22.22%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.7%22%20stroke-width=%22.65%22/%3E%3Ccircle%20cx=%2212.2%22%20cy=%2213.1%22%20r=%22.8%22%20fill=%22%23ffffff%22%20fill-opacity=%22.9%22/%3E%3Ccircle%20cx=%2222%22%20cy=%2228%22%20r=%221.6%22%20fill=%22%23ffffff%22%20fill-opacity=%22.20%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.6%22%20stroke-width=%22.55%22/%3E%3Ccircle%20cx=%2221.5%22%20cy=%2227.4%22%20r=%22.55%22%20fill=%22%23ffffff%22%20fill-opacity=%22.85%22/%3E%3C/svg%3E");
+  --sk-tx-r:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2258%22%20height=%2244%22%20viewBox=%220%200%2058%2044%22%3E%3Cdefs%3E%3ClinearGradient%20id=%22p%22%20x1=%22100%25%22%20y1=%22100%25%22%20x2=%220%25%22%20y2=%220%25%22%3E%3Cstop%20offset=%220%25%22%20stop-color=%22%23fb923c%22%20stop-opacity=%22.30%22/%3E%3Cstop%20offset=%2250%25%22%20stop-color=%22%23f472b6%22%20stop-opacity=%22.16%22/%3E%3Cstop%20offset=%22100%25%22%20stop-color=%22%23ffffff%22%20stop-opacity=%220%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width=%2258%22%20height=%2244%22%20fill=%22url(%23p)%22/%3E%3Ccircle%20cx=%2244%22%20cy=%2228%22%20r=%222.2%22%20fill=%22%23ffffff%22%20fill-opacity=%22.22%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.7%22%20stroke-width=%22.65%22/%3E%3Ccircle%20cx=%2243.3%22%20cy=%2227.2%22%20r=%22.75%22%20fill=%22%23ffffff%22%20fill-opacity=%22.9%22/%3E%3Ccircle%20cx=%2236%22%20cy=%2213%22%20r=%221.5%22%20fill=%22%23ffffff%22%20fill-opacity=%22.18%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.55%22%20stroke-width=%22.5%22/%3E%3C/svg%3E");
+  --sk-tx-c:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2244%22%20height=%2244%22%20viewBox=%220%200%2044%2044%22%3E%3Cdefs%3E%3ClinearGradient%20id=%22p%22%20x1=%220%25%22%20y1=%220%25%22%20x2=%22100%25%22%20y2=%22100%25%22%3E%3Cstop%20offset=%220%25%22%20stop-color=%22%23f472b6%22%20stop-opacity=%22.32%22/%3E%3Cstop%20offset=%2250%25%22%20stop-color=%22%23ffffff%22%20stop-opacity=%22.08%22/%3E%3Cstop%20offset=%22100%25%22%20stop-color=%22%23fb923c%22%20stop-opacity=%22.28%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle%20cx=%2222%22%20cy=%2222%22%20r=%2222%22%20fill=%22url(%23p)%22/%3E%3Ccircle%20cx=%2212%22%20cy=%2213%22%20r=%221.8%22%20fill=%22%23ffffff%22%20fill-opacity=%22.25%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.72%22%20stroke-width=%22.55%22/%3E%3Ccircle%20cx=%2211.4%22%20cy=%2212.4%22%20r=%22.6%22%20fill=%22%23ffffff%22%20fill-opacity=%22.9%22/%3E%3C/svg%3E");
+  --sk-tx-l-pri:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2258%22%20height=%2244%22%20viewBox=%220%200%2058%2044%22%3E%3Cdefs%3E%3ClinearGradient%20id=%22p%22%20x1=%220%25%22%20y1=%220%25%22%20x2=%22100%25%22%20y2=%22100%25%22%3E%3Cstop%20offset=%220%25%22%20stop-color=%22%23fff1f5%22%20stop-opacity=%22.34%22/%3E%3Cstop%20offset=%2245%25%22%20stop-color=%22%23fed7aa%22%20stop-opacity=%22.18%22/%3E%3Cstop%20offset=%22100%25%22%20stop-color=%22%23ffffff%22%20stop-opacity=%220%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width=%2258%22%20height=%2244%22%20fill=%22url(%23p)%22/%3E%3Ccircle%20cx=%2213%22%20cy=%2214%22%20r=%222.4%22%20fill=%22%23ffffff%22%20fill-opacity=%22.22%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.7%22%20stroke-width=%22.65%22/%3E%3Ccircle%20cx=%2212.2%22%20cy=%2213.1%22%20r=%22.8%22%20fill=%22%23ffffff%22%20fill-opacity=%22.9%22/%3E%3Ccircle%20cx=%2222%22%20cy=%2228%22%20r=%221.6%22%20fill=%22%23ffffff%22%20fill-opacity=%22.20%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.6%22%20stroke-width=%22.55%22/%3E%3Ccircle%20cx=%2221.5%22%20cy=%2227.4%22%20r=%22.55%22%20fill=%22%23ffffff%22%20fill-opacity=%22.85%22/%3E%3C/svg%3E");
+  --sk-tx-r-pri:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2258%22%20height=%2244%22%20viewBox=%220%200%2058%2044%22%3E%3Cdefs%3E%3ClinearGradient%20id=%22p%22%20x1=%22100%25%22%20y1=%22100%25%22%20x2=%220%25%22%20y2=%220%25%22%3E%3Cstop%20offset=%220%25%22%20stop-color=%22%23fed7aa%22%20stop-opacity=%22.30%22/%3E%3Cstop%20offset=%2250%25%22%20stop-color=%22%23fff1f5%22%20stop-opacity=%22.16%22/%3E%3Cstop%20offset=%22100%25%22%20stop-color=%22%23ffffff%22%20stop-opacity=%220%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width=%2258%22%20height=%2244%22%20fill=%22url(%23p)%22/%3E%3Ccircle%20cx=%2244%22%20cy=%2228%22%20r=%222.2%22%20fill=%22%23ffffff%22%20fill-opacity=%22.22%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.7%22%20stroke-width=%22.65%22/%3E%3Ccircle%20cx=%2243.3%22%20cy=%2227.2%22%20r=%22.75%22%20fill=%22%23ffffff%22%20fill-opacity=%22.9%22/%3E%3Ccircle%20cx=%2236%22%20cy=%2213%22%20r=%221.5%22%20fill=%22%23ffffff%22%20fill-opacity=%22.18%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.55%22%20stroke-width=%22.5%22/%3E%3C/svg%3E");
+  --sk-tx-c-pri:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2244%22%20height=%2244%22%20viewBox=%220%200%2044%2044%22%3E%3Cdefs%3E%3ClinearGradient%20id=%22p%22%20x1=%220%25%22%20y1=%220%25%22%20x2=%22100%25%22%20y2=%22100%25%22%3E%3Cstop%20offset=%220%25%22%20stop-color=%22%23fff1f5%22%20stop-opacity=%22.32%22/%3E%3Cstop%20offset=%2250%25%22%20stop-color=%22%23ffffff%22%20stop-opacity=%22.08%22/%3E%3Cstop%20offset=%22100%25%22%20stop-color=%22%23fed7aa%22%20stop-opacity=%22.28%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle%20cx=%2222%22%20cy=%2222%22%20r=%2222%22%20fill=%22url(%23p)%22/%3E%3Ccircle%20cx=%2212%22%20cy=%2213%22%20r=%221.8%22%20fill=%22%23ffffff%22%20fill-opacity=%22.25%22%20stroke=%22%23ffffff%22%20stroke-opacity=%22.72%22%20stroke-width=%22.55%22/%3E%3Ccircle%20cx=%2211.4%22%20cy=%2212.4%22%20r=%22.6%22%20fill=%22%23ffffff%22%20fill-opacity=%22.9%22/%3E%3C/svg%3E");
+  --sk-rim:inset 0 0 0 1px rgba(249,168,212,.55),inset 1px 1px 6px rgba(255,255,255,.92),inset -1px -1px 6px rgba(253,186,116,.28);
+  --sk-rim-pri:inset 0 0 0 1px rgba(255,241,245,.42),inset 0 1px 6px rgba(255,255,255,.46);
+}
+
+/* Фоновый контурный паттерн (только пользовательский UI; 6 слоёв: --pat + 5 радиальных --amb) */
+:root:not([data-admin-open="1"]) #app,
+:root:not([data-admin-open="1"]) #settings,
+:root:not([data-admin-open="1"]) #manual,
+:root:not([data-admin-open="1"]) #wallet,
+:root:not([data-admin-open="1"]) #boot{
+  background-color:var(--bg);
+  background-image:var(--pat),var(--amb);
+  background-repeat:repeat,no-repeat,no-repeat,no-repeat,no-repeat,no-repeat;
+  background-size:240px 240px,100% 100%,100% 100%,100% 100%,100% 100%,100% 100%;
+}
+
+:root[data-theme] .m.u .b{
+  background:linear-gradient(150deg,rgba(236,72,153,.84),rgba(219,39,119,.78));
+  color:#fff;
+  box-shadow:0 10px 22px -12px rgba(219,39,119,.38),inset 0 0 0 .5px rgba(255,241,245,.30),inset 1px 1px 1px -.5px rgba(255,255,255,.48),inset -1px -1px 1px -.5px rgba(253,186,116,.20);
+}
+
+#top .pill,
+#top .circle,
+#bottom .composer,
+#bottom .sc,
+#bottom .send,
+#drawer .search,
+#drawer .dr-wal,
+#drawer .dr-wal .dr-topup,
+#drawer .newc,
+#settings .uc,
+#settings .manbtn,
+#settings .gb,
+#settings .btn,
+#settings .sh > .ib,
+#manual .pv,
+#manual .btn,
+#manual .sh > .ib,
+#wallet .wal-hero,
+#wallet .pkg,
+#wallet .gb,
+#wallet .btn,
+#wallet .pkg-st,
+#wallet .sh > .ib,
+:root:not([data-admin-open="1"]) #dlg .btn,
+:root:not([data-admin-open="1"]) #dlg2 .btn{
+  position:relative;
+  isolation:isolate;
+}
+
+/* Кучки опавших лепестков сакуры и маленький цветок на углах главных кнопок */
+
+#top .pill::before,
+#bottom .composer::before,
+#bottom .sc::before,
+#drawer .search::before,
+#drawer .dr-wal::before,
+#settings .uc::before,
+#settings .manbtn::before,
+#settings .gb::before,
+#manual .pv::before,
+#wallet .wal-hero::before,
+#wallet .pkg::before,
+#wallet .gb::before,
+:root:not([data-admin-open="1"]) #pop .pcard::before,
+:root:not([data-admin-open="1"]) #dlg:not(.context) .dcard::before,
+:root:not([data-admin-open="1"]) #dlg2 .dcard::before{
+  content:none;
+  position:absolute;
+  bottom:calc(100% - 4px);
+  pointer-events:none;
+  z-index:3;
+  background-repeat:no-repeat;
+  background-position:center bottom;
+  background-size:100% 100%;
+  filter:var(--sk-sh);
+}
+#top .pill::before{content:"";left:20px;width:44px;height:15px;background-image:var(--sk-c)}
+#bottom .composer::before{content:"";right:28px;width:76px;height:18px;background-image:var(--sk-d)}
+#bottom .sc:nth-child(1)::before{content:"";right:22px;width:58px;height:16px;background-image:var(--sk-a)}
+#bottom .sc:nth-child(3)::before{content:"";left:22px;width:48px;height:16px;background-image:var(--sk-b)}
+#bottom .sc:nth-child(4)::before{content:"";right:26px;width:44px;height:15px;background-image:var(--sk-c)}
+#drawer .search::before{content:"";left:24px;width:48px;height:15px;background-image:var(--sk-b)}
+#drawer .dr-wal::before{content:"";right:24px;width:76px;height:18px;background-image:var(--sk-d)}
+#settings .manbtn.wal-btn::before{content:"";right:28px;width:58px;height:16px;background-image:var(--sk-a)}
+#settings .uc:nth-of-type(3n+1)::before{content:"";left:26px;width:48px;height:16px;background-image:var(--sk-b)}
+#settings .manbtn:not(.wal-btn):not(.general-toggle)::before{content:"";left:28px;width:44px;height:15px;background-image:var(--sk-c)}
+#settings .general-toggle::before{content:"";right:28px;width:48px;height:16px;background-image:var(--sk-b)}
+#settings .gb::before{content:"";right:26px;width:76px;height:18px;background-image:var(--sk-d)}
+#manual .pv:nth-child(5n+1)::before{content:"";left:24px;width:58px;height:16px;background-image:var(--sk-a)}
+#manual .pv:nth-child(5n+3)::before{content:"";right:26px;width:48px;height:16px;background-image:var(--sk-b)}
+#wallet .wal-hero::before{content:"";left:26px;width:76px;height:18px;background-image:var(--sk-d)}
+#wallet .pkg:nth-child(1)::before{content:"";right:22px;width:58px;height:16px;background-image:var(--sk-a)}
+#wallet .pkg:nth-child(3)::before{content:"";left:22px;width:44px;height:15px;background-image:var(--sk-c)}
+#wallet .gb::before{content:"";right:24px;width:48px;height:16px;background-image:var(--sk-b)}
+:root:not([data-admin-open="1"]) #pop .pcard::before{content:"";right:24px;width:48px;height:16px;background-image:var(--sk-b)}
+:root:not([data-admin-open="1"]) #dlg:not(.context) .dcard::before{content:"";left:26px;width:58px;height:16px;background-image:var(--sk-a)}
+:root:not([data-admin-open="1"]) #dlg2 .dcard::before{content:"";right:26px;width:44px;height:15px;background-image:var(--sk-c)}
+
+/* Вариативность раскладки по сессиям */
+:root[data-snow-layout="1"] #top .pill::before{left:auto;right:20px}
+:root[data-snow-layout="1"] #bottom .composer::before{right:auto;left:28px;background-image:var(--sk-a)}
+:root[data-snow-layout="1"] #bottom .sc:nth-child(1)::before{content:none}
+:root[data-snow-layout="1"] #bottom .sc:nth-child(2)::before{content:"";left:22px;width:48px;height:16px;background-image:var(--sk-b)}
+:root[data-snow-layout="1"] #bottom .sc:nth-child(3)::before{left:auto;right:22px}
+:root[data-snow-layout="1"] #drawer .dr-wal::before{right:auto;left:24px}
+:root[data-snow-layout="1"] #settings .manbtn.wal-btn::before{right:auto;left:28px}
+:root[data-snow-layout="1"] #wallet .wal-hero::before{left:auto;right:26px}
+
+:root[data-snow-layout="2"] #top .pill::before{left:26px;background-image:var(--sk-a)}
+:root[data-snow-layout="2"] #bottom .composer::before{right:20%;background-image:var(--sk-d)}
+:root[data-snow-layout="2"] #bottom .sc:nth-child(1)::before{right:auto;left:24px}
+:root[data-snow-layout="2"] #bottom .sc:nth-child(3)::before{content:none}
+:root[data-snow-layout="2"] #bottom .sc:nth-child(4)::before{right:22px;background-image:var(--sk-b)}
+:root[data-snow-layout="2"] #settings .general-toggle::before{content:none}
+:root[data-snow-layout="2"] #wallet .pkg:nth-child(1)::before{content:none}
+:root[data-snow-layout="2"] #wallet .pkg:nth-child(2)::before{content:"";right:20px;width:48px;height:16px;background-image:var(--sk-b)}
+
+
+/* Перламутровый перелив по краям и капли утренней росы */
+#top .pill::after,
+#bottom .sc::after,
+#drawer .dr-wal .dr-topup::after,
+#settings .manbtn::after,
+#settings .btn::after,
+#manual .btn::after,
+#wallet .btn::after,
+#wallet .pkg-st::after,
+:root:not([data-admin-open="1"]) #dlg .btn::after,
+:root:not([data-admin-open="1"]) #dlg2 .btn::after{
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  z-index:-1;
+  background-image:var(--sk-tx-l),var(--sk-tx-r);
+  background-repeat:no-repeat,no-repeat;
+  background-position:left center,right center;
+  background-size:auto 100%,auto 100%;
+  box-shadow:var(--sk-rim);
+}
+#top .circle::after,
+#bottom .send:not(:disabled)::after,
+#settings .sh > .ib::after,
+#manual .sh > .ib::after,
+#wallet .sh > .ib::after{
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  z-index:-1;
+  background-image:var(--sk-tx-c);
+  background-repeat:no-repeat;
+  background-position:center;
+  background-size:100% 100%;
+  box-shadow:var(--sk-rim);
+}
+:root[data-theme="light"] #top .pill::after,
+:root[data-theme="light"] #drawer .dr-wal .dr-topup::after,
+:root[data-theme="light"] #settings .btn.pri::after,
+:root[data-theme="light"] #manual .btn.pri::after,
+:root[data-theme="light"] #wallet .btn.pri::after,
+:root[data-theme="light"] #wallet .pkg-st::after,
+:root[data-theme="light"]:not([data-admin-open="1"]) #dlg .btn.pri::after,
+:root[data-theme="light"]:not([data-admin-open="1"]) #dlg2 .btn.pri::after{
+  background-image:var(--sk-tx-l-pri),var(--sk-tx-r-pri);
+  box-shadow:var(--sk-rim-pri);
+}
+:root[data-theme="light"] #bottom .send:not(:disabled)::after{
+  background-image:var(--sk-tx-c-pri);
+  box-shadow:var(--sk-rim-pri);
+}
