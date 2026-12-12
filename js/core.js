@@ -157,7 +157,8 @@ function hexToRgb(h){
 }
 function syncTgChrome(){
   const defRgb=currentTheme==='light'?[214,217,228]:[18,18,18];
-  const cssBg=(getComputedStyle(document.documentElement).getPropertyValue('--bg')||'').trim();
+  const bgVar=document.documentElement.dataset.adminOpen==='1'?'--base-bg':'--bg';
+  const cssBg=(getComputedStyle(document.documentElement).getPropertyValue(bgVar)||'').trim();
   const parsedBg=hexToRgb(cssBg)||parseRgba(cssBg)||defRgb;
   let rgb=[parsedBg[0],parsedBg[1],parsedBg[2]];
   const baseHex='#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('');
@@ -701,10 +702,42 @@ function stopSeasonFx(){
     cv.hidden=true;
   }
 }
+function isAdminViewOpen(){
+  return ['#upd','#fbPage','#finPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
+}
+function syncAdminThemeScope(){
+  const open=isAdminViewOpen();
+  const prev=document.documentElement.dataset.adminOpen==='1';
+  if(open)document.documentElement.dataset.adminOpen='1';
+  else delete document.documentElement.dataset.adminOpen;
+  if(open){
+    if(SFX.raf){cancelAnimationFrame(SFX.raf);SFX.raf=0}
+    const cv=$('#seasonFx');
+    if(cv){const ctx=cv.getContext('2d');if(ctx)ctx.clearRect(0,0,cv.width,cv.height)}
+  }else if(activeSeason&&activeSeason.effect&&activeSeason.effect!=='none'){
+    startSeasonFx(activeSeason.effect);
+  }
+  if(prev!==open)syncTgChrome();
+}
+if(window.MutationObserver){
+  const adminThemeObs=new MutationObserver(syncAdminThemeScope);
+  ['#upd','#fbPage','#finPage'].forEach(sel=>{
+    const el=$(sel);
+    if(el)adminThemeObs.observe(el,{attributes:true,attributeFilter:['class']});
+  });
+}
+// Случайный вариант раскладки сезонных украшений (например, сугробов) на текущую сессию
+try{document.documentElement.dataset.snowLayout=String(Math.floor(Math.random()*3))}catch(e){}
+
 function startSeasonFx(effect){
   effect=String(effect||'none').toLowerCase();
   if(effect==='none'||(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)){
     stopSeasonFx();return;
+  }
+  if(isAdminViewOpen()){
+    if(SFX.raf){cancelAnimationFrame(SFX.raf);SFX.raf=0}
+    SFX.mode='none';
+    return;
   }
   const cv=$('#seasonFx');if(!cv)return;
   if(SFX.mode===effect&&SFX.raf)return;
@@ -724,7 +757,7 @@ function startSeasonFx(effect){
     window.addEventListener('resize',()=>{if(SFX.mode!=='none')resize()});
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden){if(SFX.raf){cancelAnimationFrame(SFX.raf);SFX.raf=0}}
-      else if(SFX.mode!=='none'&&!SFX.raf){SFX.last=performance.now();SFX.raf=requestAnimationFrame(tick)}
+      else if(SFX.mode!=='none'&&!SFX.raf&&!isAdminViewOpen()){SFX.last=performance.now();SFX.raf=requestAnimationFrame(tick)}
     });
   }
   const count=effect==='rain'?42:effect==='stars'?34:effect==='leaves'?22:36;
@@ -745,7 +778,7 @@ function startSeasonFx(effect){
     });
   }
   function tick(now){
-    if(SFX.mode!==effect||document.hidden){SFX.raf=0;return}
+    if(SFX.mode!==effect||document.hidden||isAdminViewOpen()){SFX.raf=0;return}
     const dt=Math.min(0.05,Math.max(0.008,(now-(SFX.last||now))/1000));
     SFX.last=now;
     ctx.clearRect(0,0,SFX.w,SFX.h);
