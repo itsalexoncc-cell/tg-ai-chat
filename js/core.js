@@ -690,11 +690,11 @@ async function showError(e,ctx){
 const SEASON_KEY='tgai.season.v1';
 const SEASON_FILE_RE=/^theme-[a-z0-9_-]{1,50}\.css$/i;
 let activeSeason=null;
-const SFX={raf:0,mode:'none',parts:[],w:0,h:0,last:0};
+const SFX={raf:0,mode:'none',parts:[],w:0,h:0,last:0,tick:null};
 
 function stopSeasonFx(){
   if(SFX.raf){cancelAnimationFrame(SFX.raf);SFX.raf=0}
-  SFX.mode='none';SFX.parts=[];
+  SFX.mode='none';SFX.parts=[];SFX.tick=null;
   const cv=$('#seasonFx');
   if(cv){
     const ctx=cv.getContext('2d');
@@ -746,10 +746,10 @@ function startSeasonFx(effect){
   cv.hidden=false;
   const ctx=cv.getContext('2d');if(!ctx)return;
   const resize=()=>{
-    const dpr=Math.min(window.devicePixelRatio||1,2);
+    /* dpr=1 снижает нагрузку на GPU в 4 раза — для мягких снежинок и частиц этого достаточно */
     SFX.w=window.innerWidth;SFX.h=window.innerHeight;
-    cv.width=Math.round(SFX.w*dpr);cv.height=Math.round(SFX.h*dpr);
-    ctx.setTransform(dpr,0,0,dpr,0,0);
+    cv.width=SFX.w;cv.height=SFX.h;
+    ctx.setTransform(1,0,0,1,0,0);
   };
   resize();
   if(!SFX._bound){
@@ -757,32 +757,51 @@ function startSeasonFx(effect){
     window.addEventListener('resize',()=>{if(SFX.mode!=='none')resize()});
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden){if(SFX.raf){cancelAnimationFrame(SFX.raf);SFX.raf=0}}
-      else if(SFX.mode!=='none'&&!SFX.raf&&!isAdminViewOpen()){SFX.last=performance.now();SFX.raf=requestAnimationFrame(tick)}
+      else if(SFX.mode!=='none'&&!SFX.raf&&SFX.tick&&!isAdminViewOpen()){SFX.last=0;SFX.raf=requestAnimationFrame(SFX.tick)}
     });
   }
-  const count=effect==='rain'?42:effect==='stars'?34:effect==='leaves'?22:36;
+  const count=effect==='rain'?34:effect==='stars'?28:effect==='leaves'?18:effect==='petals'?24:26;
   SFX.parts=[];
   for(let i=0;i<count;i++){
+    const op=0.28+Math.random()*0.52;
+    const hue=Math.random();
+    let colD='',colL='';
+    if(effect==='snow'){
+      colD='rgba(240,249,255,'+op.toFixed(2)+')';
+      colL='rgba(148,184,224,'+(op*0.85).toFixed(2)+')';
+    }else if(effect==='petals'){
+      colD=colL=hue>0.5?('rgba(249,168,212,'+op.toFixed(2)+')'):('rgba(253,186,216,'+op.toFixed(2)+')');
+    }else if(effect==='leaves'){
+      colD=colL=hue>0.6?('rgba(245,158,11,'+op.toFixed(2)+')'):hue>0.3?('rgba(234,88,12,'+op.toFixed(2)+')'):('rgba(217,119,6,'+op.toFixed(2)+')');
+    }else if(effect==='rain'){
+      colD='rgba(186,230,253,'+(op*0.42).toFixed(2)+')';
+      colL='rgba(59,130,246,'+(op*0.35).toFixed(2)+')';
+    }
     SFX.parts.push({
       x:Math.random()*SFX.w,
       y:Math.random()*SFX.h,
-      r:effect==='rain'?(10+Math.random()*10):(effect==='leaves'?(5+Math.random()*5):(effect==='petals'?(4+Math.random()*4):(1.6+Math.random()*2.8))),
-      vy:effect==='rain'?(260+Math.random()*140):(effect==='stars'?0:(20+Math.random()*32)),
-      vx:effect==='rain'?-35:(effect==='stars'?0:(-10+Math.random()*20)),
+      r:effect==='rain'?(10+Math.random()*10):(effect==='leaves'?(5+Math.random()*5):(effect==='petals'?(4+Math.random()*4):(1.6+Math.random()*2.6))),
+      vy:effect==='rain'?(260+Math.random()*140):(effect==='stars'?0:(18+Math.random()*28)),
+      vx:effect==='rain'?-35:(effect==='stars'?0:(-9+Math.random()*18)),
       ph:Math.random()*Math.PI*2,
-      sp:0.6+Math.random()*1.4,
+      sp:0.6+Math.random()*1.3,
       rot:Math.random()*Math.PI*2,
-      vrot:(Math.random()-.5)*1.4,
-      op:0.28+Math.random()*0.55,
-      hue:Math.random()
+      vrot:(Math.random()-.5)*1.3,
+      op:op,
+      colD:colD,
+      colL:colL
     });
   }
+  const FRAME_MS=32;   // ~30 FPS вместо 60–120 Гц: экономия батареи до 4× без потери плавности
   function tick(now){
     if(SFX.mode!==effect||document.hidden||isAdminViewOpen()){SFX.raf=0;return}
-    const dt=Math.min(0.05,Math.max(0.008,(now-(SFX.last||now))/1000));
+    SFX.raf=requestAnimationFrame(tick);
+    if(SFX.last&&now-SFX.last<FRAME_MS)return;
+    const dt=SFX.last?Math.min(0.08,Math.max(0.016,(now-SFX.last)/1000)):0.033;
     SFX.last=now;
     ctx.clearRect(0,0,SFX.w,SFX.h);
     const light=currentTheme==='light';
+    if(effect==='rain')ctx.lineWidth=1.1;
     for(let i=0;i<SFX.parts.length;i++){
       const p=SFX.parts[i];
       p.ph+=p.sp*dt;
@@ -794,34 +813,33 @@ function startSeasonFx(effect){
         continue;
       }
       p.y+=p.vy*dt;
-      p.x+=(p.vx+Math.sin(p.ph)*16)*dt;
+      p.x+=(p.vx+Math.sin(p.ph)*15)*dt;
       if(p.y>SFX.h+16){p.y=-14;p.x=Math.random()*SFX.w}
       if(p.x>SFX.w+16)p.x=-14;
       if(p.x<-16)p.x=SFX.w+14;
       if(effect==='snow'){
-        ctx.fillStyle=light?('rgba(148,184,224,'+(p.op*0.85).toFixed(2)+')'):('rgba(240,249,255,'+p.op.toFixed(2)+')');
+        ctx.fillStyle=light?p.colL:p.colD;
         ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();
       }else if(effect==='petals'){
         ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.rot);
-        ctx.fillStyle=p.hue>0.5?('rgba(249,168,212,'+p.op.toFixed(2)+')'):('rgba(253,186,216,'+p.op.toFixed(2)+')');
+        ctx.fillStyle=p.colD;
         ctx.beginPath();ctx.ellipse(0,0,p.r,p.r*0.58,0,0,Math.PI*2);ctx.fill();
         ctx.restore();
       }else if(effect==='leaves'){
         ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.rot);
-        ctx.fillStyle=p.hue>0.6?('rgba(245,158,11,'+p.op.toFixed(2)+')'):p.hue>0.3?('rgba(234,88,12,'+p.op.toFixed(2)+')'):('rgba(217,119,6,'+p.op.toFixed(2)+')');
+        ctx.fillStyle=p.colD;
         ctx.beginPath();ctx.ellipse(0,0,p.r,p.r*0.52,0,0,Math.PI*2);ctx.fill();
         ctx.restore();
       }else if(effect==='rain'){
-        ctx.strokeStyle=light?('rgba(59,130,246,'+(p.op*0.35).toFixed(2)+')'):('rgba(186,230,253,'+(p.op*0.42).toFixed(2)+')');
-        ctx.lineWidth=1.1;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x-2.5,p.y+p.r);ctx.stroke();
+        ctx.strokeStyle=light?p.colL:p.colD;
+        ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x-2.5,p.y+p.r);ctx.stroke();
       }
     }
-    SFX.raf=requestAnimationFrame(tick);
   }
-  SFX.last=performance.now();
+  SFX.tick=tick;
+  SFX.last=0;
   SFX.raf=requestAnimationFrame(tick);
 }
-
 function applySeasonalTheme(theme,persist){
   const valid=theme&&typeof theme==='object'&&SEASON_FILE_RE.test(String(theme.file||''));
   activeSeason=valid?{
