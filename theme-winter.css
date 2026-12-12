@@ -1,0 +1,46 @@
+/* @theme-name: Зима ❄️ */
+/* @theme-desc: Морозное стекло, северное сияние и падающий снег */
+/* @theme-effect: snow */
+/* @theme-accent: #38bdf8 */
+
+:root{
+  --bg:#0b1322;
+  --fade:rgba(11,19,34,.62);
+  --acc:#38bdf8;
+  --amb:
+    radial-gradient(62% 40% at 14% 6%,rgba(56,189,248,.46),transparent 72%),
+    radial-gradient(54% 36% at 92% 24%,rgba(99,102,241,.38),transparent 72%),
+    radial-gradient(64% 42% at 10% 66%,rgba(45,212,191,.24),transparent 74%),
+    radial-gradient(56% 36% at 90% 92%,rgba(125,211,252,.24),transparent 72%),
+    radial-gradient(48% 30% at 45% 100%,rgba(165,180,252,.18),transparent 72%);
+  --flt-bg:linear-gradient(150deg,rgba(224,242,254,.16),rgba(186,230,253,.05) 45%,rgba(224,242,254,.10)),linear-gradient(rgba(15,28,50,.36),rgba(15,28,50,.36));
+  --flt-bg-hi:linear-gradient(150deg,rgba(224,242,254,.20),rgba(186,230,253,.07) 45%,rgba(224,242,254,.12)),linear-gradient(rgba(15,28,50,.24),rgba(15,28,50,.24));
+  --flt-btn:linear-gradient(150deg,rgba(224,242,254,.22),rgba(186,230,253,.08) 45%,rgba(224,242,254,.14)),linear-gradient(rgba(15,28,50,.20),rgba(15,28,50,.20));
+  --sel-bg:linear-gradient(150deg,rgba(56,189,248,.46),rgba(14,116,144,.28)),linear-gradient(rgba(15,28,50,.34),rgba(15,28,50,.34));
+  --pri-bg:linear-gradient(160deg,rgba(56,189,248,.94),rgba(37,99,235,.90));
+  --pri-sh:0 8px 22px -10px rgba(56,189,248,.46),inset 0 0 0 .5px rgba(255,255,255,.24),inset 1px 1px 1px -.5px rgba(255,255,255,.5),inset -1px -1px 1px -.5px rgba(255,255,255,.18),inset 0 -8px 14px -8px rgba(12,74,110,.45);
+  --rim:inset 0 0 0 .5px rgba(224,242,254,.16),inset 1px 1px 1px -.5px rgba(255,255,255,.34),inset -1px -1px 1px -.5px rgba(186,230,253,.14),inset 0 0 16px -9px rgba(186,230,253,.14);
+}
+
+:root[data-theme="light"]{
+  --bg:#d8e6f5;
+  --fade:rgba(216,230,245,.66);
+  --acc:#0284c7;
+  --amb:
+    radial-gradient(62% 40% at 14% 6%,rgba(56,189,248,.30),transparent 72%),
+    radial-gradient(54% 36% at 94% 24%,rgba(129,140,248,.24),transparent 72%),
+    radial-gradient(62% 42% at 8% 64%,rgba(103,232,249,.26),transparent 74%),
+    radial-gradient(56% 36% at 92% 92%,rgba(147,197,253,.28),transparent 72%),
+    radial-gradient(50% 30% at 42% 100%,rgba(224,242,254,.45),transparent 72%);
+  --flt-bg:linear-gradient(150deg,rgba(255,255,255,.68),rgba(232,244,255,.36) 45%,rgba(255,255,255,.52));
+  --flt-bg-hi:linear-gradient(150deg,rgba(255,255,255,.74),rgba(232,244,255,.42) 45%,rgba(255,255,255,.58));
+  --flt-btn:linear-gradient(150deg,rgba(255,255,255,.80),rgba(232,244,255,.48) 45%,rgba(255,255,255,.62));
+  --pri-bg:linear-gradient(160deg,rgba(14,165,233,.94),rgba(37,99,235,.90));
+  --sel-bg:linear-gradient(150deg,rgba(56,189,248,.40),rgba(37,99,235,.22)),linear-gradient(rgba(255,255,255,.36),rgba(255,255,255,.36));
+  --deb-bg:linear-gradient(rgba(100,132,174,.18),rgba(100,132,174,.10));
+}
+
+:root[data-theme] .m.u .b{
+  background:linear-gradient(150deg,rgba(56,189,248,.78),rgba(37,99,235,.72));
+  box-shadow:0 10px 22px -12px rgba(56,189,248,.38),inset 0 0 0 .5px rgba(255,255,255,.26),inset 1px 1px 1px -.5px rgba(255,255,255,.48),inset -1px -1px 1px -.5px rgba(255,255,255,.18);
+}
