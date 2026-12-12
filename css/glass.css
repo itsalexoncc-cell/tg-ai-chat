@@ -1,0 +1,310 @@
+/* =====================================================================
+   LIQUID GLASS (iOS 26) — слой оформления поверх всего остального
+   Всё построено на переменных, поэтому весь интерфейс меняется целиком.
+   ===================================================================== */
+:root{
+  --acc:#0a84ff;
+  --glass-blur:blur(11px) saturate(170%) brightness(1.04);
+  --amb:
+    radial-gradient(60% 38% at 12% 6%,rgba(94,92,230,.50),transparent 72%),
+    radial-gradient(52% 34% at 96% 26%,rgba(10,132,255,.38),transparent 72%),
+    radial-gradient(62% 40% at 8% 62%,rgba(191,90,242,.26),transparent 74%),
+    radial-gradient(55% 36% at 92% 92%,rgba(48,209,88,.20),transparent 72%),
+    radial-gradient(50% 30% at 40% 100%,rgba(255,159,10,.16),transparent 72%);
+  --fade:rgba(14,14,22,.55);
+  --topH:calc(var(--sat) + 62px);
+  --botH:130px;
+
+  --flt-bg:linear-gradient(150deg,rgba(255,255,255,.13),rgba(255,255,255,.04) 45%,rgba(255,255,255,.08)),linear-gradient(rgba(24,26,40,.30),rgba(24,26,40,.30));
+  --flt-bg-hi:linear-gradient(150deg,rgba(255,255,255,.16),rgba(255,255,255,.05) 45%,rgba(255,255,255,.10)),linear-gradient(rgba(24,26,40,.20),rgba(24,26,40,.20));
+  --flt-btn:linear-gradient(150deg,rgba(255,255,255,.18),rgba(255,255,255,.06) 45%,rgba(255,255,255,.12)),linear-gradient(rgba(24,26,40,.16),rgba(24,26,40,.16));
+  --sel-bg:linear-gradient(150deg,rgba(64,150,240,.44),rgba(20,100,220,.24)),linear-gradient(rgba(24,26,40,.3),rgba(24,26,40,.3));
+  --pri-bg:linear-gradient(160deg,rgba(70,150,235,.92),rgba(24,108,220,.88));
+  --dan-bg:linear-gradient(150deg,rgba(255,92,92,.42),rgba(220,50,60,.28)),linear-gradient(rgba(24,26,40,.3),rgba(24,26,40,.3));
+  --deb-bg:linear-gradient(rgba(0,0,0,.34),rgba(0,0,0,.22));
+
+  --rim:inset 0 0 0 .5px rgba(255,255,255,.10),inset 1px 1px 1px -.5px rgba(255,255,255,.26),inset -1px -1px 1px -.5px rgba(255,255,255,.10),inset 0 0 14px -9px rgba(255,255,255,.08);
+  --flt-sh:0 14px 34px -12px rgba(0,0,0,.6),0 3px 10px -2px rgba(0,0,0,.32),var(--rim);
+  --flt-sh-sm:0 8px 20px -8px rgba(0,0,0,.55),0 2px 6px -1px rgba(0,0,0,.28),var(--rim);
+  --flt-sh-lg:0 28px 64px -16px rgba(0,0,0,.7),0 8px 24px -6px rgba(0,0,0,.4),var(--rim);
+  --sel-sh:0 6px 16px -10px rgba(10,132,255,.28),var(--rim);
+  --pri-sh:0 8px 20px -10px rgba(10,132,255,.32),inset 0 0 0 .5px rgba(255,255,255,.18),inset 1px 1px 1px -.5px rgba(255,255,255,.4),inset -1px -1px 1px -.5px rgba(255,255,255,.15),inset 0 -8px 14px -8px rgba(0,40,120,.4);
+  --dan-sh:0 8px 20px -8px rgba(220,50,60,.5),var(--rim);
+  --deb-sh:inset 0 1px 3px rgba(0,0,0,.5),inset 0 0 0 .5px rgba(255,255,255,.10),0 .5px 0 rgba(255,255,255,.08);
+}
+:root[data-theme="light"]{
+  --amb:
+    radial-gradient(60% 38% at 12% 6%,rgba(120,118,255,.26),transparent 72%),
+    radial-gradient(52% 34% at 96% 26%,rgba(10,132,255,.22),transparent 72%),
+    radial-gradient(62% 40% at 8% 62%,rgba(214,120,255,.20),transparent 74%),
+    radial-gradient(55% 36% at 92% 92%,rgba(60,210,120,.18),transparent 72%),
+    radial-gradient(50% 30% at 40% 100%,rgba(255,170,40,.18),transparent 72%);
+  --glass-blur:blur(11px) saturate(165%);
+  --bg:#d6d9e4;
+  --fade:rgba(214,217,228,.6);
+
+  --flt-bg:linear-gradient(150deg,rgba(255,255,255,.55),rgba(255,255,255,.26) 45%,rgba(255,255,255,.40));
+  --flt-bg-hi:linear-gradient(150deg,rgba(255,255,255,.60),rgba(255,255,255,.30) 45%,rgba(255,255,255,.44));
+  --flt-btn:linear-gradient(150deg,rgba(255,255,255,.68),rgba(255,255,255,.36) 45%,rgba(255,255,255,.52));
+  --sel-bg:linear-gradient(150deg,rgba(64,156,255,.42),rgba(10,110,240,.22)),linear-gradient(rgba(255,255,255,.3),rgba(255,255,255,.3));
+  --dan-bg:linear-gradient(150deg,rgba(255,92,92,.28),rgba(220,50,60,.16)),linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55));
+  --deb-bg:linear-gradient(rgba(110,112,140,.18),rgba(110,112,140,.10));
+
+  --rim:inset 0 0 0 .5px rgba(255,255,255,.5),inset 1px 1px 1px -.5px rgba(255,255,255,.6),inset -1px -1px 1px -.5px rgba(255,255,255,.35),inset 0 0 12px -9px rgba(255,255,255,.4),0 0 0 .5px rgba(30,41,59,.07);
+  --flt-sh:0 14px 34px -14px rgba(30,41,59,.28),0 3px 10px -3px rgba(30,41,59,.12),var(--rim);
+  --flt-sh-sm:0 8px 20px -10px rgba(30,41,59,.28),0 2px 6px -2px rgba(30,41,59,.12),var(--rim);
+  --flt-sh-lg:0 28px 60px -18px rgba(30,41,59,.38),0 8px 22px -8px rgba(30,41,59,.18),var(--rim);
+  --sel-sh:0 6px 16px -10px rgba(10,132,255,.26),var(--rim);
+  --dan-sh:0 8px 20px -10px rgba(220,50,60,.4),var(--rim);
+  --deb-sh:inset 0 1px 2px rgba(30,41,59,.16),inset 0 0 0 .5px rgba(30,41,59,.06),0 .5px 0 rgba(255,255,255,.85);
+}
+
+/* Цветной фон, за которым стекло преломляет и размывает свет */
+:root[data-theme] #app,
+:root #app{background:var(--amb),var(--bg)}
+:root[data-theme] #settings,:root[data-theme] #manual,:root[data-theme] #upd,
+:root[data-theme] #fbPage,:root[data-theme] #wallet,:root[data-theme] #finPage,
+:root[data-theme] #boot{background:var(--amb),var(--bg)}
+
+/* Шапка и нижняя панель парят над чатом, сообщения прокручиваются под стеклом */
+#msgs{position:absolute;inset:0;z-index:0;padding:calc(var(--topH) + 10px) 16px calc(var(--botH) + 12px)}
+#top{position:absolute;top:0;left:0;right:0;z-index:6;padding:max(12px,var(--sat)) 16px 12px}
+#bottom{position:absolute;bottom:0;left:0;right:0;z-index:6}
+#top::before,#bottom::before{content:"";position:absolute;left:0;right:0;z-index:-1;pointer-events:none}
+#top::before{top:0;bottom:-26px;
+  background:linear-gradient(to bottom,var(--fade),transparent);
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 45%,transparent);mask-image:linear-gradient(to bottom,#000 45%,transparent)}
+#bottom::before{bottom:0;top:-34px;
+  background:linear-gradient(to top,var(--fade),transparent);
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  -webkit-mask-image:linear-gradient(to top,#000 50%,transparent);mask-image:linear-gradient(to top,#000 50%,transparent)}
+.empty{color:var(--muted)}
+.empty-t{color:var(--text);opacity:.82}
+
+/* Стеклянные поверхности */
+#drawer,.pcard,.dcard,.dcard.cn,.dcard.nt,.dcard.fb,.uc,.pv,.gb,.manbtn,.fin-card,.pk-adm,.pkg,.dr-wal,
+.circle,.pill,.composer,.sc,.btn,.fb-chip,.fb-type,.fb-tab,.fin-tab,.fin-actbtn,.web-hint,.search,
+.sh > .ib,.sh h2,.sh .tsw,#toast,.send,.webbtn.on{
+  -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);
+}
+#scrim{-webkit-backdrop-filter:blur(8px) saturate(140%);backdrop-filter:blur(8px) saturate(140%)}
+#dlg:not(.context),#dlg2{-webkit-backdrop-filter:blur(10px) saturate(150%);backdrop-filter:blur(10px) saturate(150%)}
+#dlg.finance-dialog{background:rgba(0,0,0,.48);-webkit-backdrop-filter:none;backdrop-filter:none}
+#dlg.finance-dialog .dcard.fin-dialog{
+  background:var(--surface);box-shadow:0 12px 32px rgba(0,0,0,.24);
+  -webkit-backdrop-filter:none;backdrop-filter:none
+}
+:root[data-theme="light"] #dlg.finance-dialog .dcard.fin-dialog{
+  background:#eceef3;box-shadow:0 12px 32px rgba(30,41,59,.14)
+}
+/* Закреплённые шапки страниц */
+.sh > .ib,.sh h2,.sh .tsw,
+:root[data-theme="light"] .sh > .ib,:root[data-theme="light"] .sh h2,:root[data-theme="light"] .sh .tsw{
+  background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);color:var(--text)}
+.sh > .ib:active{background:var(--flt-btn)}
+
+/* Нижнее поле ввода — выпуклая капсула стекла */
+.composer,:root[data-theme="light"] .composer{background:var(--flt-bg);box-shadow:var(--flt-sh);border:0}
+.send:disabled,:root[data-theme="light"] .send:disabled{background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);opacity:.6}
+.webbtn.on{box-shadow:var(--sel-sh)}
+
+/* Вдавленные поля внутри стеклянных карточек */
+.search,.pvb input,.pvb textarea,.gb input,.gb textarea,.gb select,.dcard input,.fb-ta,.fin-inrow input{background:var(--deb-bg);box-shadow:var(--deb-sh)}
+
+/* Главные кнопки — окрашенное стекло */
+.pill,.send:not(:disabled),.btn.pri,.fb-type.on,.fb-chip.on,.fb-tab.on,.fin-tab.on,.pkg-st,.dr-wal .dr-topup,
+:root[data-theme="light"] .pill,:root[data-theme="light"] .send:not(:disabled),:root[data-theme="light"] .btn.pri,
+:root[data-theme="light"] .fb-type.on,:root[data-theme="light"] .fb-chip.on,:root[data-theme="light"] .fb-tab.on,
+:root[data-theme="light"] .fin-tab.on,:root[data-theme="light"] .pkg-st,:root[data-theme="light"] .dr-wal .dr-topup{
+  background:var(--pri-bg);box-shadow:var(--pri-sh);color:#fff!important;text-shadow:0 1px 1px rgba(0,40,120,.25)}
+.btn.dan,:root[data-theme="light"] .btn.dan{background:var(--dan-bg);box-shadow:var(--dan-sh)}
+:root[data-theme="light"] .btn.dan{color:#c4262e}
+
+/* Сообщения: пузырь пользователя — стеклянный акцент */
+:root[data-theme] .m.u .b{
+  background:linear-gradient(150deg,rgba(70,150,235,.74),rgba(24,108,220,.68));color:#fff;border:0;
+  box-shadow:0 10px 22px -12px rgba(10,132,255,.28),inset 0 0 0 .5px rgba(255,255,255,.18),inset 1px 1px 1px -.5px rgba(255,255,255,.4),inset -1px -1px 1px -.5px rgba(255,255,255,.15)}
+.m.a .b code,:root[data-theme="light"] .m.a .b code{background:rgba(127,127,140,.22)}
+:root[data-theme] .code{background:rgba(10,12,22,.36);border:0;box-shadow:var(--flt-sh)}
+:root[data-theme="light"] .code{background:rgba(255,255,255,.42)}
+:root[data-theme] .code .ch{background:rgba(255,255,255,.07);color:var(--muted)}
+:root[data-theme="light"] .code .ch{background:rgba(30,41,59,.05)}
+.ufoot,.umore{color:var(--muted)}
+
+/* Нажатия: мягкая подсветка вместо серых плашек */
+:root[data-theme] .ib:active,:root[data-theme] .act button:active,:root[data-theme] .newc:active,:root[data-theme] .ci:active,
+:root[data-theme] .pi:active{background:rgba(127,127,140,.22)}
+.circle:active,.pill:active,.btn:active:not(:disabled),.sc:active,.fb-chip:active,.fb-tab:active,.fin-tab:active{
+  filter:brightness(1.12) saturate(1.1)}
+
+/* Выбор в списках, переключатели, шкалы */
+.pi.sel,.ci.sel,.mrow.on,.qs-u.sel,:root[data-theme="light"] .pi.sel,:root[data-theme="light"] .ci.sel{background:var(--sel-bg);box-shadow:var(--sel-sh);color:var(--text)}
+:root[data-theme] .bar i{background:linear-gradient(90deg,#64d2ff,#0a84ff)}
+:root[data-theme] .bar i.low{background:linear-gradient(90deg,#ff9f0a,#ff453a)}
+:root[data-theme] .bar{background:rgba(127,127,140,.28)}
+:root[data-theme] .mrow.on .cb{background:var(--acc);border-color:var(--acc);color:#fff}
+
+/* Контекстное меню, окна, подсказки */
+#dlg.context .dcard{
+  background:var(--card2);box-shadow:0 10px 26px rgba(0,0,0,.24);
+  -webkit-backdrop-filter:none;backdrop-filter:none
+}
+#toast{background:var(--flt-bg);color:var(--text);box-shadow:var(--flt-sh-lg)}
+:root[data-theme="light"] #toast{background:var(--flt-bg);color:var(--text)}
+#drawer,:root[data-theme="light"] #drawer{background:var(--flt-bg);box-shadow:var(--flt-sh-lg)}
+.web-hint.on,.web-hint.avail{box-shadow:var(--flt-sh-sm)}
+
+.manbtn.wal-btn .wal-ic-o,:root[data-theme="light"] .manbtn.wal-btn .wal-ic-o{color:currentColor}
+/* Без поддержки размытия или при «уменьшить прозрачность» делаем стекло плотнее */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  :root{--flt-bg:linear-gradient(150deg,#2f3244,#23253a);--flt-bg-hi:linear-gradient(150deg,#363a4e,#292c40);--flt-btn:linear-gradient(150deg,#3d4158,#2f3248)}
+  :root[data-theme="light"]{--flt-bg:linear-gradient(150deg,#fbfcff,#eef1fa);--flt-bg-hi:linear-gradient(150deg,#fff,#f0f3fb);--flt-btn:linear-gradient(150deg,#fff,#f3f5fc)}
+}
+@media (prefers-reduced-transparency:reduce){
+  :root{--glass-blur:none;--flt-bg:linear-gradient(150deg,#2f3244,#23253a);--flt-bg-hi:linear-gradient(150deg,#363a4e,#292c40);--flt-btn:linear-gradient(150deg,#3d4158,#2f3248)}
+  :root[data-theme="light"]{--flt-bg:linear-gradient(150deg,#fbfcff,#eef1fa);--flt-bg-hi:linear-gradient(150deg,#fff,#f0f3fb);--flt-btn:linear-gradient(150deg,#fff,#f3f5fc)}
+}
+
+/* ===== Затемнение: экран и боковое меню больше не «потухают» ===== */
+#scrim{background:rgba(0,0,0,.40);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+:root[data-theme="light"] #scrim{background:rgba(30,41,59,.14)}
+#dlg,#dlg2{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+#dlg,#dlg2{background:rgba(0,0,0,.42)}
+:root[data-theme="light"] #dlg,:root[data-theme="light"] #dlg2{background:rgba(30,41,59,.18)}
+#dlg.context{background:transparent}
+:root[data-theme="light"] #dlg.context{background:transparent}
+:root[data-theme="light"] #drawer{background:var(--flt-bg-hi)}
+
+/* ===== Окна открываются зумом, без рывков ===== */
+@keyframes dlgIn{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:scale(1)}}
+@keyframes dlgBg{from{opacity:0}to{opacity:1}}
+@keyframes popIn{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:scale(1)}}
+@keyframes finDialogIn{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:scale(1)}}
+#dlg.on:not(.context),#dlg2.on{animation:dlgBg .22s ease backwards}
+#dlg.on:not(.context) .dcard,#dlg2.on .dcard,#dlg2.on .dcard.nt{
+  animation:dlgIn .24s cubic-bezier(.2,.8,.2,1) backwards;will-change:transform,opacity}
+#dlg.finance-dialog .dcard.fin-dialog{
+  animation:finDialogIn .24s cubic-bezier(.2,.8,.2,1) both;will-change:transform,opacity}
+#pop.on .pcard{transform-origin:top right;animation:popIn .28s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity}
+
+/* ===== Кнопки-иконки с корзиной: ровно по центру ===== */
+.btn.sm.pk-dl,.btn.sm.rc-del,.btn.sm.rc-tr{padding:0!important;display:grid;place-items:center;line-height:0;min-width:0}
+.btn.sm.pk-dl,.btn.sm.rc-del{width:30px;height:30px}
+.btn.sm.rc-tr{width:28px;height:28px}
+
+/* ===== Вкладки закреплены вместе с заголовком страницы ===== */
+#finBody{padding-top:calc(max(12px,var(--sat)) + 108px)}
+.fin-tabs,.fb-tabs{
+  position:relative;margin:4px 0 0;padding:4px 0 2px}
+
+/* ===== Страницы поверх чата: закрытые не участвуют в отрисовке, открытие и закрытие без рывков =====
+   visibility переключается мгновенно при открытии и с задержкой на время анимации при закрытии. */
+#settings,#manual,#upd,#fbPage,#wallet,#finPage{
+  visibility:hidden;
+  transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear .28s}
+#settings.open,#manual.open,#upd.open,#fbPage.open,#wallet.open,#finPage.open{
+  visibility:visible;transition-delay:0s,0s}
+
+/* Мягкая подложка под парящей шапкой страниц (как у шапки чата): прокручиваемые карточки не наезжают на кнопки и на системную зону Telegram */
+#settings .sh::before,#manual .sh::before,#upd .sh::before,#wallet .sh::before{
+  content:"";position:absolute;left:0;right:0;top:0;bottom:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(to bottom,var(--fade) 62%,transparent);
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 62%,transparent);mask-image:linear-gradient(to bottom,#000 62%,transparent)}
+
+/* ===== Плавное раскрытие карточек API-ключей (без перерисовки списка) ===== */
+.pvw{display:grid;grid-template-rows:0fr;opacity:0;
+  transition:grid-template-rows .36s cubic-bezier(.2,.8,.2,1),opacity .28s ease}
+.pvw.on{grid-template-rows:1fr;opacity:1}
+.pvx{min-height:0;overflow:hidden}
+.pv .chev{transition:transform .32s cubic-bezier(.2,.8,.2,1)}
+
+/* ===== Загрузка данных без скачков: заглушки той же формы и мягкое появление ===== */
+.sk{position:relative;overflow:hidden;border-radius:26px;margin-bottom:14px;background:var(--flt-bg);box-shadow:var(--flt-sh-sm)}
+.sk::after{content:"";position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.10),transparent);animation:skSlide 1.3s ease-in-out infinite}
+:root[data-theme="light"] .sk::after{background:linear-gradient(90deg,transparent,rgba(255,255,255,.65),transparent)}
+@keyframes skSlide{to{transform:translateX(100%)}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.fade-in{animation:fadeUp .26s cubic-bezier(.2,.8,.2,1) both}
+.fb-tbadge[hidden]{display:none}
+.fsw{opacity:0;transition:opacity .25s ease}
+.fsw.rdy{opacity:1}
+@media (prefers-reduced-motion:reduce){
+  .pvw,.pv .chev,.fade-in{transition:none;animation:none}
+  #dlg.context .dcard{animation:none}
+  #dlg.on:not(.context),#dlg.on:not(.context) .dcard,#dlg2.on,#dlg2.on .dcard{animation:none}
+  #dlg.finance-dialog .dcard.fin-dialog{animation:none}
+  .sk::after{animation:none}
+}
+
+/* =====================================================================
+   ИСПРАВЛЕНИЯ ТЕНЕЙ (Промт и Чаты + Финансы → Балансы → Модели)
+   и оформление раздела «Сезонное оформление»
+   ===================================================================== */
+
+/* Промт и Чаты: внутренний запас в .pvx, чтобы тени .gb и кнопок не обрезались */
+.general-toggle{position:relative;z-index:1;margin:6px 0 0}
+.general-panel{
+  margin:0 -16px;
+  transition:grid-template-rows .36s cubic-bezier(.2,.8,.2,1),opacity .28s ease,margin-bottom .36s cubic-bezier(.2,.8,.2,1);
+}
+.general-panel.on{margin-bottom:-18px}
+.general-panel .pvx{padding:0 16px}
+.general-panel .gb{margin:10px 0 28px;padding:8px 16px 24px}
+.pvb{padding:2px 16px 22px}
+
+/* Модальные окна Финансов (включая «Балансы → Модели» и кнопку «Сохранить») */
+.dcard.fb{padding:20px 20px 26px}
+.dcard.fb.fin-user-dialog{
+  display:flex;flex-direction:column;height:auto;max-height:min(80vh,650px);
+  overflow:hidden;padding:20px;
+}
+.fin-dialog-content{
+  flex:1;min-height:72px;max-height:60vh;overflow-y:auto;
+  margin:10px -20px -20px;padding:4px 20px 30px;
+  -webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+}
+
+/* Сезонные эффекты поверх фона (не мешают нажатиям) */
+#seasonFx{
+  position:fixed;inset:0;width:100%;height:100%;
+  pointer-events:none;z-index:70;opacity:.85;
+}
+#seasonFx[hidden]{display:none!important}
+
+/* Карточки выбора сезонного оформления в Панели управления */
+.th-list{display:flex;flex-direction:column;gap:10px;margin:4px 0 6px}
+.th-item{
+  display:flex;align-items:center;gap:12px;width:100%;padding:13px 15px;
+  border:0;border-radius:24px;text-align:left;
+  background:var(--flt-bg);box-shadow:var(--flt-sh-sm);
+  -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);
+  transition:transform .14s ease,background .16s ease,box-shadow .16s ease;
+}
+.th-item:active{transform:scale(.98)}
+.th-item.on{background:var(--sel-bg);box-shadow:var(--sel-sh)}
+.th-dot{
+  flex:none;width:28px;height:28px;border-radius:50%;
+  background:var(--flt-btn);box-shadow:var(--flt-sh-sm);
+  display:grid;place-items:center;color:var(--text);
+}
+.th-dot.swatch{box-shadow:inset 0 1px 2px rgba(255,255,255,.45),0 4px 12px -2px rgba(0,0,0,.4)}
+.th-info{min-width:0;flex:1}
+.th-info b{display:block;font-size:15px;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.th-info small{display:block;font-size:12px;color:var(--muted);line-height:1.35;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.th-badge{
+  flex:none;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700;
+  background:rgba(74,222,128,.16);color:#4ade80;
+}
+:root[data-theme="light"] .th-badge{background:#dff3e4;color:#1f7a3a}
+.th-eff{
+  display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;
+  font-size:11px;font-weight:600;vertical-align:middle;
+  background:rgba(127,127,140,.18);color:var(--muted);
+}
+@media (prefers-reduced-motion:reduce){
+  .general-panel{transition:none}
+  #seasonFx{display:none!important}
+}
