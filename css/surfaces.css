@@ -487,9 +487,12 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .dcard .mbox .mfilter input{width:auto;max-width:70%;background:transparent!important;border:0!important;box-shadow:none!important;border-radius:0!important;padding:6px 0!important;color:var(--muted);font-size:15px}
 :root[data-theme="light"] .dcard .mbox .mfilter input{color:var(--text)}
 .dcard .mbox .mlist{max-height:220px}
+/* Единый стеклянный список всех сезонных тем в Панели управления */
 .th-list.th-unified{
+  display:flex;
+  flex-direction:column;
   gap:0;
-  padding:4px;
+  padding:5px;
   border-radius:24px;
   background:var(--flt-bg);
   box-shadow:var(--flt-sh-sm);
@@ -505,6 +508,10 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   backdrop-filter:none;
   padding:11px 12px;
   position:relative;
+}
+.th-list.th-unified .th-item:active{
+  transform:scale(.99);
+  background:rgba(127,127,140,.12);
 }
 .th-list.th-unified .th-item + .th-item::before{
   content:"";
@@ -524,14 +531,25 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .th-list.th-unified .th-item.on + .th-item::before{
   opacity:0;
 }
+.th-list.th-unified .th-info b{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:4px 6px;
+  white-space:normal;
+  overflow:visible;
+}
+.th-list.th-unified .th-eff{
+  margin-left:0;
+}
 .th-date{
   display:inline-block;
-  margin-left:6px;
+  margin-left:0;
   padding:1px 7px;
   border-radius:999px;
   font-size:10.5px;
   font-weight:600;
-  vertical-align:middle;
-  background:rgba(127,127,140,.14);
+  line-height:1.4;
+  background:rgba(127,127,140,.15);
   color:var(--muted);
 }
