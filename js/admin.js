@@ -873,7 +873,7 @@ function renderThemesAdmin(){
     '</button>';
   }).join('');
   const emptyNote=!TH.items.length
-    ?'<p class="hint" style="margin:6px 4px 2px">В корне GitHub пока нет файлов <code>theme-*.css</code>. Загрузите, например, <code>theme-winter.css</code> и нажмите «Обновить».</p>'
+    ?'<p class="hint" style="margin:6px 4px 2px">В папке <code>themes/</code> на GitHub пока нет файлов тем. Загрузите туда, например, <code>theme-winter.css</code> и нажмите «Обновить».</p>'
     :'';
   setHtml(el,'<div class="th-list th-unified">'+defCard+itemsHtml+'</div>'+emptyNote);
 }
@@ -881,12 +881,13 @@ const TH_DEF_REPO='itsalexoncc-cell/tg-ai-chat';
 function parseThemeMetaClient(file,cssText,sha){
   const head=String(cssText||'').slice(0,2000);
   const pick=k=>{const m=head.match(new RegExp('@theme-'+k+'\\s*:\\s*([^\\r\\n*]+)','i'));return m?m[1].trim():''};
-  const fb=file.replace(/^theme-/i,'').replace(/\.css$/i,'').replace(/[-_]+/g,' ');
+  const base=String(file||'').replace(/^themes\//i,'');
+  const fb=base.replace(/^theme-/i,'').replace(/\.css$/i,'').replace(/[-_]+/g,' ');
   const name=(pick('name')||(fb.charAt(0).toUpperCase()+fb.slice(1))).slice(0,60);
   const desc=pick('desc').slice(0,140);
   const dates=pick('dates').slice(0,48);
   const rawOrder=parseInt(pick('order'),10);
-  const order=Number.isFinite(rawOrder)?rawOrder:(file==='theme-winter.css'?1:99);
+  const order=Number.isFinite(rawOrder)?rawOrder:(/^(?:theme-)?winter\.css$/i.test(base)?1:99);
   const rawEff=pick('effect').toLowerCase();
   const effect=TH_EFF_LBL[rawEff]?rawEff:'none';
   const rawAcc=pick('accent');
@@ -894,20 +895,30 @@ function parseThemeMetaClient(file,cssText,sha){
   return {file:file,name:name,desc:desc,dates:dates,order:order,effect:effect,accent:accent,sha:String(sha||'').slice(0,10)};
 }
 async function fetchThemesFromBrowser(repo){
-  const r=await fetch('https://api.github.com/repos/'+(repo||TH_DEF_REPO)+'/contents',{headers:{Accept:'application/vnd.github+json'}});
-  if(!r.ok)throw new Error('GitHub API: '+r.status);
-  const files=await r.json();
-  const list=(Array.isArray(files)?files:[]).filter(f=>f&&f.type==='file'&&SEASON_FILE_RE.test(f.name)).slice(0,20);
+  const rp=repo||TH_DEF_REPO,hdr={Accept:'application/vnd.github+json'};
+  let list=[];
+  const rd=await fetch('https://api.github.com/repos/'+rp+'/contents/themes',{headers:hdr});
+  if(rd.ok){
+    const fd=await rd.json();
+    list=(Array.isArray(fd)?fd:[]).filter(f=>f&&f.type==='file'&&/^[a-z0-9_-]{1,50}\.css$/i.test(f.name)).slice(0,20).map(f=>({path:f.path||('themes/'+f.name),sha:f.sha,download_url:f.download_url}));
+  }
+  if(!list.length){
+    const r=await fetch('https://api.github.com/repos/'+rp+'/contents',{headers:hdr});
+    if(!r.ok)throw new Error('GitHub API: '+r.status);
+    const files=await r.json();
+    list=(Array.isArray(files)?files:[]).filter(f=>f&&f.type==='file'&&SEASON_FILE_RE.test(f.name)).slice(0,20).map(f=>({path:f.name,sha:f.sha,download_url:f.download_url}));
+  }
   const items=await Promise.all(list.map(async f=>{
     let txt='';
+    const encPath=f.path.split('/').map(encodeURIComponent).join('/');
     try{
-      const cr=await fetch('./'+encodeURIComponent(f.name)+'?t='+Date.now());
+      const cr=await fetch('./'+encPath+'?t='+Date.now());
       if(cr.ok)txt=await cr.text();
     }catch(_){}
     if(!txt&&f.download_url){
       try{const dr=await fetch(f.download_url);if(dr.ok)txt=await dr.text()}catch(_){}
     }
-    return parseThemeMetaClient(f.name,txt,f.sha);
+    return parseThemeMetaClient(f.path,txt,f.sha);
   }));
   return sortThemesList(items);
 }
@@ -940,7 +951,7 @@ async function loadThemesAdmin(force,silent){
       TH.repo=repo;
       TH.stale=!!(j&&j.stale);
       TH.loaded=true;TH.ts=Date.now();
-      if(force&&!silent)toast(TH.items.length?'Найдено тем в GitHub: '+TH.items.length:'Файлы theme-*.css в корне GitHub не найдены');
+      if(force&&!silent)toast(TH.items.length?'Найдено тем в GitHub: '+TH.items.length:'Файлы тем в папке themes/ на GitHub не найдены');
     }catch(e){
       if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить темы из GitHub',noNav:true});
     }finally{

@@ -688,7 +688,7 @@ async function showError(e,ctx){
 
 /* ---------- Сезонное оформление (CSS из корня GitHub + лёгкие эффекты) ---------- */
 const SEASON_KEY='tgai.season.v1';
-const SEASON_FILE_RE=/^theme-[a-z0-9_-]{1,50}\.css$/i;
+const SEASON_FILE_RE=/^(?:themes\/[a-z0-9_-]{1,50}\.css|theme-[a-z0-9_-]{1,50}\.css)$/i;
 let activeSeason=null;
 const SFX={raf:0,mode:'none',parts:[],w:0,h:0,last:0,tick:null};
 
@@ -1114,7 +1114,7 @@ function applySeasonalTheme(theme,persist){
     stopSeasonFx();
     syncTgChrome();
   }else{
-    const href='./'+encodeURIComponent(activeSeason.file)+(activeSeason.v?('?v='+encodeURIComponent(activeSeason.v)):'');
+    const href='./'+activeSeason.file.split('/').map(encodeURIComponent).join('/')+(activeSeason.v?('?v='+encodeURIComponent(activeSeason.v)):'');
     if(!link){
       link=document.createElement('link');
       link.id='seasonThemeCss';
@@ -1125,7 +1125,7 @@ function applySeasonalTheme(theme,persist){
       link.onload=()=>syncTgChrome();
       link.setAttribute('href',href);
     }
-    document.documentElement.dataset.season=activeSeason.file.replace(/^theme-|\.css$/gi,'');
+    document.documentElement.dataset.season=activeSeason.file.replace(/^(?:themes\/)?(?:theme-)?|\.css$/gi,'');
     startSeasonFx(activeSeason.effect);
     setTimeout(syncTgChrome,120);
   }
