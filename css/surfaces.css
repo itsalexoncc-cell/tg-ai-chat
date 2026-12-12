@@ -679,7 +679,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 #app #relPage{
   position:absolute;
   inset:0;
-  background:var(--base-bg,var(--bg));
+  background:var(--base-amb,var(--amb)),var(--base-bg,var(--bg));
   z-index:38;
   transform:translateX(102%);
   visibility:hidden;
