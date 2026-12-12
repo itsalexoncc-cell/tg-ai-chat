@@ -1,869 +1,525 @@
-'use strict';
-const tg=window.Telegram&&window.Telegram.WebApp;
-const $=s=>document.querySelector(s);
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const uid=()=>(window.crypto&&crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
-const hap=t=>{try{tg&&tg.HapticFeedback&&tg.HapticFeedback.impactOccurred(t||'light')}catch(e){}};
-/* Записывает разметку, только если она изменилась: фоновое обновление данных не перерисовывает экран и не мигает */
-function setHtml(el,html,fade){
-  if(!el)return false;
-  if(el.__h===html&&(html===''||el.firstChild))return false;
-  const first=el.__h===undefined||el.__sk;
-  el.__h=html;el.__sk=false;el.innerHTML=html;
-  if(fade&&html&&(first||fade==='force')){
-    el.classList.remove('fade-in');void el.offsetWidth;el.classList.add('fade-in');
-    clearTimeout(el.__ft);el.__ft=setTimeout(()=>el.classList.remove('fade-in'),340);
+:root{
+  /* отступы под полноэкранный режим Telegram: вырез устройства + нативные кнопки Telegram */
+  --sat:calc(max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px)) + var(--tg-content-safe-area-inset-top,0px));
+  --sab:max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px));
+  --bg:#121212; --surface:#1a1a1a; --card:#2f2f2f; --card2:#242424; --border:#3a3a3a;
+  --text:#f2f2f2; --muted:#9b9b9b; --danger:#ff6b6b; --ok:#4ade80;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);overflow:hidden;
+  position:fixed;inset:0;width:100%;
+  font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input,textarea{font:inherit;color:var(--text);outline:none}
+svg{display:block}
+#app{position:fixed;left:0;top:0;width:100%;height:var(--h,100dvh);
+  display:flex;flex-direction:column;overflow:hidden}
+
+/* header */
+#top{display:flex;justify-content:space-between;align-items:center;
+  padding:max(12px,var(--sat)) 16px 8px;flex:none}
+.circle{width:38px;height:38px;border-radius:50%;border:1px solid var(--border);display:grid;place-items:center;background:transparent}
+.pill{height:36px;padding:0 12px 0 16px;border-radius:30px;background:#fff;color:#121212;font-size:15px;font-weight:500;
+  display:flex;align-items:center;gap:6px;max-width:62vw}
+.pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* messages */
+#msgs{flex:1;min-height:0;overflow-y:auto;padding:8px 16px 16px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.send-space{
+  height:100vh;
+  height:100dvh;
+  flex:none;
+}
+.empty{height:100%;display:grid;place-items:center;color:#5d5d5d;font-size:22px;font-weight:500}
+.m{margin:16px 0;font-size:17px;line-height:1.5;letter-spacing:.01em}
+.m.u{display:flex;justify-content:flex-end}
+.m.u .uwrap{display:flex;flex-direction:column;align-items:flex-end;max-width:86%;min-width:0}
+.m.u .b{
+  background:linear-gradient(155deg,#474a56 0%,#353844 55%,#2b2d38 100%);
+  border:0;
+  padding:11px 16px;
+  border-radius:22px 22px 6px 22px;
+  max-width:100%;
+  white-space:pre-wrap;
+  word-break:break-word;
+  box-shadow:0 12px 28px -6px rgba(0,0,0,.72),0 4px 12px -2px rgba(0,0,0,.52),inset 0 1.5px 1px rgba(255,255,255,.18),inset 0 -2px 6px rgba(0,0,0,.28);
+}
+
+.ufoot{
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:5px;
+  height:20px;
+  margin:5px 6px 0 0;
+  color:#858585;
+  font-size:11px;
+}
+
+.umore{
+  display:grid;
+  place-items:center;
+  width:24px;
+  height:22px;
+  padding:0;
+  color:#858585;
+  background:transparent;
+  border:0;
+  border-radius:6px;
+}
+.m.a .b{word-break:break-word}
+.word-in{
+  display:inline-block;
+  will-change:opacity,transform,filter;
+  animation:wordSettle .24s cubic-bezier(.2,.7,.2,1) both;
+}
+@keyframes wordSettle{
+  from{
+    opacity:0;
+    filter:blur(6px);
+    transform:translateY(4px);
   }
-  return true;
-}
-/* заглушки-скелеты: те же размеры, что у будущих карточек, поэтому при появлении данных ничего не прыгает */
-function skel(heights){
-  return heights.map(h=>'<div class="sk" style="height:'+h+'px"></div>').join('');
-}
-function setSkel(el,heights){
-  if(!el)return;
-  const html=skel(heights);
-  if(el.__h===html)return;
-  el.__h=html;el.__sk=true;el.innerHTML=html;
-}
-/* выполнить работу, когда браузер свободен (не во время анимации открытия страниц) */
-const idle=(fn,t)=>{try{if(window.requestIdleCallback)return requestIdleCallback(fn,{timeout:t||800})}catch(e){}return setTimeout(fn,60)};
-
-/* ---------- icons ---------- */
-const I={
- menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
- chev:'<path d="M6 9l6 6 6-6"/>',
- plus:'<path d="M12 5v14M5 12h14"/>',
- mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
- wave:'<path d="M5 10v4M8.5 7v10M12 4v16M15.5 8v8M19 10.5v3"/>',
- up:'<path d="M12 19V5M5 12l7-7 7 7"/>',
- stop:'<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>',
- set:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
- trash:'<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
- edit:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
- copy:'<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
- refresh:'<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
- search:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
- back:'<path d="M15 18l-6-6 6-6"/>',
- eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
- check:'<path d="M5 12l5 5L20 7"/>',
- dots:'<circle cx="5" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="19" cy="12" r="1.2" fill="currentColor"/>',
- book:'<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2Z"/><path d="M4 19V5M9 8h6"/>',
- code:'<path d="m8 8-5 4 5 4M16 8l5 4-5 4M14 5l-4 14"/>',
- lang:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
- langoff:'<g opacity=".65"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></g><path d="M4 4l16 16" stroke-width="2.1"/>',
- pen:'<path d="M4 20l4-1L19.5 7.5a2.1 2.1 0 0 0-3-3L5 16Z"/><path d="M14 6l4 4"/>',
- file:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
- x:'<path d="M6 6l12 12M18 6L6 18"/>',
- next:'<path d="M9 18l6-6-6-6"/>',
- download:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
- filter:'<path d="M3 5h18l-7 8v6l-4 2v-8Z"/>',
- sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
- moon:'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>',
- plug:'<path d="M9 2v5M15 2v5M7 7h10v4a5 5 0 0 1-10 0Z"/><path d="M12 16v6"/>',
- cloud:'<path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5Z"/>',
- warn:'<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>',
- info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
- okc:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
- net:'<path d="M2 8.8a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16.2a5 5 0 0 1 7 0M12 20h.01"/><path d="M4 4l16 16"/>',
- lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
- img:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.7"/><path d="m21 16-5-5-9 9"/>',
- send:'<path d="M22 2 11 13M22 2l-7 20-4-9-9-4Z"/>',
- wallet:'<rect x="3" y="6" width="18" height="14" rx="3.5"/><path d="M16.5 6 14.3 3.8a1.6 1.6 0 0 0-1.6-.4L6.5 6"/><path d="M21 12.5h-4a2 2 0 0 0 0 4h4"/><circle cx="17.3" cy="14.5" r=".7" fill="currentColor" stroke="none"/>',
- dollar:'<line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'
-};
-const ic=(n,s)=>{s=s||22;return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+I[n]+'</svg>'};
-
-/* ---------- providers ---------- */
-const PROVIDERS=[
- {id:'openai',name:'OpenAI',type:'oai',base:'https://api.openai.com/v1',models:['gpt-4o','gpt-4o-mini'],usage:true},
- {id:'anthropic',name:'Anthropic (Claude)',type:'anthropic',base:'https://api.anthropic.com',models:['claude-sonnet-5-5','claude-opus-5-5','claude-haiku-5-5']},
- {id:'gemini',name:'Google Gemini',type:'gemini',base:'https://generativelanguage.googleapis.com/v1beta',models:['gemini-2.5-pro','gemini-2.5-flash']},
- {id:'deepseek',name:'DeepSeek',type:'oai',base:'https://api.deepseek.com',models:['deepseek-chat','deepseek-reasoner'],usage:true,balance:'deepseek'},
- {id:'openrouter',name:'OpenRouter',type:'oai',base:'https://openrouter.ai/api/v1',models:['openai/gpt-4o-mini','google/gemini-2.5-flash','deepseek/deepseek-chat'],usage:true,balance:'openrouter'},
- {id:'xai',name:'xAI (Grok)',type:'oai',base:'https://api.x.ai/v1',models:['grok-4']},
- {id:'mistral',name:'Mistral',type:'oai',base:'https://api.mistral.ai/v1',models:['mistral-large-latest','mistral-small-latest']},
- {id:'groq',name:'Groq',type:'oai',base:'https://api.groq.com/openai/v1',models:['llama-3.3-70b-versatile']},
- {id:'custom',name:'Свой endpoint 1',type:'oai',base:'',models:[],custom:true},
- {id:'custom2',name:'Свой endpoint 2',type:'oai',base:'',models:[],custom:true},
- {id:'custom3',name:'Свой endpoint 3',type:'oai',base:'',models:[],custom:true},
- {id:'custom4',name:'Свой endpoint 4',type:'oai',base:'',models:[],custom:true},
- /* скрытый системный слот: заполняется только кодом быстрой настройки, ключ хранится на сервере и в браузер не попадает */
- {id:'managed',name:'Системный',type:'oai',base:'',models:[],hidden:true,managed:true}
-];
-const PROV={};PROVIDERS.forEach(p=>PROV[p.id]=p);
-const VISIBLE=PROVIDERS.filter(p=>!p.hidden);
-/* реальное описание провайдера: для системного слота берём тип/флаги того провайдера, что указан в коде */
-const provOf=pid=>{if(pid==='managed'){const m=S.providers.managed.meta;return (m&&PROV[m.provider])||PROV.managed}return PROV[pid]};
-const CLOUD_API='https://tg-ai-api.itsalexoncc.workers.dev';
-const APP_LINK='https://t.me/Ghataimodel_bot';   // если у Mini App есть короткое имя: https://t.me/Ghataimodel_bot/ИМЯ_APP
-/* Базовый промпт: добавляется к каждому запросу у всех пользователей. Свой промпт из настроек дописывается после него. */
-const DEFAULT_SYSTEM='';   // по умолчанию базового промпта нет; его задаёт администратор на сервере
-let remoteSystem=null,isAdmin=false,unreadFeedback=0;   // базовый промпт с сервера, признак администратора и число новых отзывов
-let adminNotify={req:true,rev:true};
-const sysPrompt=()=>{
-  const base=remoteSystem!==null?remoteSystem:DEFAULT_SYSTEM;
-  const u=(S.system||'').trim();
-  return (base+(u?'\n\n'+u:'')).trim();
-};
-const configP=(async function(){
-  try{
-    if(!window.Telegram||!window.Telegram.WebApp||!window.Telegram.WebApp.initData)return;
-    const r=await fetch(CLOUD_API+'/config',{headers:{'X-Telegram-Init-Data':window.Telegram.WebApp.initData}});
-    if(!r.ok)return;
-    const j=await r.json();
-    if(typeof j.system_prompt==='string')remoteSystem=j.system_prompt;
-    isAdmin=!!j.admin;
-    if(typeof j.unread_feedback==='number')unreadFeedback=Math.max(0,j.unread_feedback);
-    if(j.admin_notify&&typeof j.admin_notify==='object')adminNotify={req:j.admin_notify.req!==false,rev:j.admin_notify.rev!==false};
-    if('seasonal_theme' in j&&typeof applySeasonalTheme==='function')applySeasonalTheme(j.seasonal_theme||null,true);
-    syncFbBadges();
-    if(typeof syncNotifySw==='function')syncNotifySw();
-    if(typeof syncDrawerWal==='function')syncDrawerWal();
-    if($('#settings')&&$('#settings').classList.contains('open'))renderSettings();
-    if(isAdmin&&typeof bgReady!=='undefined'&&bgReady&&typeof bgPreloadAdmin==='function')bgPreloadAdmin();
-  }catch(e){}
-})();
-
-async function cloudKeyRequest(method,provider,key){
-  if(!tg||!tg.initData)throw needTg();
-  const query=(method==='GET'||method==='DELETE')?'?provider='+encodeURIComponent(provider):'';
-  const options={method,headers:{'X-Telegram-Init-Data':tg.initData}};
-  if(method==='PUT'){
-    options.headers['Content-Type']='application/json';
-    options.body=JSON.stringify({provider,key});
-  }
-  const res=await fetch(CLOUD_API+'/keys'+query,options);
-  let data={};try{data=await res.json()}catch(e){}
-  if(!res.ok)throw cloudErr(res,data);
-  return data;
-}
-
-/* ---------- state ---------- */
-const KEY='tgai.state.v1';
-const THEME_KEY='tgai.theme.v1';
-let currentTheme='dark';
-try{currentTheme=localStorage.getItem(THEME_KEY)==='light'?'light':'dark'}catch(e){}
-
-function parseRgba(str){
-  const m=String(str||'').match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/);
-  return m?[+m[1],+m[2],+m[3],m[4]!=null?+m[4]:1]:null;
-}
-function hexToRgb(h){
-  const m=String(h||'').trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
-  if(!m)return null;
-  let x=m[1];if(x.length===3)x=x[0]+x[0]+x[1]+x[1]+x[2]+x[2];
-  return [parseInt(x.slice(0,2),16),parseInt(x.slice(2,4),16),parseInt(x.slice(4,6),16)];
-}
-function syncTgChrome(){
-  const defRgb=currentTheme==='light'?[214,217,228]:[18,18,18];
-  const bgVar=document.documentElement.dataset.adminOpen==='1'?'--base-bg':'--bg';
-  const cssBg=(getComputedStyle(document.documentElement).getPropertyValue(bgVar)||'').trim();
-  const parsedBg=hexToRgb(cssBg)||parseRgba(cssBg)||defRgb;
-  let rgb=[parsedBg[0],parsedBg[1],parsedBg[2]];
-  const baseHex='#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('');
-  const layers=['#scrim.on','#dlg.on:not(.context)','#dlg2.on','#viewer.on'];
-  for(let i=0;i<layers.length;i++){
-    const el=$(layers[i]);
-    if(!el)continue;
-    const ov=parseRgba(getComputedStyle(el).backgroundColor);
-    if(ov&&ov[3]>0.01){
-      const a=ov[3];
-      rgb=[
-        Math.max(0,Math.min(255,Math.round(ov[0]*a+rgb[0]*(1-a)))),
-        Math.max(0,Math.min(255,Math.round(ov[1]*a+rgb[1]*(1-a)))),
-        Math.max(0,Math.min(255,Math.round(ov[2]*a+rgb[2]*(1-a))))
-      ];
-    }
-  }
-  const hex='#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('');
-  const meta=document.querySelector('meta[name="theme-color"]');
-  if(meta)meta.setAttribute('content',hex);
-  try{
-    if(tg){
-      if(tg.setHeaderColor)tg.setHeaderColor(hex);
-      if(tg.setBackgroundColor)tg.setBackgroundColor(baseHex);
-      if(tg.setBottomBarColor)tg.setBottomBarColor(hex);
-    }
-  }catch(e){}
-}
-function applyTheme(){
-  document.documentElement.dataset.theme=currentTheme;
-  const sw=document.getElementById('themeToggle');
-  if(sw){sw.setAttribute('aria-checked',String(currentTheme!=='light'));sw.setAttribute('aria-label',currentTheme==='light'?'Светлая тема':'Тёмная тема')}
-  syncTgChrome();
-}
-if(window.MutationObserver){
-  const tgChromeObs=new MutationObserver(syncTgChrome);
-  ['#scrim','#dlg','#dlg2','#viewer'].forEach(sel=>{
-    const el=$(sel);
-    if(el)tgChromeObs.observe(el,{attributes:true,attributeFilter:['class']});
-  });
-}
-applyTheme();
-function setTheme(t){
-  currentTheme=t==='light'?'light':'dark';
-  try{localStorage.setItem(THEME_KEY,currentTheme)}catch(e){}
-  applyTheme();
-}
-let S=null;
-try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}
-S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',caps:{}},S||{});
-if(!S.caps||typeof S.caps!=='object')S.caps={};
-PROVIDERS.forEach(p=>{S.providers[p.id]=Object.assign({key:'',base:'',name:'',limit:0,used:{in:0,out:0},by:{}},S.providers[p.id]||{})});
-let saveT;const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{const stored=JSON.parse(JSON.stringify(S));PROVIDERS.forEach(p=>{if(stored.providers[p.id])stored.providers[p.id].key=''});localStorage.setItem(KEY,JSON.stringify(stored))}catch(e){}},150)};
-async function saveCloudKey(provider,key){
-  try{
-    if(key)await cloudKeyRequest('PUT',provider,key);
-    else await cloudKeyRequest('DELETE',provider);
-    clearWebCaps(provider);
-    toast(key?'API ключ сохранён в облаке':'API ключ удалён из облака');
-  }catch(e){showError(e,{where:'cloud',title:'Не удалось сохранить ключ',retry:true}).then(a=>{if(a==='retry')saveCloudKey(provider,key)})}
-}
-/* статус системного подключения с сервера (только имя, лимит и список моделей — без ключа и адреса) */
-let managedSyncTs=0;
-function setManagedMeta(d){
-  const c=S.providers.managed,prev=c.meta;
-  const initCr=Math.max(0,Number(d.initial_credits!=null?d.initial_credits:d.limit)||0);
-  const nextModels=Array.isArray(d.models)?d.models:[];
-  const curModels=Array.isArray(c.models)?c.models:[];
-  c.meta={provider:d.provider,name:d.name||'',limit:initCr};
-  if(!prev||prev.provider!==d.provider||JSON.stringify(nextModels)!==JSON.stringify(curModels)){
-    delete c.models;delete c.enabled;
-    if(nextModels.length){c.models=nextModels.slice();c.enabled=nextModels.slice()}
-    clearWebCaps('managed');
-  }
-  c.limit=initCr;
-  if(d.credits&&typeof d.credits==='object')c.credits=d.credits;
-  if(cur&&cur.model&&cur.model.indexOf('managed|')===0){
-    const av=avail();
-    if(!av.includes(cur.model)){cur.model=av[0]||'';S.lastModel=cur.model;renderTop()}
+  to{
+    opacity:1;
+    filter:blur(0);
+    transform:none;
   }
 }
-async function syncManaged(){
-  const d=await cloudJson('GET','/managed');
-  managedSyncTs=Date.now();
-  const c=S.providers.managed;
-  if(d.credits&&typeof d.credits==='object')c.credits=d.credits;
-  if(d.active)setManagedMeta(d);
-  else if(c.meta){c.meta=null;c.limit=0;delete c.models;delete c.enabled;delete c.bal}
+.m.a{
+  animation:answerIn .3s ease-out;
+  transform-origin:top;
 }
-async function cloudJson(method,path,body){
-  if(!tg||!tg.initData)throw needTg();
-  const h={'X-Telegram-Init-Data':tg.initData};
-  if(body!==undefined)h['Content-Type']='application/json';
-  const res=await fetch(CLOUD_API+path,{method:method,headers:h,body:body!==undefined?JSON.stringify(body):undefined});
-  let j={};try{j=await res.json()}catch(e){}
-  if(!res.ok)throw cloudErr(res,j);
-  return j;
+@keyframes answerIn{
+  from{opacity:0;transform:translateY(8px)}
+  to{opacity:1;transform:translateY(0)}
 }
-/* запрос к провайдеру через воркер: ключ подставляется на сервере */
-function managedFetch(op,model,body,signal){
-  if(!tg||!tg.initData)return Promise.reject(needTg());
-  const h={'X-Telegram-Init-Data':tg.initData};
-  if(op==='chat')h['Content-Type']='application/json';
-  return fetch(CLOUD_API+'/managed/proxy?op='+op+(model?'&model='+encodeURIComponent(model):''),
-    {method:'POST',signal:signal,headers:h,body:op==='chat'?body:undefined});
+.m.a .b>*:first-child{margin-top:0}
+.m.a .b p{margin:0 0 1em}
+.m.a .b h1,.m.a .b h2,.m.a .b h3,.m.a .b h4{margin:1em 0 .4em;font-size:17px}
+.m.a .b ul,.m.a .b ol{margin:0 0 .75em;padding-left:22px}
+.m.a .b a{color:#8ab4ff}
+.m.a .b code{background:#262626;padding:1px 6px;border-radius:6px;font-size:.9em;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.code{background:#0b0b0b;border:1px solid #2a2a2a;border-radius:14px;margin:.4em 0 .9em;overflow:hidden}
+.code .ch{display:flex;justify-content:space-between;align-items:center;padding:6px 12px;background:#1b1b1b;color:var(--muted);font-size:13px}
+.code .ch button{color:var(--muted);font-size:13px}
+.code pre{margin:0;padding:12px;overflow-x:auto}
+.code pre code{background:none;padding:0;font-size:13.5px;line-height:1.5;white-space:pre}
+.act{display:flex;gap:4px;margin-top:2px;color:var(--muted)}
+.act button{width:34px;height:34px;display:grid;place-items:center;border-radius:10px}
+.act button:active{background:#262626}
+.dots{display:inline-flex;gap:5px;padding:8px 0}
+.dots i{width:8px;height:8px;border-radius:50%;background:#777;animation:bl 1.2s infinite}
+.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
+@keyframes bl{0%,80%,100%{opacity:.25}40%{opacity:1}}
+.err{margin:10px 0;padding:12px 14px;border:1px solid #5a2b2b;background:#2a1717;border-radius:14px;color:#ffb4b4;font-size:14px;line-height:1.45}
+.err button{display:block;margin-top:8px;color:#fff;background:#4a2323;padding:6px 12px;border-radius:10px;font-size:14px}
+
+/* bottom */
+#bottom{flex:none;padding:0 16px max(14px,var(--sab))}
+.sugg{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 0 12px;padding:0;scrollbar-width:none}
+.sugg::-webkit-scrollbar{display:none}
+.sugg.hide{display:none}
+.sc{flex:none;width:min(68vw,250px);scroll-snap-align:start;display:flex;align-items:center;gap:10px;padding:7px 14px 7px 8px;
+  background:var(--card);border:1px solid #3d3d3d;border-radius:30px;text-align:left}
+.sc .tile{width:38px;height:38px;border-radius:50%;background:#181818;display:grid;place-items:center;flex:none}
+.sc b{display:block;font-size:15px;font-weight:600}
+.sc small{display:block;color:var(--muted);font-size:12.5px;margin-top:1px}
+.composer{background:var(--surface);border:1px solid #3a3a3a;border-radius:30px;padding:7px 9px}
+#inp{display:block;flex:1;min-width:0;width:100%;background:none;border:0;resize:none;font-size:17px;line-height:1.4;min-height:40px;max-height:120px;padding:9px 4px}
+#inp::placeholder{color:#a5a5a5}
+.crow{display:flex;align-items:center;gap:5px;margin-top:0}
+.sp{flex:1}
+.ib{width:40px;height:40px;display:grid;place-items:center;border-radius:50%;color:#e6e6e6}
+.ib:active{background:#2a2a2a}
+.ib.on{color:var(--danger)}
+.send{width:46px;height:46px;border-radius:50%;background:#fff;color:#121212;display:grid;place-items:center;margin-left:4px}
+#btnMic{
+  display:none !important;
 }
-/* ---------- экран синхронизации ключей при запуске ---------- */
-let bootT=Date.now(),bootHideT=0;
-const bootVisible=()=>{const b=$('#boot');return !!(b&&!b.hidden&&!b.classList.contains('hide'))};
-function bootShow(title,sub){
-  const b=$('#boot');if(!b)return;
-  clearTimeout(bootHideT);
-  bootT=Date.now();
-  b.hidden=false;
-  b.classList.remove('ok','hide');
-  if(title)$('#bootTitle').textContent=title;
-  if(sub)$('#bootSub').textContent=sub;
-}
-function bootText(title,sub){
-  if(title&&$('#bootTitle'))$('#bootTitle').textContent=title;
-  if(sub&&$('#bootSub'))$('#bootSub').textContent=sub;
-}
-function bootHide(fast){
-  const b=$('#boot');if(!b||b.hidden)return;
-  clearTimeout(bootHideT);
-  b.classList.add('hide');
-  bootHideT=setTimeout(()=>{b.hidden=true},fast?180:340);
-}
-async function bootUnlock(title,sub){
-  const b=$('#boot');if(!b||b.hidden||b.classList.contains('hide'))return;
-  const minWait=Math.max(0,450-(Date.now()-bootT));
-  if(minWait)await new Promise(r=>setTimeout(r,minWait));
-  if(b.hidden||b.classList.contains('hide'))return;
-  bootText(title||'Ключи синхронизированы',sub||'Готово к работе');
-  b.classList.add('ok');
-  try{if(tg&&tg.HapticFeedback&&tg.HapticFeedback.notificationOccurred)tg.HapticFeedback.notificationOccurred('success');else hap('light')}catch(e){}
-  await new Promise(r=>setTimeout(r,620));
-  bootHide(false);
-}
-function modelsReadyText(){
-  const n=avail().length;
-  return n?'Доступно моделей: '+n:'Готово к работе';
-}
-async function loadCloudKeys(){
-  if(!tg||!tg.initData){bootHide(true);showError(needTg(),{where:'cloud'});return 1}
-  let migrated=0,loaded=0,failed=0;
-  const toMig=VISIBLE.filter(p=>S.providers[p.id].key);
-  const keysTask=(async()=>{
-    try{
-      if(toMig.length){
-        await Promise.all(toMig.map(async p=>{
-          await cloudKeyRequest('PUT',p.id,S.providers[p.id].key);migrated++;
-        }));
-      }
-      const data=await cloudJson('GET','/keys?all=1');
-      if(data&&data.keys&&typeof data.keys==='object'){
-        VISIBLE.forEach(p=>{
-          const k=data.keys[p.id];
-          if(k&&!S.providers[p.id].key){S.providers[p.id].key=k;loaded++}
-        });
-        return;
-      }
-      throw new Error('fallback');
-    }catch(err){
-      // совместимость со старой версией воркера без ?all=1
-      if(err&&err.status===401){failed++;return}
-      await Promise.all(VISIBLE.map(async p=>{
-        const c=S.providers[p.id];
-        if(c.key)return;
-        try{const data=await cloudKeyRequest('GET',p.id);if(data.key){c.key=data.key;loaded++}}
-        catch(e){failed++}
-      }));
-    }
-  })();
-  await Promise.all([keysTask,syncManaged().catch(()=>{failed++})]);
-  save();
-  if(failed){bootHide(true);syncFailedNotice()}
-  else if((migrated||loaded)&&!bootVisible())toast('Ключи синхронизированы с облаком');
-  return failed;
-}
-function syncFailedNotice(){
-  notice({icon:'net',title:'Не удалось загрузить ваши ключи',
-    text:'Приложение не смогло связаться со своим сервером, поэтому сохранённые API-ключи пока недоступны.',
-    tips:['Проверьте интернет.','Когда соединение появится, нажмите «Повторить».'],
-    actions:[{id:'retry',label:'Повторить',kind:'pri'},{id:'close',label:'Закрыть',kind:'ghost'}],dismiss:'close'
-  }).then(async a=>{
-    if(a!=='retry')return;
-    bootShow('Синхронизация ключей','Повторное подключение');
-    const f=await loadCloudKeys();
-    const av=avail();
-    if(cur&&(!cur.model||av.indexOf(cur.model)<0))cur.model=av.indexOf(S.lastModel)>=0?S.lastModel:(av[0]||'');
-    if(!f&&hasSetup())closeConn();
-    renderTop();
-    if(!f){
-      if(hasSetup()){await bootUnlock('Ключи синхронизированы',modelsReadyText());startBgPreload()}
-      else bootHide(false);
-    }
-  });
+.send:disabled{
+  background:#3a3a3a;
+  color:#777;
+  opacity:1;
+  cursor:default;
 }
 
-const allModels=pid=>{const c=S.providers[pid];return Array.isArray(c.models)?c.models:PROV[pid].models};
-/* модели, отмеченные галочкой (доступны на главном экране); если галочки ещё не трогали — доступны все */
-const getModels=pid=>{const c=S.providers[pid],all=allModels(pid);return Array.isArray(c.enabled)?all.filter(m=>c.enabled.indexOf(m)>=0):all};
-const provName=pid=>{const c=S.providers[pid];if(pid==='managed')return (c.meta&&(c.meta.name||PROV[c.meta.provider].name))||'Системный';return (PROV[pid].custom&&c&&c.name)||PROV[pid].name};
-const isAvail=pid=>{const p=PROV[pid],c=S.providers[pid];return p.managed?!!c.meta:p.custom?!!c.base:!!c.key};
-const hasSetup=()=>PROVIDERS.some(p=>isAvail(p.id));
-const avail=()=>{const r=[];PROVIDERS.forEach(p=>{if(isAvail(p.id))getModels(p.id).forEach(m=>r.push(p.id+'|'+m))});return r};
-const splitM=s=>{const i=(s||'').indexOf('|');return i<0?['','']:[s.slice(0,i),s.slice(i+1)]};
-const modelLabel=s=>{const m=splitM(s)[1];if(!m)return 'Выбрать модель';const t=m.split('/').pop();return t.length>20?t.slice(0,19)+'…':t};
-
-let cur=null,busy=false,abortC=null,errMsg='',rec=null;
-function newChat(){
-  const a=avail();
-  cur={id:uid(),title:'Новый чат',model:a.includes(S.lastModel)?S.lastModel:(a[0]||''),messages:[],updated:Date.now()};
-  paidWeb=false;errMsg='';renderAll();
+:root[data-theme="light"] .send:disabled{
+  background:#d1d1d6;
+  color:#8e8e93;
 }
 
-/* ---------- helpers ---------- */
-function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2600)}
-function fit(){
-  const v=window.visualViewport;
-  const h=(tg&&tg.viewportHeight)||(v&&v.height)||window.innerHeight;
-  document.documentElement.style.setProperty('--h',h+'px');
-  window.scrollTo(0,0);
-  if(busy&&anchored)anchorLast();
-  else if(stick&&!busy)box.scrollTop=box.scrollHeight;
-}
-const fmt=n=>n>=1e6?(n/1e6).toFixed(n>=1e7?0:1)+'M':n>=1e3?(n/1e3).toFixed(n>=1e4?0:1)+'k':String(Math.round(n));
-function copyText(t){
-  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(()=>toast('Скопировано'),()=>fb())}else fb();
-  function fb(){const a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();try{document.execCommand('copy');toast('Скопировано')}catch(e){toast('Не удалось скопировать')}a.remove()}
+/* drawer */
+#scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .25s;z-index:20}
+#scrim.on{opacity:1;pointer-events:auto}
+#drawer{position:absolute;top:0;bottom:0;left:0;width:min(86vw,340px);background:#171717;z-index:21;
+  transform:translateX(-102%);transition:transform .28s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;
+  padding-top:max(12px,var(--sat));border-right:1px solid #262626}
+#drawer.open{transform:none}
+.dh{display:flex;gap:8px;padding:0 12px 8px}
+.search{flex:1;display:flex;align-items:center;gap:8px;background:#232323;border-radius:14px;padding:0 12px;height:42px;color:var(--muted)}
+.search input{flex:1;min-width:0;background:none;border:0;font-size:16px}
+.newc{display:flex;align-items:center;gap:12px;margin:4px 12px;padding:10px 12px;border-radius:14px;font-size:16px;font-weight:500;width:calc(100% - 24px)}
+.newc:active,.ci:active{background:#232323}
+.list{flex:1;overflow-y:auto;padding:4px 12px 12px}
+.gl{margin:14px 8px 4px;color:#7d7d7d;font-size:13px;font-weight:600}
+.ci{display:flex;align-items:center;border-radius:12px;padding:0 4px 0 12px;min-height:44px;cursor:pointer}
+.ci.sel{background:#262626}
+.ci .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px}
+.ci .ib{width:36px;height:36px;color:var(--muted)}
+.noc{color:#6d6d6d;text-align:center;padding:30px 10px;font-size:15px}
+.prof{display:flex;align-items:center;gap:12px;padding:14px 26px max(20px,calc(var(--sab) + 8px));width:100%;text-align:left}
+.av{width:36px;height:36px;border-radius:50%;background:#3a3a3a;display:grid;place-items:center;font-weight:600;overflow:hidden;flex:none}
+.av img{width:100%;height:100%;object-fit:cover;display:block}
+.prof .pn{flex:1;font-weight:500}
+
+/* popover / dialog */
+#pop,#dlg{position:absolute;inset:0;z-index:40;display:none}
+#pop.on,#dlg.on{display:block}
+#dlg{background:rgba(0,0,0,.6);z-index:90}
+#dlg.on{display:grid;place-items:center;padding:24px}
+.pcard{position:absolute;top:max(60px,calc(var(--sat) + 52px));right:12px;width:min(88vw,330px);max-height:64vh;overflow-y:auto;
+  background:#242424;border:1px solid #363636;border-radius:20px;padding:8px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.pg{padding:10px 12px 4px;color:#8a8a8a;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.pi{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;padding:11px 12px;border-radius:12px;font-size:16px;word-break:break-all}
+.pi:active{background:#303030}
+.pi.sel{background:#2c2c2c}
+.pn2{padding:16px 12px;color:var(--muted);font-size:15px;line-height:1.45}
+.dcard{width:min(100%,360px);background:#242424;border:1px solid #3a3a3a;border-radius:22px;padding:20px}
+.dcard h4{margin:0 0 8px;font-size:18px}
+.dcard p{margin:0 0 14px;color:#bdbdbd;font-size:15px;line-height:1.45}
+.dcard input{width:100%;background:#181818;border:1px solid #3a3a3a;border-radius:12px;padding:11px 12px;font-size:16px;margin-bottom:14px}
+.drow{display:flex;gap:10px;justify-content:flex-end}
+.btn{background:#2f2f2f;border-radius:12px;padding:10px 16px;font-size:15px;font-weight:500}
+.btn.pri{background:#fff;color:#121212}
+.btn.dan{background:#5a2323;color:#ffb4b4}
+.btn.ghost{background:none;border:1px solid #3a3a3a}
+/* Контекстные меню возле нажатого элемента */
+#dlg.context{
+  background:transparent;
+  display:block;
+  padding:0;
 }
 
-/* ---------- единицы измерения ---------- */
-const KB=1024,MB=1024*KB;
-const fmtSize=n=>{n=+n||0;return n>=MB?(n/MB).toFixed(n>=10*MB?0:1).replace('.',',')+' МБ':n>=KB?Math.round(n/KB)+' КБ':n+' Б'};
-
-/* ---------- диалоги-уведомления (вместо исчезающих тостов и сырых ошибок) ----------
-   notice({icon,title,text,list,tips,details,actions:[{id,label,kind}],dismiss}) → Promise<id | dismiss>
-   Окна показываются по очереди, поверх любых других окон; закрываются кнопкой, тапом по фону или кнопкой «назад» Telegram. */
-const NT_ICON={error:'warn',warn:'warn',info:'info',ok:'okc',net:'net',lock:'lock',img:'img',file:'file',bot:'send',web:'lang'};
-let ntQ=Promise.resolve();
-function notice(o){
-  const p=ntQ.then(()=>ntShow(o));
-  ntQ=p.then(()=>{},()=>{});
-  return p;
-}
-function ntShow(o){
-  return new Promise(res=>{
-    const d=$('#dlg2');
-    const acts=(o.actions&&o.actions.length)?o.actions:[{id:'ok',label:'Понятно',kind:'pri'}];
-    const para=(o.text?String(o.text).split(/\n{2,}/):[]).map(t=>'<p class="nt-p">'+esc(t)+'</p>').join('');
-    const ico=o.icon||'info';
-    d.innerHTML='<div class="dcard nt" role="alertdialog" aria-modal="true">'+
-      '<div class="nt-ic '+esc(ico)+'">'+ic(NT_ICON[ico]||'info',30)+'</div>'+
-      '<h4>'+esc(o.title||'')+'</h4>'+para+
-      (o.list&&o.list.length?'<ul class="nt-list">'+o.list.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'')+
-      (o.tips&&o.tips.filter(Boolean).length?'<ul class="nt-tips">'+o.tips.filter(Boolean).map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'')+
-      (o.details?'<details class="nt-det"><summary>Технические подробности</summary><pre>'+esc(o.details)+'</pre><button class="btn sm" data-nt="__copy">Скопировать</button></details>':'')+
-      '<div class="nt-btns">'+acts.map(a=>'<button class="btn '+esc(a.kind||'')+'" data-nt="'+esc(a.id)+'">'+esc(a.label)+'</button>').join('')+'</div></div>';
-    d.classList.add('on');
-    try{document.activeElement&&document.activeElement.blur&&document.activeElement.blur()}catch(e){}
-    const done=v=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;popLayer(cancel);res(v)};
-    const cancel=()=>done(o.dismiss!==undefined?o.dismiss:null);
-    pushLayer(cancel);
-    d.onclick=e=>{
-      if(e.target===d){cancel();return}
-      const b=e.target.closest('[data-nt]');if(!b)return;
-      if(b.dataset.nt==='__copy'){copyText(o.details||'');return}
-      done(b.dataset.nt);
-    };
-  });
-}
-const warnBox=(title,text,o)=>notice(Object.assign({icon:'warn',title:title,text:text},o||{}));
-const infoBox=(title,text,o)=>notice(Object.assign({icon:'info',title:title,text:text},o||{}));
-
-/* ---------- разбор ответа с ошибкой от провайдера ---------- */
-/* Достаёт читаемый текст из разных форматов ошибок (OpenAI, Anthropic, Gemini, Mistral, OpenRouter и др.) */
-function pickMsg(j){
-  if(j==null)return '';
-  if(typeof j==='string')return j;
-  if(Array.isArray(j))return j.map(pickMsg).filter(Boolean).join('; ');
-  if(typeof j!=='object')return String(j);
-  const e=j.error!==undefined?j.error:j;
-  if(typeof e==='string')return e;
-  if(e&&typeof e==='object'){
-    const m=e.message!==undefined?e.message:(e.detail!==undefined?e.detail:(e.msg!==undefined?e.msg:''));
-    let t=typeof m==='string'?m:pickMsg(m);
-    if(t&&e.metadata&&e.metadata.raw)t+=' ('+pickMsg(e.metadata.raw)+')';
-    if(t)return t;
-    try{return JSON.stringify(e).slice(0,300)}catch(_){return ''}
-  }
-  return '';
-}
-async function apiErr(res){
-  let raw='',body=null;
-  try{raw=await res.text();try{body=JSON.parse(raw)}catch(e){}}catch(e){}
-  const msg=body?pickMsg(body):String(raw||'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,300);
-  const er=new Error((res.status||'')+(msg?': '+msg:''));
-  er.status=res.status;er.raw=msg||res.statusText||'';er.api=true;
-  if(body&&typeof body.code==='string'&&APP_CODES.indexOf(body.code)>=0){er.cloud=true;er.code=body.code}   // ответил наш сервер, а не провайдер ИИ
-  return er;
-}
-const APP_CODES=['session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server'];
-const needTg=()=>{const er=new Error('need telegram');er.cloud=true;er.code='need_telegram';return er};
-/* Ошибка собственного сервера (Worker) */
-function cloudErr(res,j){
-  const er=new Error((j&&j.error)||('Ошибка '+res.status));
-  er.status=res.status;er.code=j&&j.code;er.cloud=true;er.raw=(j&&j.error)||'';
-  return er;
+#dlg.context .dcard{
+  position:absolute;
+  width:min(260px,calc(100vw - 24px));
+  max-width:none;
+  padding:10px;
+  border-radius:16px;
+  box-shadow:0 8px 30px rgba(0,0,0,.4);
+  animation:menuIn .22s cubic-bezier(.16,1,.3,1) both;
 }
 
-function classify(e,ctx){
-  ctx=ctx||{};
-  if(e&&e.kind)return e.kind;
-  if(e&&e.name==='AbortError')return 'abort';
-  const st=(e&&e.status)||0;
-  if(e instanceof TypeError||(e&&e.net))return 'network';
-  const s=String((e&&(e.raw||e.message))||'').toLowerCase();
-  if(e&&e.cloud){
-    if(e.code==='bot_blocked')return 'botblock';
-    if(e.code==='need_telegram')return 'needtg';
-    if(e.code==='no_managed')return 'nomanaged';
-    if(e.code==='no_credits')return 'nocredits';
-    if(e.code==='upstream')return 'server';
-    if(st===401)return 'session';
-    if(st===403)return 'forbidden';
-    if(st===413)return 'toolarge';
-    if(st===429)return 'rate';
-    if(st>=500)return 'cloudserver';
-    return 'msg';
-  }
-  const files=!!(ctx.kinds&&ctx.kinds.length);
-  if(/unsupported_country|country, region, or territory|not available in your (country|region)|location is not supported|user location is not supported/.test(s))return 'region';
-  if(st===402||/insufficient[_ ]quota|exceeded your current quota|billing|insufficient (credit|balance|funds)|credit balance|payment required|out of credits|no credits/.test(s))return 'quota';
-  if(st===401||/invalid[_ ]api[_ ]key|incorrect api key|api key not valid|invalid x-api-key|unauthorized|authentication (failed|error)/.test(s))return 'auth';
-  if(st===429||/rate[_ ]?limit|too many requests/.test(s))return 'rate';
-  if(/too many (images|files|attachments|documents)|maximum (number )?of (images|files)|at most \d+ (images|files)|up to \d+ images|limit of \d+ images|max(imum)? \d+ images/.test(s))return 'toomany';
-  if(/context[_ ](length|window)|maximum context|too many tokens|token limit|prompt is too long|input is too long|reduce the length|input token count|tokens? (exceed|limit)|exceeds the.*tokens/.test(s))return 'context';
-  if(st===413||/request[_ ]entity too large|payload too large|request too large|body.*too large|image.*(exceeds|larger than|too big|too large)|(exceeds|larger than).*(\d+ ?mb|size limit)|image size|more than \d+ pages|page limit|content[_ ]length/.test(s))return 'toolarge';
-  if(ctx.web&&(st===400||st===404||st===410||st===422)&&/web[_ ]?search|google[_ ]?search|search_parameters|web_search_options|plugins|grounding|tool|online|unknown field|extra_forbidden|unrecognized|not support|unsupported/.test(s))return 'noweb';
-  if(files&&(st===400||st===404||st===415||st===422||st===500)&&/image|vision|multimodal|multi-modal|modalit|pdf|document|file|attachment|content|must be a string|valid string|expected a string|invalid type|unknown variant|does not support|not support|unsupported|cannot (read|process)|image_url|mime|base64/.test(s))return 'nofiles';
-  if(st===403)return 'auth';
-  if(st===404||/model.*(not found|does not exist|not available|decommissioned|deprecated|no longer)|unknown model|invalid model|no such model|is not a valid model/.test(s))return 'model';
-  if(/safety|content[_ ]policy|content_filter|moderation|prohibited|refus/.test(s))return 'safety';
-  if(st===408||st===504||/timeout|timed out/.test(s))return 'timeout';
-  if(st>=500||/overloaded|temporarily unavailable|service unavailable|internal server error|bad gateway/.test(s))return 'server';
-  if(st===400||st===422)return 'badreq';
-  return 'unknown';
+@keyframes menuIn{
+  from{opacity:0;transform:scale(.94)}
+  to{opacity:1;transform:scale(1)}
 }
 
-const ACT={
-  retry:{id:'retry',label:'Повторить',kind:'pri'},
-  model:{id:'model',label:'Выбрать другую модель',kind:'pri'},
-  topup:{id:'topup',label:'Пополнить баланс',kind:'pri'},
-  settings:{id:'settings',label:'Открыть настройки',kind:'pri'},
-  text:{id:'text',label:'Отправить без файлов',kind:''},
-  noweb:{id:'noweb',label:'Отправить без поиска',kind:'pri'},
-  noold:{id:'noold',label:'Без старых вложений',kind:'pri'},
-  newchat:{id:'newchat',label:'Начать новый чат',kind:''},
-  close:{id:'close',label:'Закрыть',kind:'ghost'},
-  ok:{id:'ok',label:'Понятно',kind:'pri'}
-};
-const CHAT_ONLY=['retry','text','noold','noweb','newchat'];
-const GENERIC_KINDS=['network','server','timeout','unknown','msg','cloudserver','badreq'];
+/* settings */
+#settings{position:absolute;inset:0;background:var(--bg);z-index:30;transform:translateX(102%);transition:transform .28s cubic-bezier(.2,.8,.2,1);
+  display:flex;flex-direction:column}
+#settings.open{transform:none}
+.sh{display:flex;align-items:center;gap:8px;padding:max(10px,var(--sat)) 12px 8px}
+.sh h2{margin:0;font-size:20px;font-weight:600}
+#setBody{flex:1;overflow-y:auto;padding:4px 16px max(30px,var(--sab));overscroll-behavior:contain}
+#setBody h3{margin:22px 0 10px;font-size:13px;color:#8a8a8a;font-weight:600;text-transform:uppercase;letter-spacing:.05em}
+.hint{color:#7d7d7d;font-size:13px;line-height:1.45;margin:8px 2px}
+.uc{background:var(--card2);border:1px solid #303030;border-radius:16px;padding:12px 14px;margin-bottom:10px}
+.uh{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.uh b{font-size:16px}
+.uh .ib{width:32px;height:32px;color:var(--muted)}
+.ul{color:#bdbdbd;font-size:14px;margin-top:4px;line-height:1.5}
+.ul em{font-style:normal;color:#fff;font-weight:600}
+.bar{height:6px;border-radius:3px;background:#383838;margin-top:8px;overflow:hidden}
+.bar i{display:block;height:100%;background:#fff;border-radius:3px}
+.bar i.low{background:var(--danger)}
+.pv{background:var(--card2);border:1px solid #303030;border-radius:16px;margin-bottom:10px;overflow:hidden}
+.pvh{display:flex;align-items:center;gap:10px;width:100%;padding:14px;font-size:16px;font-weight:500;text-align:left}
+.pvh .chev{margin-left:auto;color:var(--muted);transition:transform .2s}
+.pv.open .chev{transform:rotate(180deg)}
+.dot{width:9px;height:9px;border-radius:50%;background:#555;flex:none}
+.dot.on{background:var(--ok)}
+.pvb{padding:0 14px 14px}
+.pvb label,.gb label{display:block;margin:12px 0 6px;color:#9a9a9a;font-size:13px}
+.pvb input,.pvb textarea,.gb input,.gb textarea{width:100%;background:#181818;border:1px solid #363636;border-radius:12px;padding:11px 12px;font-size:16px;resize:vertical}
+.row{display:flex;gap:6px;align-items:center}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.gb{background:var(--card2);border:1px solid #303030;border-radius:16px;padding:4px 14px 14px}
 
-/* Тексты для людей: что случилось, почему, что делать */
-function copyFor(kind,ctx,e){
-  const prov=ctx.provider||'сервис ИИ',mdl=ctx.model?'«'+ctx.model+'»':'выбранная модель';
-  const files=!!(ctx.kinds&&ctx.kinds.length);
-  const hasImg=files&&ctx.kinds.indexOf('image')>=0,hasPdf=files&&ctx.kinds.indexOf('pdf')>=0;
-  const what=hasImg&&hasPdf?'фото и PDF':hasPdf?'PDF-документ':'фото';
-  switch(kind){
-    case 'network':
-      if(ctx.where==='chat'&&files)return {icon:'img',title:'Сервис не принимает этот файл',
-        text:'Данный сервис («'+prov+'») не принимает этот формат файла.',
-        tips:['Выберите другую модель или сервис, который умеет читать '+(hasImg&&hasPdf?'фото и PDF':hasPdf?'PDF':'фото')+'.','Или отправьте сообщение без файла — модель ответит только по тексту.','Если файл большой, попробуйте приложить файл поменьше.'],
-        acts:['model','text','retry','close']};
-      return (ctx.where==='chat'||ctx.where==='models')?{icon:'net',title:'Сервис ИИ не ответил',
-        text:'Запрос не дошёл до «'+prov+'» или сервис не вернул ответ.',
-        tips:[ctx.where==='chat'?'Нажмите «Повторить» или выберите другую модель.':'Попробуйте ещё раз. Если не помогает, проверьте API-ключ и адрес сервиса (Base URL) в настройках.','Если сервис недоступен в вашей стране или сети — включите VPN или укажите адрес прокси (Base URL) в настройках.'],
-        acts:ctx.where==='chat'?['retry','model','close']:['retry','close']}
-      :{icon:'net',title:'Нет связи с сервером',
-        text:'Приложению не удалось связаться со своим сервером. Скорее всего, пропал интернет или соединение нестабильно.',
-        tips:['Проверьте интернет и повторите попытку.'],acts:['ok']};
-    case 'auth':
-      return {icon:'lock',title:'Сервис не принял ключ доступа',
-        text:'«'+prov+'» отклонил запрос: ключ неверный, отозван или у него нет доступа к этой модели.',
-        tips:ctx.managed?['Это системное подключение — сообщите администратору, что оно перестало работать.']:['Откройте настройки и проверьте API-ключ: в нём не должно быть лишних пробелов.','Убедитесь, что ключ создан именно в сервисе «'+prov+'».'],
-        acts:[ctx.managed?null:'settings','model','close']};
-    case 'quota':
-      if(ctx.web&&ctx.webTier==='paid')return {icon:'web',title:'Для веб-поиска нужен баланс',
-        text:'«'+prov+'» отклонил запрос с веб-поиском: поиск в интернете оплачивается отдельно, даже на бесплатных моделях.',
-        tips:['Отправьте этот же вопрос без веб-поиска — обычный запрос сработает бесплатно.','Или выберите модель с бесплатным автопоиском (например, Google Gemini).'],
-        acts:['noweb','model','close']};
-      return {icon:'warn',title:'На аккаунте закончились средства',
-        text:'Сервис отказал в запросе: на счёте нет денег или исчерпан лимит. Это ограничение самого сервиса, а не приложения.',
-        tips:['Пополните баланс или проверьте лимиты в личном кабинете «'+prov+'».','Либо выберите другую модель или другой сервис.'],acts:['model','close']};
-    case 'rate':
-      return {icon:'warn',title:'Слишком много запросов',
-        text:'Сервис временно ограничил число запросов — так бывает на бесплатных тарифах и при высокой нагрузке.',
-        tips:['Подождите минуту и повторите попытку.'],acts:['retry','model','close']};
-    case 'toomany':
-      return {icon:'file',title:'Слишком много вложений в диалоге',
-        text:'Модель принимает ограниченное число фото и файлов за один запрос, а в этом диалоге их накопилось слишком много. Старые вложения отправляются модели при каждом сообщении.',
-        acts:['noold','newchat','close']};
-    case 'toolarge':
-      if(ctx.where==='file')return {icon:'file',title:'Файл слишком большой для отправки',
-        text:'Сервер приложения принимает для отправки в Telegram файлы только до '+fmtSize(LIM.botSend)+'.',
-        tips:['Сохраните файл поменьше или разделите его на части.'],acts:['ok']};
-      return {icon:'file',title:'Файлы слишком большие',
-        text:'Сервис не принял запрос из-за размера: фото и документы вместе с перепиской получились слишком тяжёлыми.',
-        tips:['Приложите меньше файлов или файлы поменьше.','Начните новый чат: старые вложения тоже отправляются при каждом сообщении.'],
-        acts:[files?'noold':null,files?'text':null,'newchat','close']};
-    case 'context':
-      return {icon:'warn',title:'Диалог слишком длинный для модели',
-        text:'Вся переписка и прикреплённые файлы не помещаются в память этой модели.',
-        tips:['Начните новый чат.','Приложите файл поменьше или выберите модель с большим контекстом.'],acts:['newchat','model','close']};
-    case 'noweb':
-      return {icon:'web',title:'Эта модель не поддерживает веб-поиск',
-        text:mdl+' не смогла выполнить поиск в интернете. Можно отправить вопрос без поиска или выбрать другую модель.',
-        tips:['Встроенный поиск в сети работает в Google Gemini, OpenRouter (для любых моделей), Claude, OpenAI и Grok.'],
-        acts:['noweb','model','close']};
-    case 'nofiles':
-      return {icon:'img',title:hasImg&&hasPdf?'Эта модель не принимает фото и PDF':hasPdf?'Эта модель не читает PDF':'Эта модель не принимает фото',
-        text:mdl+' не смогла обработать прикреплённое ('+what+'). Скорее всего, она работает только с текстом. Реже причина в том, что файл повреждён.',
-        tips:[hasImg?'Выберите модель с поддержкой изображений: в названии обычно есть vision, vl, 4o, а также Gemini и Claude.':null,hasPdf?'Для PDF подойдут Claude, Gemini и модели OpenAI. Если нужна другая — скопируйте текст из PDF в сообщение.':null,'Или отправьте вопрос без файлов — модель ответит только по тексту.'],
-        acts:['model','text','close']};
-    case 'model':
-      return {icon:'warn',title:'Модель недоступна',
-        text:mdl+' не найдена у «'+prov+'»: её могли убрать, либо у вас нет к ней доступа.',
-        tips:['Выберите другую модель в списке вверху экрана.'],acts:['model','close']};
-    case 'safety':
-      return {icon:'warn',title:'Запрос отклонён фильтром безопасности',
-        text:'Сервис ИИ отказался отвечать на этот запрос из-за своих правил. Попробуйте переформулировать вопрос или выберите другую модель.',acts:['model','close']};
-    case 'region':
-      return {icon:'net',title:'Сервис недоступен в вашей стране',
-        text:'«'+prov+'» не принимает запросы из вашего региона.',
-        tips:['Включите VPN или укажите адрес прокси (Base URL) в настройках.','Либо выберите другой сервис.'],acts:['settings','model','close']};
-    case 'server':
-      return {icon:'warn',title:'Сервис ИИ временно недоступен',
-        text:'У «'+prov+'» сейчас сбой или высокая нагрузка. Это не ошибка приложения.',
-        tips:['Подождите немного и повторите попытку.','Или выберите другую модель.'],acts:['retry','model','close']};
-    case 'timeout':
-      return {icon:'warn',title:'Сервис слишком долго отвечал',
-        text:'Ответ не пришёл вовремя. Так бывает при высокой нагрузке или очень большом запросе.',
-        acts:['retry',files?'text':null,'close']};
-    case 'empty':
-      return {icon:'warn',title:'Модель не дала ответа',
-        text:'Запрос дошёл, но ответ пришёл пустым. Так бывает, когда модель не работает с вложениями, перегружена или сработал фильтр.',
-        tips:['Нажмите «Повторить».',files?'Либо отправьте вопрос без файлов.':null,'Либо выберите другую модель.'],acts:['retry',files?'text':null,'model','close']};
-    case 'badreq':
-      return {icon:'error',title:'Сервис не принял запрос',
-        text:'«'+prov+'» не смог обработать запрос'+(files?' — возможно, из-за вложений':'')+'.',
-        tips:[files?'Попробуйте отправить без файлов.':null,'Если ошибка повторяется, выберите другую модель.'],acts:['retry',files?'text':null,'model','close']};
-    case 'session':
-      return {icon:'lock',title:'Сессия Telegram устарела',
-        text:'Приложение не смогло подтвердить, что это вы. Закройте его и откройте заново из чата с ботом.',acts:['ok']};
-    case 'forbidden':
-      return {icon:'lock',title:'Недостаточно прав',text:'Это действие доступно только администратору.',acts:['ok']};
-    case 'needtg':
-      return {icon:'bot',title:'Откройте приложение в Telegram',
-        text:'Ключи, чаты и отправка файлов привязаны к вашему аккаунту Telegram, поэтому работают только внутри Telegram. Откройте бота и запустите приложение кнопкой меню.',acts:['ok']};
-    case 'botblock':
-      return {icon:'bot',title:'Бот не может написать вам',
-        text:'Telegram не разрешил боту отправить файл в ваш чат.',
-        tips:['Откройте чат с ботом и нажмите «Запустить» (или отправьте /start).','Если вы блокировали бота — разблокируйте его.','Затем вернитесь сюда и повторите.'],acts:['retry','ok']};
-    case 'nomanaged':
-      return {icon:'lock',title:'Системное подключение отключено',
-        text:'Код быстрой настройки, по которому подключён ассистент, больше не действует: администратор мог его отозвать или удалить.',
-        tips:['Подключите свой API-ключ в настройках или примените новый промокод.'],acts:['settings','close']};
-    case 'nocredits':
-      return {icon:'warn',title:'Закончились VEYRA Credits',
-        text:'На вашем балансе не осталось VEYRA Credits. Пополните баланс или примените новый промокод, чтобы продолжить общение.',
-        tips:['Нажмите «Пополнить баланс», чтобы выбрать пакет VEYRA Credits и сразу продолжить работу.','Либо переключитесь на свой API-ключ.'],acts:['topup','model','close']};
-    case 'cloudserver':
-      return {icon:'warn',title:'Сервер приложения временно недоступен',text:'Это сбой на стороне приложения, не ваш. Повторите попытку чуть позже.',acts:['ok']};
-    case 'msg': {
-      const t=String((e&&e.message)||'');
-      return {icon:'error',title:'Не получилось',text:/[А-Яа-яЁё]/.test(t)?t:'Сервер не принял запрос. Попробуйте ещё раз.',acts:['ok']};
-    }
-    default:
-      return {icon:'error',title:'Что-то пошло не так',
-        text:'Не удалось выполнить действие. Попробуйте ещё раз. Если ошибка повторяется, отправьте технические подробности разработчику.',acts:['retry','close']};
-  }
+#toast{position:absolute;left:50%;bottom:110px;transform:translateX(-50%) translateY(20px);background:#fff;color:#111;padding:10px 16px;border-radius:14px;
+  font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:110;max-width:86vw;text-align:center}
+#toast.on{opacity:1;transform:translateX(-50%)}
+/* LIGHT THEME */
+:root[data-theme="light"]{
+  color-scheme:light;
+  --bg:#ffffff;
+  --surface:#f4f4f7;
+  --card:#ebebf0;
+  --card2:#f4f4f7;
+  --border:#c9c9d2;
+  --text:#0d0d10;
+  --muted:#575761;
+  --danger:#c62828;
+  --ok:#1f8a4c;
 }
 
-/* ctx: {where:'chat'|'cloud'|'file'|..., title, provider, model, kinds:['image','pdf'], managed} */
-function errInfo(e,ctx){
-  ctx=ctx||{};
-  const kind=classify(e,ctx),C=copyFor(kind,ctx,e);
-  let title=C.title;
-  if(ctx.title&&GENERIC_KINDS.indexOf(kind)>=0)title=ctx.title;
-  const lines=[];
-  if(e&&e.status)lines.push('Код ответа: '+e.status);
-  if(e&&e.code)lines.push('Код ошибки: '+e.code);
-  if(ctx.provider)lines.push('Сервис: '+ctx.provider);
-  if(ctx.model)lines.push('Модель: '+ctx.model);
-  if(ctx.kinds&&ctx.kinds.length)lines.push('Вложения: '+ctx.kinds.join(', '));
-  const raw=String((e&&(e.raw||e.message))||'').slice(0,600);
-  if(raw)lines.push('Ответ сервера: '+raw);
-  lines.push('Тип: '+kind+' · '+new Date().toLocaleString('ru-RU'));
-  const chat=ctx.where==='chat';
-  let acts=(C.acts||['ok']).filter(Boolean).filter(id=>chat||(id==='retry'?!!ctx.retry:CHAT_ONLY.indexOf(id)<0));
-  if(ctx.noNav)acts=acts.filter(id=>id!=='model'&&id!=='settings'&&id!=='newchat');
-  if(!chat)acts=acts.map(id=>id==='close'?'ok':id);
-  if(ctx.retry&&!chat&&kind!=='needtg'&&kind!=='toolarge'&&acts.indexOf('retry')<0)acts.unshift('retry');   // «Повторить» вне чата (например, при сохранении файла)
-  if(ctx.retry&&!chat)acts=acts.map(id=>id==='ok'?'close':id);
-  acts=acts.filter((id,i)=>acts.indexOf(id)===i);
-  if(!acts.length)acts=['ok'];
-  return {kind:kind,title:title,short:title,
-    dialog:{icon:C.icon||'error',title:title,text:C.text,tips:C.tips,details:lines.join('\n'),
-      actions:acts.map(id=>ACT[id]),dismiss:'close'}};
-}
-/* Показывает окно ошибки; «Выбрать модель», «Настройки», «Новый чат» выполняются сразу, остальное возвращается вызывающему коду */
-async function showError(e,ctx){
-  if(e&&e.name==='AbortError')return null;
-  const info=errInfo(e,ctx);
-  const act=await notice(info.dialog);
-  if(act==='topup')openWallet();
-  else if(act==='model')openPicker();
-  else if(act==='settings')openSettings();
-  else if(act==='newchat')startNew();
-  return act;
+:root[data-theme="light"] body,
+:root[data-theme="light"] #app,
+:root[data-theme="light"] #settings{
+  background:var(--bg);
+  color:var(--text);
 }
 
-
-/* ---------- Сезонное оформление (CSS из корня GitHub + лёгкие эффекты) ---------- */
-const SEASON_KEY='tgai.season.v1';
-const SEASON_FILE_RE=/^theme-[a-z0-9_-]{1,50}\.css$/i;
-let activeSeason=null;
-const SFX={raf:0,mode:'none',parts:[],w:0,h:0,last:0};
-
-function stopSeasonFx(){
-  if(SFX.raf){cancelAnimationFrame(SFX.raf);SFX.raf=0}
-  SFX.mode='none';SFX.parts=[];
-  const cv=$('#seasonFx');
-  if(cv){
-    const ctx=cv.getContext('2d');
-    if(ctx)ctx.clearRect(0,0,cv.width,cv.height);
-    cv.hidden=true;
-  }
-}
-function isAdminViewOpen(){
-  return ['#upd','#fbPage','#finPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
-}
-function syncAdminThemeScope(){
-  const open=isAdminViewOpen();
-  const prev=document.documentElement.dataset.adminOpen==='1';
-  if(open)document.documentElement.dataset.adminOpen='1';
-  else delete document.documentElement.dataset.adminOpen;
-  if(open){
-    if(SFX.raf){cancelAnimationFrame(SFX.raf);SFX.raf=0}
-    const cv=$('#seasonFx');
-    if(cv){const ctx=cv.getContext('2d');if(ctx)ctx.clearRect(0,0,cv.width,cv.height)}
-  }else if(activeSeason&&activeSeason.effect&&activeSeason.effect!=='none'){
-    startSeasonFx(activeSeason.effect);
-  }
-  if(prev!==open)syncTgChrome();
-}
-if(window.MutationObserver){
-  const adminThemeObs=new MutationObserver(syncAdminThemeScope);
-  ['#upd','#fbPage','#finPage'].forEach(sel=>{
-    const el=$(sel);
-    if(el)adminThemeObs.observe(el,{attributes:true,attributeFilter:['class']});
-  });
-}
-// Случайный вариант раскладки сезонных украшений (например, сугробов) на текущую сессию
-try{document.documentElement.dataset.snowLayout=String(Math.floor(Math.random()*3))}catch(e){}
-
-function startSeasonFx(effect){
-  effect=String(effect||'none').toLowerCase();
-  if(effect==='none'||(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)){
-    stopSeasonFx();return;
-  }
-  if(isAdminViewOpen()){
-    if(SFX.raf){cancelAnimationFrame(SFX.raf);SFX.raf=0}
-    SFX.mode='none';
-    return;
-  }
-  const cv=$('#seasonFx');if(!cv)return;
-  if(SFX.mode===effect&&SFX.raf)return;
-  stopSeasonFx();
-  SFX.mode=effect;
-  cv.hidden=false;
-  const ctx=cv.getContext('2d');if(!ctx)return;
-  const resize=()=>{
-    const dpr=Math.min(window.devicePixelRatio||1,2);
-    SFX.w=window.innerWidth;SFX.h=window.innerHeight;
-    cv.width=Math.round(SFX.w*dpr);cv.height=Math.round(SFX.h*dpr);
-    ctx.setTransform(dpr,0,0,dpr,0,0);
-  };
-  resize();
-  if(!SFX._bound){
-    SFX._bound=true;
-    window.addEventListener('resize',()=>{if(SFX.mode!=='none')resize()});
-    document.addEventListener('visibilitychange',()=>{
-      if(document.hidden){if(SFX.raf){cancelAnimationFrame(SFX.raf);SFX.raf=0}}
-      else if(SFX.mode!=='none'&&!SFX.raf&&!isAdminViewOpen()){SFX.last=performance.now();SFX.raf=requestAnimationFrame(tick)}
-    });
-  }
-  const count=effect==='rain'?42:effect==='stars'?34:effect==='leaves'?22:36;
-  SFX.parts=[];
-  for(let i=0;i<count;i++){
-    SFX.parts.push({
-      x:Math.random()*SFX.w,
-      y:Math.random()*SFX.h,
-      r:effect==='rain'?(10+Math.random()*10):(effect==='leaves'?(5+Math.random()*5):(effect==='petals'?(4+Math.random()*4):(1.6+Math.random()*2.8))),
-      vy:effect==='rain'?(260+Math.random()*140):(effect==='stars'?0:(20+Math.random()*32)),
-      vx:effect==='rain'?-35:(effect==='stars'?0:(-10+Math.random()*20)),
-      ph:Math.random()*Math.PI*2,
-      sp:0.6+Math.random()*1.4,
-      rot:Math.random()*Math.PI*2,
-      vrot:(Math.random()-.5)*1.4,
-      op:0.28+Math.random()*0.55,
-      hue:Math.random()
-    });
-  }
-  function tick(now){
-    if(SFX.mode!==effect||document.hidden||isAdminViewOpen()){SFX.raf=0;return}
-    const dt=Math.min(0.05,Math.max(0.008,(now-(SFX.last||now))/1000));
-    SFX.last=now;
-    ctx.clearRect(0,0,SFX.w,SFX.h);
-    const light=currentTheme==='light';
-    for(let i=0;i<SFX.parts.length;i++){
-      const p=SFX.parts[i];
-      p.ph+=p.sp*dt;
-      p.rot+=p.vrot*dt;
-      if(effect==='stars'){
-        const a=p.op*(0.35+0.65*(0.5+0.5*Math.sin(p.ph*2.2)));
-        ctx.fillStyle=light?('rgba(59,130,246,'+a.toFixed(2)+')'):('rgba(255,250,220,'+a.toFixed(2)+')');
-        ctx.beginPath();ctx.arc(p.x,p.y,p.r*0.75,0,Math.PI*2);ctx.fill();
-        continue;
-      }
-      p.y+=p.vy*dt;
-      p.x+=(p.vx+Math.sin(p.ph)*16)*dt;
-      if(p.y>SFX.h+16){p.y=-14;p.x=Math.random()*SFX.w}
-      if(p.x>SFX.w+16)p.x=-14;
-      if(p.x<-16)p.x=SFX.w+14;
-      if(effect==='snow'){
-        ctx.fillStyle=light?('rgba(148,184,224,'+(p.op*0.85).toFixed(2)+')'):('rgba(240,249,255,'+p.op.toFixed(2)+')');
-        ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();
-      }else if(effect==='petals'){
-        ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.rot);
-        ctx.fillStyle=p.hue>0.5?('rgba(249,168,212,'+p.op.toFixed(2)+')'):('rgba(253,186,216,'+p.op.toFixed(2)+')');
-        ctx.beginPath();ctx.ellipse(0,0,p.r,p.r*0.58,0,0,Math.PI*2);ctx.fill();
-        ctx.restore();
-      }else if(effect==='leaves'){
-        ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.rot);
-        ctx.fillStyle=p.hue>0.6?('rgba(245,158,11,'+p.op.toFixed(2)+')'):p.hue>0.3?('rgba(234,88,12,'+p.op.toFixed(2)+')'):('rgba(217,119,6,'+p.op.toFixed(2)+')');
-        ctx.beginPath();ctx.ellipse(0,0,p.r,p.r*0.52,0,0,Math.PI*2);ctx.fill();
-        ctx.restore();
-      }else if(effect==='rain'){
-        ctx.strokeStyle=light?('rgba(59,130,246,'+(p.op*0.35).toFixed(2)+')'):('rgba(186,230,253,'+(p.op*0.42).toFixed(2)+')');
-        ctx.lineWidth=1.1;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x-2.5,p.y+p.r);ctx.stroke();
-      }
-    }
-    SFX.raf=requestAnimationFrame(tick);
-  }
-  SFX.last=performance.now();
-  SFX.raf=requestAnimationFrame(tick);
+:root[data-theme="light"] .pill,
+:root[data-theme="light"] .send{
+  background:#1c1c1e;
+  color:#fff;
 }
 
-function applySeasonalTheme(theme,persist){
-  const valid=theme&&typeof theme==='object'&&SEASON_FILE_RE.test(String(theme.file||''));
-  activeSeason=valid?{
-    file:String(theme.file),
-    name:String(theme.name||theme.file),
-    desc:String(theme.desc||''),
-    effect:String(theme.effect||'none'),
-    accent:String(theme.accent||''),
-    v:String(theme.v||theme.sha||'')
-  }:null;
-  if(persist){
-    try{
-      if(activeSeason)localStorage.setItem(SEASON_KEY,JSON.stringify(activeSeason));
-      else localStorage.removeItem(SEASON_KEY);
-    }catch(e){}
-  }
-  let link=document.getElementById('seasonThemeCss');
-  if(!activeSeason){
-    if(link)link.remove();
-    delete document.documentElement.dataset.season;
-    stopSeasonFx();
-    syncTgChrome();
-  }else{
-    const href='./'+encodeURIComponent(activeSeason.file)+(activeSeason.v?('?v='+encodeURIComponent(activeSeason.v)):'');
-    if(!link){
-      link=document.createElement('link');
-      link.id='seasonThemeCss';
-      link.rel='stylesheet';
-      document.head.appendChild(link);
-    }
-    if(link.getAttribute('href')!==href){
-      link.onload=()=>syncTgChrome();
-      link.setAttribute('href',href);
-    }
-    document.documentElement.dataset.season=activeSeason.file.replace(/^theme-|\.css$/gi,'');
-    startSeasonFx(activeSeason.effect);
-    setTimeout(syncTgChrome,120);
-  }
-  if(typeof renderThemesAdmin==='function')renderThemesAdmin();
+:root[data-theme="light"] .sc,
+:root[data-theme="light"] .uc,
+:root[data-theme="light"] .pv,
+:root[data-theme="light"] .gb{
+  background:var(--card);
+  border-color:var(--border);
+  color:var(--text);
 }
-// Мгновенно применяем закэшированную сезонную тему при запуске (до ответа /config)
-try{
-  const cachedSeason=JSON.parse(localStorage.getItem(SEASON_KEY)||'null');
-  if(cachedSeason&&cachedSeason.file)applySeasonalTheme(cachedSeason,false);
-}catch(e){}
+
+:root[data-theme="light"] .composer,
+:root[data-theme="light"] .dcard,
+:root[data-theme="light"] .pcard{
+  background:var(--surface);
+  border-color:var(--border);
+  color:var(--text);
+}
+
+:root[data-theme="light"] #drawer{
+  background:#fff;
+  border-color:var(--border);
+  color:var(--text);
+}
+
+:root[data-theme="light"] .search,
+:root[data-theme="light"] .sc .tile,
+:root[data-theme="light"] .pvb input,
+:root[data-theme="light"] .pvb textarea,
+:root[data-theme="light"] .gb input,
+:root[data-theme="light"] .gb textarea,
+:root[data-theme="light"] .dcard input{
+  background:#f2f2f5;
+  color:var(--text);
+  border-color:var(--border);
+}
+
+:root[data-theme="light"] input,
+:root[data-theme="light"] textarea{
+  color:var(--text);
+}
+
+:root[data-theme="light"] input::placeholder,
+:root[data-theme="light"] textarea::placeholder{
+  color:#686872;
+}
+
+:root[data-theme="light"] .btn{
+  background:#e9e9ed;
+  color:#1c1c1e;
+  border:1px solid var(--border);
+}
+
+:root[data-theme="light"] .btn.pri{
+  background:#1c1c1e;
+  color:#fff;
+  border-color:#1c1c1e;
+}
+
+:root[data-theme="light"] .btn.dan{
+  background:#fde8e8;
+  color:#b4232b;
+  border-color:#f5caca;
+}
+
+:root[data-theme="light"] .btn.ghost{
+  background:transparent;
+  color:var(--text);
+  border-color:var(--border);
+}
+
+:root[data-theme="light"] .ib{
+  color:#2e2e35;
+}
+
+:root[data-theme="light"] .ib:active,
+:root[data-theme="light"] .act button:active,
+:root[data-theme="light"] .newc:active,
+:root[data-theme="light"] .ci:active{
+  background:#e5e5e9;
+}
+
+:root[data-theme="light"] .ci.sel,
+:root[data-theme="light"] .pi.sel,
+:root[data-theme="light"] .pi:active{
+  background:#e9e9ed;
+}
+
+:root[data-theme="light"] .newc,
+:root[data-theme="light"] .ci,
+:root[data-theme="light"] .pi{
+  color:var(--text);
+}
+
+:root[data-theme="light"] .gl,
+:root[data-theme="light"] .noc,
+:root[data-theme="light"] .hint,
+:root[data-theme="light"] #setBody h3,
+:root[data-theme="light"] .pvb label,
+:root[data-theme="light"] .gb label,
+:root[data-theme="light"] .pg{
+  color:var(--muted);
+}
+
+:root[data-theme="light"] .ul{
+  color:#44444c;
+}
+
+:root[data-theme="light"] .ul em{
+  color:var(--text);
+}
+
+:root[data-theme="light"] .bar{
+  background:#dedee3;
+}
+
+:root[data-theme="light"] .bar i{
+  background:#555;
+}
+
+:root[data-theme="light"] .code{
+  background:#f0f0f2;
+  border-color:var(--border);
+  color:#222;
+}
+
+:root[data-theme="light"] .code .ch{
+  background:#e5e5e9;
+  color:var(--muted);
+}
+
+:root[data-theme="light"] .code pre code,
+:root[data-theme="light"] .m.a .b code{
+  color:#222;
+}
+
+:root[data-theme="light"] .m.a .b code{
+  background:#e9e9ed;
+}
+
+:root[data-theme="light"] .m.a .b a{
+  color:#1769c2;
+}
+
+:root[data-theme="light"] .err{
+  background:#fff0f0;
+  border-color:#f0caca;
+  color:#b4232b;
+}
+
+:root[data-theme="light"] .err button{
+  background:#f8dede;
+  color:#9f2028;
+}
+
+:root[data-theme="light"] .dot{
+  background:#aaa;
+}
+
+:root[data-theme="light"] .av{
+  background:#e5e5e9;
+  color:#333;
+}
+
+:root[data-theme="light"] #dlg{
+  background:rgba(0,0,0,.35);
+}
+
+:root[data-theme="light"] .dcard p{
+  color:#44444c;
+}
+
+:root[data-theme="light"] #toast{
+  background:#1c1c1e;
+  color:#fff;
+}
+
+:root[data-theme="light"] .empty{
+  color:var(--muted);
+}
+/* Светлая тема: контраст индикаторов */
+:root[data-theme="light"] .dot.on{
+  background:#16a34a;
+}
+
+:root[data-theme="light"] .dot:not(.on){
+  background:#b8b8c0;
+}
+
+/* Полоска токенов */
+:root[data-theme="light"] .bar{
+  height:8px;
+  background:#c5c5ce;
+  border-radius:10px;
+}
+
+:root[data-theme="light"] .bar i{
+  background:#2563eb;
+  border-radius:10px;
+}
+
+:root[data-theme="light"] .bar i.low{
+  background:#dc2626;
+}
+/* Выделение текста сообщений на iPhone */
+.m .b,
+.m .b * {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  -webkit-touch-callout: default;
+}
+.tbl-wrap{
+  width:100%;
+  overflow-x:auto;
+  margin:12px 0;
+  border:1px solid var(--border);
+  border-radius:12px;
+}
+
+.md-table{
+  width:100%;
+  border-collapse:collapse;
+  font-size:14px;
+  line-height:1.45;
+}
+
+.md-table th,
+.md-table td{
+  padding:10px;
+  border-bottom:1px solid var(--border);
+  border-right:1px solid var(--border);
+  text-align:left;
+  vertical-align:top;
+}
+
+.md-table th{
+  background:var(--card);
+  font-weight:600;
+}
+
+.md-table tr:last-child td{
+  border-bottom:0;
+}
+
+.md-table th:last-child,
+.md-table td:last-child{
+  border-right:0;
+}
+
