@@ -31,6 +31,32 @@
   --pri-sh:0 8px 20px -10px rgba(10,132,255,.32),inset 0 0 0 .5px rgba(255,255,255,.18),inset 1px 1px 1px -.5px rgba(255,255,255,.4),inset -1px -1px 1px -.5px rgba(255,255,255,.15),inset 0 -8px 14px -8px rgba(0,40,120,.4);
   --dan-sh:0 8px 20px -8px rgba(220,50,60,.5),var(--rim);
   --deb-sh:inset 0 1px 3px rgba(0,0,0,.5),inset 0 0 0 .5px rgba(255,255,255,.10),0 .5px 0 rgba(255,255,255,.08);
+
+  /* Стандартные базовые переменные (используются в Панели управления, чтобы сезонные темы не нагружали админку) */
+  --base-bg:#121212;
+  --base-fade:rgba(14,14,22,.55);
+  --base-acc:#0a84ff;
+  --base-amb:
+    radial-gradient(60% 38% at 12% 6%,rgba(94,92,230,.50),transparent 72%),
+    radial-gradient(52% 34% at 96% 26%,rgba(10,132,255,.38),transparent 72%),
+    radial-gradient(62% 40% at 8% 62%,rgba(191,90,242,.26),transparent 74%),
+    radial-gradient(55% 36% at 92% 92%,rgba(48,209,88,.20),transparent 72%),
+    radial-gradient(50% 30% at 40% 100%,rgba(255,159,10,.16),transparent 72%);
+  --base-flt-bg:linear-gradient(150deg,rgba(255,255,255,.13),rgba(255,255,255,.04) 45%,rgba(255,255,255,.08)),linear-gradient(rgba(24,26,40,.30),rgba(24,26,40,.30));
+  --base-flt-bg-hi:linear-gradient(150deg,rgba(255,255,255,.16),rgba(255,255,255,.05) 45%,rgba(255,255,255,.10)),linear-gradient(rgba(24,26,40,.20),rgba(24,26,40,.20));
+  --base-flt-btn:linear-gradient(150deg,rgba(255,255,255,.18),rgba(255,255,255,.06) 45%,rgba(255,255,255,.12)),linear-gradient(rgba(24,26,40,.16),rgba(24,26,40,.16));
+  --base-sel-bg:linear-gradient(150deg,rgba(64,150,240,.44),rgba(20,100,220,.24)),linear-gradient(rgba(24,26,40,.3),rgba(24,26,40,.3));
+  --base-pri-bg:linear-gradient(160deg,rgba(70,150,235,.92),rgba(24,108,220,.88));
+  --base-dan-bg:linear-gradient(150deg,rgba(255,92,92,.42),rgba(220,50,60,.28)),linear-gradient(rgba(24,26,40,.3),rgba(24,26,40,.3));
+  --base-deb-bg:linear-gradient(rgba(0,0,0,.34),rgba(0,0,0,.22));
+  --base-rim:inset 0 0 0 .5px rgba(255,255,255,.10),inset 1px 1px 1px -.5px rgba(255,255,255,.26),inset -1px -1px 1px -.5px rgba(255,255,255,.10),inset 0 0 14px -9px rgba(255,255,255,.08);
+  --base-flt-sh:0 14px 34px -12px rgba(0,0,0,.6),0 3px 10px -2px rgba(0,0,0,.32),var(--base-rim);
+  --base-flt-sh-sm:0 8px 20px -8px rgba(0,0,0,.55),0 2px 6px -1px rgba(0,0,0,.28),var(--base-rim);
+  --base-flt-sh-lg:0 28px 64px -16px rgba(0,0,0,.7),0 8px 24px -6px rgba(0,0,0,.4),var(--base-rim);
+  --base-sel-sh:0 6px 16px -10px rgba(10,132,255,.28),var(--base-rim);
+  --base-pri-sh:0 8px 20px -10px rgba(10,132,255,.32),inset 0 0 0 .5px rgba(255,255,255,.18),inset 1px 1px 1px -.5px rgba(255,255,255,.4),inset -1px -1px 1px -.5px rgba(255,255,255,.15),inset 0 -8px 14px -8px rgba(0,40,120,.4);
+  --base-dan-sh:0 8px 20px -8px rgba(220,50,60,.5),var(--base-rim);
+  --base-deb-sh:inset 0 1px 3px rgba(0,0,0,.5),inset 0 0 0 .5px rgba(255,255,255,.10),0 .5px 0 rgba(255,255,255,.08);
 }
 :root[data-theme="light"]{
   --amb:
@@ -57,6 +83,31 @@
   --sel-sh:0 6px 16px -10px rgba(10,132,255,.26),var(--rim);
   --dan-sh:0 8px 20px -10px rgba(220,50,60,.4),var(--rim);
   --deb-sh:inset 0 1px 2px rgba(30,41,59,.16),inset 0 0 0 .5px rgba(30,41,59,.06),0 .5px 0 rgba(255,255,255,.85);
+
+  --base-bg:#d6d9e4;
+  --base-fade:rgba(214,217,228,.6);
+  --base-acc:#0a84ff;
+  --base-amb:
+    radial-gradient(60% 38% at 12% 6%,rgba(120,118,255,.26),transparent 72%),
+    radial-gradient(52% 34% at 96% 26%,rgba(10,132,255,.22),transparent 72%),
+    radial-gradient(62% 40% at 8% 62%,rgba(214,120,255,.20),transparent 74%),
+    radial-gradient(55% 36% at 92% 92%,rgba(60,210,120,.18),transparent 72%),
+    radial-gradient(50% 30% at 40% 100%,rgba(255,170,40,.18),transparent 72%);
+  --base-flt-bg:linear-gradient(150deg,rgba(255,255,255,.55),rgba(255,255,255,.26) 45%,rgba(255,255,255,.40));
+  --base-flt-bg-hi:linear-gradient(150deg,rgba(255,255,255,.60),rgba(255,255,255,.30) 45%,rgba(255,255,255,.44));
+  --base-flt-btn:linear-gradient(150deg,rgba(255,255,255,.68),rgba(255,255,255,.36) 45%,rgba(255,255,255,.52));
+  --base-sel-bg:linear-gradient(150deg,rgba(64,156,255,.42),rgba(10,110,240,.22)),linear-gradient(rgba(255,255,255,.3),rgba(255,255,255,.3));
+  --base-pri-bg:linear-gradient(160deg,rgba(70,150,235,.92),rgba(24,108,220,.88));
+  --base-dan-bg:linear-gradient(150deg,rgba(255,92,92,.28),rgba(220,50,60,.16)),linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55));
+  --base-deb-bg:linear-gradient(rgba(110,112,140,.18),rgba(110,112,140,.10));
+  --base-rim:inset 0 0 0 .5px rgba(255,255,255,.5),inset 1px 1px 1px -.5px rgba(255,255,255,.6),inset -1px -1px 1px -.5px rgba(255,255,255,.35),inset 0 0 12px -9px rgba(255,255,255,.4),0 0 0 .5px rgba(30,41,59,.07);
+  --base-flt-sh:0 14px 34px -14px rgba(30,41,59,.28),0 3px 10px -3px rgba(30,41,59,.12),var(--base-rim);
+  --base-flt-sh-sm:0 8px 20px -10px rgba(30,41,59,.28),0 2px 6px -2px rgba(30,41,59,.12),var(--base-rim);
+  --base-flt-sh-lg:0 28px 60px -18px rgba(30,41,59,.38),0 8px 22px -8px rgba(30,41,59,.18),var(--base-rim);
+  --base-sel-sh:0 6px 16px -10px rgba(10,132,255,.26),var(--base-rim);
+  --base-pri-sh:0 8px 20px -10px rgba(10,132,255,.32),inset 0 0 0 .5px rgba(255,255,255,.18),inset 1px 1px 1px -.5px rgba(255,255,255,.4),inset -1px -1px 1px -.5px rgba(255,255,255,.15),inset 0 -8px 14px -8px rgba(0,40,120,.4);
+  --base-dan-sh:0 8px 20px -10px rgba(220,50,60,.4),var(--base-rim);
+  --base-deb-sh:inset 0 1px 2px rgba(30,41,59,.16),inset 0 0 0 .5px rgba(30,41,59,.06),0 .5px 0 rgba(255,255,255,.85);
 }
 
 /* Цветной фон, за которым стекло преломляет и размывает свет */
@@ -83,20 +134,16 @@
 .empty-t{color:var(--text);opacity:.82}
 
 /* Стеклянные поверхности */
-#drawer,.pcard,.dcard,.dcard.cn,.dcard.nt,.dcard.fb,.uc,.pv,.gb,.manbtn,.fin-card,.pk-adm,.pkg,.dr-wal,
+#drawer,.pcard,.dcard,.dcard.cn,.dcard.nt,.dcard.fb,.uc,.pv,.gb,.manbtn,.fin-card,.fin-u,.pk-adm,.pkg,.dr-wal,
 .circle,.pill,.composer,.sc,.btn,.fb-chip,.fb-type,.fb-tab,.fin-tab,.fin-actbtn,.web-hint,.search,
 .sh > .ib,.sh h2,.sh .tsw,#toast,.send,.webbtn.on{
   -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);
 }
 #scrim{-webkit-backdrop-filter:blur(8px) saturate(140%);backdrop-filter:blur(8px) saturate(140%)}
 #dlg:not(.context),#dlg2{-webkit-backdrop-filter:blur(10px) saturate(150%);backdrop-filter:blur(10px) saturate(150%)}
-#dlg.finance-dialog{background:rgba(0,0,0,.48);-webkit-backdrop-filter:none;backdrop-filter:none}
-#dlg.finance-dialog .dcard.fin-dialog{
-  background:var(--surface);box-shadow:0 12px 32px rgba(0,0,0,.24);
-  -webkit-backdrop-filter:none;backdrop-filter:none
-}
-:root[data-theme="light"] #dlg.finance-dialog .dcard.fin-dialog{
-  background:#eceef3;box-shadow:0 12px 32px rgba(30,41,59,.14)
+/* Общий стеклянный стиль для карточек операций в модалке «История» и списке оплат */
+.fin-dialog-content .tx,.fin-dialog-content .tx-grp{
+  border:0;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);
 }
 /* Закреплённые шапки страниц */
 .sh > .ib,.sh h2,.sh .tsw,
@@ -307,4 +354,38 @@
 @media (prefers-reduced-motion:reduce){
   .general-panel{transition:none}
   #seasonFx{display:none!important}
+}
+
+/* =====================================================================
+   ИЗОЛЯЦИЯ ПАНЕЛИ АДМИНИСТРАТОРА ОТ СЕЗОННЫХ ТЕМ
+   Сезонное оформление и эффекты действуют только в пользовательской части
+   (главный экран, боковое меню, настройки, кошелёк). Админка всегда лёгкая.
+   ===================================================================== */
+#upd,#fbPage,#finPage,
+:root[data-admin-open="1"] #dlg,
+:root[data-admin-open="1"] #dlg2,
+:root[data-admin-open="1"] #toast{
+  --bg:var(--base-bg);
+  --fade:var(--base-fade);
+  --acc:var(--base-acc);
+  --amb:var(--base-amb);
+  --flt-bg:var(--base-flt-bg);
+  --flt-bg-hi:var(--base-flt-bg-hi);
+  --flt-btn:var(--base-flt-btn);
+  --sel-bg:var(--base-sel-bg);
+  --pri-bg:var(--base-pri-bg);
+  --dan-bg:var(--base-dan-bg);
+  --deb-bg:var(--base-deb-bg);
+  --rim:var(--base-rim);
+  --flt-sh:var(--base-flt-sh);
+  --flt-sh-sm:var(--base-flt-sh-sm);
+  --flt-sh-lg:var(--base-flt-sh-lg);
+  --sel-sh:var(--base-sel-sh);
+  --pri-sh:var(--base-pri-sh);
+  --dan-sh:var(--base-dan-sh);
+  --deb-sh:var(--base-deb-sh);
+}
+:root[data-admin-open="1"] #seasonFx{
+  opacity:0!important;
+  visibility:hidden!important;
 }
