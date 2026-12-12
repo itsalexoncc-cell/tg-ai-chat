@@ -487,4 +487,56 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .dcard .mbox .mfilter input{width:auto;max-width:70%;background:transparent!important;border:0!important;box-shadow:none!important;border-radius:0!important;padding:6px 0!important;color:var(--muted);font-size:15px}
 :root[data-theme="light"] .dcard .mbox .mfilter input{color:var(--text)}
 .dcard .mbox .mlist{max-height:220px}
-
+/* =====================================================================
+   ПАТЧ ДЛЯ css/surfaces.css — добавить в конец файла.
+   Объединяет все сезонные темы в ОДИН цельный стеклянный список с тонкими
+   разделителями (вместо 7 отдельных карточек).
+   ===================================================================== */
+.th-list.th-unified{
+  gap:0;
+  padding:4px;
+  border-radius:24px;
+  background:var(--flt-bg);
+  box-shadow:var(--flt-sh-sm);
+  -webkit-backdrop-filter:var(--glass-blur);
+  backdrop-filter:var(--glass-blur);
+  overflow:hidden;
+}
+.th-list.th-unified .th-item{
+  border-radius:18px;
+  background:transparent;
+  box-shadow:none;
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  padding:11px 12px;
+  position:relative;
+}
+.th-list.th-unified .th-item + .th-item::before{
+  content:"";
+  position:absolute;
+  top:0;left:52px;right:12px;height:1px;
+  background:rgba(255,255,255,.08);
+  pointer-events:none;
+}
+:root[data-theme="light"] .th-list.th-unified .th-item + .th-item::before{
+  background:rgba(15,23,42,.08);
+}
+.th-list.th-unified .th-item.on{
+  background:var(--sel-bg);
+  box-shadow:var(--sel-sh);
+}
+.th-list.th-unified .th-item.on::before,
+.th-list.th-unified .th-item.on + .th-item::before{
+  opacity:0;
+}
+.th-date{
+  display:inline-block;
+  margin-left:6px;
+  padding:1px 7px;
+  border-radius:999px;
+  font-size:10.5px;
+  font-weight:600;
+  vertical-align:middle;
+  background:rgba(127,127,140,.14);
+  color:var(--muted);
+}
