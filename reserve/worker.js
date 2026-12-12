@@ -288,6 +288,149 @@ async function notifyAdminFeedback(env, { type, text, anonymous, userId, fullNam
   });
 }
 
+/* ---------- сезонное оформление (автоподхват theme-*.css из корня GitHub) ---------- */
+const GITHUB_REPO = "itsalexoncc-cell/tg-ai-chat";
+const SEASON_THEME_KEY = "seasonal_theme";
+const THEMES_CACHE_KEY = "seasonal_themes_cache";
+const THEME_FILE_RE = /^theme-[a-z0-9_-]{1,50}\.css$/i;
+const THEME_EFFECTS = new Set(["none", "snow", "petals", "leaves", "stars", "rain"]);
+
+async function getActiveSeasonalTheme(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(SEASON_THEME_KEY).first();
+    if (!row || !row.value) return null;
+    const j = JSON.parse(row.value);
+    if (!j || !THEME_FILE_RE.test(String(j.file || ""))) return null;
+    return {
+      file: String(j.file),
+      name: String(j.name || j.file).slice(0, 60),
+      desc: String(j.desc || "").slice(0, 140),
+      effect: THEME_EFFECTS.has(j.effect) ? j.effect : "none",
+      accent: /^#[0-9a-f]{3,8}$/i.test(String(j.accent || "")) ? String(j.accent) : "",
+      v: String(j.v || "")
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parseThemeMeta(file, cssText, sha) {
+  const head = String(cssText || "").slice(0, 2000);
+  const pick = key => {
+    const m = head.match(new RegExp("@theme-" + key + "\\s*:\\s*([^\\r\\n*]+)", "i"));
+    return m ? m[1].trim() : "";
+  };
+  const fallback = file.replace(/^theme-/i, "").replace(/\.css$/i, "").replace(/[-_]+/g, " ");
+  const name = (pick("name") || (fallback.charAt(0).toUpperCase() + fallback.slice(1))).slice(0, 60);
+  const desc = pick("desc").slice(0, 140);
+  const rawEff = pick("effect").toLowerCase();
+  const effect = THEME_EFFECTS.has(rawEff) ? rawEff : "none";
+  const rawAcc = pick("accent");
+  const accent = /^#[0-9a-f]{3,8}$/i.test(rawAcc) ? rawAcc : "";
+  return { file, name, desc, effect, accent, sha: String(sha || "").slice(0, 10) };
+}
+
+async function listGithubThemes(env, forceRefresh) {
+  const repo = String(env.GITHUB_REPO || GITHUB_REPO).trim();
+  const branch = String(env.GITHUB_BRANCH || "").trim();
+  let cached = null;
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(THEMES_CACHE_KEY).first();
+    if (row && row.value) cached = JSON.parse(row.value);
+  } catch {}
+  if (!forceRefresh && cached && Array.isArray(cached.items) && Date.now() - Number(cached.ts || 0) < 60000) {
+    return { items: cached.items, repo, cached: true };
+  }
+
+  const headers = { "User-Agent": "veyra-ai-worker", "Accept": "application/vnd.github+json" };
+  if (env.GITHUB_TOKEN) headers.Authorization = "Bearer " + env.GITHUB_TOKEN;
+
+  const refQuery = branch ? ("?ref=" + encodeURIComponent(branch)) : "";
+  const res = await fetch(`https://api.github.com/repos/${repo}/contents${refQuery}`, { headers });
+  if (!res.ok) {
+    if (cached && Array.isArray(cached.items)) return { items: cached.items, repo, stale: true };
+    throw new Error("GitHub API вернул " + res.status);
+  }
+  const files = await res.json();
+  const themeFiles = (Array.isArray(files) ? files : [])
+    .filter(f => f && f.type === "file" && THEME_FILE_RE.test(f.name))
+    .slice(0, 20);
+
+  const items = await Promise.all(themeFiles.map(async f => {
+    try {
+      const rawUrl = f.download_url || `https://raw.githubusercontent.com/${repo}/${encodeURIComponent(branch || "main")}/${encodeURIComponent(f.name)}`;
+      const r = await fetch(rawUrl, { headers: { "User-Agent": "veyra-ai-worker" } });
+      const txt = r.ok ? await r.text() : "";
+      return parseThemeMeta(f.name, txt, f.sha);
+    } catch {
+      return parseThemeMeta(f.name, "", f.sha);
+    }
+  }));
+
+  items.sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  try {
+    await env.DB.prepare(`
+      INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+    `).bind(THEMES_CACHE_KEY, JSON.stringify({ ts: Date.now(), items })).run();
+  } catch {}
+
+  return { items, repo, cached: false };
+}
+
+async function handleThemes(request, env, url) {
+  try {
+    const a = await authUser(request, env);
+    if (a.error) return a.error;
+    if (!a.isAdmin) return response({ error: "Forbidden" }, 403);
+    await ensureSchema(env);
+
+    if (request.method === "GET") {
+      const force = url.searchParams.get("refresh") === "1";
+      const [active, listed] = await Promise.all([
+        getActiveSeasonalTheme(env),
+        listGithubThemes(env, force)
+      ]);
+      return response({ active, items: listed.items, repo: listed.repo, stale: !!listed.stale });
+    }
+
+    if (request.method === "PUT") {
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const file = String(body.file || "").trim();
+      if (!file) {
+        await env.DB.prepare("DELETE FROM app_config WHERE key = ?").bind(SEASON_THEME_KEY).run();
+        return response({ ok: true, seasonal_theme: null });
+      }
+      if (!THEME_FILE_RE.test(file)) {
+        return response({ error: "Имя файла должно быть вида theme-название.css" }, 400);
+      }
+      const saved = {
+        file,
+        name: String(body.name || file).trim().slice(0, 60),
+        desc: String(body.desc || "").trim().slice(0, 140),
+        effect: THEME_EFFECTS.has(body.effect) ? body.effect : "none",
+        accent: /^#[0-9a-f]{3,8}$/i.test(String(body.accent || "")) ? String(body.accent) : "",
+        v: String(body.sha || Date.now())
+      };
+      await env.DB.prepare(`
+        INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+      `).bind(SEASON_THEME_KEY, JSON.stringify(saved)).run();
+      return response({ ok: true, seasonal_theme: saved });
+    }
+
+    if (request.method === "DELETE") {
+      await env.DB.prepare("DELETE FROM app_config WHERE key = ?").bind(SEASON_THEME_KEY).run();
+      return response({ ok: true, seasonal_theme: null });
+    }
+
+    return response({ error: "Method not allowed" }, 405);
+  } catch (e) {
+    return response({ error: (e && e.message) || "Server error" }, 500);
+  }
+}
+
 async function handleConfig(request, env, url) {
   try {
     const a = await authUser(request, env);
@@ -299,10 +442,11 @@ async function handleConfig(request, env, url) {
     if (url.pathname === "/config") {
       if (request.method !== "GET") return response({ error: "Method not allowed" }, 405);
       try { await touchUser(env, a.user); } catch {}
-      const row = await env.DB.prepare(
-        "SELECT value FROM app_config WHERE key = ?"
-      ).bind(SYSTEM_PROMPT_KEY).first();
-      const out = { system_prompt: row ? row.value : null, admin: a.isAdmin };
+      const [row, seasonalTheme] = await Promise.all([
+        env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(SYSTEM_PROMPT_KEY).first(),
+        getActiveSeasonalTheme(env)
+      ]);
+      const out = { system_prompt: row ? row.value : null, seasonal_theme: seasonalTheme, admin: a.isAdmin };
       if (a.isAdmin) {
         const fb = await env.DB.prepare(
           "SELECT COUNT(*) AS n FROM feedback WHERE status != 'read'"
@@ -2380,6 +2524,10 @@ export default {
 
     if (url.pathname === "/config" || url.pathname === "/admin/system-prompt" || url.pathname === "/admin/notify") {
       return handleConfig(request, env, url);
+    }
+
+    if (url.pathname === "/admin/themes") {
+      return handleThemes(request, env, url);
     }
 
     if (url.pathname === "/feedback" || url.pathname === "/admin/feedback" || url.pathname.startsWith("/admin/feedback/")) {
