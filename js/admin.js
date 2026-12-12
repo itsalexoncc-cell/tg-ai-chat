@@ -90,7 +90,7 @@ async function upLoadRun(silent){
   try{
     const j=await upApi('GET','/admin/broadcasts');
     UP.items=j.items||[];UP.users=j.users||null;UP.ts=Date.now();
-    if(UP.built){upHist();upCount()}
+    if(REL.built){upHist();upCount()}
   }catch(e){if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить историю рассылок'})}
 }
 function upContent(){
@@ -663,7 +663,7 @@ function openFbPage(tab){
   if($('#fbPage').classList.contains('open')){fbRender();return}
   buildQSection();
   $('#fbPage').classList.add('open');pushLayer(closeFbPage);
-  fbRender();
+  syncNotifySw();fbRender();
   if(!FB.loaded||Date.now()-(FB.ts||0)>30000)fbLoad(true);
   if(!Q_CODES.loaded||Date.now()-(Q_CODES.ts||0)>30000)qLoad(true);
 }
@@ -710,6 +710,22 @@ $('#fbPage').addEventListener('click',async e=>{
       try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id+'?purge=1');FIN.ts.stats=0;FIN.ts.users=0;qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось удалить код'})}
     }
     else if(ua==='qrev'){try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id);qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось отозвать код'})}}
+    else if(ua==='ntftog'){
+      const k=ub.dataset.k;if(k!=='req'&&k!=='rev')return;
+      const prev=Object.assign({},adminNotify);
+      adminNotify[k]=!adminNotify[k];
+      syncNotifySw();hap();ub.disabled=true;
+      try{
+        const j=await upApi('PUT','/admin/notify',adminNotify);
+        if(j&&j.admin_notify)adminNotify={req:j.admin_notify.req!==false,rev:j.admin_notify.rev!==false};
+        syncNotifySw();
+        toast(adminNotify[k]?(k==='req'?'Уведомления о заявках включены':'Уведомления об отзывах включены'):(k==='req'?'Уведомления о заявках выключены':'Уведомления об отзывах выключены'));
+      }catch(err){
+        adminNotify=prev;syncNotifySw();
+        showError(err,{where:'cloud',title:'Не удалось сохранить настройки уведомлений',noNav:true});
+      }
+      ub.disabled=false;
+    }
     return;
   }
   const b=e.target.closest('[data-fba]');if(!b)return;
@@ -826,7 +842,13 @@ const TH_EFF_LBL={
 function sortThemesList(list){
   return (list||[]).slice().sort((a,b)=>((Number(a.order)||99)-(Number(b.order)||99))||String(a.name||'').localeCompare(String(b.name||''),'ru'));
 }
+function syncThemesAccHead(){
+  const curEl=$('#thAccCur'),cntEl=$('#thAccCnt');
+  if(curEl)curEl.textContent=activeSeason&&activeSeason.name?activeSeason.name:'Обычное';
+  if(cntEl)cntEl.textContent=TH.loaded?('Доступно тем: '+TH.items.length):'Загрузка…';
+}
 function renderThemesAdmin(){
+  syncThemesAccHead();
   const el=$('#uThemes');if(!el)return;
   if(TH.loading&&!TH.loaded){
     setSkel(el,[64,64]);
@@ -949,46 +971,53 @@ async function setSeasonalThemeAdmin(file,btn){
   }
 }
 
+let thAccOpen=false;
+function toggleThemesAcc(){
+  const acc=$('#thAcc'),panel=$('#thPanel'),btn=acc&&acc.querySelector('.pvh');
+  if(!acc||!panel)return;
+  thAccOpen=!thAccOpen;
+  acc.classList.toggle('open',thAccOpen);
+  if(btn)btn.setAttribute('aria-expanded',String(thAccOpen));
+  panel.setAttribute('aria-hidden',String(!thAccOpen));
+  panel.inert=!thAccOpen;
+  if(thAccOpen){
+    void panel.offsetHeight;
+    requestAnimationFrame(()=>{if(thAccOpen)panel.classList.add('on')});
+    if(!TH.loaded||Date.now()-TH.ts>60000)loadThemesAdmin(false,true);
+  }else{
+    panel.classList.remove('on');
+  }
+  hap();
+}
+
 function buildUpd(){
   if(UP.built)return;UP.built=true;
   $('#updBody').innerHTML=
    '<h3>Монетизация</h3><button class="manbtn" data-u="openfinpage"><span>Финансы и VEYRA Credits</span><span class="chev" id="finUpdChev"></span></button>'+
-   '<p class="hint">Сводка, кошелёк провайдера, балансы, история оплат и пакеты Stars.</p>'+
    '<h3>Обратная связь</h3><button class="manbtn" data-u="openfbpage"><span>Обращения пользователей</span><span class="mright"><span class="fb-badge" id="fbBadge" hidden></span><span class="chev" id="fbUpdChev"></span></span></button>'+
-   '<div class="gb ntf-box">'+
-     '<div class="ntf-row"><div class="ntf-lbl"><b>Уведомления о заявках</b><small>Присылать в бот при новой заявке на код</small></div><button class="ntf-sw" id="ntfReq" data-u="ntftog" data-k="req" role="switch" aria-checked="true" aria-label="Уведомления о заявках"><i></i></button></div>'+
-     '<div class="ntf-row"><div class="ntf-lbl"><b>Уведомления об отзывах</b><small>Отзывы, предложения и сообщения об ошибках</small></div><button class="ntf-sw" id="ntfRev" data-u="ntftog" data-k="rev" role="switch" aria-checked="true" aria-label="Уведомления об отзывах"><i></i></button></div>'+
-   '</div>'+
-   '<p class="hint">Сообщения приходят в личный чат с ботом с кнопкой быстрого перехода.</p>'+
-   '<div class="uh-row"><h3>Сезонное оформление</h3><button class="btn sm" id="uThRefresh" data-u="thref" style="display:inline-flex;align-items:center;gap:6px">'+ic('refresh',14)+'<span>Обновить</span></button></div>'+
-   '<div id="uThemes"></div>'+
-   '<p class="hint">Автоподхват файлов <code>theme-*.css</code> из корня GitHub. Выбранная тема применяется ко всем пользователям.</p>'+
-   '<h3>Базовый промпт</h3><div class="gb"><label>Для всех пользователей</label>'+
-   '<textarea rows="4" id="adminSys" placeholder="Пусто — без базового промпта"></textarea>'+
-   '<p class="hint" style="margin:6px 0 0">Применяется ко всем пользователям и скрыт от них.</p>'+
-   '<div class="btns one"><button class="btn pri" data-u="syssave">Сохранить</button><button class="btn" data-u="sysreset">Восстановить</button></div></div>'+
-   '<h3>Новое уведомление</h3><div class="gb">'+
-   '<button class="attach-btn" data-u="attach">'+ic('plus',18)+'<span>Фото или видео</span><small>до 10</small></button>'+
-   '<div class="atts" id="uAtts"></div>'+
-   '<label>Заголовок</label><input id="uTitle" maxlength="200" placeholder="🚀 Вышло новое обновление!" autocomplete="off">'+
-   '<label>Текст</label><textarea id="uText" rows="9" placeholder="Версия 1.5&#10;&#10;Что нового:&#10;• Добавлена новая функция&#10;• Улучшена скорость работы&#10;• Исправлены ошибки&#10;&#10;Спасибо, что пользуетесь нашим ботом! ❤️"></textarea>'+
-   '<p class="hint" style="margin:6px 0 0">Форматирование: **жирный**, *курсив*, `код`, [ссылка](https://…)</p></div>'+
-   '<h3>Предпросмотр</h3><div id="uPrev"></div>'+
-   '<p class="hint" id="uCount"></p>'+
-   '<div class="btns one"><button class="btn" data-u="test">Тест себе</button><button class="btn pri" data-u="send">Разослать всем</button></div>'+
-   '<div id="uProg" style="margin-top:14px"></div>'+
-   '<div class="uh-row"><h3>История рассылок</h3><button class="btn dan sm" id="uHistClear" data-u="bclear" hidden>Очистить</button></div><div id="uHist"></div>';
+   '<h3>Обновления</h3><button class="manbtn" data-u="openrelpage"><span>Обновления</span><span class="chev" id="relUpdChev"></span></button>'+
+   '<h3>Оформление</h3>'+
+   '<div class="pv th-acc'+(thAccOpen?' open':'')+'" id="thAcc">'+
+     '<button class="pvh" data-u="thtog" aria-expanded="'+thAccOpen+'" aria-controls="thPanel">'+
+       '<span class="th-acc-t">Сезонное оформление</span>'+
+       '<span class="th-acc-cur" id="thAccCur">Обычное</span>'+
+       '<span class="chev">'+ic('chev',18)+'</span>'+
+     '</button>'+
+     '<div class="pvw'+(thAccOpen?' on':'')+'" id="thPanel"'+(thAccOpen?'':' inert aria-hidden="true"')+'><div class="pvx">'+
+       '<div class="th-acc-bar"><span class="th-acc-cnt" id="thAccCnt">Загрузка…</span><button class="btn sm" id="uThRefresh" data-u="thref" style="display:inline-flex;align-items:center;gap:6px">'+ic('refresh',14)+'<span>Обновить</span></button></div>'+
+       '<div id="uThemes"></div>'+
+     '</div></div>'+
+   '</div>';
   const fc=$('#fbUpdChev');if(fc)fc.innerHTML=ic('next',18);
   const fnc=$('#finUpdChev');if(fnc)fnc.innerHTML=ic('next',18);
-  upPrev();upProgress();upHist();syncFbBadges();syncNotifySw();renderThemesAdmin();
+  const rlc=$('#relUpdChev');if(rlc)rlc.innerHTML=ic('next',18);
+  syncFbBadges();renderThemesAdmin();
 }
 function openUpd(){
   if(!isAdmin||$('#upd').classList.contains('open'))return;
   buildUpd();
-  $('#adminSys').value=remoteSystem!==null?remoteSystem:DEFAULT_SYSTEM;
   syncNotifySw();$('#upd').classList.add('open');pushLayer(closeUpd);
   if(!FB.loaded||Date.now()-(FB.ts||0)>30000)fbLoad(true);
-  if(!UP.ts||Date.now()-UP.ts>30000)upLoad(true);
   if(!TH.loaded||Date.now()-TH.ts>60000)loadThemesAdmin(false,true);
 }
 function closeUpd(){
@@ -997,14 +1026,275 @@ function closeUpd(){
 }
 $('#updBack').innerHTML=ic('back',24);
 $('#updBack').addEventListener('click',closeUpd);
+$('#updBody').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-u]');if(!b)return;
+  const a=b.dataset.u;
+  if(a==='openfbpage')openFbPage();
+  else if(a==='openfinpage')openFinPage();
+  else if(a==='openrelpage')openRelPage('cast');
+  else if(a==='thtog')toggleThemesAcc();
+  else if(a==='thref'){hap();loadThemesAdmin(true,false)}
+  else if(a==='thset'){setSeasonalThemeAdmin(b.dataset.file||'',b)}
+});
+
+/* ---------- Отдельная страница «Обновления» (#relPage: Рассылка + Патчи GitHub) ---------- */
+const REL={built:false,tab:'cast'};
+const PT={items:[],configured:false,repo:'',branch:'main',loaded:false,loading:false,ts:0,preview:null,previewRaw:'',busy:false};
+const PATCH_SAMPLE=JSON.stringify({
+  message:'fix: пример патча',
+  bumpCache:true,
+  ops:[
+    {
+      file:'js/core.js',
+      action:'replace',
+      find:'const FRAME_MS=12;',
+      replace:'const FRAME_MS=12;'
+    }
+  ]
+},null,2);
+
+function buildRelPage(){
+  if(REL.built)return;REL.built=true;
+  const cast=$('#relCastPane'),patch=$('#relPatchPane');
+  if(cast){
+    cast.innerHTML=
+      '<h3>Новое уведомление</h3><div class="gb">'+
+      '<button class="attach-btn" data-u="attach">'+ic('plus',18)+'<span>Фото или видео</span><small>до 10</small></button>'+
+      '<div class="atts" id="uAtts"></div>'+
+      '<label>Заголовок</label><input id="uTitle" maxlength="200" placeholder="🚀 Вышло новое обновление!" autocomplete="off">'+
+      '<label>Текст</label><textarea id="uText" rows="8" placeholder="Версия 1.5&#10;&#10;Что нового:&#10;• Добавлена новая функция&#10;• Улучшена скорость работы&#10;• Исправлены ошибки&#10;&#10;Спасибо, что пользуетесь нашим ботом! ❤️"></textarea>'+
+      '<p class="hint" style="margin:6px 0 0">Форматирование: **жирный**, *курсив*, `код`, [ссылка](https://…)</p></div>'+
+      '<h3>Предпросмотр</h3><div id="uPrev"></div>'+
+      '<p class="hint" id="uCount"></p>'+
+      '<div class="btns one"><button class="btn" data-u="test">Тест себе</button><button class="btn pri" data-u="send">Разослать всем</button></div>'+
+      '<div id="uProg" style="margin-top:14px"></div>'+
+      '<div class="uh-row"><h3>История рассылок</h3><button class="btn dan sm" id="uHistClear" data-u="bclear" hidden>Очистить</button></div><div id="uHist"></div>';
+  }
+  if(patch){
+    patch.innerHTML=
+      '<h3>Базовый промпт</h3><div class="gb"><label>Для всех пользователей</label>'+
+      '<textarea rows="4" id="adminSys" placeholder="Пусто — без базового промпта"></textarea>'+
+      '<p class="hint" style="margin:6px 0 0">Применяется ко всем пользователям и скрыт от них.</p>'+
+      '<div class="btns one"><button class="btn pri" data-u="syssave">Сохранить</button><button class="btn" data-u="sysreset">Восстановить</button></div></div>'+
+      '<div class="uh-row"><h3>Патчи GitHub</h3><button class="btn sm" id="ptRefresh" data-pt="refresh" style="display:inline-flex;align-items:center;gap:6px">'+ic('refresh',14)+'<span>Статус</span></button></div>'+
+      '<div class="gb">'+
+        '<div id="ptStatus"></div>'+
+        '<div class="pt-tools"><label style="margin:0">JSON-патч</label><div style="display:flex;gap:6px"><button class="btn sm" data-pt="sample">Пример</button><button class="btn sm" data-pt="clear">Очистить</button></div></div>'+
+        '<textarea rows="9" id="patchInput" class="pt-ta" placeholder=\'{"message":"fix: ...","bumpCache":true,"ops":[...]}\' autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>'+
+        '<p class="hint" style="margin:6px 0 0">Перед коммитом проверяется синтаксис JS/CSS/SVG/HTML, уникальность якорей и автосброс кэша <code>?v=</code> в <code>index.html</code>.</p>'+
+        '<div class="btns one"><button class="btn" id="ptCheckBtn" data-pt="preview">Проверить</button><button class="btn pri" id="ptApplyBtn" data-pt="apply" disabled>Применить</button></div>'+
+        '<div id="patchPrev" class="pt-prev"></div>'+
+      '</div>'+
+      '<h3>История патчей</h3><div id="patchHist"></div>';
+  }
+  upPrev();upProgress();upHist();upCount();renderRelTabs();renderPatchUi();
+}
+function renderRelTabs(){
+  const tabsEl=$('#relTabs'),cast=$('#relCastPane'),patch=$('#relPatchPane');
+  if(!tabsEl)return;
+  if(!tabsEl.firstChild){
+    tabsEl.innerHTML=
+      '<button class="fb-tab" data-rel="tab" data-tab="cast"><span>Рассылка</span></button>'+
+      '<button class="fb-tab" data-rel="tab" data-tab="patch"><span>Патчи</span></button>';
+  }
+  tabsEl.querySelectorAll('[data-rel="tab"]').forEach(b=>b.classList.toggle('on',b.dataset.tab===REL.tab));
+  if(cast)cast.hidden=REL.tab!=='cast';
+  if(patch)patch.hidden=REL.tab!=='patch';
+}
+function renderPatchUi(){
+  const stEl=$('#ptStatus'),prevEl=$('#patchPrev'),histEl=$('#patchHist'),applyBtn=$('#ptApplyBtn');
+  if(stEl){
+    const repoLbl=(PT.repo||'itsalexoncc-cell/tg-ai-chat')+' · '+(PT.branch||'main');
+    const ok=PT.configured;
+    stEl.innerHTML='<div class="pt-st"><div class="pt-st-l"><span class="pt-dot'+(ok?' ok':'')+'"></span><div style="min-width:0"><b>'+esc(repoLbl)+'</b><small>'+(PT.loading&&!PT.loaded?'Проверка подключения…':ok?'Токен GitHub подключён · автокоммит активен':'Добавьте секрет GITHUB_TOKEN в Cloudflare Worker для применения')+'</small></div></div></div>';
+  }
+  const curRaw=$('#patchInput')?$('#patchInput').value.trim():'';
+  const canApply=!!(PT.preview&&PT.preview.ok&&curRaw&&curRaw===PT.previewRaw&&!PT.busy);
+  if(applyBtn)applyBtn.disabled=!canApply;
+
+  if(prevEl){
+    const pr=PT.preview;
+    if(!pr){
+      prevEl.innerHTML='';
+    }else if(!pr.ok){
+      const errs=(pr.errors||['Ошибка проверки патча']).map(x=>'<li>'+esc(x)+'</li>').join('');
+      prevEl.innerHTML='<div class="pt-err-banner"><b>Проверка не пройдена</b><ul class="pt-errs">'+errs+'</ul></div>';
+    }else{
+      const tagMap={create:['add','Создан'],overwrite:['mod','Заменён'],replace:['mod','Изменён'],modify:['mod','Изменён'],delete:['del','Удалён'],cache:['cache','Кэш ?v=']};
+      const filesHtml=(pr.files||[]).map(f=>{
+        const tgInfo=tagMap[f.action]||['mod','Изменён'];
+        const warnHtml=(f.warnings&&f.warnings.length)?'<div class="ul sub" style="color:#f5b942">'+f.warnings.map(esc).join(' · ')+'</div>':'';
+        const diffHtml=f.diff?'<details class="pt-diff"><summary>Показать изменения</summary><pre>'+esc(f.diff)+'</pre></details>':'';
+        return '<div class="pt-f"><div class="pt-fh"><b>'+esc(f.path)+'</b><span class="pt-tag '+tgInfo[0]+'">'+tgInfo[1]+'</span></div>'+
+          '<div class="pt-fmeta"><span class="padd">+'+(f.added||0)+'</span><span class="pdel">−'+(f.removed||0)+'</span><span>'+esc(f.note||'')+'</span></div>'+
+          warnHtml+diffHtml+'</div>';
+      }).join('');
+      prevEl.innerHTML='<div class="pt-ok-banner"><b>Проверка пройдена · '+esc(pr.message||'Патч готов')+'</b><br>Файлов к коммиту: '+(pr.files||[]).length+'</div><div class="pt-flist">'+filesHtml+'</div>';
+    }
+  }
+
+  if(histEl){
+    if(PT.loading&&!PT.loaded){
+      setSkel(histEl,[74,74]);
+    }else if(!PT.items.length){
+      setHtml(histEl,'<div class="hint">Применённых патчей пока нет.</div>');
+    }else{
+      const lbl={applied:'Применён',reverted:'Откачен',revert:'Откат'};
+      setHtml(histEl,PT.items.map((x,idx)=>{
+        let files=[];try{files=JSON.parse(x.files||'[]')}catch(_){}
+        const d=x.created_at?new Date(x.created_at).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+        const sha=x.commit_sha?'<span class="pt-sha">'+esc(String(x.commit_sha).slice(0,7))+'</span>':'';
+        const canRev=idx===0&&x.status==='applied'&&x.parent_sha&&PT.configured;
+        const revBtn=canRev?'<div class="btns"><button class="btn dan sm" data-pt="revert" data-id="'+esc(x.id)+'">Откатить коммит</button></div>':'';
+        return '<div class="uc"><div class="uh"><b>'+esc(x.message||'Патч')+'</b>'+sha+'</div>'+
+          '<div class="ul sub">'+esc(d)+' · '+(lbl[x.status]||x.status)+(files.length?' · '+esc(files.join(', ')):'')+'</div>'+revBtn+'</div>';
+      }).join(''));
+    }
+  }
+}
+async function loadPatches(silent){
+  if(PT.inflight)return PT.inflight;
+  const run=(async()=>{
+    PT.loading=true;
+    const rb=$('#ptRefresh');if(rb)rb.classList.add('spin');
+    if(!PT.loaded)renderPatchUi();
+    try{
+      const j=await upApi('GET','/admin/patches');
+      PT.configured=!!j.configured;
+      PT.repo=j.repo||'';
+      PT.branch=j.branch||'main';
+      PT.items=Array.isArray(j.items)?j.items:[];
+      PT.loaded=true;PT.ts=Date.now();
+    }catch(e){
+      if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить статус патчера',noNav:true});
+    }finally{
+      PT.loading=false;PT.inflight=null;
+      if(rb)rb.classList.remove('spin');
+      renderPatchUi();
+    }
+  })();
+  PT.inflight=run;
+  return run;
+}
+async function runPatchPreview(){
+  const ta=$('#patchInput'),raw=ta?ta.value.trim():'';
+  if(!raw){infoBox('Вставьте патч','Вставьте JSON-патч в поле выше, затем нажмите «Проверить».');return}
+  PT.busy=true;PT.preview=null;renderPatchUi();
+  const cb=$('#ptCheckBtn');if(cb){cb.disabled=true;cb.textContent='Проверка…'}
+  try{
+    const j=await upApi('POST','/admin/patches/preview',{patch:raw});
+    PT.preview=j;PT.previewRaw=raw;
+    if(j.ok)hap('light');
+  }catch(e){
+    const d=e&&e.data;
+    if(d&&Array.isArray(d.errors)){PT.preview={ok:false,errors:d.errors};PT.previewRaw=raw}
+    else showError(e,{where:'cloud',title:'Не удалось проверить патч',noNav:true});
+  }finally{
+    PT.busy=false;
+    if(cb){cb.disabled=false;cb.textContent='Проверить'}
+    renderPatchUi();
+  }
+}
+async function runPatchApply(){
+  const ta=$('#patchInput'),raw=ta?ta.value.trim():'';
+  if(!PT.preview||!PT.preview.ok||raw!==PT.previewRaw){
+    infoBox('Сначала проверьте патч','Нажмите «Проверить», чтобы убедиться, что патч проходит валидацию.');return;
+  }
+  if(!PT.configured){
+    infoBox('Нужен GITHUB_TOKEN','Добавьте секрет GITHUB_TOKEN (Personal Access Token с правом Contents: Read & Write для репозитория) в настройках Cloudflare Worker → Variables and Secrets.');return;
+  }
+  const fcnt=(PT.preview.files||[]).length;
+  const ok=await dialog({
+    title:'Применить патч на GitHub?',
+    text:'Будет создан 1 атомарный коммит («'+(PT.preview.message||'Патч')+'», файлов: '+fcnt+') в ветку '+(PT.branch||'main')+'. Откатить можно в 1 нажатие.',
+    ok:'Применить'
+  });
+  if(!ok)return;
+  PT.busy=true;renderPatchUi();
+  const ab=$('#ptApplyBtn');if(ab){ab.disabled=true;ab.textContent='Коммит…'}
+  try{
+    const j=await upApi('POST','/admin/patches/apply',{patch:raw});
+    PT.preview=null;PT.previewRaw='';
+    if(ta)ta.value='';
+    hap('medium');
+    toast('Патч применён ('+String(j.commit_sha||'').slice(0,7)+')');
+    await loadPatches(true);
+    if(j.themes_touched)loadThemesAdmin(true,true);
+  }catch(e){
+    const d=e&&e.data;
+    if(d&&Array.isArray(d.errors)){PT.preview={ok:false,errors:d.errors};renderPatchUi()}
+    else showError(e,{where:'cloud',title:'Не удалось применить патч',noNav:true});
+  }finally{
+    PT.busy=false;
+    if(ab)ab.textContent='Применить';
+    renderPatchUi();
+  }
+}
+async function runPatchRevert(id,btn){
+  const ok=await dialog({
+    title:'Откатить патч?',
+    text:'На GitHub будет создан новый коммит, который вернёт файлы к состоянию до этого патча.',
+    ok:'Откатить',danger:true
+  });
+  if(!ok)return;
+  if(btn)btn.disabled=true;
+  try{
+    const j=await upApi('POST','/admin/patches/revert',{id:id});
+    hap('medium');
+    toast('Откат выполнен ('+String(j.commit_sha||'').slice(0,7)+')');
+    await loadPatches(true);
+    loadThemesAdmin(true,true);
+  }catch(e){
+    if(btn)btn.disabled=false;
+    showError(e,{where:'cloud',title:'Не удалось откатить патч',noNav:true});
+  }
+}
+function openRelPage(tab){
+  if(!isAdmin)return;
+  if(tab==='cast'||tab==='patch')REL.tab=tab;
+  buildRelPage();
+  const as=$('#adminSys');if(as)as.value=remoteSystem!==null?remoteSystem:DEFAULT_SYSTEM;
+  renderRelTabs();
+  if(!$('#relPage').classList.contains('open')){
+    $('#relPage').classList.add('open');pushLayer(closeRelPage);
+  }
+  if(!UP.ts||Date.now()-UP.ts>30000)upLoad(true);
+  if(REL.tab==='patch'&&(!PT.loaded||Date.now()-PT.ts>30000))loadPatches(true);
+}
+function closeRelPage(){
+  if(!$('#relPage').classList.contains('open'))return;
+  $('#relPage').classList.remove('open');popLayer(closeRelPage);
+}
+$('#relBack').innerHTML=ic('back',24);
+$('#relBack').addEventListener('click',closeRelPage);
 $('#upFile').addEventListener('change',e=>{
   const list=Array.prototype.slice.call(e.target.files||[]);e.target.value='';
   if(list.length)upAdd(list);
 });
-$('#updBody').addEventListener('input',e=>{
+$('#relPage').addEventListener('input',e=>{
   if(e.target.id==='uTitle'||e.target.id==='uText'){UP.token=null;upPrev()}
+  else if(e.target.id==='patchInput'){renderPatchUi()}
 });
-$('#updBody').addEventListener('click',async e=>{
+$('#relPage').addEventListener('click',async e=>{
+  const tb=e.target.closest('[data-rel="tab"]');
+  if(tb){
+    REL.tab=tb.dataset.tab==='patch'?'patch':'cast';
+    renderRelTabs();hap();
+    const bd=$('#relPageBody');if(bd)bd.scrollTop=0;
+    if(REL.tab==='patch'&&(!PT.loaded||Date.now()-PT.ts>30000))loadPatches(true);
+    return;
+  }
+  const pb=e.target.closest('[data-pt]');
+  if(pb){
+    const pa=pb.dataset.pt;
+    if(pa==='refresh'){hap();loadPatches(false)}
+    else if(pa==='sample'){const ta=$('#patchInput');if(ta){ta.value=PATCH_SAMPLE;PT.preview=null;renderPatchUi();hap()}}
+    else if(pa==='clear'){const ta=$('#patchInput');if(ta)ta.value='';PT.preview=null;PT.previewRaw='';renderPatchUi();hap()}
+    else if(pa==='preview'){runPatchPreview()}
+    else if(pa==='apply'){runPatchApply()}
+    else if(pa==='revert'){runPatchRevert(pb.dataset.id,pb)}
+    return;
+  }
   const rm=e.target.closest('[data-urm]');
   if(rm){
     const i=UP.media.findIndex(m=>m.uid===rm.dataset.urm);
@@ -1025,26 +1315,6 @@ $('#updBody').addEventListener('click',async e=>{
       if(a==='syssave'){const t=$('#adminSys').value.trim();await adminRequest('PUT',t);remoteSystem=t;toast('Промпт сохранён для всех')}
       else{await adminRequest('DELETE');remoteSystem=null;$('#adminSys').value='';toast('Промпт очищен')}
     }catch(err){showError(err,{where:'cloud',title:'Не удалось сохранить промпт'})}
-    b.disabled=false;
-  }
-  else if(a==='openfbpage'){openFbPage()}
-  else if(a==='openfinpage'){openFinPage()}
-  else if(a==='thref'){hap();loadThemesAdmin(true,false)}
-  else if(a==='thset'){setSeasonalThemeAdmin(b.dataset.file||'',b)}
-  else if(a==='ntftog'){
-    const k=b.dataset.k;if(k!=='req'&&k!=='rev')return;
-    const prev=Object.assign({},adminNotify);
-    adminNotify[k]=!adminNotify[k];
-    syncNotifySw();hap();b.disabled=true;
-    try{
-      const j=await upApi('PUT','/admin/notify',adminNotify);
-      if(j&&j.admin_notify)adminNotify={req:j.admin_notify.req!==false,rev:j.admin_notify.rev!==false};
-      syncNotifySw();
-      toast(adminNotify[k]?(k==='req'?'Уведомления о заявках включены':'Уведомления об отзывах включены'):(k==='req'?'Уведомления о заявках выключены':'Уведомления об отзывах выключены'));
-    }catch(err){
-      adminNotify=prev;syncNotifySw();
-      showError(err,{where:'cloud',title:'Не удалось сохранить настройки уведомлений',noNav:true});
-    }
     b.disabled=false;
   }
   else if(a==='cancel'){
@@ -1077,3 +1347,27 @@ $('#updBody').addEventListener('click',async e=>{
     }catch(err){showError(err,{where:'cloud',title:'Не удалось очистить историю'})}
   }
 });
+
+/* ---------- Общие настройки: «Промт и Чаты» как одна цельная раздвигающаяся карточка ---------- */
+(function(){
+  if(typeof renderSettings!=='function')return;
+  const origRender=renderSettings;
+  renderSettings=function(){
+    origRender.apply(this,arguments);
+    const tog=$('#setBody .general-toggle'),panel=$('#generalPanel');
+    if(!tog||!panel||tog.parentElement.classList.contains('general-card'))return;
+    const card=document.createElement('div');
+    card.className='pv general-card'+(tog.classList.contains('open')?' open':'');
+    tog.parentNode.insertBefore(card,tog);
+    card.appendChild(tog);
+    card.appendChild(panel);
+  };
+  if(typeof toggleSettingsGeneral==='function'){
+    const origToggle=toggleSettingsGeneral;
+    toggleSettingsGeneral=function(btn){
+      origToggle.apply(this,arguments);
+      const card=btn&&btn.closest('.general-card');
+      if(card)card.classList.toggle('open',btn.classList.contains('open'));
+    };
+  }
+})();
