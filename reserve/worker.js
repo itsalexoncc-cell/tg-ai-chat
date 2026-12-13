@@ -170,7 +170,8 @@ async function ensureSchema(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS model_pricing (model TEXT PRIMARY KEY, price_in REAL NOT NULL DEFAULT 1, price_out REAL NOT NULL DEFAULT 1, cost_in_usd REAL NOT NULL DEFAULT 0, cost_out_usd REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, package_id TEXT NOT NULL, credits INTEGER NOT NULL, stars INTEGER NOT NULL, usd_value REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', is_test INTEGER NOT NULL DEFAULT 0, tg_charge_id TEXT, created_at INTEGER NOT NULL, paid_at INTEGER)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_payments_user_time ON payments (user_id, created_at DESC)"),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_payments_status_time ON payments (status, created_at DESC)")
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_payments_status_time ON payments (status, created_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS patch_history (id TEXT PRIMARY KEY, message TEXT NOT NULL, commit_sha TEXT, parent_sha TEXT, files TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'applied', created_at INTEGER NOT NULL)")
   ]);
   // однократный перенос уже существующих пользователей (у кого сохранены ключи)
   try {
@@ -288,11 +289,14 @@ async function notifyAdminFeedback(env, { type, text, anonymous, userId, fullNam
   });
 }
 
-/* ---------- сезонное оформление (автоподхват theme-*.css из корня GitHub) ---------- */
+/* ---------- сезонное оформление (автоподхват *.css из папки themes/ на GitHub) ---------- */
 const GITHUB_REPO = "itsalexoncc-cell/tg-ai-chat";
+const THEME_DIR = "themes";
 const SEASON_THEME_KEY = "seasonal_theme";
 const THEMES_CACHE_KEY = "seasonal_themes_cache";
-const THEME_FILE_RE = /^theme-[a-z0-9_-]{1,50}\.css$/i;
+const THEME_FILE_RE = /^(?:themes\/[a-z0-9_-]{1,50}\.css|theme-[a-z0-9_-]{1,50}\.css)$/i;
+const THEME_DIR_BASENAME_RE = /^[a-z0-9_-]{1,50}\.css$/i;
+const THEME_ROOT_BASENAME_RE = /^theme-[a-z0-9_-]{1,50}\.css$/i;
 const THEME_EFFECTS = new Set([
   "none", "snow", "petals", "leaves", "stars", "rain",
   "halloween", "easter", "solstice"
@@ -323,12 +327,13 @@ function parseThemeMeta(file, cssText, sha) {
     const m = head.match(new RegExp("@theme-" + key + "\\s*:\\s*([^\\r\\n*]+)", "i"));
     return m ? m[1].trim() : "";
   };
-  const fallback = file.replace(/^theme-/i, "").replace(/\.css$/i, "").replace(/[-_]+/g, " ");
+  const baseName = String(file || "").replace(/^themes\//i, "");
+  const fallback = baseName.replace(/^theme-/i, "").replace(/\.css$/i, "").replace(/[-_]+/g, " ");
   const name = (pick("name") || (fallback.charAt(0).toUpperCase() + fallback.slice(1))).slice(0, 60);
   const desc = pick("desc").slice(0, 140);
   const dates = pick("dates").slice(0, 48);
   const rawOrder = parseInt(pick("order"), 10);
-  const order = Number.isFinite(rawOrder) ? rawOrder : (file === "theme-winter.css" ? 1 : 99);
+  const order = Number.isFinite(rawOrder) ? rawOrder : (/^(?:theme-)?winter\.css$/i.test(baseName) ? 1 : 99);
   const rawEff = pick("effect").toLowerCase();
   const effect = THEME_EFFECTS.has(rawEff) ? rawEff : "none";
   const rawAcc = pick("accent");
@@ -339,8 +344,9 @@ function parseThemeMeta(file, cssText, sha) {
 async function fetchThemeCssText(repo, branch, file, downloadUrl) {
   const urls = [];
   if (downloadUrl) urls.push(downloadUrl);
-  urls.push(`https://raw.githubusercontent.com/${repo}/${encodeURIComponent(branch || "main")}/${encodeURIComponent(file)}`);
-  urls.push(APP_URL + encodeURIComponent(file) + "?t=" + Date.now());
+  const encFile = String(file || "").split("/").map(encodeURIComponent).join("/");
+  urls.push(`https://raw.githubusercontent.com/${repo}/${encodeURIComponent(branch || "main")}/${encFile}`);
+  urls.push(APP_URL + encFile + "?t=" + Date.now());
   for (const u of urls) {
     try {
       const r = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (compatible; veyra-ai-worker/1.0)" } });
@@ -350,8 +356,11 @@ async function fetchThemeCssText(repo, branch, file, downloadUrl) {
   return "";
 }
 
-async function listGithubThemesViaWeb(repo, branch) {
-  const pageUrl = branch ? `https://github.com/${repo}/tree/${encodeURIComponent(branch)}` : `https://github.com/${repo}`;
+async function listGithubThemesViaWeb(repo, branch, dir) {
+  const b = branch || "main";
+  const pageUrl = dir
+    ? `https://github.com/${repo}/tree/${encodeURIComponent(b)}/${encodeURIComponent(dir)}`
+    : `https://github.com/${repo}/tree/${encodeURIComponent(b)}`;
   const res = await fetch(pageUrl, {
     headers: {
       "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -362,10 +371,11 @@ async function listGithubThemesViaWeb(repo, branch) {
   const html = await res.text();
   const found = new Set();
   const repoEsc = repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const reJson = /"path"\s*:\s*"(theme-[a-z0-9_-]{1,50}\.css)"/gi;
+  const pat = dir ? (dir + "/[a-z0-9_-]{1,50}\\.css") : "theme-[a-z0-9_-]{1,50}\\.css";
+  const reJson = new RegExp('"path"\\s*:\\s*"(' + pat + ')"', "gi");
   let m;
   while ((m = reJson.exec(html)) !== null) found.add(m[1]);
-  const reLink = new RegExp("/" + repoEsc + "/blob/[^/\"'<>]+/(theme-[a-z0-9_-]{1,50}\\.css)(?:[\"'?#\\s<>]|$)", "gi");
+  const reLink = new RegExp("/" + repoEsc + "/blob/[^/\"'<>]+/(" + pat + ")(?:[\"'?#\\s<>]|$)", "gi");
   while ((m = reLink.exec(html)) !== null) found.add(m[1]);
   return Array.from(found).slice(0, 20).map(name => ({ name, sha: "", download_url: "" }));
 }
@@ -386,32 +396,52 @@ async function listGithubThemes(env, forceRefresh) {
   let source = "api";
   let lastErr = "";
 
-  // 1) GitHub REST API (может ограничивать 60 req/час на общих IP Cloudflare без GITHUB_TOKEN)
+  // 1) GitHub REST API: сначала ищем в папке themes/, при отсутствии папки — резервно в корне (theme-*.css)
   try {
     const headers = { "User-Agent": "veyra-ai-worker", "Accept": "application/vnd.github+json" };
     if (env.GITHUB_TOKEN) headers.Authorization = "Bearer " + env.GITHUB_TOKEN;
     const refQuery = branch ? ("?ref=" + encodeURIComponent(branch)) : "";
-    const res = await fetch(`https://api.github.com/repos/${repo}/contents${refQuery}`, { headers });
-    if (res.ok) {
-      const files = await res.json();
-      themeFiles = (Array.isArray(files) ? files : [])
-        .filter(f => f && f.type === "file" && THEME_FILE_RE.test(f.name))
-        .slice(0, 20);
-    } else {
-      lastErr = "GitHub API " + res.status;
+    const resDir = await fetch(`https://api.github.com/repos/${repo}/contents/${THEME_DIR}${refQuery}`, { headers });
+    if (resDir.ok) {
+      const files = await resDir.json();
+      const found = (Array.isArray(files) ? files : [])
+        .filter(f => f && f.type === "file" && THEME_DIR_BASENAME_RE.test(f.name))
+        .slice(0, 20)
+        .map(f => ({ name: f.path || (THEME_DIR + "/" + f.name), sha: f.sha, download_url: f.download_url }));
+      if (found.length) themeFiles = found;
+    } else if (resDir.status !== 404) {
+      lastErr = "GitHub API " + resDir.status;
+    }
+    if (!themeFiles && !lastErr) {
+      const resRoot = await fetch(`https://api.github.com/repos/${repo}/contents${refQuery}`, { headers });
+      if (resRoot.ok) {
+        const files = await resRoot.json();
+        themeFiles = (Array.isArray(files) ? files : [])
+          .filter(f => f && f.type === "file" && THEME_ROOT_BASENAME_RE.test(f.name))
+          .slice(0, 20)
+          .map(f => ({ name: f.name, sha: f.sha, download_url: f.download_url }));
+      } else {
+        lastErr = "GitHub API " + resRoot.status;
+      }
     }
   } catch (e) {
     lastErr = (e && e.message) || "GitHub API error";
   }
 
-  // 2) Резервный способ без лимита API: чтение корня публичного репозитория с github.com
+  // 2) Резервный способ без лимита API: сначала themes/, затем корень
   if (!themeFiles) {
     try {
-      themeFiles = await listGithubThemesViaWeb(repo, branch);
-      source = "web";
-      lastErr = "";
-    } catch (e) {
-      lastErr = (lastErr ? lastErr + "; " : "") + ((e && e.message) || "GitHub Web error");
+      const found = await listGithubThemesViaWeb(repo, branch, THEME_DIR);
+      if (found.length) { themeFiles = found; source = "web"; lastErr = ""; }
+    } catch {}
+    if (!themeFiles) {
+      try {
+        themeFiles = await listGithubThemesViaWeb(repo, branch, "");
+        source = "web";
+        lastErr = "";
+      } catch (e) {
+        lastErr = (lastErr ? lastErr + "; " : "") + ((e && e.message) || "GitHub Web error");
+      }
     }
   }
 
@@ -470,7 +500,7 @@ async function handleThemes(request, env, url) {
         return response({ ok: true, seasonal_theme: null });
       }
       if (!THEME_FILE_RE.test(file)) {
-        return response({ error: "Имя файла должно быть вида theme-название.css" }, 400);
+        return response({ error: "Файл темы должен лежать в папке themes/ (например, themes/theme-winter.css)" }, 400);
       }
       const saved = {
         file,
@@ -2553,6 +2583,637 @@ async function handleFeedback(request, env, url) {
   }
 }
 
+/* =====================================================================
+   ПАТЧЕР GITHUB (Dry Run, строгие валидаторы, атомарный коммит и откат)
+   ===================================================================== */
+const PATCH_MAX_OPS = 60;
+const PATCH_MAX_FILES = 30;
+const PATCH_ALLOWED_PATH_RE = /^(index\.html|README\.md|theme-[a-z0-9_-]{1,50}\.css|themes\/[a-z0-9_-]{1,50}\.css|(?:css|js)\/[a-z0-9._-]{1,60}\.(?:css|js)|\.github\/workflows\/[a-z0-9._-]{1,60}\.ya?ml)$/i;
+const PATCH_PROTECTED_DELETE = new Set(["index.html", "js/core.js", "js/admin.js", "js/init.js", "css/core.css"]);
+
+function decodeBase64Utf8(b64) {
+  const clean = String(b64 || "").replace(/\s+/g, "");
+  const bin = atob(clean);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return decoder.decode(bytes);
+}
+
+function ghHeaders(env) {
+  const h = {
+    "User-Agent": "veyra-ai-worker",
+    "Accept": "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28"
+  };
+  if (env.GITHUB_TOKEN) h.Authorization = "Bearer " + env.GITHUB_TOKEN;
+  return h;
+}
+
+async function ghApi(env, method, path, body) {
+  const init = { method, headers: ghHeaders(env) };
+  if (body !== undefined) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch("https://api.github.com" + path, init);
+  let data = null;
+  try { data = await res.json(); } catch {}
+  return { ok: res.ok, status: res.status, data };
+}
+
+async function fetchRepoFileText(env, repo, branch, filePath) {
+  const encPath = filePath.split("/").map(encodeURIComponent).join("/");
+  if (env.GITHUB_TOKEN) {
+    const r = await ghApi(env, "GET", `/repos/${repo}/contents/${encPath}?ref=${encodeURIComponent(branch)}`);
+    if (r.status === 404) return { exists: false, content: "" };
+    if (!r.ok || !r.data) throw new Error(`GitHub не отдал ${filePath} (HTTP ${r.status})`);
+    if (typeof r.data.content === "string") {
+      return { exists: true, content: decodeBase64Utf8(r.data.content) };
+    }
+    if (r.data.download_url) {
+      const dr = await fetch(r.data.download_url, { headers: ghHeaders(env) });
+      if (dr.ok) return { exists: true, content: await dr.text() };
+    }
+    throw new Error(`Не удалось прочитать ${filePath}`);
+  }
+  const rawUrl = `https://raw.githubusercontent.com/${repo}/${encodeURIComponent(branch)}/${encPath}?t=${Date.now()}`;
+  const res = await fetch(rawUrl, { headers: { "User-Agent": "veyra-ai-worker" } });
+  if (res.status === 404) return { exists: false, content: "" };
+  if (!res.ok) throw new Error(`Не удалось прочитать ${filePath} (HTTP ${res.status})`);
+  return { exists: true, content: await res.text() };
+}
+
+function parsePatchInput(raw) {
+  if (raw && typeof raw === "object") return raw;
+  let txt = String(raw || "").trim();
+  const fence = txt.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fence) txt = fence[1].trim();
+  if (!txt) throw new Error("Патч пустой");
+  let obj;
+  try { obj = JSON.parse(txt); } catch (e) { throw new Error("Некорректный JSON: " + ((e && e.message) || "синтаксическая ошибка")); }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("Корнем патча должен быть JSON-объект");
+  return obj;
+}
+
+function validateJsSyntax(filePath, src) {
+  const errs = [];
+  if (/^```/m.test(src)) errs.push(`${filePath}: найдены маркеры Markdown \`\`\` внутри JS-кода`);
+  let i = 0;
+  const n = src.length;
+  const stack = [];
+  const pairs = { "{": "}", "(": ")", "[": "]" };
+  const regexPrev = new Set(["(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "/", "%", "~", "^", "<", ">"]);
+  let inLc = false, inBc = false, inS = null, inRx = false, inCc = false, prev = "";
+  let line = 1;
+  while (i < n) {
+    const ch = src[i];
+    const nxt = i + 1 < n ? src[i + 1] : "";
+    if (ch === "\n") line++;
+    if (inLc) {
+      if (ch === "\n") inLc = false;
+      i++; continue;
+    }
+    if (inBc) {
+      if (ch === "*" && nxt === "/") { inBc = false; i += 2; continue; }
+      i++; continue;
+    }
+    if (inS) {
+      if (ch === "\\") { if (nxt === "\n") line++; i += 2; continue; }
+      if (ch === inS) { inS = null; prev = '"'; }
+      i++; continue;
+    }
+    if (inRx) {
+      if (ch === "\\") { i += 2; continue; }
+      if (ch === "[") { inCc = true; i++; continue; }
+      if (ch === "]" && inCc) { inCc = false; i++; continue; }
+      if (ch === "/" && !inCc) { inRx = false; prev = "r"; i++; continue; }
+      if (ch === "\n") { inRx = false; inCc = false; }
+      i++; continue;
+    }
+    if (ch === "/" && nxt === "/") { inLc = true; i += 2; continue; }
+    if (ch === "/" && nxt === "*") { inBc = true; i += 2; continue; }
+    if (ch === "/" && (prev === "" || regexPrev.has(prev))) { inRx = true; inCc = false; i++; continue; }
+    if (ch === "'" || ch === '"' || ch === "`") { inS = ch; i++; continue; }
+    if (pairs[ch]) {
+      stack.push({ exp: pairs[ch], line });
+      prev = ch;
+    } else if (ch === "}" || ch === ")" || ch === "]") {
+      const top = stack.pop();
+      if (!top || top.exp !== ch) {
+        errs.push(`${filePath}: лишняя или непарная скобка «${ch}» в строке ${line}`);
+        break;
+      }
+      prev = ch;
+    } else if (!/\s/.test(ch)) {
+      if (/[a-zA-Z_$]/.test(ch)) {
+        let j = i;
+        while (j < n && /[a-zA-Z0-9_$]/.test(src[j])) j++;
+        const kw = src.slice(i, j);
+        prev = (kw === "return" || kw === "case" || kw === "throw" || kw === "typeof" || kw === "void" || kw === "delete" || kw === "in" || kw === "of" || kw === "else" || kw === "do") ? "=" : "id";
+        i = j; continue;
+      }
+      prev = ch;
+    }
+    i++;
+  }
+  if (!errs.length) {
+    if (inBc) errs.push(`${filePath}: незакрытый комментарий /* ... */`);
+    else if (inS) errs.push(`${filePath}: незакрытая строка (${inS})`);
+    else if (stack.length) {
+      const last = stack[stack.length - 1];
+      errs.push(`${filePath}: не закрыта скобка (ожидается «${last.exp}», открыта в строке ${last.line})`);
+    }
+  }
+  return errs;
+}
+
+function validateCssSyntax(filePath, src) {
+  const errs = [];
+  let i = 0, d = 0, line = 1, inC = false, inS = null;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i], nxt = i + 1 < n ? src[i + 1] : "";
+    if (ch === "\n") line++;
+    if (inC) { if (ch === "*" && nxt === "/") { inC = false; i += 2; continue; } i++; continue; }
+    if (inS) { if (ch === "\\") { i += 2; continue; } if (ch === inS) inS = null; i++; continue; }
+    if (ch === "/" && nxt === "*") { inC = true; i += 2; continue; }
+    if (ch === "'" || ch === '"') { inS = ch; i++; continue; }
+    if (ch === "{") d++;
+    else if (ch === "}") {
+      d--;
+      if (d < 0) { errs.push(`${filePath}: лишняя закрывающая «}» в строке ${line}`); break; }
+    }
+    i++;
+  }
+  if (!errs.length) {
+    if (inC) errs.push(`${filePath}: незакрытый CSS-комментарий`);
+    else if (inS) errs.push(`${filePath}: незакрытая строка в CSS`);
+    else if (d !== 0) errs.push(`${filePath}: не закрыто блоков «{»: ${d}`);
+  }
+  const svgRe = /url\((['"]?)data:image\/svg\+xml,([^)'"]+)\1\)/gi;
+  let m;
+  while ((m = svgRe.exec(src)) !== null) {
+    const rawUri = m[2];
+    if (rawUri.indexOf("#") >= 0) {
+      errs.push(`${filePath}: неэкранированный символ «#» внутри data:image/svg+xml (нужно %23)`);
+      break;
+    }
+    try {
+      const dec = decodeURIComponent(rawUri);
+      if (!/<svg[\s>]/i.test(dec) || !/<\/svg>/i.test(dec)) {
+        errs.push(`${filePath}: повреждённый встроенный SVG (нет <svg>...</svg>)`);
+        break;
+      }
+    } catch {
+      errs.push(`${filePath}: некорректная URL-кодировка data:image/svg+xml`);
+      break;
+    }
+  }
+  return errs;
+}
+
+function validateHtmlSyntax(filePath, src) {
+  const errs = [];
+  if (!/<!doctype\s+html>/i.test(src)) errs.push(`${filePath}: отсутствует <!doctype html>`);
+  if (!/<html[\s>]/i.test(src) || !/<\/html>/i.test(src)) errs.push(`${filePath}: нарушена структура <html>...</html>`);
+  if (!/<body[\s>]/i.test(src) || !/<\/body>/i.test(src)) errs.push(`${filePath}: нарушена структура <body>...</body>`);
+  const scOpen = (src.match(/<script\b/gi) || []).length;
+  const scClose = (src.match(/<\/script>/gi) || []).length;
+  if (scOpen !== scClose) errs.push(`${filePath}: несовпадение тегов <script> (${scOpen}) и </script> (${scClose})`);
+  return errs;
+}
+
+function computeLineStatsAndDiff(oldText, newText) {
+  const a = oldText ? oldText.split("\n") : [];
+  const b = newText ? newText.split("\n") : [];
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length - 1, endB = b.length - 1;
+  while (endA >= start && endB >= start && a[endA] === b[endB]) { endA--; endB--; }
+  const remSlice = a.slice(start, endA + 1);
+  const addSlice = b.slice(start, endB + 1);
+  const lines = [];
+  if (start > 0) lines.push("  " + a[start - 1]);
+  const maxShow = 14;
+  remSlice.slice(0, maxShow).forEach(l => lines.push("- " + l));
+  if (remSlice.length > maxShow) lines.push(`- … ещё ${remSlice.length - maxShow} строк`);
+  addSlice.slice(0, maxShow).forEach(l => lines.push("+ " + l));
+  if (addSlice.length > maxShow) lines.push(`+ … ещё ${addSlice.length - maxShow} строк`);
+  if (endA + 1 < a.length) lines.push("  " + a[endA + 1]);
+  return {
+    removed: remSlice.length,
+    added: addSlice.length,
+    diff: lines.join("\n").slice(0, 1800)
+  };
+}
+
+async function preparePatchPlan(env, rawPatch) {
+  const repo = String(env.GITHUB_REPO || GITHUB_REPO).trim();
+  const branch = String(env.GITHUB_BRANCH || "main").trim();
+  const errors = [];
+  let spec;
+  try {
+    spec = parsePatchInput(rawPatch);
+  } catch (e) {
+    return { ok: false, errors: [(e && e.message) || "Некорректный формат патча"], repo, branch };
+  }
+
+  const message = String(spec.message || "chore: patch via admin panel").trim().slice(0, 120) || "chore: patch via admin panel";
+  const bumpCache = spec.bumpCache !== false;
+  const ops = Array.isArray(spec.ops) ? spec.ops : [];
+  if (!ops.length) return { ok: false, errors: ["Список операций ops пуст"], repo, branch };
+  if (ops.length > PATCH_MAX_OPS) return { ok: false, errors: [`Слишком много операций (максимум ${PATCH_MAX_OPS})`], repo, branch };
+
+  const uniquePaths = new Set();
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    if (!op || typeof op !== "object") { errors.push(`Операция #${i + 1}: неверный формат`); continue; }
+    const fp = String(op.file || "").trim().replace(/^\/+/, "");
+    if (!fp || fp.includes("..") || !PATCH_ALLOWED_PATH_RE.test(fp)) {
+      errors.push(`Операция #${i + 1}: путь «${fp || "(пусто)"}» не разрешён белым списком`);
+      continue;
+    }
+    const act = String(op.action || "replace").toLowerCase();
+    if (!["replace", "append", "prepend", "create", "overwrite", "delete", "move"].includes(act)) {
+      errors.push(`Операция #${i + 1} (${fp}): неизвестное действие «${act}»`);
+      continue;
+    }
+    if (act === "delete" && PATCH_PROTECTED_DELETE.has(fp)) {
+      errors.push(`Операция #${i + 1}: защищённый файл «${fp}» нельзя удалить патчем`);
+      continue;
+    }
+    if (act === "move") {
+      const fromFp = String(op.from || "").trim().replace(/^\/+/, "");
+      if (!fromFp || fromFp.includes("..") || !PATCH_ALLOWED_PATH_RE.test(fromFp)) {
+        errors.push(`Операция #${i + 1}: исходный путь «${fromFp || "(пусто)"}» не разрешён белым списком`);
+        continue;
+      }
+      if (PATCH_PROTECTED_DELETE.has(fromFp)) {
+        errors.push(`Операция #${i + 1}: защищённый файл «${fromFp}» нельзя переносить патчем`);
+        continue;
+      }
+      if (fromFp === fp) {
+        errors.push(`Операция #${i + 1}: исходный и целевой пути совпадают (${fp})`);
+        continue;
+      }
+      uniquePaths.add(fromFp);
+    }
+    uniquePaths.add(fp);
+  }
+  if (uniquePaths.size > PATCH_MAX_FILES) {
+    errors.push(`Затронуто слишком много файлов (${uniquePaths.size}, максимум ${PATCH_MAX_FILES})`);
+  }
+  if (errors.length) return { ok: false, errors, repo, branch };
+
+  // Загружаем исходные версии всех затронутых файлов
+  const filesMap = new Map();
+  try {
+    await Promise.all(Array.from(uniquePaths).map(async fp => {
+      const f = await fetchRepoFileText(env, repo, branch, fp);
+      filesMap.set(fp, {
+        path: fp,
+        existed: f.exists,
+        original: f.content,
+        current: f.content,
+        deleted: false,
+        kind: f.exists ? "replace" : "create",
+        warnings: [],
+        note: ""
+      });
+    }));
+  } catch (e) {
+    return { ok: false, errors: [(e && e.message) || "Не удалось загрузить файлы с GitHub"], repo, branch };
+  }
+
+  // Применяем операции последовательно в памяти
+  const movedThemes = {};
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    const fp = String(op.file || "").trim().replace(/^\/+/, "");
+    const act = String(op.action || "replace").toLowerCase();
+    const st = filesMap.get(fp);
+    if (!st) continue;
+
+    if (act === "create") {
+      if (st.existed && !st.deleted) {
+        errors.push(`#${i + 1} (${fp}): файл уже существует — используйте action:"overwrite" или "replace"`);
+        continue;
+      }
+      if (typeof op.content !== "string") { errors.push(`#${i + 1} (${fp}): требуется строковое поле content`); continue; }
+      st.current = op.content;
+      st.deleted = false;
+      st.kind = "create";
+      st.note = "Новый файл";
+    } else if (act === "overwrite") {
+      if (typeof op.content !== "string") { errors.push(`#${i + 1} (${fp}): требуется строковое поле content`); continue; }
+      st.current = op.content;
+      st.deleted = false;
+      st.kind = st.existed ? "overwrite" : "create";
+      st.note = st.existed ? "Полная замена" : "Новый файл";
+    } else if (act === "delete") {
+      if (!st.existed) { errors.push(`#${i + 1} (${fp}): файл не найден для удаления`); continue; }
+      st.deleted = true;
+      st.current = "";
+      st.kind = "delete";
+      st.note = "Удаление файла";
+    } else if (act === "move") {
+      const fromFp = String(op.from || "").trim().replace(/^\/+/, "");
+      const src = filesMap.get(fromFp);
+      if (!src || !src.existed || src.deleted) {
+        if (op.optional) continue;
+        errors.push(`#${i + 1}: исходный файл «${fromFp}» не найден на GitHub`);
+        continue;
+      }
+      st.current = src.current;
+      st.deleted = false;
+      st.kind = st.existed ? "overwrite" : "create";
+      st.note = "Перенесено из " + fromFp;
+      src.deleted = true;
+      src.current = "";
+      src.kind = "delete";
+      src.note = "Перенесено в " + fp;
+      if (THEME_FILE_RE.test(fromFp) && THEME_FILE_RE.test(fp)) movedThemes[fromFp] = fp;
+    } else if (act === "append" || act === "prepend") {
+      if (!st.existed || st.deleted) { errors.push(`#${i + 1} (${fp}): файл не существует`); continue; }
+      const chunk = typeof op.content === "string" ? op.content : (typeof op.replace === "string" ? op.replace : null);
+      if (chunk === null) { errors.push(`#${i + 1} (${fp}): требуется поле content`); continue; }
+      if (op.once !== false && chunk.trim() && st.current.includes(chunk.trim())) {
+        st.warnings.push("Фрагмент уже присутствует (пропущен)");
+        continue;
+      }
+      st.current = act === "append" ? (st.current.replace(/\s*$/, "\n") + chunk) : (chunk + "\n" + st.current);
+      st.kind = "replace";
+      st.note = act === "append" ? "Добавление в конец" : "Добавление в начало";
+    } else if (act === "replace") {
+      if (!st.existed || st.deleted) { errors.push(`#${i + 1} (${fp}): файл не существует`); continue; }
+      if (typeof op.find !== "string" || !op.find.length) { errors.push(`#${i + 1} (${fp}): требуется непустое поле find`); continue; }
+      if (typeof op.replace !== "string") { errors.push(`#${i + 1} (${fp}): требуется поле replace`); continue; }
+      const parts = st.current.split(op.find);
+      const count = parts.length - 1;
+      if (count === 0) {
+        errors.push(`#${i + 1} (${fp}): фрагмент find не найден в актуальной версии файла`);
+        continue;
+      }
+      if (count > 1 && !op.all) {
+        errors.push(`#${i + 1} (${fp}): фрагмент find встречается ${count} раза — уточните контекст (или укажите "all": true)`);
+        continue;
+      }
+      st.current = op.all ? parts.join(op.replace) : (parts[0] + op.replace + parts.slice(1).join(op.find));
+      st.kind = "replace";
+      st.note = count > 1 ? `Замен: ${count}` : "Точечная замена";
+    }
+  }
+
+  if (errors.length) return { ok: false, errors, repo, branch };
+
+  // Автоматический сброс кэша ?v= в index.html при изменении css/*.css или js/*.js
+  const assetsTouched = Array.from(filesMap.values())
+    .filter(st => !st.deleted && st.current !== st.original && /^(?:css|js)\/[^/]+\.(?:css|js)$/i.test(st.path))
+    .map(st => st.path);
+
+  if (bumpCache && assetsTouched.length) {
+    let idxSt = filesMap.get("index.html");
+    if (!idxSt) {
+      try {
+        const f = await fetchRepoFileText(env, repo, branch, "index.html");
+        if (f.exists) {
+          idxSt = { path: "index.html", existed: true, original: f.content, current: f.content, deleted: false, kind: "cache", warnings: [], note: "" };
+          filesMap.set("index.html", idxSt);
+        }
+      } catch {}
+    }
+    if (idxSt && !idxSt.deleted) {
+      const nums = Array.from(idxSt.current.matchAll(/\?v=(\d+)/g), m => parseInt(m[1], 10)).filter(Number.isFinite);
+      const nextV = (nums.length ? Math.max(...nums) : 41) + 1;
+      let bumped = 0;
+      for (const ap of assetsTouched) {
+        const escAp = ap.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const re = new RegExp(`((?:href|src)=["']${escAp})(?:\\?v=\\d+)?(["'])`, "g");
+        const before = idxSt.current;
+        idxSt.current = idxSt.current.replace(re, `$1?v=${nextV}$2`);
+        if (idxSt.current !== before) bumped++;
+      }
+      if (bumped > 0) {
+        idxSt.note = idxSt.note ? (idxSt.note + ` · авто-кэш ?v=${nextV}`) : `Автосброс кэша ?v=${nextV}`;
+      }
+    }
+  }
+
+  // Собираем только реально изменившиеся файлы и проверяем синтаксис
+  const changed = [];
+  let themesTouched = false;
+  for (const st of filesMap.values()) {
+    const isChanged = st.deleted ? st.existed : (!st.existed || st.current !== st.original);
+    if (!isChanged) continue;
+    if (THEME_FILE_RE.test(st.path)) themesTouched = true;
+    if (!st.deleted) {
+      if (/\.js$/i.test(st.path)) errors.push(...validateJsSyntax(st.path, st.current));
+      else if (/\.css$/i.test(st.path)) errors.push(...validateCssSyntax(st.path, st.current));
+      else if (/\.html$/i.test(st.path)) errors.push(...validateHtmlSyntax(st.path, st.current));
+    }
+    const stat = computeLineStatsAndDiff(st.existed ? st.original : "", st.deleted ? "" : st.current);
+    changed.push({
+      path: st.path,
+      action: st.kind,
+      deleted: st.deleted,
+      content: st.current,
+      added: stat.added,
+      removed: stat.removed,
+      diff: stat.diff,
+      warnings: st.warnings,
+      note: st.note
+    });
+  }
+
+  if (errors.length) return { ok: false, errors, repo, branch };
+  if (!changed.length) return { ok: false, errors: ["Изменений не обнаружено: файлы уже совпадают с результатом патча"], repo, branch };
+
+  return { ok: true, repo, branch, message, files: changed, themesTouched, movedThemes };
+}
+
+async function commitAtomicPatch(env, plan) {
+  const { repo, branch, message, files } = plan;
+  const refRes = await ghApi(env, "GET", `/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
+  if (!refRes.ok || !refRes.data || !refRes.data.object) {
+    throw new Error(`Не удалось получить ветку ${branch} (HTTP ${refRes.status})`);
+  }
+  const headSha = refRes.data.object.sha;
+
+  const commitRes = await ghApi(env, "GET", `/repos/${repo}/git/commits/${headSha}`);
+  if (!commitRes.ok || !commitRes.data || !commitRes.data.tree) {
+    throw new Error(`Не удалось прочитать последний коммит (HTTP ${commitRes.status})`);
+  }
+  const baseTreeSha = commitRes.data.tree.sha;
+
+  const treeEntries = [];
+  for (const f of files) {
+    if (f.deleted) {
+      treeEntries.push({ path: f.path, mode: "100644", type: "blob", sha: null });
+    } else {
+      const blobRes = await ghApi(env, "POST", `/repos/${repo}/git/blobs`, {
+        content: f.content,
+        encoding: "utf-8"
+      });
+      if (!blobRes.ok || !blobRes.data || !blobRes.data.sha) {
+        throw new Error(`Не удалось загрузить файл ${f.path} (HTTP ${blobRes.status})`);
+      }
+      treeEntries.push({ path: f.path, mode: "100644", type: "blob", sha: blobRes.data.sha });
+    }
+  }
+
+  const treeRes = await ghApi(env, "POST", `/repos/${repo}/git/trees`, {
+    base_tree: baseTreeSha,
+    tree: treeEntries
+  });
+  if (!treeRes.ok || !treeRes.data || !treeRes.data.sha) {
+    throw new Error(`Не удалось собрать дерево коммита (HTTP ${treeRes.status})`);
+  }
+
+  const newCommitRes = await ghApi(env, "POST", `/repos/${repo}/git/commits`, {
+    message,
+    tree: treeRes.data.sha,
+    parents: [headSha]
+  });
+  if (!newCommitRes.ok || !newCommitRes.data || !newCommitRes.data.sha) {
+    throw new Error(`Не удалось создать коммит (HTTP ${newCommitRes.status})`);
+  }
+  const newCommitSha = newCommitRes.data.sha;
+
+  const updRefRes = await ghApi(env, "PATCH", `/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
+    sha: newCommitSha,
+    force: false
+  });
+  if (!updRefRes.ok) {
+    throw new Error(`Не удалось обновить ветку ${branch} (HTTP ${updRefRes.status}) — возможно, ветка успела измениться`);
+  }
+
+  return { commit_sha: newCommitSha, parent_sha: headSha };
+}
+
+async function handlePatches(request, env, url) {
+  try {
+    const a = await authUser(request, env);
+    if (a.error) return a.error;
+    if (!a.isAdmin) return response({ error: "Forbidden" }, 403);
+    await ensureSchema(env);
+
+    const p = url.pathname, m = request.method;
+    const repo = String(env.GITHUB_REPO || GITHUB_REPO).trim();
+    const branch = String(env.GITHUB_BRANCH || "main").trim();
+
+    if (p === "/admin/patches" && m === "GET") {
+      const { results } = await env.DB.prepare(
+        "SELECT id, message, commit_sha, parent_sha, files, status, created_at FROM patch_history ORDER BY created_at DESC LIMIT 20"
+      ).all();
+      return response({ configured: !!env.GITHUB_TOKEN, repo, branch, items: results || [] });
+    }
+
+    if (p === "/admin/patches/preview" && m === "POST") {
+      let body = {};
+      try { body = await request.json(); } catch { return response({ ok: false, errors: ["Некорректный формат запроса"] }, 400); }
+      const plan = await preparePatchPlan(env, body.patch);
+      if (!plan.ok) return response({ ok: false, errors: plan.errors }, 400);
+      return response({
+        ok: true,
+        message: plan.message,
+        repo: plan.repo,
+        branch: plan.branch,
+        files: plan.files.map(f => ({
+          path: f.path,
+          action: f.action,
+          added: f.added,
+          removed: f.removed,
+          diff: f.diff,
+          warnings: f.warnings,
+          note: f.note
+        }))
+      });
+    }
+
+    if (p === "/admin/patches/apply" && m === "POST") {
+      if (!env.GITHUB_TOKEN) {
+        return response({ error: "Не задан секрет GITHUB_TOKEN в Cloudflare Worker (нужен токен GitHub с правом Contents: Read & Write)." }, 400);
+      }
+      let body = {};
+      try { body = await request.json(); } catch { return response({ ok: false, errors: ["Некорректный формат запроса"] }, 400); }
+      const plan = await preparePatchPlan(env, body.patch);
+      if (!plan.ok) return response({ ok: false, errors: plan.errors }, 400);
+
+      const res = await commitAtomicPatch(env, plan);
+      const id = crypto.randomUUID();
+      const paths = plan.files.map(f => f.path);
+      await env.DB.prepare(
+        "INSERT INTO patch_history (id, message, commit_sha, parent_sha, files, status, created_at) VALUES (?, ?, ?, ?, ?, 'applied', ?)"
+      ).bind(id, plan.message, res.commit_sha, res.parent_sha, JSON.stringify(paths), Date.now()).run();
+
+      if (plan.themesTouched) {
+        try { await env.DB.prepare("DELETE FROM app_config WHERE key = ?").bind(THEMES_CACHE_KEY).run(); } catch {}
+      }
+      if (plan.movedThemes && Object.keys(plan.movedThemes).length) {
+        try {
+          const curT = await getActiveSeasonalTheme(env);
+          if (curT && plan.movedThemes[curT.file]) {
+            curT.file = plan.movedThemes[curT.file];
+            curT.v = String(res.commit_sha || Date.now()).slice(0, 10);
+            await env.DB.prepare(`
+              INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+            `).bind(SEASON_THEME_KEY, JSON.stringify(curT)).run();
+          }
+        } catch {}
+      }
+      return response({ ok: true, id, commit_sha: res.commit_sha, parent_sha: res.parent_sha, files: paths, themes_touched: plan.themesTouched });
+    }
+
+    if (p === "/admin/patches/revert" && m === "POST") {
+      if (!env.GITHUB_TOKEN) {
+        return response({ error: "Не задан секрет GITHUB_TOKEN в Cloudflare Worker." }, 400);
+      }
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const id = String(body.id || "").trim();
+      const row = await env.DB.prepare(
+        "SELECT id, message, commit_sha, parent_sha, files, status FROM patch_history WHERE id = ?"
+      ).bind(id).first();
+      if (!row || !row.parent_sha) return response({ error: "Запись патча не найдена" }, 404);
+      if (row.status !== "applied") return response({ error: "Этот патч уже откачен" }, 400);
+
+      const refRes = await ghApi(env, "GET", `/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
+      if (!refRes.ok || !refRes.data || !refRes.data.object) throw new Error("Не удалось прочитать ветку " + branch);
+      const headSha = refRes.data.object.sha;
+
+      const parentCommit = await ghApi(env, "GET", `/repos/${repo}/git/commits/${row.parent_sha}`);
+      if (!parentCommit.ok || !parentCommit.data || !parentCommit.data.tree) throw new Error("Не удалось прочитать исходный коммит для отката");
+
+      const revCommit = await ghApi(env, "POST", `/repos/${repo}/git/commits`, {
+        message: "revert: " + row.message,
+        tree: parentCommit.data.tree.sha,
+        parents: [headSha]
+      });
+      if (!revCommit.ok || !revCommit.data || !revCommit.data.sha) throw new Error("Не удалось создать коммит отката");
+
+      const updRef = await ghApi(env, "PATCH", `/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
+        sha: revCommit.data.sha,
+        force: false
+      });
+      if (!updRef.ok) throw new Error("Не удалось обновить ветку " + branch);
+
+      await env.DB.batch([
+        env.DB.prepare("UPDATE patch_history SET status = 'reverted' WHERE id = ?").bind(row.id),
+        env.DB.prepare(
+          "INSERT INTO patch_history (id, message, commit_sha, parent_sha, files, status, created_at) VALUES (?, ?, ?, ?, ?, 'revert', ?)"
+        ).bind(crypto.randomUUID(), "revert: " + row.message, revCommit.data.sha, headSha, row.files || "[]", Date.now()),
+        env.DB.prepare("DELETE FROM app_config WHERE key = ?").bind(THEMES_CACHE_KEY)
+      ]);
+      return response({ ok: true, commit_sha: revCommit.data.sha });
+    }
+
+    return response({ error: "Not found" }, 404);
+  } catch (e) {
+    return response({ error: (e && e.message) || "Server error" }, 500);
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin");
@@ -2595,6 +3256,10 @@ export default {
 
     if (url.pathname === "/admin/themes") {
       return handleThemes(request, env, url);
+    }
+
+    if (url.pathname === "/admin/patches" || url.pathname.startsWith("/admin/patches/")) {
+      return handlePatches(request, env, url);
     }
 
     if (url.pathname === "/feedback" || url.pathname === "/admin/feedback" || url.pathname.startsWith("/admin/feedback/")) {
