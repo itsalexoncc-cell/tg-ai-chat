@@ -1,0 +1,44 @@
+name: Sync dev to test Pages
+
+on:
+  push:
+    branches:
+      - dev
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dev branch
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          persist-credentials: false
+
+      - name: Build clean snapshot
+        run: |
+          MIRROR_DIR="$RUNNER_TEMP/dev_mirror"
+          rm -rf "$MIRROR_DIR"
+          mkdir -p "$MIRROR_DIR"
+          cp -a . "$MIRROR_DIR/"
+          rm -rf "$MIRROR_DIR/.git" "$MIRROR_DIR/.github" "$MIRROR_DIR/node_modules" "$MIRROR_DIR/.env" "$MIRROR_DIR/.env."*
+          touch "$MIRROR_DIR/.nojekyll"
+
+      - name: Push snapshot to tg-ai-chat-dev
+        env:
+          DEV_REPO_TOKEN: ${{ secrets.DEV_REPO_TOKEN }}
+        run: |
+          if [ -z "$DEV_REPO_TOKEN" ]; then
+            echo "Error: secret DEV_REPO_TOKEN is missing."
+            exit 1
+          fi
+          cd "$RUNNER_TEMP/dev_mirror"
+          git init -b main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Mirror dev snapshot (${GITHUB_SHA::7})"
+          git push --force "https://x-access-token:${DEV_REPO_TOKEN}@github.com/itsalexoncc-cell/tg-ai-chat-dev.git" main
