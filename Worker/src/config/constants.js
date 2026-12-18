@@ -1,0 +1,78 @@
+export const ALLOWED_ORIGIN = "https://itsalexoncc-cell.github.io";
+export const APP_URL = "https://itsalexoncc-cell.github.io/tg-ai-chat/";
+export const CORS_METHODS = "GET, POST, PUT, DELETE, OPTIONS";
+
+/* ---------- базовый системный промпт и настройки уведомлений админа ---------- */
+export const SYSTEM_PROMPT_KEY = "system_prompt";
+export const SYSTEM_PROMPT_MAX = 4000;
+export const ADMIN_NOTIFY_KEY = "admin_notify";
+export const DEF_CODE_REQ_TEXT = "Заявка на получение кода быстрой настройки";
+
+/* ---------- сезонное оформление (автоподхват *.css из папки themes/ на GitHub) ---------- */
+export const GITHUB_REPO = "itsalexoncc-cell/tg-ai-chat";
+export const THEME_DIR = "themes";
+export const SEASON_THEME_KEY = "seasonal_theme";
+export const THEMES_CACHE_KEY = "seasonal_themes_cache";
+export const THEME_FILE_RE = /^(?:themes\/[a-z0-9_-]{1,50}\.css|theme-[a-z0-9_-]{1,50}\.css)$/i;
+export const THEME_DIR_BASENAME_RE = /^[a-z0-9_-]{1,50}\.css$/i;
+export const THEME_ROOT_BASENAME_RE = /^theme-[a-z0-9_-]{1,50}\.css$/i;
+export const THEME_EFFECTS = new Set([
+  "none", "snow", "petals", "leaves", "stars", "rain",
+  "halloween", "easter", "solstice"
+]);
+
+/* ---------- рассылки ---------- */
+export const MAX_MEDIA = 10;
+export const PHOTO_MAX = 10 * 1024 * 1024;
+export const VIDEO_MAX = 45 * 1024 * 1024;
+export const CAPTION_MAX = 1024;
+export const TEXT_MAX = 4000;
+export const CHUNK = 10;            // сколько пользователей обрабатываем параллельно
+export const MSG_PER_SEC = 25;      // запас от лимита Telegram (~30 сообщений/с)
+export const BATCH_DEFAULT = 20;    // пользователей за один вызов /run (укладывается в 50 подзапросов бесплатного плана)
+
+/* ---------- приветственный бонус и промокоды ---------- */
+export const WELCOME_BONUS_CREDITS = 200000;
+export const WELCOME_BONUS_TEXT = "Заявка на приветственный бонус 200 000 VEYRA Credits";
+export const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/* ---------- AI Gateway и баланс VEYRA Credits ---------- */
+export const PROXY_MAX_BODY = 30 * 1024 * 1024;
+export const HOLD_AMOUNT = 2000;
+export const STALE_HOLD_MS = 600000;
+export const PARSE_MAX = 2 * 1024 * 1024;     // тело больше этого размера не разбирается целиком (вложения)
+export const BIG_BODY_EST_TOKENS = 20000;     // оценка входа для больших запросов с вложениями
+export const DEFAULT_OUT_EST = 2000;          // оценка вывода, если клиент не передал max_tokens
+
+/* ---------- отправка файлов ---------- */
+export const FILE_SEND_MAX = 25 * 1024 * 1024;
+
+/* ---------- пакеты кредитов, Telegram Stars и финансы ---------- */
+export const PACKAGES_CONFIG_KEY = "credit_packages";
+export const STAR_USD_RATE_KEY = "star_usd_rate";
+export const PROVIDER_WALLET_KEY = "provider_wallet";
+export const DEFAULT_STAR_USD_RATE = 0.013;
+
+export const DEFAULT_PACKAGES = [
+  { id: "pack_200k", title: "Стартовый", credits: 200000, stars: 50, badge: "Базовый", active: true },
+  { id: "pack_500k", title: "Оптимальный", credits: 500000, stars: 100, badge: "Популярный", active: true },
+  { id: "pack_1500k", title: "Про", credits: 1500000, stars: 250, badge: "Выгода 17%", active: true },
+  { id: "pack_5000k", title: "Максимум", credits: 5000000, stars: 750, badge: "Выгода 40%", active: true }
+];
+
+/* ---------- отзывы и предложения ---------- */
+export const FEEDBACK_TYPES = new Set(["review", "idea", "bug", "code"]);
+export const FEEDBACK_MAX_LEN = 2000;
+export const FEEDBACK_COOLDOWN_MS = 30000;
+
+/* ---------- патчер GitHub ---------- */
+export const PATCH_MAX_OPS = 60;
+export const PATCH_MAX_FILES = 30;
+export const PATCH_ALLOWED_PATH_RE = /^(index\.html|README\.md|theme-[a-z0-9_-]{1,50}\.css|themes\/[a-z0-9_-]{1,50}\.css|(?:css|js)\/[a-z0-9._-]{1,60}\.(?:css|js))$/i;
+export const PATCH_PROTECTED_DELETE = new Set(["index.html", "js/core.js", "js/admin.js", "js/init.js", "css/core.css"]);
+
+/* ---------- облачная синхронизация ---------- */
+export const SYNC_SETTINGS_MAX = 200 * 1024;
+export const SYNC_CHAT_MAX = 400 * 1024;
+export const SYNC_MAX_CHATS = 100;
+export const SYNC_TOMBSTONE_TTL = 30 * 86400000;

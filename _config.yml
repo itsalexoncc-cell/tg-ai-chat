@@ -1,0 +1,7 @@
+# Исключаем серверный код Worker и резервные копии из публикации GitHub Pages
+exclude:
+  - Worker
+  - worker
+  - reserve
+  - AGENTS.md
+  - README.md
