@@ -593,7 +593,6 @@ const WAL={data:null,loading:false,scrollHist:false,ts:0,inflight:null};
 const TX_LBL={
   grant:'Промокод / бонус',
   purchase:'Покупка (Telegram Stars)',
-  test_purchase:'Тестовая покупка',
   admin_grant:'Начисление админом',
   admin_debit:'Списание админом',
   spend:'Запрос к ИИ'
@@ -605,7 +604,7 @@ function txDesc(tx){
     const io=(meta.in||meta.out)?(' · '+fmt(meta.in||0)+' / '+fmt(meta.out||0)+' ток.'):'';
     return {t:m,s:fbDate(tx.created_at)+io};
   }
-  if(tx.type==='purchase'||tx.type==='test_purchase'){
+  if(tx.type==='purchase'){
     return {t:TX_LBL[tx.type]+(meta.stars?' ('+meta.stars+' ⭐)':''),s:fbDate(tx.created_at)};
   }
   if(tx.type==='grant'&&meta.code){
@@ -701,7 +700,6 @@ function renderWallet(){
   const pc=gr>0?Math.min(100,bal/gr*100):0;
   const cachedMeta=(S.walMeta&&typeof S.walMeta==='object')?S.walMeta:null;
   const pkgs=(d&&Array.isArray(d.packages))?d.packages:(cachedMeta&&Array.isArray(cachedMeta.packages)?cachedMeta.packages:[]);
-  const testMode=d?!!d.test_mode:!!(cachedMeta&&cachedMeta.test_mode);
 
   const pkgHtml=pkgs.length
     ?'<div class="pkg-grid">'+pkgs.map((p,idx)=>{
@@ -731,10 +729,9 @@ function renderWallet(){
       '<div class="wal-unit">VEYRA Credits</div>'+
       '<div class="wal-sub"><span>Начислено: '+fmtCr(cr.total_granted)+'</span><span>Потрачено: '+fmtCr(cr.total_spent)+'</span></div>'+
       (gr>0?'<div class="bar" style="margin-top:12px"><i class="'+(pc<15||bal<=0?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>':'')+
-      (testMode?'<div class="wal-mode">🧪 Тестовый режим · реальные ⭐ не списываются</div>':'')+
     '</div>'+
     '<h3>Пополнить через Telegram Stars</h3>'+pkgHtml+
-    '<p class="hint">'+(testMode?'Сейчас включён тестовый режим оплаты: вы можете нажать на любой пакет и проверить зачисление без списания реальных Telegram Stars.':'Кредиты зачисляются автоматически сразу после подтверждения оплаты в Telegram Stars.')+'</p>'+
+    '<p class="hint">Кредиты зачисляются автоматически сразу после подтверждения оплаты в Telegram Stars.</p>'+
     quickHtml+
     '<h3 id="walHistHead">История операций</h3>'+(WAL.loading&&!d?'<div class="hint" style="text-align:center">Загрузка истории…</div>':renderTxList(d&&d.transactions));
 
@@ -756,7 +753,7 @@ async function loadWallet(silent){
       const j=await cloudJson('GET','/credits');
       WAL.data=j;WAL.ts=Date.now();
       S.providers.managed.credits={enabled:j.enabled,balance:j.balance,reserved:j.reserved,available:j.available,total_granted:j.total_granted,total_spent:j.total_spent};
-      if(Array.isArray(j.packages))S.walMeta={packages:j.packages,test_mode:!!j.test_mode};
+      if(Array.isArray(j.packages))S.walMeta={packages:j.packages};
       save();renderUsageSafe();syncDrawerWal();
     }catch(e){
       if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить кошелёк',noNav:true});
@@ -788,18 +785,7 @@ async function buyPackage(pkgId,btn){
   if(btn)btn.disabled=true;
   try{
     const inv=await cloudJson('POST','/payments/invoice',{package_id:pkgId});
-    const pkg=inv.package||{};
-    if(inv.mode==='test'){
-      const act=await notice({icon:'ok',title:'Тестовая оплата',
-        text:'Пакет «'+(pkg.title||'VEYRA Credits')+'»: +'+fmtCr(pkg.credits)+' VEYRA Credits за '+pkg.stars+' ⭐.\n\nРеальные Telegram Stars НЕ спишутся — это полная имитация оплаты и зачисления на баланс.',
-        actions:[{id:'pay',label:'Подтвердить тест (+'+fmtCr(pkg.credits)+' Cr)',kind:'pri'},{id:'cancel',label:'Отмена',kind:'ghost'}],dismiss:'cancel'});
-      if(act==='pay'){
-        const res=await cloudJson('POST','/payments/test-complete',{payment_id:inv.payment_id});
-        if(res.credits){S.providers.managed.credits=res.credits;save();renderUsageSafe();syncDrawerWal()}
-        hap('medium');toast('Тест пройден: +'+fmtCr(res.added)+' VEYRA Credits');
-        await loadWallet(true);
-      }
-    }else if(inv.mode==='stars'&&inv.invoice_url){
+    if(inv.invoice_url){
       if(tg&&tg.openInvoice){
         tg.openInvoice(inv.invoice_url,async status=>{
           if(status==='paid'){
