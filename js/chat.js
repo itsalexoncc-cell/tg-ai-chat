@@ -317,7 +317,7 @@ function renderMsgs(){
   const c=cur;
 
   if(!c.messages.length&&!errMsg){
-    box.innerHTML='<div class="empty"><div class="empty-in"><div class="empty-t">Чем могу помочь?</div></div></div>';
+    box.innerHTML='<div class="empty"><div class="empty-in"><div class="empty-sun" aria-hidden="true">☀️</div><div class="empty-t">Чем могу помочь?</div></div></div>';
     return;
   }
 
