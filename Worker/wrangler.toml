@@ -6,11 +6,13 @@
 name = "tg-ai-api"
 main = "src/index.js"
 compatibility_date = "2025-05-01"
+# Сохраняет обычные переменные из Cloudflare Dashboard (например, ADMIN_ID) при деплое через Wrangler
+keep_vars = true
 
 [[d1_databases]]
 binding = "DB"
-database_name = "<PROD_D1_DATABASE_NAME>"
-database_id = "<PROD_D1_DATABASE_ID>"
+database_name = "tg-ai-database"
+database_id = "abc5f5a9-a786-4f9a-885b-625792be3a2c"
 
 [vars]
 # Обязательные / основные переменные окружения (можно переопределить в Cloudflare Dashboard):
