@@ -1,7 +1,9 @@
-/* @theme-name: Зима ❄️ */
-/* @theme-desc: Морозное стекло, узоры, длинный тонкий иней, сугробы и снег */
+/* @theme-name: Зима */
+/* @theme-desc: Морозное стекло, иней, снег */
 /* @theme-effect: snow */
 /* @theme-accent: #38bdf8 */
+/* @theme-order: 1 */
+/* @theme-dates: Зима */
 
 :root{
   --bg:#0b1322;

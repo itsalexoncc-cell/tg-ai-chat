@@ -860,23 +860,79 @@ function syncNotifySw(){
 
 /* ---------- Сезонное оформление (автоподхват theme-*.css из корня GitHub) ---------- */
 const TH={items:[],loaded:false,loading:false,ts:0,repo:'',stale:false,inflight:null};
-const TH_EFF_LBL={
-  snow:'Снег ❄️',
-  petals:'Сакура 🌸',
-  easter:'Пасха 🐣',
-  solstice:'Блики ☀️',
-  leaves:'Листья 🍂',
-  halloween:'Мыши и искры 🎃',
-  stars:'Искры ✨',
-  rain:'Дождь 🌧️'
+const TH_ICON_BY_EFF={
+  snow:'th_snow',
+  petals:'th_petals',
+  easter:'th_easter',
+  solstice:'th_solstice',
+  leaves:'th_leaves',
+  halloween:'th_halloween',
+  stars:'th_stars',
+  rain:'th_rain'
 };
+const TH_SEASON_BY_EFF={
+  snow:'Зима',
+  petals:'Весна',
+  easter:'Весна',
+  solstice:'Лето',
+  leaves:'Осень',
+  halloween:'Осень'
+};
+const TH_SHORT_DESC={
+  snow:'Морозное стекло, иней, снег',
+  petals:'Лепестки сакуры, перламутр, роса',
+  easter:'Пастельная глазурь, ушки, конфетти',
+  solstice:'Закат, каустика, светлячки, блики',
+  leaves:'Янтарное стекло, дождь, листья',
+  halloween:'Паутина, тыквенный неон, мыши'
+};
+const TH_SEASONS_RE=/^(зима|весна|лето|осень)$/i;
+function cleanThemeName(raw){
+  let s=String(raw||'').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0E\uFE0F]/gu,'').replace(/\s+/g,' ').trim();
+  s=s.replace(/^(?:зима|весна|лето|осень)\s*[:—–-]\s*/i,'').trim();
+  return s;
+}
+function themeSeasonLabel(t){
+  const d=String((t&&t.dates)||'').trim();
+  if(TH_SEASONS_RE.test(d))return d.charAt(0).toUpperCase()+d.slice(1).toLowerCase();
+  const eff=String((t&&t.effect)||'').toLowerCase();
+  if(TH_SEASON_BY_EFF[eff])return TH_SEASON_BY_EFF[eff];
+  const f=String((t&&t.file)||'').toLowerCase();
+  if(/winter|snow/.test(f))return 'Зима';
+  if(/spring|sakura|easter/.test(f))return 'Весна';
+  if(/summer|solstice/.test(f))return 'Лето';
+  if(/autumn|fall|halloween/.test(f))return 'Осень';
+  return d;
+}
+function cleanThemeDesc(t){
+  let s=String((t&&t.desc)||'').replace(/^[^·]*·\s*/,'').trim();
+  const words=s?s.split(/\s+/).filter(Boolean):[];
+  if(!words.length||words.length>4){
+    const eff=String((t&&t.effect)||'').toLowerCase();
+    if(TH_SHORT_DESC[eff])return TH_SHORT_DESC[eff];
+    if(words.length>4)return words.slice(0,4).join(' ').replace(/[,:;.\-–—]+$/,'');
+  }
+  return s||(t&&t.file)||'';
+}
+function themeIconKey(t){
+  const eff=String((t&&t.effect)||'').toLowerCase();
+  if(TH_ICON_BY_EFF[eff])return TH_ICON_BY_EFF[eff];
+  const f=String((t&&t.file)||'').toLowerCase();
+  if(/winter|snow/.test(f))return 'th_snow';
+  if(/sakura|petal/.test(f))return 'th_petals';
+  if(/easter/.test(f))return 'th_easter';
+  if(/solstice|summer/.test(f))return 'th_solstice';
+  if(/autumn|fall|leaf/.test(f))return 'th_leaves';
+  if(/halloween/.test(f))return 'th_halloween';
+  return 'th_stars';
+}
 
 function sortThemesList(list){
   return (list||[]).slice().sort((a,b)=>((Number(a.order)||99)-(Number(b.order)||99))||String(a.name||'').localeCompare(String(b.name||''),'ru'));
 }
 function syncThemesAccHead(){
   const curEl=$('#thAccCur'),cntEl=$('#thAccCnt');
-  if(curEl)curEl.textContent=activeSeason&&activeSeason.name?activeSeason.name:'Обычное';
+  if(curEl)curEl.textContent=activeSeason&&activeSeason.name?(cleanThemeName(activeSeason.name)||activeSeason.name):'Обычное';
   if(cntEl)cntEl.textContent=TH.loaded?('Доступно тем: '+TH.items.length):'Загрузка…';
 }
 function renderThemesAdmin(){
@@ -895,12 +951,14 @@ function renderThemesAdmin(){
     '</button>';
   const itemsHtml=sortThemesList(TH.items).map(t=>{
     const isOn=activeFile===t.file;
-    const dt=t.dates?'<span class="th-date">'+esc(t.dates)+'</span>':'';
-    const eff=t.effect&&t.effect!=='none'&&TH_EFF_LBL[t.effect]?'<span class="th-eff">'+esc(TH_EFF_LBL[t.effect])+'</span>':'';
+    const title=cleanThemeName(t.name)||t.name||t.file;
+    const season=themeSeasonLabel(t);
+    const dt=season?'<span class="th-date">'+esc(season)+'</span>':'';
+    const desc=cleanThemeDesc(t);
     const dotStyle=t.accent?' style="background:'+esc(t.accent)+'"':'';
     return '<button class="th-item'+(isOn?' on':'')+'" data-u="thset" data-file="'+esc(t.file)+'">'+
-      '<span class="th-dot'+(t.accent?' swatch':'')+'"'+dotStyle+'>'+(t.accent?'':ic('lang',15))+'</span>'+
-      '<span class="th-info"><b><span>'+esc(t.name)+'</span>'+dt+eff+'</b><small>'+esc(t.desc||t.file)+'</small></span>'+
+      '<span class="th-dot'+(t.accent?' swatch':'')+'"'+dotStyle+'>'+ic(themeIconKey(t),16)+'</span>'+
+      '<span class="th-info"><b><span>'+esc(title)+'</span>'+dt+'</b><small>'+esc(desc)+'</small></span>'+
       (isOn?'<span class="th-badge">Активна</span>':'')+
     '</button>';
   }).join('');
@@ -921,7 +979,7 @@ function parseThemeMetaClient(file,cssText,sha){
   const rawOrder=parseInt(pick('order'),10);
   const order=Number.isFinite(rawOrder)?rawOrder:(/^(?:theme-)?winter\.css$/i.test(base)?1:99);
   const rawEff=pick('effect').toLowerCase();
-  const effect=TH_EFF_LBL[rawEff]?rawEff:'none';
+  const effect=TH_ICON_BY_EFF[rawEff]?rawEff:'none';
   const rawAcc=pick('accent');
   const accent=/^#[0-9a-f]{3,8}$/i.test(rawAcc)?rawAcc:'';
   return {file:file,name:name,desc:desc,dates:dates,order:order,effect:effect,accent:accent,sha:String(sha||'').slice(0,10)};
@@ -1001,11 +1059,11 @@ async function setSeasonalThemeAdmin(file,btn){
   const item=file?TH.items.find(x=>x.file===file):null;
   if(btn)btn.disabled=true;
   try{
-    const payload=item?{file:item.file,name:item.name,desc:item.desc,effect:item.effect,accent:item.accent,sha:item.sha}:{file:''};
+    const payload=item?{file:item.file,name:cleanThemeName(item.name)||item.name,desc:cleanThemeDesc(item),effect:item.effect,accent:item.accent,sha:item.sha}:{file:''};
     const j=await upApi('PUT','/admin/themes',payload);
     applySeasonalTheme(j.seasonal_theme||null,true);
     hap('medium');
-    toast(j.seasonal_theme?('Тема «'+j.seasonal_theme.name+'» включена для всех'):'Включено обычное оформление для всех');
+    toast(j.seasonal_theme?('Тема «'+(cleanThemeName(j.seasonal_theme.name)||j.seasonal_theme.name)+'» включена для всех'):'Включено обычное оформление для всех');
   }catch(err){
     showError(err,{where:'cloud',title:'Не удалось применить тему',noNav:true});
   }finally{
