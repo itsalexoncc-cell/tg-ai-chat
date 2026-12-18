@@ -1,0 +1,43 @@
+name: Worker Build Check (dev)
+
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - "Worker/**"
+      - ".github/workflows/worker-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Worker
+
+    steps:
+      - name: Checkout dev branch
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Check JS syntax
+        run: npm run check
+
+      - name: Wrangler dry-run (dev)
+        run: npm run dry-run -- --env dev
