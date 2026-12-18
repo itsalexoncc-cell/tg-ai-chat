@@ -1,6 +1,6 @@
-/* VEYRA worker v23
-   Обновление: удаление кода в архиве без сброса подключения/баланса, полный сброс подключения и данных пользователя
-               из «Пользователи → Балансы» с автопересчётом сводки, удалён тестовый режим оплаты Stars.
+/* VEYRA worker v25
+   Обновление: полная облачная синхронизация через D1 (таблицы user_state и user_chats) —
+               настройки, списки моделей, свои endpoint-ы, тумблеры веб-поиска и текстовая история чатов.
    Переключатели (Variables в Cloudflare, все необязательные):
      STRICT_HOLD=0            — вернуть старый резерв 2000 кредитов без оценки запроса
      ENFORCE_MODELS=0         — не проверять белый список моделей
@@ -213,7 +213,10 @@ async function ensureSchema(env) {
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_payments_status_time ON payments (status, created_at DESC)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS patch_history (id TEXT PRIMARY KEY, message TEXT NOT NULL, commit_sha TEXT, parent_sha TEXT, files TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'applied', created_at INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS user_keys (telegram_user_id TEXT NOT NULL, provider TEXT NOT NULL, encrypted_key TEXT NOT NULL, iv TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (telegram_user_id, provider))"),
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS setup_redemptions (code TEXT NOT NULL, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (code, user_id))")
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS setup_redemptions (code TEXT NOT NULL, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (code, user_id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_state (telegram_user_id TEXT PRIMARY KEY, payload TEXT NOT NULL, iv TEXT NOT NULL, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_chats (telegram_user_id TEXT NOT NULL, chat_id TEXT NOT NULL, payload TEXT NOT NULL, iv TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (telegram_user_id, chat_id))"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_chats_user_time ON user_chats (telegram_user_id, updated_at DESC)")
   ]);
   // однократный перенос уже существующих пользователей (у кого сохранены ключи)
   try {
@@ -1447,6 +1450,34 @@ function extractUsageFromEvent(j, providerType, acc) {
       acc.outTok = Number(j.usage.completion_tokens != null ? j.usage.completion_tokens : j.usage.output_tokens) || acc.outTok;
       acc.got = true;
     }
+    if (j.type === "response.completed" && j.response && j.response.usage) {
+      const u = j.response.usage;
+      acc.inTok = Number(u.input_tokens != null ? u.input_tokens : u.prompt_tokens) || acc.inTok;
+      acc.outTok = Number(u.output_tokens != null ? u.output_tokens : u.completion_tokens) || acc.outTok;
+      acc.got = true;
+    } else if (j.type === "response.output_text.delta" && typeof j.delta === "string") {
+      acc.outChars += j.delta.length;
+    } else if (j.type === "message.output.delta" && j.content != null) {
+      if (typeof j.content === "string") acc.outChars += j.content.length;
+      else if (Array.isArray(j.content)) {
+        for (const x of j.content) if (x && typeof x.text === "string") acc.outChars += x.text.length;
+      } else if (typeof j.content.text === "string") acc.outChars += j.content.text.length;
+    }
+    if (Array.isArray(j.outputs)) {
+      for (const o of j.outputs) {
+        if (!o || o.type !== "message.output") continue;
+        if (typeof o.content === "string") acc.outChars += o.content.length;
+        else if (Array.isArray(o.content)) {
+          for (const x of o.content) if (x && typeof x.text === "string") acc.outChars += x.text.length;
+        }
+      }
+    }
+    if (Array.isArray(j.output)) {
+      for (const o of j.output) {
+        if (!o || !Array.isArray(o.content)) continue;
+        for (const x of o.content) if (x && typeof x.text === "string") acc.outChars += x.text.length;
+      }
+    }
     const ch = j.choices && j.choices[0];
     if (ch) {
       const dl = ch.delta || ch.message || {};
@@ -1495,8 +1526,8 @@ function estimateInputTokens(obj) {
 }
 
 function requestedMaxOut(p) {
-  const g = p && p.generationConfig;
-  const v = [p && p.max_tokens, p && p.max_completion_tokens, p && p.max_output_tokens, g && g.maxOutputTokens]
+  const g = p && p.generationConfig, ca = p && p.completion_args;
+  const v = [p && p.max_tokens, p && p.max_completion_tokens, p && p.max_output_tokens, g && g.maxOutputTokens, ca && ca.max_tokens]
     .map(Number).find(x => x > 0);
   return v ? Math.min(Math.round(v), 200000) : 0;
 }
@@ -1507,6 +1538,7 @@ function clampMaxOut(p, cap) {
   const fix = (o, k) => { if (o && Number(o[k]) > cap) { o[k] = cap; changed = true; } };
   fix(p, "max_tokens"); fix(p, "max_completion_tokens"); fix(p, "max_output_tokens");
   fix(p && p.generationConfig, "maxOutputTokens");
+  fix(p && p.completion_args, "max_tokens");
   return changed;
 }
 
@@ -1528,6 +1560,7 @@ async function managedProxy(request, env, userId, url, ctx) {
   if (!/^https:\/\//i.test(base)) return response({ error: "Некорректный адрес провайдера" }, 500);
 
   const op = url.searchParams.get("op");
+  const isGenOp = op === "chat" || op === "responses" || op === "conversations";
   let model = url.searchParams.get("model") || "";
   let target, init;
   let billing = { enabled: false, hold: 0 };
@@ -1544,7 +1577,7 @@ async function managedProxy(request, env, userId, url, ctx) {
       target = base + "/models";
       init = { method: "GET", headers: d.key ? { Authorization: "Bearer " + d.key } : {} };
     }
-  } else if (op === "chat") {
+  } else if (isGenOp) {
     if (await rateLimited(env, "chat:" + userId)) return response({ error: "Слишком много запросов. Подождите немного.", code: "rate" }, 429);
     const len = parseInt(request.headers.get("Content-Length") || "0");
     if (len > PROXY_MAX_BODY) return response({ error: "Запрос слишком большой: вложения и переписка весят больше " + Math.round(PROXY_MAX_BODY / 1048576) + " МБ", code: "too_large" }, 413);
@@ -1605,8 +1638,8 @@ async function managedProxy(request, env, userId, url, ctx) {
         const cap = Math.max(256, (billing.available || 0) - estIn);
         if (clampMaxOut(parsed, cap)) changed = true;
       }
-      // для OpenAI-совместимых провайдеров просим usage в стриме, чтобы списывать по факту
-      if (billing.enabled && meta.type === "oai" && STREAM_USAGE_PROVS.has(d.provider) && parsed.stream && !parsed.stream_options) {
+      // для Chat Completions OpenAI-совместимых провайдеров просим usage в стриме (в /responses и /conversations это поле не используется)
+      if (op === "chat" && billing.enabled && meta.type === "oai" && STREAM_USAGE_PROVS.has(d.provider) && parsed.stream && !parsed.stream_options) {
         parsed.stream_options = { include_usage: true };
         changed = true;
       }
@@ -1614,7 +1647,14 @@ async function managedProxy(request, env, userId, url, ctx) {
     }
 
     const headers = { "Content-Type": "application/json" };
-    if (meta.type === "anthropic") {
+    if (op === "responses") {
+      target = base + "/responses";
+      if (d.key) headers.Authorization = "Bearer " + d.key;
+    } else if (op === "conversations") {
+      target = base + "/conversations";
+      headers["Accept"] = "text/event-stream";
+      if (d.key) headers.Authorization = "Bearer " + d.key;
+    } else if (meta.type === "anthropic") {
       target = base + "/v1/messages";
       headers["x-api-key"] = d.key;
       headers["anthropic-version"] = "2023-06-01";
@@ -1651,7 +1691,7 @@ async function managedProxy(request, env, userId, url, ctx) {
     "Vary": "Origin"
   };
 
-  if (!billing.enabled || op !== "chat") {
+  if (!billing.enabled || !isGenOp) {
     return new Response(up.body, { status: up.status, headers: corsHeaders });
   }
 
@@ -3461,6 +3501,237 @@ async function handlePatches(request, env, url) {
   }
 }
 
+/* =====================================================================
+   ОБЛАЧНАЯ СИНХРОНИЗАЦИЯ НАСТРОЕК, МОДЕЛЕЙ И ТЕКСТОВОЙ ИСТОРИИ ЧАТОВ
+   ===================================================================== */
+const SYNC_SETTINGS_MAX = 200 * 1024;
+const SYNC_CHAT_MAX = 400 * 1024;
+const SYNC_MAX_CHATS = 100;
+const SYNC_TOMBSTONE_TTL = 30 * 86400000;
+
+function sanitizeSyncChat(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = String(raw.id || "").trim();
+  if (!/^[\w-]{4,80}$/.test(id)) return null;
+  const title = String(raw.title || "Новый чат").slice(0, 120);
+  const model = String(raw.model || "").slice(0, 160);
+  const updated = Math.max(0, Math.round(Number(raw.updated) || Date.now()));
+  const rawMsgs = Array.isArray(raw.messages) ? raw.messages : [];
+  const messages = [];
+  for (let i = 0; i < rawMsgs.length && messages.length < 400; i++) {
+    const m = rawMsgs[i];
+    if (!m || typeof m !== "object") continue;
+    const msg = {
+      role: m.role === "assistant" ? "assistant" : "user",
+      content: typeof m.content === "string" ? m.content : ""
+    };
+    if (typeof m.model === "string" && m.model) msg.model = m.model.slice(0, 160);
+    if (Number.isFinite(Number(m.timestamp)) && Number(m.timestamp) > 0) msg.timestamp = Math.round(Number(m.timestamp));
+    if (Array.isArray(m.sources) && m.sources.length) {
+      msg.sources = m.sources.slice(0, 12)
+        .filter(s => s && typeof s.url === "string" && /^https?:\/\//i.test(s.url))
+        .map(s => ({ url: s.url.slice(0, 500), title: String(s.title || "").slice(0, 80) }));
+      if (!msg.sources.length) delete msg.sources;
+    }
+    if (Array.isArray(m.attachments) && m.attachments.length) {
+      msg.attachments = m.attachments.slice(0, 10)
+        .filter(a => a && typeof a === "object" && a.id)
+        .map(a => ({
+          id: String(a.id).slice(0, 80),
+          name: String(a.name || "file").slice(0, 160),
+          type: String(a.type || "").slice(0, 80),
+          kind: String(a.kind || "").slice(0, 20),
+          size: Math.max(0, Math.round(Number(a.size) || 0)),
+          from: a.from ? String(a.from).slice(0, 20) : undefined
+        }));
+      if (!msg.attachments.length) delete msg.attachments;
+    }
+    if (Array.isArray(m.files) && m.files.length) {
+      msg.files = m.files.slice(0, 10)
+        .filter(a => a && typeof a === "object" && a.id)
+        .map(a => ({
+          id: String(a.id).slice(0, 80),
+          name: String(a.name || "file").slice(0, 160),
+          type: String(a.type || "").slice(0, 80),
+          kind: String(a.kind || "").slice(0, 20),
+          size: Math.max(0, Math.round(Number(a.size) || 0))
+        }));
+      if (!msg.files.length) delete msg.files;
+    }
+    messages.push(msg);
+  }
+  const chat = { id, title, model, updated, messages };
+  let serialized = JSON.stringify(chat);
+  // Если переписка слишком длинная для одной строки D1 — аккуратно обрезаем самые старые сообщения в облачной копии
+  while (serialized.length > SYNC_CHAT_MAX && chat.messages.length > 2) {
+    chat.messages.shift();
+    serialized = JSON.stringify(chat);
+  }
+  if (serialized.length > SYNC_CHAT_MAX) return null;
+  return { id, updated, serialized };
+}
+
+async function handleSync(request, env, url) {
+  try {
+    const a = await authUser(request, env);
+    if (a.error) return a.error;
+    await ensureSchema(env);
+    const p = url.pathname, m = request.method;
+    const uid = a.userId;
+
+    // GET /sync — загрузка настроек, моделей и текстовой истории чатов одним запросом
+    if (p === "/sync" && m === "GET") {
+      const cutoff = Date.now() - SYNC_TOMBSTONE_TTL;
+      const [stRow, chatRes] = await Promise.all([
+        env.DB.prepare("SELECT payload, iv, updated_at FROM user_state WHERE telegram_user_id = ?").bind(uid).first(),
+        env.DB.prepare(
+          "SELECT chat_id, payload, iv, updated_at, deleted FROM user_chats WHERE telegram_user_id = ? AND (deleted = 0 OR updated_at >= ?) ORDER BY updated_at DESC LIMIT 200"
+        ).bind(uid, cutoff).all()
+      ]);
+
+      let settings = null;
+      let settingsUpdatedAt = 0;
+      if (stRow && stRow.payload && stRow.iv) {
+        try {
+          settings = JSON.parse(await decryptKey(stRow.payload, stRow.iv, env.ENCRYPTION_SECRET));
+          settingsUpdatedAt = Number(stRow.updated_at) || 0;
+        } catch (e) { logErr("sync.decryptState", e); }
+      }
+
+      const activeRows = [];
+      const deletedChats = [];
+      for (const r of (chatRes.results || [])) {
+        if (Number(r.deleted)) {
+          deletedChats.push({ id: r.chat_id, updated: Number(r.updated_at) || 0 });
+        } else if (activeRows.length < SYNC_MAX_CHATS) {
+          activeRows.push(r);
+        }
+      }
+
+      const chats = (await Promise.all(activeRows.map(async r => {
+        try {
+          const obj = JSON.parse(await decryptKey(r.payload, r.iv, env.ENCRYPTION_SECRET));
+          if (obj && typeof obj === "object") {
+            obj.id = r.chat_id;
+            obj.updated = Math.max(Number(obj.updated) || 0, Number(r.updated_at) || 0);
+            return obj;
+          }
+        } catch (e) { logErr("sync.decryptChat", e); }
+        return null;
+      }))).filter(Boolean);
+
+      return response({
+        settings,
+        settings_updated_at: settingsUpdatedAt,
+        chats,
+        deleted_chats: deletedChats,
+        server_time: Date.now()
+      });
+    }
+
+    // PUT /sync/settings — сохранение зашифрованных настроек, моделей, endpoint-ов и тумблеров поиска
+    if (p === "/sync/settings" && m === "PUT") {
+      if (await rateLimited(env, "sync:" + uid)) return response({ error: "Слишком много запросов. Подождите немного.", code: "rate" }, 429);
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      if (!body.settings || typeof body.settings !== "object" || Array.isArray(body.settings)) {
+        return response({ error: "Поле settings обязательно" }, 400);
+      }
+      const serialized = JSON.stringify(body.settings);
+      if (serialized.length > SYNC_SETTINGS_MAX) {
+        return response({ error: "Настройки слишком большие для синхронизации" }, 413);
+      }
+      const now = Date.now();
+      const enc = await encryptKey(serialized, env.ENCRYPTION_SECRET);
+      await env.DB.prepare(`
+        INSERT INTO user_state (telegram_user_id, payload, iv, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(telegram_user_id) DO UPDATE SET
+          payload = excluded.payload,
+          iv = excluded.iv,
+          updated_at = excluded.updated_at
+      `).bind(uid, enc.encrypted_key, enc.iv, now).run();
+      return response({ ok: true, updated_at: now });
+    }
+
+    // PUT /sync/chats — сохранение одного или нескольких чатов (текст + метаданные, зашифровано)
+    if (p === "/sync/chats" && m === "PUT") {
+      if (await rateLimited(env, "sync:" + uid)) return response({ error: "Слишком много запросов. Подождите немного.", code: "rate" }, 429);
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const rawList = Array.isArray(body.chats) ? body.chats : (body.chat ? [body.chat] : []);
+      if (!rawList.length) return response({ ok: true, saved: 0, server_time: Date.now() });
+
+      const cleanList = [];
+      for (let i = 0; i < rawList.length && cleanList.length < 30; i++) {
+        const c = sanitizeSyncChat(rawList[i]);
+        if (c) cleanList.push(c);
+      }
+      if (!cleanList.length) return response({ ok: true, saved: 0, server_time: Date.now() });
+
+      const encrypted = await Promise.all(cleanList.map(async c => {
+        const enc = await encryptKey(c.serialized, env.ENCRYPTION_SECRET);
+        return { id: c.id, updated: c.updated, payload: enc.encrypted_key, iv: enc.iv };
+      }));
+
+      const now = Date.now();
+      const ops = encrypted.map(c =>
+        env.DB.prepare(`
+          INSERT INTO user_chats (telegram_user_id, chat_id, payload, iv, updated_at, deleted)
+          VALUES (?, ?, ?, ?, ?, 0)
+          ON CONFLICT(telegram_user_id, chat_id) DO UPDATE SET
+            payload = excluded.payload,
+            iv = excluded.iv,
+            updated_at = excluded.updated_at,
+            deleted = 0
+          WHERE excluded.updated_at >= user_chats.updated_at
+        `).bind(uid, c.id, c.payload, c.iv, c.updated)
+      );
+      ops.push(
+        env.DB.prepare("DELETE FROM user_chats WHERE telegram_user_id = ? AND deleted = 1 AND updated_at < ?")
+          .bind(uid, now - SYNC_TOMBSTONE_TTL),
+        env.DB.prepare(
+          "DELETE FROM user_chats WHERE telegram_user_id = ? AND deleted = 0 AND chat_id NOT IN (" +
+          "SELECT chat_id FROM user_chats WHERE telegram_user_id = ? AND deleted = 0 ORDER BY updated_at DESC LIMIT ?)"
+        ).bind(uid, uid, SYNC_MAX_CHATS)
+      );
+      await env.DB.batch(ops);
+      return response({ ok: true, saved: encrypted.length, server_time: now });
+    }
+
+    // DELETE /sync/chats — пометить все чаты пользователя удалёнными (синхронная очистка на всех устройствах)
+    if (p === "/sync/chats" && m === "DELETE") {
+      const now = Date.now();
+      await env.DB.prepare(
+        "UPDATE user_chats SET deleted = 1, payload = '', iv = '', updated_at = ? WHERE telegram_user_id = ? AND deleted = 0"
+      ).bind(now, uid).run();
+      return response({ ok: true, updated_at: now });
+    }
+
+    // DELETE /sync/chats/:id — пометить один чат удалённым
+    const mdc = p.match(/^\/sync\/chats\/([\w-]{4,80})$/);
+    if (mdc && m === "DELETE") {
+      const chatId = mdc[1];
+      const now = Date.now();
+      await env.DB.prepare(`
+        INSERT INTO user_chats (telegram_user_id, chat_id, payload, iv, updated_at, deleted)
+        VALUES (?, ?, '', '', ?, 1)
+        ON CONFLICT(telegram_user_id, chat_id) DO UPDATE SET
+          payload = '',
+          iv = '',
+          updated_at = excluded.updated_at,
+          deleted = 1
+      `).bind(uid, chatId, now).run();
+      return response({ ok: true, updated_at: now });
+    }
+
+    return response({ error: "Not found" }, 404);
+  } catch (e) {
+    logErr("sync", e);
+    return response({ error: "Server error" }, 500);
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin");
@@ -3523,6 +3794,10 @@ export default {
 
     if (url.pathname.startsWith("/admin/finance/")) {
       return handleFinance(request, env, url);
+    }
+
+    if (url.pathname === "/sync" || url.pathname.startsWith("/sync/")) {
+      return handleSync(request, env, url);
     }
 
     if (url.pathname === "/credits" || url.pathname === "/admin/users" || url.pathname.startsWith("/setup/") || url.pathname.startsWith("/managed") || url.pathname.startsWith("/admin/setup-codes")) {
