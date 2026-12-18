@@ -4,7 +4,7 @@ import {
   SYSTEM_PROMPT_MAX
 } from "../config/constants.js";
 import { authUser } from "../core/auth.js";
-import { logErr, response } from "../core/http.js";
+import { logErr, readJson, response } from "../core/http.js";
 import { ensureSchema } from "../db/schema.js";
 import { touchUser } from "../db/users.js";
 import { getAdminNotify } from "../services/notifications.js";
@@ -44,7 +44,8 @@ export async function handleConfig(request, env, url) {
         return response({ admin_notify: await getAdminNotify(env) });
       }
       if (request.method === "PUT") {
-        const body = await request.json();
+        const body = await readJson(request);
+        if (!body) return response({ error: "Некорректный формат запроса" }, 400);
         const cfg = { req: body.req !== false, rev: body.rev !== false };
         await env.DB.prepare(`
           INSERT INTO app_config (key, value, updated_at)
@@ -58,7 +59,8 @@ export async function handleConfig(request, env, url) {
     }
 
     if (request.method === "PUT") {
-      const body = await request.json();
+      const body = await readJson(request);
+      if (!body) return response({ error: "Некорректный формат запроса" }, 400);
       if (typeof body.text !== "string") {
         return response({ error: "Field text is required" }, 400);
       }

@@ -34,6 +34,16 @@ export function validProvider(provider) {
     /^[a-z0-9_-]{1,40}$/.test(provider);
 }
 
+/* Читает JSON-тело запроса и гарантирует plain-объект; при ошибке парсинга возвращает null. */
+export async function readJson(request) {
+  try {
+    const data = await request.json();
+    return data && typeof data === "object" && !Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 /* Читает тело запроса, не превышая max байт. Возвращает ArrayBuffer или null, если тело больше лимита. */
 export async function readLimited(request, max) {
   if (!request.body) return new ArrayBuffer(0);

@@ -1,6 +1,6 @@
 import { authUser } from "../core/auth.js";
 import { decryptKey, encryptKey } from "../core/crypto.js";
-import { logErr, response, validProvider } from "../core/http.js";
+import { logErr, readJson, response, validProvider } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 
 export async function handleKeys(request, env, url) {
@@ -46,7 +46,8 @@ export async function handleKeys(request, env, url) {
 
     if (request.method === "PUT") {
       if (await rateLimited(env, "keys:" + userId)) return response({ error: "Слишком много запросов. Подождите минуту.", code: "rate" }, 429);
-      const body = await request.json();
+      const body = await readJson(request);
+      if (!body) return response({ error: "Некорректный формат запроса" }, 400);
       const selectedProvider = body.provider;
       const apiKey = body.key;
 

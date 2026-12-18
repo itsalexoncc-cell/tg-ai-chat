@@ -1,5 +1,5 @@
 import { authUser } from "../core/auth.js";
-import { response } from "../core/http.js";
+import { readJson, response } from "../core/http.js";
 import { ensureSchema } from "../db/schema.js";
 import {
   createBroadcast,
@@ -22,7 +22,9 @@ export async function handleAdmin(request, env, url) {
     if (p === "/admin/media" && m === "POST") return await uploadMedia(request, env, a.userId);
 
     if (p === "/admin/broadcasts/test" && m === "POST") {
-      const c = parseContent(await request.json());
+      const body = await readJson(request);
+      if (!body) return response({ error: "Некорректный формат запроса" }, 400);
+      const c = parseContent(body);
       if (c.error) return response({ error: c.error }, 400);
       const r = await sendToChat(env, a.userId, c.html, c.media);
       if (!r.ok) return response({ error: "Telegram: " + (r.desc || "не удалось отправить") }, 400);
@@ -40,7 +42,9 @@ export async function handleAdmin(request, env, url) {
     }
 
     if (p === "/admin/broadcasts" && m === "POST") {
-      return await createBroadcast(env, await request.json());
+      const body = await readJson(request);
+      if (!body) return response({ error: "Некорректный формат запроса" }, 400);
+      return await createBroadcast(env, body);
     }
 
     const mm = p.match(/^\/admin\/broadcasts\/([\w-]{8,64})\/(run|cancel)$/);
