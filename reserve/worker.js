@@ -1,12 +1,9 @@
-/* VEYRA worker v22
-   Релиз 1: логирование, кэш ключа шифрования, атомарные платежи/начисления, идемпотентная активация кодов,
-            throttle touchUser, убран .github/workflows из белого списка патчей, таблицы user_keys/setup_redemptions.
-   Релиз 2: биллинг — резерв по оценке запроса, ограничение max_tokens, белый список моделей, цена по модели (model_pricing).
-   Релиз 3: откат патчей только по файлам патча (с проверкой конфликтов), защита кошельков платящих при purge.
+/* VEYRA worker v23
+   Обновление: удаление кода в архиве без сброса подключения/баланса, полный сброс подключения и данных пользователя
+               из «Пользователи → Балансы» с автопересчётом сводки, удалён тестовый режим оплаты Stars.
    Переключатели (Variables в Cloudflare, все необязательные):
      STRICT_HOLD=0            — вернуть старый резерв 2000 кредитов без оценки запроса
      ENFORCE_MODELS=0         — не проверять белый список моделей
-     TEST_MODE_ADMIN_ONLY=1   — тестовая оплата только для админа
      ENFORCE_CODE_TARGET=1    — персональный код может применить только указанный пользователь
      CRON_BATCHES=N           — сколько пачек рассылки обрабатывать за один запуск cron (по умолчанию 1)
      RATE_LIMITER             — необязательный ratelimit-биндинг Cloudflare */
@@ -1801,19 +1798,18 @@ async function handleSetup(request, env, url, ctx) {
     await ensureSchema(env);
     const p = url.pathname, m = request.method;
 
-    // баланс, пакеты, режим оплаты и история операций VEYRA Credits текущего пользователя
+    // баланс, пакеты и история операций VEYRA Credits текущего пользователя
     if (p === "/credits" && m === "GET") {
-      const [d, txRes, allPkgs, testMode] = await Promise.all([
+      const [d, txRes, allPkgs] = await Promise.all([
         loadManaged(env, a.userId),
         env.DB.prepare(
           "SELECT id, type, amount, balance_after, meta, created_at FROM credit_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 200"
         ).bind(a.userId).all(),
-        getPackages(env),
-        getStarsTestMode(env)
+        getPackages(env)
       ]);
       const credits = await getUserCredits(env, a.userId, d);
       const pkgs = allPkgs.filter(x => x.active !== false);
-      return response(Object.assign(credits, { transactions: txRes.results, packages: pkgs, test_mode: testMode }));
+      return response(Object.assign(credits, { transactions: txRes.results, packages: pkgs }));
     }
 
     // проверка кода без списания: есть ли уже системное подключение (нужно для подтверждения перезаписи)
@@ -1952,41 +1948,16 @@ async function handleSetup(request, env, url, ctx) {
     if (mm && m === "DELETE") {
       const code = mm[1];
       const purge = url.searchParams.get("purge") === "1";
-      // отзыв / удаление кода отключает и всех, кто его уже активировал
-      const ops = [env.DB.prepare("DELETE FROM user_managed WHERE code = ?").bind(code)];
       if (purge) {
-        // при полном удалении использованного кода удаляем также запись о балансе пользователя
-        const [codeRow, managedRes, txRes] = await Promise.all([
-          env.DB.prepare("SELECT target_user_id, uses FROM setup_codes WHERE code = ?").bind(code).first(),
-          env.DB.prepare("SELECT telegram_user_id FROM user_managed WHERE code = ?").bind(code).all(),
-          env.DB.prepare("SELECT DISTINCT user_id FROM credit_transactions WHERE type = 'grant' AND meta LIKE ?").bind('%"code":"' + code + '"%').all()
+        // Удаляем только запись о коде (без сброса системного подключения и баланса пользователя)
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM setup_redemptions WHERE code = ?").bind(code),
+          env.DB.prepare("DELETE FROM setup_codes WHERE code = ?").bind(code)
         ]);
-        const affected = new Set();
-        for (const r of (managedRes.results || [])) if (r.telegram_user_id) affected.add(String(r.telegram_user_id));
-        for (const r of (txRes.results || [])) if (r.user_id) affected.add(String(r.user_id));
-        if (codeRow && codeRow.target_user_id && Number(codeRow.uses) > 0) affected.add(String(codeRow.target_user_id));
-        // у тех, кто покупал кредиты за реальные Stars, кошелёк и история сохраняются
-        const paying = new Set();
-        const ids = Array.from(affected);
-        for (let i = 0; i < ids.length; i += 80) {
-          const part = ids.slice(i, i + 80);
-          const { results: pr } = await env.DB.prepare(
-            "SELECT DISTINCT user_id FROM payments WHERE status = 'paid' AND is_test = 0 AND user_id IN (" + part.map(() => "?").join(",") + ")"
-          ).bind(...part).all();
-          for (const r of (pr || [])) paying.add(String(r.user_id));
-        }
-        for (const uid of affected) {
-          ops.push(env.DB.prepare("DELETE FROM user_managed WHERE telegram_user_id = ?").bind(uid));
-          if (paying.has(uid)) continue;
-          ops.push(env.DB.prepare("DELETE FROM user_balances WHERE telegram_user_id = ?").bind(uid));
-          ops.push(env.DB.prepare("DELETE FROM credit_transactions WHERE user_id = ?").bind(uid));
-        }
-        ops.push(env.DB.prepare("DELETE FROM setup_redemptions WHERE code = ?").bind(code));
-        ops.push(env.DB.prepare("DELETE FROM setup_codes WHERE code = ?").bind(code));
       } else {
-        ops.push(env.DB.prepare("UPDATE setup_codes SET revoked = 1 WHERE code = ?").bind(code));
+        // Отзыв активного кода: запрещаем новые активации, существующие подключения не трогаем
+        await env.DB.prepare("UPDATE setup_codes SET revoked = 1 WHERE code = ?").bind(code).run();
       }
-      await env.DB.batch(ops);
       return response({ ok: true });
     }
 
@@ -2075,10 +2046,9 @@ async function handleSetup(request, env, url, ctx) {
 
 
 /* =====================================================================
-   ПАКЕТЫ КРЕДИТОВ, TELEGRAM STARS (LIVE + TEST) И ФИНАНСОВАЯ АДМИНКА
+   ПАКЕТЫ КРЕДИТОВ, TELEGRAM STARS И ФИНАНСОВАЯ АДМИНКА
    ===================================================================== */
 const PACKAGES_CONFIG_KEY = "credit_packages";
-const STARS_TEST_MODE_KEY = "stars_test_mode";
 const STAR_USD_RATE_KEY = "star_usd_rate";
 const PROVIDER_WALLET_KEY = "provider_wallet";
 const DEFAULT_STAR_USD_RATE = 0.013;
@@ -2116,14 +2086,6 @@ async function getPackages(env) {
     if (row && row.value) return sanitizePackages(JSON.parse(row.value));
   } catch {}
   return DEFAULT_PACKAGES.map(x => Object.assign({}, x));
-}
-
-async function getStarsTestMode(env) {
-  try {
-    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(STARS_TEST_MODE_KEY).first();
-    if (row && row.value != null) return row.value === "1" || row.value === "true";
-  } catch {}
-  return true; // по умолчанию включён тестовый режим, чтобы можно было безопасно всё проверить
 }
 
 async function getStarUsdRate(env) {
@@ -2279,21 +2241,14 @@ async function handlePayments(request, env, url) {
       const pkg = pkgs.find(x => x.id === pkgId && x.active !== false);
       if (!pkg) return response({ error: "Выбранный пакет недоступен" }, 400);
 
-      const testMode = await getStarsTestMode(env);
-      const testOnlyAdmin = env.TEST_MODE_ADMIN_ONLY === "1";
-      const useTest = (testMode && (!testOnlyAdmin || a.isAdmin)) || (a.isAdmin && body.force_test === true);
       const rate = await getStarUsdRate(env);
       const usdValue = Number((pkg.stars * rate).toFixed(4));
       const pid = crypto.randomUUID();
       const now = Date.now();
 
       await env.DB.prepare(
-        "INSERT INTO payments (id, user_id, package_id, credits, stars, usd_value, status, is_test, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)"
-      ).bind(pid, a.userId, pkg.id, pkg.credits, pkg.stars, usdValue, useTest ? 1 : 0, now).run();
-
-      if (useTest) {
-        return response({ mode: "test", payment_id: pid, package: pkg });
-      }
+        "INSERT INTO payments (id, user_id, package_id, credits, stars, usd_value, status, is_test, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?)"
+      ).bind(pid, a.userId, pkg.id, pkg.credits, pkg.stars, usdValue, now).run();
 
       const inv = await tgCall(env, "createInvoiceLink", {
         title: (pkg.title ? pkg.title + " · " : "") + Number(pkg.credits).toLocaleString("ru-RU") + " Credits",
@@ -2310,51 +2265,16 @@ async function handlePayments(request, env, url) {
       return response({ mode: "stars", payment_id: pid, invoice_url: inv.result, package: pkg });
     }
 
-    if (p === "/payments/test-complete" && m === "POST") {
-      const testMode = await getStarsTestMode(env);
-      if (!a.isAdmin && (!testMode || env.TEST_MODE_ADMIN_ONLY === "1")) {
-        return response({ error: "Тестовый режим оплаты отключён" }, 403);
-      }
-      let body = {};
-      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
-      const pid = String(body.payment_id || "").trim();
-      if (!/^[\w-]{8,64}$/.test(pid)) return response({ error: "Некорректный платёж" }, 400);
-
-      const now = Date.now();
-      const upd = await env.DB.prepare(
-        "UPDATE payments SET status = 'paid', tg_charge_id = ?, paid_at = ? WHERE id = ? AND user_id = ? AND status = 'pending' AND is_test = 1"
-      ).bind("test_" + pid.slice(0, 8), now, pid, a.userId).run();
-
-      if (!upd.meta || !upd.meta.changes) {
-        return response({ error: "Тестовый платёж не найден или уже проведён" }, 400);
-      }
-      const row = await env.DB.prepare("SELECT credits, stars, package_id FROM payments WHERE id = ?").bind(pid).first();
-      const credits = await grantUserCredits(env, a.userId, row.credits, "test_purchase", {
-        payment_id: pid,
-        package_id: row.package_id,
-        stars: row.stars,
-        is_test: true
-      });
-      try {
-        await tgCall(env, "sendMessage", {
-          chat_id: a.userId,
-          text: "🧪 <b>Тестовая оплата прошла успешно!</b>\n\nНачислено: <b>+" + Number(row.credits).toLocaleString("ru-RU") + " VEYRA Credits</b> (имитация " + row.stars + " ⭐)\nТекущий баланс: <b>" + Number(credits.balance).toLocaleString("ru-RU") + " VEYRA Credits</b>",
-          parse_mode: "HTML"
-        });
-      } catch {}
-      return response({ ok: true, credits, added: row.credits, stars: row.stars });
-    }
-
     if (p === "/payments/status" && m === "GET") {
       const pid = String(url.searchParams.get("id") || "").trim();
       if (!/^[\w-]{8,64}$/.test(pid)) return response({ error: "Некорректный платёж" }, 400);
       const row = await env.DB.prepare(
-        "SELECT status, credits, stars, is_test, paid_at FROM payments WHERE id = ? AND user_id = ?"
+        "SELECT status, credits, stars, paid_at FROM payments WHERE id = ? AND user_id = ?"
       ).bind(pid, a.userId).first();
       if (!row) return response({ error: "Платёж не найден" }, 404);
       const d = await loadManaged(env, a.userId);
       const credits = await getUserCredits(env, a.userId, d);
-      return response({ status: row.status, added: row.credits, stars: row.stars, is_test: !!row.is_test, paid_at: row.paid_at, credits });
+      return response({ status: row.status, added: row.credits, stars: row.stars, paid_at: row.paid_at, credits });
     }
 
     return response({ error: "Not found" }, 404);
@@ -2374,12 +2294,11 @@ async function handleFinance(request, env, url) {
 
     const buildStats = async (days) => {
       const since = days > 0 ? Date.now() - days * 86400000 : 0;
-      const [testMode, starRate, pw, realPay, usage, bals] = await Promise.all([
-        getStarsTestMode(env),
+      const [starRate, pw, realPay, usage, bals] = await Promise.all([
         getStarUsdRate(env),
         getProviderWallet(env),
         env.DB.prepare(
-          "SELECT COUNT(*) AS cnt, COALESCE(SUM(stars), 0) AS stars, COALESCE(SUM(usd_value), 0) AS usd, COUNT(DISTINCT user_id) AS buyers FROM payments WHERE status = 'paid' AND is_test = 0 AND created_at >= ?"
+          "SELECT COUNT(*) AS cnt, COALESCE(SUM(stars), 0) AS stars, COALESCE(SUM(usd_value), 0) AS usd, COUNT(DISTINCT user_id) AS buyers FROM payments WHERE status = 'paid' AND COALESCE(is_test, 0) = 0 AND created_at >= ?"
         ).bind(since).first(),
         env.DB.prepare(
           "SELECT COUNT(*) AS reqs, COALESCE(SUM(prompt_tokens), 0) AS pin, COALESCE(SUM(completion_tokens), 0) AS pout, COALESCE(SUM(credits_charged), 0) AS cr, COALESCE(SUM(cost_usd), 0) AS cost FROM usage_logs WHERE created_at >= ?"
@@ -2408,7 +2327,6 @@ async function handleFinance(request, env, url) {
 
       return {
         days,
-        test_mode: testMode,
         star_usd_rate: starRate,
         provider_wallet: {
           base_tokens: pw.base_tokens,
@@ -2460,10 +2378,10 @@ async function handleFinance(request, env, url) {
     const queryPayments = (payDays) => {
       const since = payDays > 0 ? Date.now() - payDays * 86400000 : 0;
       return env.DB.prepare(`
-        SELECT p.id, p.user_id, u.first_name, u.username, p.package_id, p.credits, p.stars, p.usd_value, p.is_test, p.created_at, p.paid_at
+        SELECT p.id, p.user_id, u.first_name, u.username, p.package_id, p.credits, p.stars, p.usd_value, p.created_at, p.paid_at
         FROM payments p
         LEFT JOIN users u ON u.telegram_user_id = p.user_id
-        WHERE p.status = 'paid' AND p.created_at >= ?
+        WHERE p.status = 'paid' AND COALESCE(p.is_test, 0) = 0 AND p.created_at >= ?
         ORDER BY COALESCE(p.paid_at, p.created_at) DESC
         LIMIT 150
       `).bind(since).all();
@@ -2484,8 +2402,7 @@ async function handleFinance(request, env, url) {
         stats,
         users: usersRes.results,
         payments: payRes.results,
-        packages,
-        test_mode: stats.test_mode
+        packages
       });
     }
 
@@ -2543,11 +2460,11 @@ async function handleFinance(request, env, url) {
       return response({ ok: true, provider_wallet: next, star_usd_rate: starRate });
     }
 
-    // История всех оплат (реальные + тестовые)
+    // История оплат Telegram Stars
     if (p === "/admin/finance/payments" && m === "GET") {
       const days = Math.max(0, Math.min(3650, parseInt(url.searchParams.get("days")) || 0));
-      const [payRes, testMode] = await Promise.all([queryPayments(days), getStarsTestMode(env)]);
-      return response({ items: payRes.results, test_mode: testMode });
+      const payRes = await queryPayments(days);
+      return response({ items: payRes.results });
     }
 
     // Пользователи и их балансы
@@ -2594,14 +2511,16 @@ async function handleFinance(request, env, url) {
       return response({ ok: true, credits });
     }
 
-    // Удаление записи о балансе пользователя
+    // Полный сброс системного подключения и удаление информации о пользователе (из «Пользователи → Балансы»)
     const mdelb = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/balance$/);
     if (mdelb && m === "DELETE") {
       const uid = mdelb[1];
       await env.DB.batch([
+        env.DB.prepare("DELETE FROM user_managed WHERE telegram_user_id = ?").bind(uid),
         env.DB.prepare("DELETE FROM user_balances WHERE telegram_user_id = ?").bind(uid),
         env.DB.prepare("DELETE FROM credit_transactions WHERE user_id = ?").bind(uid),
-        env.DB.prepare("DELETE FROM user_managed WHERE telegram_user_id = ?").bind(uid)
+        env.DB.prepare("DELETE FROM setup_redemptions WHERE user_id = ?").bind(uid),
+        env.DB.prepare("DELETE FROM users WHERE telegram_user_id = ?").bind(uid)
       ]);
       return response({ ok: true });
     }
@@ -2697,7 +2616,7 @@ async function handleFinance(request, env, url) {
 
     // Пакеты пополнения
     if (p === "/admin/finance/packages" && m === "GET") {
-      return response({ packages: await getPackages(env), test_mode: await getStarsTestMode(env) });
+      return response({ packages: await getPackages(env) });
     }
 
     if (p === "/admin/finance/packages" && m === "PUT") {
@@ -2709,24 +2628,6 @@ async function handleFinance(request, env, url) {
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
       `).bind(PACKAGES_CONFIG_KEY, JSON.stringify(pkgs)).run();
       return response({ ok: true, packages: pkgs });
-    }
-
-    // Переключатель тестового режима Telegram Stars
-    if (p === "/admin/finance/test-mode" && m === "PUT") {
-      let body = {};
-      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
-      const enabled = !!body.enabled;
-      await env.DB.prepare(`
-        INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-      `).bind(STARS_TEST_MODE_KEY, enabled ? "1" : "0").run();
-      return response({ ok: true, test_mode: enabled });
-    }
-
-    // Очистка тестовых платежей из статистики
-    if (p === "/admin/finance/test-payments" && m === "DELETE") {
-      await env.DB.prepare("DELETE FROM payments WHERE is_test = 1").run();
-      return response({ ok: true });
     }
 
     return response({ error: "Not found" }, 404);
