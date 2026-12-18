@@ -212,11 +212,6 @@ S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',cap
 if(!S.caps||typeof S.caps!=='object')S.caps={};
 PROVIDERS.forEach(p=>{S.providers[p.id]=Object.assign({key:'',base:'',name:'',limit:0,used:{in:0,out:0},by:{}},S.providers[p.id]||{})});
 let saveT;const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{const stored=JSON.parse(JSON.stringify(S));PROVIDERS.forEach(p=>{if(stored.providers[p.id])stored.providers[p.id].key=''});localStorage.setItem(KEY,JSON.stringify(stored))}catch(e){}},150)};
-/* Однократная очистка старых залипших блокировок веб-поиска в localStorage */
-if(S.webCapsVer!==2){
-  Object.keys(S.caps).forEach(k=>{if(S.caps[k]&&S.caps[k].web!=null)delete S.caps[k].web});
-  S.webCapsVer=2;save();
-}
 async function saveCloudKey(provider,key){
   try{
     if(key)await cloudKeyRequest('PUT',provider,key);
@@ -265,10 +260,10 @@ async function cloudJson(method,path,body){
 /* запрос к провайдеру через воркер: ключ подставляется на сервере */
 function managedFetch(op,model,body,signal){
   if(!tg||!tg.initData)return Promise.reject(needTg());
-  const h={'X-Telegram-Init-Data':tg.initData},hasBody=body!==undefined;
-  if(hasBody)h['Content-Type']='application/json';
+  const h={'X-Telegram-Init-Data':tg.initData};
+  if(op==='chat')h['Content-Type']='application/json';
   return fetch(CLOUD_API+'/managed/proxy?op='+op+(model?'&model='+encodeURIComponent(model):''),
-    {method:'POST',signal:signal,headers:h,body:hasBody?body:undefined});
+    {method:'POST',signal:signal,headers:h,body:op==='chat'?body:undefined});
 }
 /* ---------- экран синхронизации ключей при запуске ---------- */
 let bootT=Date.now(),bootHideT=0;
@@ -504,7 +499,7 @@ function classify(e,ctx){
   if(/too many (images|files|attachments|documents)|maximum (number )?of (images|files)|at most \d+ (images|files)|up to \d+ images|limit of \d+ images|max(imum)? \d+ images/.test(s))return 'toomany';
   if(/context[_ ](length|window)|maximum context|too many tokens|token limit|prompt is too long|input is too long|reduce the length|input token count|tokens? (exceed|limit)|exceeds the.*tokens/.test(s))return 'context';
   if(st===413||/request[_ ]entity too large|payload too large|request too large|body.*too large|image.*(exceeds|larger than|too big|too large)|(exceeds|larger than).*(\d+ ?mb|size limit)|image size|more than \d+ pages|page limit|content[_ ]length/.test(s))return 'toolarge';
-  if(ctx.web&&(st===400||st===404||st===405||st===410||st===422||st===501)&&/web[_ ]?search|google[_ ]?search|browser_search|deepseek_web_search|openrouter:web_search|search_parameters|web_search_options|conversations|responses|plugins|grounding|tool|online|unknown field|extra_forbidden|unrecognized|not support|unsupported/.test(s))return 'noweb';
+  if(ctx.web&&(st===400||st===404||st===410||st===422)&&/web[_ ]?search|google[_ ]?search|search_parameters|web_search_options|plugins|grounding|tool|online|unknown field|extra_forbidden|unrecognized|not support|unsupported/.test(s))return 'noweb';
   if(files&&(st===400||st===404||st===415||st===422||st===500)&&/image|vision|multimodal|multi-modal|modalit|pdf|document|file|attachment|content|must be a string|valid string|expected a string|invalid type|unknown variant|does not support|not support|unsupported|cannot (read|process)|image_url|mime|base64/.test(s))return 'nofiles';
   if(st===403)return 'auth';
   if(st===404||/model.*(not found|does not exist|not available|decommissioned|deprecated|no longer)|unknown model|invalid model|no such model|is not a valid model/.test(s))return 'model';
@@ -585,7 +580,7 @@ function copyFor(kind,ctx,e){
     case 'noweb':
       return {icon:'web',title:'Эта модель не поддерживает веб-поиск',
         text:mdl+' не смогла выполнить поиск в интернете. Можно отправить вопрос без поиска или выбрать другую модель.',
-        tips:['Встроенный веб-поиск поддерживается в Google Gemini, OpenRouter, OpenAI, Claude, xAI (Grok), DeepSeek, Mistral и Groq (Compound / GPT-OSS).'],
+        tips:['Встроенный поиск в сети работает в Google Gemini, OpenRouter (для любых моделей), Claude, OpenAI и Grok.'],
         acts:['noweb','model','close']};
     case 'nofiles':
       return {icon:'img',title:hasImg&&hasPdf?'Эта модель не принимает фото и PDF':hasPdf?'Эта модель не читает PDF':'Эта модель не принимает фото',
