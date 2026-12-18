@@ -506,6 +506,7 @@ function finishGen(g){
 
   if(G===g){G=null;busy=false;abortC=null}
   chat.updated=Date.now();save();
+  if(chat.messages.length&&typeof syncPushChat==='function')syncPushChat(chat);
   if(g.pid==='managed'){WAL.ts=0;FIN.ts.stats=0;FIN.ts.users=0;setTimeout(()=>{loadWallet(true).catch(()=>{})},450)}
 
   if(cur!==chat)return;
@@ -1373,6 +1374,7 @@ async function send(){
   if(cur.messages.length===1)cur.title=(text||atts[0].name).replace(/\s+/g,' ').slice(0,42);
   if(S.chats.indexOf(cur)<0)S.chats.unshift(cur);
   cur.updated=Date.now();S.lastModel=cur.model;save();
+  if(typeof syncPushChat==='function')syncPushChat(cur);
   inp.value='';autosize();errMsg='';hap();
   generate(Object.assign({checked:true},chk));
 }
@@ -1811,7 +1813,9 @@ function openPicker(){
     });
   }
   $('#pcard').innerHTML=h;$('#pop').classList.add('on');pushLayer(closePicker);
-  if(isAvail('managed')&&Date.now()-managedSyncTs>30000){
+  if(Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function'){
+    pullCloudSync(false).catch(()=>{});
+  }else if(isAvail('managed')&&Date.now()-managedSyncTs>30000){
     const before=JSON.stringify(S.providers.managed.models||[]);
     syncManaged().then(()=>{
       save();
@@ -1951,7 +1955,7 @@ function openConn(view){
 /* ---------- drawer ---------- */
 let dOpen=false;
 function syncDrawerWal(){const b=$('#btnDrawerWal');if(!b)return;const c=S.providers.managed,show=!isAdmin&&(isAvail('managed')||(c.credits&&c.credits.enabled));b.hidden=!show;if(show)$('#drWalBal').textContent=fmtCr((c.credits&&c.credits.balance)||0)}
-function openDrawer(){if(dOpen)return;dOpen=true;$('#q').value='';renderDrawer();syncDrawerWal();$('#drawer').classList.add('open');$('#scrim').classList.add('on');pushLayer(closeDrawer);inp.blur()}
+function openDrawer(){if(dOpen)return;dOpen=true;$('#q').value='';renderDrawer();syncDrawerWal();$('#drawer').classList.add('open');$('#scrim').classList.add('on');pushLayer(closeDrawer);inp.blur();if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{})}
 function closeDrawer(){if(!dOpen)return;dOpen=false;$('#drawer').classList.remove('open');$('#scrim').classList.remove('on');popLayer(closeDrawer)}
 $('#btnMenu').addEventListener('click',openDrawer);
 $('#scrim').addEventListener('click',closeDrawer);
@@ -1977,9 +1981,9 @@ $('#chatList').addEventListener('click',async e=>{
   const chat=S.chats.find(c=>c.id===it.dataset.id);if(!chat)return;
   if(e.target.closest('[data-more]')){
     const v=await menuSheet(chat,e.target.closest('[data-more]'));
-    if(v==='ren'){const n=await dialog({title:'Переименовать чат',input:chat.title,ok:'Сохранить'});if(n){chat.title=n.slice(0,80);save();renderDrawer()}}
+    if(v==='ren'){const n=await dialog({title:'Переименовать чат',input:chat.title,ok:'Сохранить'});if(n){chat.title=n.slice(0,80);chat.updated=Date.now();save();if(typeof syncPushChat==='function')syncPushChat(chat);renderDrawer()}}
     else if(v==='del'){const ok=await dialog({title:'Удалить чат?',text:'«'+chat.title+'» будет удалён без возможности восстановления.',ok:'Удалить',danger:true});
-      if(ok){fileDel(chatFileIds(chat));S.chats=S.chats.filter(c=>c!==chat);save();if(cur===chat){stopGen();newChat()}renderDrawer()}}
+      if(ok){const delId=chat.id;fileDel(chatFileIds(chat));S.chats=S.chats.filter(c=>c!==chat);save();if(typeof syncDeleteChat==='function')syncDeleteChat(delId);if(cur===chat){stopGen();newChat()}renderDrawer()}}
     return;
   }
   stopGen();

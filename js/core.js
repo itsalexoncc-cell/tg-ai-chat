@@ -205,14 +205,333 @@ function setTheme(t){
   currentTheme=t==='light'?'light':'dark';
   try{localStorage.setItem(THEME_KEY,currentTheme)}catch(e){}
   applyTheme();
+  if(typeof save==='function')save();
 }
 let S=null;
 try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}
-S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',caps:{},webOn:{}},S||{});
+S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',caps:{},webOn:{},deletedChats:{},settingsUpdated:0,cloudSyncedAt:0},S||{});
 if(!S.caps||typeof S.caps!=='object')S.caps={};
 if(!S.webOn||typeof S.webOn!=='object')S.webOn={};
+if(!S.deletedChats||typeof S.deletedChats!=='object')S.deletedChats={};
 PROVIDERS.forEach(p=>{S.providers[p.id]=Object.assign({key:'',base:'',name:'',limit:0,used:{in:0,out:0},by:{}},S.providers[p.id]||{})});
-let saveT;const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{const stored=JSON.parse(JSON.stringify(S));PROVIDERS.forEach(p=>{if(stored.providers[p.id])stored.providers[p.id].key=''});localStorage.setItem(KEY,JSON.stringify(stored))}catch(e){}},150)};
+/* ---------- полная облачная синхронизация (настройки, модели, текстовая история чатов) ---------- */
+let cloudSyncReady=false,cloudSyncTs=0,cloudSyncInflight=null,lastSettingsSnap='',settingsSyncT=0;
+const chatSyncTimers=new Map();
+function saveLocalOnly(){
+  try{
+    const stored=JSON.parse(JSON.stringify(S));
+    PROVIDERS.forEach(p=>{if(stored.providers[p.id])stored.providers[p.id].key=''});
+    localStorage.setItem(KEY,JSON.stringify(stored));
+  }catch(e){}
+}
+function extractCloudSettings(){
+  const provs={};
+  VISIBLE.forEach(p=>{
+    const c=S.providers[p.id];
+    if(!c)return;
+    const o={};
+    if(c.base)o.base=c.base;
+    if(p.custom&&c.name)o.name=c.name;
+    if(c.limit)o.limit=c.limit;
+    if(Array.isArray(c.models))o.models=c.models.slice();
+    if(Array.isArray(c.enabled))o.enabled=c.enabled.slice();
+    if(c.used&&(c.used.in||c.used.out))o.used={in:Math.max(0,Number(c.used.in)||0),out:Math.max(0,Number(c.used.out)||0)};
+    if(c.by&&Object.keys(c.by).length)o.by=c.by;
+    if(Object.keys(o).length)provs[p.id]=o;
+  });
+  return {
+    v:1,
+    providers:provs,
+    system:S.system||'',
+    maxTokens:S.maxTokens||4096,
+    lastModel:S.lastModel||'',
+    webOn:S.webOn&&typeof S.webOn==='object'?S.webOn:{},
+    theme:currentTheme
+  };
+}
+function settingsFingerprint(){
+  try{return JSON.stringify(extractCloudSettings())}catch(e){return ''}
+}
+function hasMeaningfulLocalSettings(){
+  if((S.system||'').trim()||(S.maxTokens&&S.maxTokens!==4096))return true;
+  if(S.webOn&&Object.keys(S.webOn).length)return true;
+  return VISIBLE.some(p=>{
+    const c=S.providers[p.id];
+    if(!c)return false;
+    return !!(c.base||(p.custom&&c.name)||c.limit>0||Array.isArray(c.models)||Array.isArray(c.enabled)||(c.used&&(c.used.in||c.used.out)));
+  });
+}
+function applyCloudSettings(cs,ts){
+  if(!cs||typeof cs!=='object')return;
+  const provs=cs.providers||{};
+  VISIBLE.forEach(p=>{
+    const c=S.providers[p.id],r=provs[p.id];
+    if(r&&typeof r==='object'){
+      c.base=typeof r.base==='string'?r.base:'';
+      if(p.custom)c.name=typeof r.name==='string'?r.name:'';
+      c.limit=Math.max(0,Number(r.limit)||0);
+      if(Array.isArray(r.models))c.models=r.models.slice();
+      else delete c.models;
+      if(Array.isArray(r.enabled))c.enabled=r.enabled.slice();
+      else delete c.enabled;
+      if(r.used&&typeof r.used==='object')c.used={in:Math.max(0,Number(r.used.in)||0),out:Math.max(0,Number(r.used.out)||0)};
+      else c.used={in:0,out:0};
+      if(r.by&&typeof r.by==='object')c.by=r.by;
+      else c.by={};
+    }else{
+      c.base='';
+      if(p.custom)c.name='';
+      c.limit=0;
+      delete c.models;
+      delete c.enabled;
+      c.used={in:0,out:0};
+      c.by={};
+    }
+  });
+  if(typeof cs.system==='string')S.system=cs.system;
+  if(Number.isFinite(Number(cs.maxTokens))&&Number(cs.maxTokens)>=0)S.maxTokens=Number(cs.maxTokens);
+  if(typeof cs.lastModel==='string')S.lastModel=cs.lastModel;
+  S.webOn=(cs.webOn&&typeof cs.webOn==='object')?Object.assign({},cs.webOn):{};
+  if((cs.theme==='light'||cs.theme==='dark')&&cs.theme!==currentTheme){
+    currentTheme=cs.theme;
+    try{localStorage.setItem(THEME_KEY,currentTheme)}catch(e){}
+    applyTheme();
+  }
+  S.settingsUpdated=Number(ts)||Date.now();
+  lastSettingsSnap=settingsFingerprint();
+}
+async function pushCloudSettings(){
+  if(!tg||!tg.initData)return;
+  const payload=extractCloudSettings();
+  lastSettingsSnap=JSON.stringify(payload);
+  try{
+    const r=await cloudJson('PUT','/sync/settings',{settings:payload,updated_at:S.settingsUpdated||Date.now()});
+    if(r&&r.updated_at){S.settingsUpdated=r.updated_at;saveLocalOnly()}
+  }catch(e){}
+}
+function scheduleSettingsSync(){
+  if(!cloudSyncReady||!tg||!tg.initData)return;
+  clearTimeout(settingsSyncT);
+  settingsSyncT=setTimeout(()=>{pushCloudSettings()},900);
+}
+function cleanChatForCloud(c){
+  if(!c||!c.id)return null;
+  const msgs=(Array.isArray(c.messages)?c.messages:[]).map(m=>{
+    const o={role:m.role==='assistant'?'assistant':'user',content:String(m.content||'')};
+    if(m.model)o.model=String(m.model);
+    if(m.timestamp)o.timestamp=Number(m.timestamp)||0;
+    if(Array.isArray(m.sources)&&m.sources.length)o.sources=m.sources.slice(0,12).map(s=>({url:String(s.url||''),title:String(s.title||'')}));
+    if(Array.isArray(m.attachments)&&m.attachments.length)o.attachments=m.attachments.map(a=>({id:a.id,name:a.name,type:a.type,kind:a.kind,size:a.size,from:a.from}));
+    if(Array.isArray(m.files)&&m.files.length)o.files=m.files.map(a=>({id:a.id,name:a.name,type:a.type,kind:a.kind,size:a.size}));
+    return o;
+  });
+  return {id:String(c.id),title:String(c.title||'Новый чат').slice(0,120),model:String(c.model||''),updated:Number(c.updated)||Date.now(),messages:msgs};
+}
+function syncPushChat(chat){
+  if(!chat||!chat.id||!tg||!tg.initData)return;
+  if(!chat.messages||!chat.messages.length)return;
+  const id=String(chat.id);
+  if(S.deletedChats&&S.deletedChats[id])delete S.deletedChats[id];
+  clearTimeout(chatSyncTimers.get(id));
+  chatSyncTimers.set(id,setTimeout(()=>{
+    chatSyncTimers.delete(id);
+    const curObj=S.chats.find(x=>String(x.id)===id);
+    if(!curObj||!curObj.messages||!curObj.messages.length)return;
+    const cleaned=cleanChatForCloud(curObj);
+    if(cleaned)cloudJson('PUT','/sync/chats',{chats:[cleaned]}).catch(()=>{});
+  },350));
+}
+async function syncPushChatsBatch(list){
+  if(!list||!list.length||!tg||!tg.initData)return;
+  const cleaned=list.map(cleanChatForCloud).filter(c=>c&&c.messages.length);
+  for(let i=0;i<cleaned.length;i+=20){
+    try{await cloudJson('PUT','/sync/chats',{chats:cleaned.slice(i,i+20)})}catch(e){break}
+  }
+}
+function syncDeleteChat(id){
+  if(!id)return;
+  id=String(id);
+  clearTimeout(chatSyncTimers.get(id));chatSyncTimers.delete(id);
+  if(!S.deletedChats||typeof S.deletedChats!=='object')S.deletedChats={};
+  S.deletedChats[id]=Date.now();
+  saveLocalOnly();
+  if(tg&&tg.initData)cloudJson('DELETE','/sync/chats/'+encodeURIComponent(id)).catch(()=>{});
+}
+function syncClearChats(ids){
+  const now=Date.now();
+  if(!S.deletedChats||typeof S.deletedChats!=='object')S.deletedChats={};
+  (ids||[]).forEach(id=>{
+    id=String(id);
+    clearTimeout(chatSyncTimers.get(id));chatSyncTimers.delete(id);
+    S.deletedChats[id]=now;
+  });
+  saveLocalOnly();
+  if(tg&&tg.initData)cloudJson('DELETE','/sync/chats').catch(()=>{});
+}
+async function pullCloudSync(isBoot){
+  if(!tg||!tg.initData)return;
+  if(cloudSyncInflight)return cloudSyncInflight;
+  const p=(async()=>{
+    try{
+      const reqs=[cloudJson('GET','/sync')];
+      if(!isBoot){
+        reqs.push(cloudJson('GET','/keys?all=1').catch(()=>null));
+        if(isAvail('managed'))reqs.push(syncManaged().catch(()=>null));
+      }
+      const res=await Promise.all(reqs);
+      const j=res[0];
+      if(!j||typeof j!=='object')return;
+
+      let uiChanged=false,chatsChanged=false,curUpdated=false,curDeleted=false;
+
+      // При фоновом обновлении подхватываем и изменения API-ключей с других устройств
+      const keysData=res[1];
+      if(keysData&&keysData.keys&&typeof keysData.keys==='object'){
+        VISIBLE.forEach(pr=>{
+          const nextK=keysData.keys[pr.id]||'';
+          if(S.providers[pr.id].key!==nextK){S.providers[pr.id].key=nextK;uiChanged=true}
+        });
+      }
+
+      // 1. Синхронизация настроек, моделей, своих endpoint-ов и тумблеров поиска
+      const remoteSettings=j.settings&&typeof j.settings==='object'?j.settings:null;
+      const remoteTs=Number(j.settings_updated_at)||0;
+      const localTs=Number(S.settingsUpdated)||0;
+      if(remoteSettings){
+        if(!S.cloudSyncedAt||remoteTs>localTs){
+          const prevSnap=settingsFingerprint();
+          applyCloudSettings(remoteSettings,remoteTs);
+          if(settingsFingerprint()!==prevSnap)uiChanged=true;
+        }else if(localTs>remoteTs){
+          pushCloudSettings();
+        }
+      }else if(hasMeaningfulLocalSettings()){
+        S.settingsUpdated=S.settingsUpdated||Date.now();
+        pushCloudSettings();
+      }
+      cloudSyncReady=true;
+      lastSettingsSnap=settingsFingerprint();
+
+      // 2. Синхронизация текстовой истории чатов (слияние по chat.id и updated)
+      const now=Date.now(),delCutoff=now-30*86400000;
+      if(!S.deletedChats||typeof S.deletedChats!=='object')S.deletedChats={};
+      Object.keys(S.deletedChats).forEach(k=>{if((Number(S.deletedChats[k])||0)<delCutoff)delete S.deletedChats[k]});
+
+      const remoteDel=new Map();
+      (Array.isArray(j.deleted_chats)?j.deleted_chats:[]).forEach(d=>{
+        if(d&&d.id)remoteDel.set(String(d.id),Number(d.updated)||0);
+      });
+      const remoteMap=new Map();
+      (Array.isArray(j.chats)?j.chats:[]).forEach(rc=>{
+        if(rc&&rc.id)remoteMap.set(String(rc.id),rc);
+      });
+
+      // Отправляем в облако локальные удаления, которые ещё не дошли до сервера
+      const pendingDels=[];
+      Object.keys(S.deletedChats).forEach(id=>{
+        const ldt=Number(S.deletedChats[id])||0;
+        const rdt=remoteDel.get(id)||0;
+        const rc=remoteMap.get(id);
+        if(rc&&(Number(rc.updated)||0)>ldt){delete S.deletedChats[id];return}
+        if(ldt>rdt&&(rc||!rdt))pendingDels.push(id);
+      });
+      if(pendingDels.length){
+        Promise.all(pendingDels.slice(0,20).map(id=>cloudJson('DELETE','/sync/chats/'+encodeURIComponent(id)).catch(()=>{}))).catch(()=>{});
+      }
+
+      const localMap=new Map();
+      S.chats.forEach(c=>{if(c&&c.id)localMap.set(String(c.id),c)});
+
+      // Применяем пришедшие с сервера чаты
+      remoteMap.forEach((rc,id)=>{
+        const ldt=Number(S.deletedChats[id])||0;
+        const rUpd=Number(rc.updated)||0;
+        if(ldt&&ldt>=rUpd)return;
+        if(busy&&cur&&String(cur.id)===id)return;
+        const lc=localMap.get(id);
+        const rMsgs=Array.isArray(rc.messages)?rc.messages:[];
+        if(!lc){
+          const added={id:id,title:rc.title||'Новый чат',model:rc.model||'',updated:rUpd,messages:rMsgs};
+          S.chats.push(added);
+          localMap.set(id,added);
+          chatsChanged=true;
+        }else{
+          const lUpd=Number(lc.updated)||0,lMsgs=Array.isArray(lc.messages)?lc.messages:[];
+          if(rUpd>lUpd||(rUpd===lUpd&&rMsgs.length>lMsgs.length)){
+            lc.title=rc.title||lc.title;
+            lc.model=rc.model||lc.model;
+            lc.updated=rUpd;
+            lc.messages=rMsgs;
+            chatsChanged=true;
+            if(cur&&String(cur.id)===id)curUpdated=true;
+          }
+        }
+      });
+
+      // Применяем удалённые на других устройствах чаты
+      remoteDel.forEach((dUpd,id)=>{
+        const lc=localMap.get(id);
+        if(!lc)return;
+        if(busy&&cur&&String(cur.id)===id)return;
+        if((Number(lc.updated)||0)<=dUpd){
+          if(typeof fileDel==='function'&&typeof chatFileIds==='function')fileDel(chatFileIds(lc));
+          S.chats=S.chats.filter(x=>String(x.id)!==id);
+          localMap.delete(id);
+          chatsChanged=true;
+          if(cur&&String(cur.id)===id)curDeleted=true;
+        }
+      });
+
+      S.chats.sort((a,b)=>(Number(b.updated)||0)-(Number(a.updated)||0));
+
+      // Выгружаем в облако локальные чаты, которых ещё нет на сервере или которые новее
+      const toPush=[];
+      S.chats.forEach(lc=>{
+        if(!lc||!lc.id||!lc.messages||!lc.messages.length)return;
+        const id=String(lc.id),lUpd=Number(lc.updated)||0;
+        const dUpd=remoteDel.get(id)||0;
+        if(dUpd&&dUpd>=lUpd)return;
+        const rc=remoteMap.get(id);
+        if(!rc||lUpd>(Number(rc.updated)||0))toPush.push(lc);
+      });
+      if(toPush.length)syncPushChatsBatch(toPush).catch(()=>{});
+
+      S.cloudSyncedAt=now;
+      cloudSyncTs=now;
+      saveLocalOnly();
+
+      if(!isBoot){
+        if(cur&&typeof avail==='function'){
+          const av=avail();
+          if((!cur.model||!av.includes(cur.model))&&av.length){
+            cur.model=av.includes(S.lastModel)?S.lastModel:av[0];
+            uiChanged=true;
+          }
+        }
+        if(curDeleted&&!busy&&typeof newChat==='function')newChat();
+        else if(curUpdated&&!busy&&typeof renderMsgs==='function')renderMsgs();
+        if(uiChanged&&typeof renderTop==='function')renderTop();
+        if((chatsChanged||uiChanged)&&typeof dOpen!=='undefined'&&dOpen&&typeof renderDrawer==='function')renderDrawer();
+        if(uiChanged&&typeof popOpen!=='undefined'&&popOpen&&typeof closePicker==='function'&&typeof openPicker==='function'){closePicker();openPicker()}
+        if(uiChanged&&$('#settings')&&$('#settings').classList.contains('open')&&typeof renderSettings==='function')renderSettings();
+        if(uiChanged&&$('#manual')&&$('#manual').classList.contains('open')&&typeof renderProvs==='function')renderProvs();
+      }
+    }catch(e){
+      // Если воркер ещё старой версии (404 на /sync) — не ломаем работу приложения
+      if(e&&e.status===404){cloudSyncReady=false}
+    }finally{
+      cloudSyncInflight=null;
+    }
+  })();
+  cloudSyncInflight=p;
+  return p;
+}
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden&&!busy&&tg&&tg.initData&&Date.now()-cloudSyncTs>20000){
+    pullCloudSync(false).catch(()=>{});
+  }
+});
+let saveT;const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{saveLocalOnly();if(cloudSyncReady){const fp=settingsFingerprint();if(fp!==lastSettingsSnap){lastSettingsSnap=fp;S.settingsUpdated=Date.now();scheduleSettingsSync()}}},150)};
 /* Однократная очистка старых залипших блокировок веб-поиска в localStorage */
 if(S.webCapsVer!==2){
   Object.keys(S.caps).forEach(k=>{if(S.caps[k]&&S.caps[k].web!=null)delete S.caps[k].web});
@@ -339,8 +658,8 @@ async function loadCloudKeys(){
       }));
     }
   })();
-  await Promise.all([keysTask,syncManaged().catch(()=>{failed++})]);
-  save();
+  await Promise.all([keysTask,syncManaged().catch(()=>{failed++}),pullCloudSync(true).catch(()=>{})]);
+  saveLocalOnly();
   if(failed){bootHide(true);syncFailedNotice()}
   else if((migrated||loaded)&&!bootVisible())toast('Ключи синхронизированы с облаком');
   return failed;
