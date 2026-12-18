@@ -95,7 +95,8 @@ const PROV={};PROVIDERS.forEach(p=>PROV[p.id]=p);
 const VISIBLE=PROVIDERS.filter(p=>!p.hidden);
 /* реальное описание провайдера: для системного слота берём тип/флаги того провайдера, что указан в коде */
 const provOf=pid=>{if(pid==='managed'){const m=S.providers.managed.meta;return (m&&PROV[m.provider])||PROV.managed}return PROV[pid]};
-const CLOUD_API='https://tg-ai-api.itsalexoncc.workers.dev';
+const IS_DEV=window.location.pathname.startsWith('/tg-ai-chat-dev');
+const CLOUD_API=IS_DEV?'https://tg-ai-api-dev.itsalexoncc.workers.dev':'https://tg-ai-api.itsalexoncc.workers.dev';
 const APP_LINK='https://t.me/Ghataimodel_bot';   // если у Mini App есть короткое имя: https://t.me/Ghataimodel_bot/ИМЯ_APP
 /* Базовый промпт: добавляется к каждому запросу у всех пользователей. Свой промпт из настроек дописывается после него. */
 const DEFAULT_SYSTEM='';   // по умолчанию базового промпта нет; его задаёт администратор на сервере
@@ -140,8 +141,8 @@ async function cloudKeyRequest(method,provider,key){
 }
 
 /* ---------- state ---------- */
-const KEY='tgai.state.v1';
-const THEME_KEY='tgai.theme.v1';
+const KEY=(IS_DEV?'dev.':'')+'tgai.state.v1';
+const THEME_KEY=(IS_DEV?'dev.':'')+'tgai.theme.v1';
 let currentTheme='dark';
 try{currentTheme=localStorage.getItem(THEME_KEY)==='light'?'light':'dark'}catch(e){}
 
@@ -1012,7 +1013,7 @@ async function showError(e,ctx){
 
 
 /* ---------- Сезонное оформление (CSS из корня GitHub + лёгкие эффекты) ---------- */
-const SEASON_KEY='tgai.season.v1';
+const SEASON_KEY=(IS_DEV?'dev.':'')+'tgai.season.v1';
 const SEASON_FILE_RE=/^(?:themes\/[a-z0-9_-]{1,50}\.css|theme-[a-z0-9_-]{1,50}\.css)$/i;
 let activeSeason=null;
 const SFX={raf:0,mode:'none',parts:[],w:0,h:0,last:0,tick:null};
