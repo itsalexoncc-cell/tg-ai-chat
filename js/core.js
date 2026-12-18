@@ -208,8 +208,9 @@ function setTheme(t){
 }
 let S=null;
 try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}
-S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',caps:{}},S||{});
+S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',caps:{},webOn:{}},S||{});
 if(!S.caps||typeof S.caps!=='object')S.caps={};
+if(!S.webOn||typeof S.webOn!=='object')S.webOn={};
 PROVIDERS.forEach(p=>{S.providers[p.id]=Object.assign({key:'',base:'',name:'',limit:0,used:{in:0,out:0},by:{}},S.providers[p.id]||{})});
 let saveT;const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{const stored=JSON.parse(JSON.stringify(S));PROVIDERS.forEach(p=>{if(stored.providers[p.id])stored.providers[p.id].key=''});localStorage.setItem(KEY,JSON.stringify(stored))}catch(e){}},150)};
 /* Однократная очистка старых залипших блокировок веб-поиска в localStorage */
@@ -378,7 +379,7 @@ let cur=null,busy=false,abortC=null,errMsg='',rec=null;
 function newChat(){
   const a=avail();
   cur={id:uid(),title:'Новый чат',model:a.includes(S.lastModel)?S.lastModel:(a[0]||''),messages:[],updated:Date.now()};
-  paidWeb=false;errMsg='';renderAll();
+  errMsg='';renderAll();
 }
 
 /* ---------- helpers ---------- */

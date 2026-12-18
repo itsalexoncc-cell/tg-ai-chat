@@ -54,16 +54,10 @@ async function mediaCheck(pid,model,atts){
 }
 
 /* ---------- веб-поиск в интернете ----------
-   tier:'auto' — API с бесплатным тарифом и умным встроенным поиском (Gemini, Groq Compound, :online, Sonar): работает автоматически.
-   tier:'paid' — модели с отдельным переключателем поиска (OpenRouter, OpenAI, Claude, xAI, DeepSeek, Mistral, Groq GPT-OSS).
-   null        — модели без выхода в интернет: чистые запросы без лишних параметров.
-   Важно: сбои поиска не блокируют модель навсегда в localStorage — используется только короткая пауза в памяти (webCool). */
-let paidWeb=false;
-const webCool=new Map();
-const isWebFreeOff=(pid,model)=>((webCool.get(capKey(pid,model))||0)>Date.now());
+   По умолчанию поиск выключен для всех моделей (кроме изначально поисковых :online / sonar / compound).
+   Включается и выключается отдельной кнопкой прямо в списке выбора моделей и сохраняется по каждой модели в S.webOn. */
 function clearWebCaps(pid){
   const pref=pid+'|';
-  webCool.forEach((_,k)=>{if(k.indexOf(pref)===0)webCool.delete(k)});
   if(S.caps){
     let ch=false;
     Object.keys(S.caps).forEach(k=>{
@@ -80,192 +74,59 @@ function webSpec(pid,model){
   const p=provOf(pid),c=S.providers[pid]||{},mg=pid==='managed',id=String(model).toLowerCase(),base=String(c.base||'').toLowerCase();
   if(p.type==='gemini'){
     if(/gemma|embedding|aqa|imagen|image|tts|audio|veo|learnlm|gemini-1\./i.test(id))return null;
-    return {mode:'gemini',tier:'auto'};
+    return {mode:'gemini',tier:'opt'};
   }
   if(p.id==='groq'){
-    if(/compound/i.test(id))return {mode:'native',tier:'auto'};
-    if(/gpt-oss-(20b|120b|safeguard-20b)/i.test(id))return {mode:'groq-browser',tier:'paid',noFee:true};
+    if(/compound/i.test(id))return {mode:'native',tier:'native'};
+    if(/gpt-oss-(20b|120b|safeguard-20b)/i.test(id))return {mode:'groq-browser',tier:'opt'};
     return null;
   }
   if(p.id==='openrouter'||/openrouter\.ai/.test(base)){
     if(/embedding|moderation/i.test(id))return null;
-    if(/:online$/i.test(id)||/^perplexity\/sonar/i.test(id))return {mode:'native',tier:'auto'};
-    return {mode:'openrouter',tier:'paid'};
+    if(/:online$/i.test(id)||/^perplexity\/sonar/i.test(id))return {mode:'native',tier:'native'};
+    return {mode:'openrouter',tier:'opt'};
   }
-  if(/perplexity\.ai/.test(base)||/(^|\/)sonar/i.test(id))return {mode:'native',tier:'auto'};
+  if(/perplexity\.ai/.test(base)||/(^|\/)sonar/i.test(id))return {mode:'native',tier:'native'};
   if(p.type==='anthropic'){
     if(/claude-(2|instant)/i.test(id))return null;
-    return {mode:'anthropic',tier:'paid'};
+    return {mode:'anthropic',tier:'opt'};
   }
   if(p.id==='xai'){
     if(/image|imagine|video/i.test(id))return null;
-    return {mode:'responses',tier:'paid'};
+    return {mode:'responses',tier:'opt'};
   }
   if(p.id==='openai'){
-    if(/search/i.test(id))return {mode:'oai-search',tier:'paid'};
-    if((mg||!base||/api\.openai\.com/.test(base))&&!/^(dall-e|whisper|tts|text-embedding|moderation|gpt-image|sora)/i.test(id))return {mode:'responses',tier:'paid'};
+    if(/search/i.test(id))return {mode:'oai-search',tier:'opt'};
+    if((mg||!base||/api\.openai\.com/.test(base))&&!/^(dall-e|whisper|tts|text-embedding|moderation|gpt-image|sora)/i.test(id))return {mode:'responses',tier:'opt'};
     return null;
   }
   if(p.id==='deepseek'){
     if(/embedding|coder/i.test(id))return null;
-    return {mode:'deepseek',tier:'paid',noFee:true};
+    return {mode:'deepseek',tier:'opt'};
   }
   if(p.id==='mistral'){
     if(/embed|moderation|ocr|voxtral|codestral-mamba/i.test(id))return null;
-    return {mode:'mistral-conv',tier:'paid'};
+    return {mode:'mistral-conv',tier:'opt'};
   }
   return null;
 }
-const curWebSpec=()=>{const pm=cur&&cur.model?splitM(cur.model):['',''];return webSpec(pm[0],pm[1])};
-function findWebModel(tierOnly){
-  const a=avail();
-  const score=m=>{
-    const pm=splitM(m),ws=webSpec(pm[0],pm[1]);
-    if(!ws||(tierOnly&&ws.tier!==tierOnly))return 0;
-    if(ws.tier==='auto'){
-      if(isWebFreeOff(pm[0],pm[1]))return 0;
-      return ws.mode==='gemini'?10:9;
-    }
-    return ws.mode==='deepseek'||ws.mode==='groq-browser'?5:ws.mode==='openrouter'?4:ws.mode==='responses'||ws.mode==='oai-search'?3:ws.mode==='anthropic'||ws.mode==='mistral-conv'?2:1;
-  };
-  return a.filter(m=>score(m)>0).sort((x,y)=>score(y)-score(x))[0]||'';
+function isWebOn(pid,model){
+  const ws=webSpec(pid,model);
+  if(!ws)return false;
+  if(ws.tier==='native')return true;
+  return !!(S.webOn&&S.webOn[capKey(pid,model)]);
 }
-let webHintT=0;
-function collapseWebHint(btn){
-  clearTimeout(webHintT);webHintT=0;
-  const mh=$('#msgs'),el=btn||(mh&&mh.querySelector('.web-hint.open'));
-  if(!el)return;
-  el.classList.remove('open');
-  el.setAttribute('aria-expanded','false');
-}
-function handleWebHintClick(btn){
-  if(!btn)return;
-  const kind=btn.dataset.whKind||'';
-  if(btn.classList.contains('open')){
-    collapseWebHint(btn);
-    if(kind==='none')openPicker();
-    else if(kind==='paid')toggleWeb().then(on=>{if(on)inp.focus()});
-    return;
-  }
-  const inner=btn.querySelector('.wh-txt>span');
-  const maxW=Math.max(120,window.innerWidth-96);
-  const w=inner?Math.min(Math.ceil(inner.scrollWidth)+2,maxW):240;
-  btn.style.setProperty('--wh-w',w+'px');
-  btn.classList.add('open');
-  btn.setAttribute('aria-expanded','true');
-  hap('light');
-  clearTimeout(webHintT);
-  webHintT=setTimeout(()=>collapseWebHint(btn),3000);
-}
-function webHintPill(cls,ico,text,kind){
-  return '<button class="web-hint'+cls+'" data-toggle-web data-wh-kind="'+kind+'" aria-expanded="false" aria-label="'+esc(text)+'">'+
-    '<span class="wh-ic">'+ic(ico,15)+'</span>'+
-    '<span class="wh-txt"><span>'+esc(text)+'</span></span>'+
-    '<span class="wh-arr">'+ic('next',12)+'</span></button>';
-}
-function emptyWebHintHtml(){
-  const pm=cur&&cur.model?splitM(cur.model):['',''],ws=webSpec(pm[0],pm[1]);
-  if(ws&&ws.tier==='auto'){
-    if(isWebFreeOff(pm[0],pm[1])){
-      return webHintPill('','langoff','В бесплатной версии поиск недоступен','cooled');
-    }
-    return webHintPill(' auto','lang','Поиск в сети работает автоматически','auto');
-  }
-  if(ws&&ws.tier==='paid'){
-    return paidWeb
-      ?webHintPill(' on','lang','Веб-поиск включён · актуальные данные','paid-on')
-      :webHintPill(' avail','lang','Для свежих новостей и цен включите поиск','paid');
-  }
-  return webHintPill('','langoff','Модель без интернета · выберите другую модель','none');
+function setWebOn(pid,model,on){
+  if(!S.webOn||typeof S.webOn!=='object')S.webOn={};
+  const k=capKey(pid,model);
+  if(on)S.webOn[k]=true;
+  else delete S.webOn[k];
+  save();
 }
 function syncWebBtn(){
-  const b=$('#btnWeb');if(!b)return;
-  const ws=curWebSpec();
-  const isAuto=!!(ws&&ws.tier==='auto');
-  const isPaid=!!(ws&&ws.tier==='paid');
-  if(!isPaid&&paidWeb)paidWeb=false;
-  b.hidden=isAuto;   // для автопоиска кнопка не нужна — всё работает универсально
-  b.classList.toggle('on',isPaid&&paidWeb);
-  b.classList.toggle('dim',!ws);
-  const wic=b.querySelector('.wic');
-  if(wic)wic.innerHTML=ic(ws?'lang':'langoff',20);
-  b.setAttribute('aria-pressed',String(isPaid&&paidWeb));
-  b.title=isPaid?(paidWeb?'Веб-поиск включён':(ws.noFee?'Включить веб-поиск':'Включить веб-поиск (может быть платным)')):'Эта модель без доступа в интернет';
-  const el=$('#inp');
-  if(el)el.placeholder=(isPaid&&paidWeb)?'Спроси — найду в интернете…':'Спроси что угодно…';
-  clearTimeout(webHintT);webHintT=0;
-  const mh=$('#msgs'),h=mh&&mh.querySelector('.web-hint');
-  if(h)h.outerHTML=emptyWebHintHtml();
-}
-async function confirmPaidWeb(pid,ws){
-  const autoAlt=findWebModel('auto');
-  const isOR=ws.mode==='openrouter';
-  const actions=[{id:'on',label:'Включить поиск',kind:'pri'}];
-  if(autoAlt)actions.push({id:'auto',label:'Перейти на '+modelLabel(autoAlt)+' (автопоиск)'});
-  actions.push({id:'close',label:'Отмена',kind:'ghost'});
-  const act=await notice({icon:'web',title:'Веб-поиск может быть платным',
-    text:isOR
-      ?'В OpenRouter поиск в интернете оплачивается отдельно с баланса аккаунта — даже если выбрана бесплатная модель.'
-      :'В сервисе «'+provName(pid)+'» обращение к интернету тарифицируется отдельно сверх обычных токенов.',
-    tips:['Включайте поиск только когда нужны свежие новости, курсы или цены.',
-      autoAlt?'У вас уже подключена модель с бесплатным автопоиском — можно переключиться на неё кнопкой ниже.':'В Google Gemini поиск в интернете встроен и работает автоматически (есть бесплатный тариф).'],
-    actions:actions,dismiss:'close'});
-  if(act==='on'){
-    paidWeb=true;syncWebBtn();hap();toast('Веб-поиск включён');return true;
-  }
-  if(act==='auto'&&autoAlt){
-    cur.model=autoAlt;S.lastModel=autoAlt;save();paidWeb=false;renderTop();hap('medium');
-    toast('Выбрана '+modelLabel(autoAlt)+' · автопоиск в сети');return true;
-  }
-  return false;
-}
-async function toggleWeb(forceOn){
-  if(!cur||!cur.model||!avail().includes(cur.model)){await needModel();return false}
-  const pm=splitM(cur.model),pid=pm[0],model=pm[1],ws=webSpec(pid,model);
-  if(ws&&ws.tier==='auto'){
-    if(isWebFreeOff(pid,model)){
-      webCool.delete(capKey(pid,model));syncWebBtn();hap();
-      toast('Попробуем веб-поиск в следующем запросе');
-      return true;
-    }
-    if(!forceOn)await infoBox('Поиск работает автоматически','«'+model+'» сама обращается в интернет, когда вы спрашиваете про свежие новости, цены или события. Если поиск не пройдёт, запрос автоматически отправится как обычный.');
-    return true;
-  }
-  if(ws&&ws.tier==='paid'){
-    if(paidWeb&&!forceOn){
-      paidWeb=false;syncWebBtn();hap();toast('Веб-поиск выключен');return false;
-    }
-    if(paidWeb)return true;
-    if(ws.noFee){
-      paidWeb=true;syncWebBtn();hap();toast('Веб-поиск включён');return true;
-    }
-    return await confirmPaidWeb(pid,ws);
-  }
-  const autoAlt=findWebModel('auto'),paidAlt=!autoAlt?findWebModel('paid'):'';
-  const alt=autoAlt||paidAlt;
-  if(alt){
-    const ap=splitM(alt);
-    const act=await notice({icon:'web',title:'Эта модель работает без интернета',
-      text:autoAlt
-        ?'«'+model+'» ('+provName(pid)+') не умеет искать в сети. Переключиться на «'+ap[1]+'» — там веб-поиск работает автоматически?'
-        :'«'+model+'» ('+provName(pid)+') не умеет искать в сети. Переключиться на «'+ap[1]+'» ('+provName(ap[0])+')? Обратите внимание: веб-поиск там может быть платным.',
-      actions:[{id:'sw',label:autoAlt?'Переключить на '+modelLabel(alt):'Переключить и включить поиск',kind:'pri'},{id:'pick',label:'Выбрать другую модель'},{id:'close',label:'Отмена',kind:'ghost'}],dismiss:'close'});
-    if(act==='sw'){
-      cur.model=alt;S.lastModel=alt;save();
-      paidWeb=!autoAlt;
-      renderTop();hap('medium');
-      toast(autoAlt?'Автопоиск в сети · '+modelLabel(alt):'Веб-поиск включён · '+modelLabel(alt));
-      return true;
-    }
-    if(act==='pick')openPicker();
-    return false;
-  }
-  const act=await notice({icon:'web',title:'У этой модели нет доступа в интернет',
-    text:'«'+model+'» ('+provName(pid)+') отвечает только по своим знаниям и не видит свежих новостей, курсов и цен.',
-    tips:['Для бесплатного автоматического поиска подключите Google Gemini (или Groq Compound).','Также веб-поиск по переключателю доступен в OpenRouter, OpenAI, Claude, Grok, DeepSeek, Mistral и Groq GPT-OSS.'],
-    actions:[{id:'set',label:'Открыть настройки',kind:'pri'},{id:'close',label:'Понятно',kind:'ghost'}],dismiss:'close'});
-  if(act==='set')openSettings();
-  return false;
+  const el=$('#inp');if(!el)return;
+  const pm=cur&&cur.model?splitM(cur.model):['',''];
+  el.placeholder=isWebOn(pm[0],pm[1])?'Спроси — найду в интернете…':'Спроси что угодно…';
 }
 function addSource(g,url,title){
   if(!url||typeof url!=='string'||!/^https?:\/\//i.test(url))return;
@@ -792,9 +653,6 @@ box.addEventListener('click',e=>{
     return;
   }
 
-  const wh=e.target.closest('[data-toggle-web]');
-  if(wh){handleWebHintClick(wh);return}
-
   const cp=e.target.closest('[data-copy]');
   if(cp){
     const pre=cp.closest('.code').querySelector('pre');
@@ -864,7 +722,6 @@ function renderAll(){renderTop();renderMsgs();updateComposer()}
 $('#btnMenu').innerHTML=ic('menu',22);
 $('#pchev').innerHTML=ic('chev',18);
 $('#btnAttach').innerHTML=ic('plus',26);
-$('#btnWeb').innerHTML='<span class="wic">'+ic('lang',20)+'</span><span class="wlbl">Поиск</span>';
 $('#btnMic').innerHTML=ic('mic',22);
 $('#sIc').innerHTML=ic('search',18);
 $('#btnNew2').innerHTML=ic('edit',20);
@@ -912,7 +769,6 @@ $('#btnSend').addEventListener('click',()=>{
   if(inp.value.trim()||pending.length)send();
 });
 $('#btnAttach').addEventListener('click',()=>$('#file').click());
-$('#btnWeb').addEventListener('click',()=>toggleWeb());
 
 /* ---------- вложения: фото, PDF, текстовые файлы и документы Office ----------
    Всё, что можно прочитать как текст (код, txt, csv, docx, xlsx, pptx), уходит модели обычным текстом — это работает с любой моделью.
@@ -1606,7 +1462,7 @@ async function showGenError(g){
   else if(act==='retry')generate({force:o.force,noWeb:o.noWeb});
   else if(act==='text')generate({noMedia:true,noWeb:o.noWeb});
   else if(act==='noold')generate({noOld:true,force:o.force,noWeb:o.noWeb});
-  else if(act==='noweb'){paidWeb=false;syncWebBtn();generate({noWeb:true,force:o.force})}
+  else if(act==='noweb'){setWebOn(g.pid,g.model,false);syncWebBtn();generate({noWeb:true,force:o.force})}
 }
 async function generate(opts){
   opts=opts||{};
@@ -1628,10 +1484,9 @@ async function generate(opts){
   chat.messages.push(msg);
   const abort=new AbortController();
   const ws=opts.noWeb?null:webSpec(pid,model);
-  const cooled=!!(ws&&ws.tier==='auto'&&isWebFreeOff(pid,model));
-  const wm=ws?(ws.tier==='auto'?(cooled?null:ws.mode):(paidWeb?ws.mode:null)):null;
+  const wm=(ws&&isWebOn(pid,model))?ws.mode:null;
   const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:hist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
-    status:(wm&&ws&&ws.tier==='paid')?'searching':'',webMode:wm,webTier:wm&&ws?ws.tier:'',opts:opts,kinds:[],saves:[],err:null,
+    status:(wm&&wm!=='native')?'searching':'',webMode:wm,webTier:(wm&&ws&&ws.tier!=='native')?'paid':'',opts:opts,kinds:[],saves:[],err:null,
     got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
   G=g;busy=true;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
   const signal=abort.signal;
@@ -1868,9 +1723,8 @@ async function generate(opts){
         }catch(e2){e=e2}
       }
       if(!completed){
-        /* Если веб-поиск не прошёл — сразу отправляем обычный запрос, НЕ отключая поддержку поиска навсегда */
+        /* Если веб-поиск не прошёл — сразу отправляем обычный запрос, не ломая настройку модели */
         if(!g.stopped&&wm&&wm!=='native'&&!msg.content&&!(msg.files&&msg.files.length)&&canWebFallback(e,g)){
-          const wasPaid=g.webTier==='paid';
           g.webMode=null;g.webTier='';g.status='';
           if(cur===chat){
             const idx=chat.messages.indexOf(msg);
@@ -1879,10 +1733,9 @@ async function generate(opts){
           }
           uIn=0;uOut=0;got=false;filtered=false;
           await runProvider(null);
-          if(!wasPaid)webCool.set(capKey(pid,model),Date.now()+5*60*1000);
           if(cur===chat){
             syncWebBtn();
-            toast(wasPaid?'Веб-поиск не прошёл — отправлен обычный запрос':'Поиск в сети временно недоступен — ответ без интернета');
+            toast('Веб-поиск не прошёл — отправлен обычный запрос');
           }
           completed=true;
         }else throw e;
@@ -1920,11 +1773,14 @@ function openPicker(){
       const ms=isAvail(p.id)?getModels(p.id):[];if(!ms.length)return;
       h+='<div class="pg">'+esc(provName(p.id))+'</div>';
       ms.forEach(m=>{
-        const v=p.id+'|'+m,ws=webSpec(p.id,m),fo=!!(ws&&ws.tier==='auto'&&isWebFreeOff(p.id,m));
-        const wHtml=(ws&&!fo)
-          ?'<span class="pi-web '+(ws.tier==='auto'?'auto':'paid')+'" aria-label="'+(ws.tier==='auto'?'Автопоиск в сети':'Веб-поиск по кнопке')+'">'+ic('lang',15)+'</span>'
-          :'<span class="pi-web off" aria-label="'+(fo?'В бесплатной версии поиск недоступен':'Без доступа в интернет')+'">'+ic('langoff',15)+'</span>';
-        h+='<button class="pi'+(v===cur.model?' sel':'')+'" data-m="'+esc(v)+'" aria-selected="'+(v===cur.model)+'"><span>'+esc(m)+'</span><span class="pi-meta">'+wHtml+'</span></button>';
+        const v=p.id+'|'+m,ws=webSpec(p.id,m),on=isWebOn(p.id,m);
+        const cls=!ws?'unavail':ws.tier==='native'?'native':(on?'on':'');
+        const ico=(!ws||(!on&&ws.tier!=='native'))?'langoff':'lang';
+        const lbl=!ws?'Модель без веб-поиска':ws.tier==='native'?'Веб-поиск встроен в модель':(on?'Выключить веб-поиск':'Включить веб-поиск');
+        h+='<div class="pi pi-m'+(v===cur.model?' sel':'')+'">'+
+          '<button type="button" class="pi-pick" data-m="'+esc(v)+'" aria-selected="'+(v===cur.model)+'"><span>'+esc(m)+'</span></button>'+
+          '<button type="button" class="pi-wbtn'+(cls?' '+cls:'')+'" data-mweb="'+esc(v)+'" aria-pressed="'+on+'" aria-label="'+esc(lbl)+'" title="'+esc(lbl)+'">'+ic(ico,16)+'</button>'+
+        '</div>';
       });
     });
   }
@@ -1942,8 +1798,25 @@ function closePicker(){if(!popOpen)return;popOpen=false;$('#pop').classList.remo
 $('#btnModel').addEventListener('click',()=>popOpen?closePicker():openPicker());
 $('#pop').addEventListener('click',e=>{
   if(e.target.id==='pop'){closePicker();return}
+  const wb=e.target.closest('[data-mweb]');
+  if(wb){
+    const v=wb.dataset.mweb,pm=splitM(v),ws=webSpec(pm[0],pm[1]);
+    if(!ws){hap('light');toast('Эта модель не поддерживает веб-поиск');return}
+    if(ws.tier==='native'){hap('light');toast('Поиск встроен в саму модель');return}
+    const next=!isWebOn(pm[0],pm[1]);
+    setWebOn(pm[0],pm[1],next);
+    wb.classList.toggle('on',next);
+    wb.setAttribute('aria-pressed',String(next));
+    const lbl=next?'Выключить веб-поиск':'Включить веб-поиск';
+    wb.setAttribute('aria-label',lbl);wb.title=lbl;
+    wb.innerHTML=ic(next?'lang':'langoff',16);
+    if(cur&&cur.model===v)syncWebBtn();
+    hap();
+    toast((next?'Веб-поиск включён':'Веб-поиск выключен')+' · '+modelLabel(v));
+    return;
+  }
   const b=e.target.closest('[data-m]');
-  if(b){const changed=cur.model!==b.dataset.m,hadPaid=paidWeb;cur.model=b.dataset.m;S.lastModel=cur.model;if(changed)paidWeb=false;save();closePicker();renderTop();if(changed&&hadPaid)toast('Веб-поиск сброшен для новой модели');hap();return}
+  if(b){cur.model=b.dataset.m;S.lastModel=cur.model;save();closePicker();renderTop();hap();return}
   if(e.target.closest('[data-go]')){closePicker();openSettings()}
 });
 

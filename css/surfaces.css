@@ -153,6 +153,8 @@
 /* Выбор модели: мягкое объёмное выделение без галочки */
 .pi{padding:11px 16px;margin:3px 0;transition:background .16s ease,box-shadow .16s ease,transform .14s ease}
 .pi:active{transform:scale(.98)}
+.pi.pi-m{padding:4px 5px 4px 16px}
+.pi.pi-m:active{transform:none}
 .pi.sel{background:var(--sel-bg);box-shadow:var(--sel-sh);font-weight:600;color:#fff}
 :root[data-theme="light"] .pi.sel{background:var(--sel-bg);box-shadow:var(--sel-sh);color:var(--text)}
 .ci{padding:0 6px 0 15px;margin:3px 0;transition:background .16s ease,box-shadow .16s ease}
