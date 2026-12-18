@@ -1,0 +1,50 @@
+# Конфигурация Cloudflare Worker (Cloudflare Workers Git Integration, Root directory: Worker/)
+# Замените плейсхолдеры <...> реальными значениями вашей базы D1 в Cloudflare.
+# Секреты (TELEGRAM_BOT_TOKEN, ENCRYPTION_SECRET, WEBHOOK_SECRET, GITHUB_TOKEN)
+# НЕ хранятся в этом файле — задавайте их через Cloudflare Dashboard или `wrangler secret put`.
+
+name = "tg-ai-api"
+main = "src/index.js"
+compatibility_date = "2025-05-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "<D1_DATABASE_NAME>"
+database_id = "<D1_DATABASE_ID>"
+
+[vars]
+# Обязательные / основные переменные окружения (можно переопределить в Cloudflare Dashboard):
+# ADMIN_ID = "<TELEGRAM_ADMIN_ID>"
+GITHUB_REPO = "itsalexoncc-cell/tg-ai-chat"
+GITHUB_BRANCH = "main"
+# Необязательные переключатели поведения:
+# STRICT_HOLD = "1"
+# ENFORCE_MODELS = "1"
+# ENFORCE_CODE_TARGET = "0"
+# CRON_BATCHES = "1"
+# BATCH_SIZE = "20"
+
+# Необязательный Cron Trigger (дорассылка незавершённых рассылок раз в минуту):
+# [triggers]
+# crons = ["* * * * *"]
+
+# Необязательный Rate Limiter binding (если настроен в аккаунте Cloudflare):
+# [[unsafe.bindings]]
+# name = "RATE_LIMITER"
+# type = "ratelimit"
+# namespace_id = "<RATELIMIT_NAMESPACE_ID>"
+# simple = { limit = 60, period = 60 }
+
+# Окружение разработки (tg-ai-api-dev) — используется при `wrangler deploy --env dev`
+[env.dev]
+name = "tg-ai-api-dev"
+
+[[env.dev.d1_databases]]
+binding = "DB"
+database_name = "<DEV_D1_DATABASE_NAME>"
+database_id = "<DEV_D1_DATABASE_ID>"
+
+[env.dev.vars]
+# ADMIN_ID = "<TELEGRAM_ADMIN_ID>"
+GITHUB_REPO = "itsalexoncc-cell/tg-ai-chat"
+GITHUB_BRANCH = "dev"

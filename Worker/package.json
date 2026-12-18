@@ -1,0 +1,16 @@
+{
+  "name": "tg-ai-chat-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "deploy:dev": "wrangler deploy --env dev",
+    "dry-run": "wrangler deploy --dry-run --outdir=.wrangler/dry-run",
+    "check": "node -e \"import('fs').then(async fs=>{const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(d+'/'+e.name):e.name.endsWith('.js')?[d+'/'+e.name]:[]);const files=walk('src');const {execFileSync}=await import('child_process');for(const f of files)execFileSync(process.execPath,['--check',f],{stdio:'inherit'});console.log('Syntax OK:',files.length,'files')})\""
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

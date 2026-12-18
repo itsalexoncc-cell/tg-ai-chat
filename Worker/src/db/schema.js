@@ -1,0 +1,81 @@
+import { logErr } from "../core/http.js";
+
+/* ---------- схема БД (создаётся автоматически при первом обращении) ---------- */
+let schemaReady = false;
+
+export async function ensureSchema(env) {
+  if (schemaReady) return;
+  await env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS users (telegram_user_id TEXT PRIMARY KEY, first_name TEXT, username TEXT, language_code TEXT, blocked INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP, last_seen TEXT DEFAULT CURRENT_TIMESTAMP)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS broadcasts (id TEXT PRIMARY KEY, client_token TEXT UNIQUE, title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', media TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'sending', total INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, lock_until INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at INTEGER NOT NULL, finished_at INTEGER)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS broadcast_recipients (broadcast_id TEXT NOT NULL, user_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', PRIMARY KEY (broadcast_id, user_id))"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_recipients_status ON broadcast_recipients (broadcast_id, status)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS setup_codes (code TEXT PRIMARY KEY, payload TEXT NOT NULL, iv TEXT NOT NULL, provider TEXT, note TEXT, max_uses INTEGER NOT NULL DEFAULT 1, uses INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_managed (telegram_user_id TEXT PRIMARY KEY, code TEXT, payload TEXT NOT NULL, iv TEXT NOT NULL, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_managed_code ON user_managed (code)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, first_name TEXT, username TEXT, type TEXT NOT NULL DEFAULT 'review', text TEXT NOT NULL, anonymous INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new', created_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback (created_at DESC)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_feedback_user_time ON feedback (user_id, created_at)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_balances (telegram_user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, reserved INTEGER NOT NULL DEFAULT 0, total_granted INTEGER NOT NULL DEFAULT 0, total_spent INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS credit_transactions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, amount INTEGER NOT NULL, balance_after INTEGER NOT NULL, meta TEXT, created_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_tx_user_time ON credit_transactions (user_id, created_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS usage_logs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0, credits_charged INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'ok', created_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_usage_user_time ON usage_logs (user_id, created_at DESC)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_usage_time ON usage_logs (created_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS model_pricing (model TEXT PRIMARY KEY, price_in REAL NOT NULL DEFAULT 1, price_out REAL NOT NULL DEFAULT 1, cost_in_usd REAL NOT NULL DEFAULT 0, cost_out_usd REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, package_id TEXT NOT NULL, credits INTEGER NOT NULL, stars INTEGER NOT NULL, usd_value REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', is_test INTEGER NOT NULL DEFAULT 0, tg_charge_id TEXT, created_at INTEGER NOT NULL, paid_at INTEGER)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_payments_user_time ON payments (user_id, created_at DESC)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_payments_status_time ON payments (status, created_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS patch_history (id TEXT PRIMARY KEY, message TEXT NOT NULL, commit_sha TEXT, parent_sha TEXT, files TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'applied', created_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_keys (telegram_user_id TEXT NOT NULL, provider TEXT NOT NULL, encrypted_key TEXT NOT NULL, iv TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (telegram_user_id, provider))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS setup_redemptions (code TEXT NOT NULL, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (code, user_id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_state (telegram_user_id TEXT PRIMARY KEY, payload TEXT NOT NULL, iv TEXT NOT NULL, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_chats (telegram_user_id TEXT NOT NULL, chat_id TEXT NOT NULL, payload TEXT NOT NULL, iv TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (telegram_user_id, chat_id))"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_chats_user_time ON user_chats (telegram_user_id, updated_at DESC)")
+  ]);
+  // однократный перенос уже существующих пользователей (у кого сохранены ключи)
+  try {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO users (telegram_user_id) SELECT DISTINCT telegram_user_id FROM user_keys"
+    ).run();
+  } catch {}
+  // миграции для уже существующей таблицы setup_codes
+  try { await env.DB.prepare("ALTER TABLE setup_codes ADD COLUMN target_user_id TEXT").run(); } catch {}
+  try { await env.DB.prepare("ALTER TABLE setup_codes ADD COLUMN request_id TEXT").run(); } catch {}
+  try { await env.DB.prepare("ALTER TABLE setup_codes ADD COLUMN initial_credits INTEGER NOT NULL DEFAULT 0").run(); } catch {}
+  // однократная очистка старых записей балансов @itsalexon и @tvoipupsik8 и синхронизация total_granted
+  try {
+    const cleaned = await env.DB.prepare("SELECT value FROM app_config WHERE key = 'cleanup_v14_legacy_balances'").first();
+    if (!cleaned) {
+      const { results: legacyU } = await env.DB.prepare(
+        "SELECT telegram_user_id FROM users WHERE LOWER(REPLACE(COALESCE(username, ''), '@', '')) IN ('itsalexon', 'tvoipupsik8')"
+      ).all();
+      const cOps = [
+        env.DB.prepare("INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES ('cleanup_v14_legacy_balances', '1', CURRENT_TIMESTAMP)")
+      ];
+      for (const u of (legacyU || [])) {
+        cOps.push(env.DB.prepare("DELETE FROM user_balances WHERE telegram_user_id = ?").bind(u.telegram_user_id));
+        cOps.push(env.DB.prepare("DELETE FROM credit_transactions WHERE user_id = ?").bind(u.telegram_user_id));
+        cOps.push(env.DB.prepare("DELETE FROM user_managed WHERE telegram_user_id = ?").bind(u.telegram_user_id));
+      }
+      cOps.push(env.DB.prepare("UPDATE user_balances SET total_granted = balance + total_spent WHERE total_granted > balance + total_spent"));
+      await env.DB.batch(cOps);
+    }
+  } catch {}
+  // однократное заполнение списка уже выполненных активаций (чтобы старые коды нельзя было применить повторно ради кредитов)
+  try {
+    const bf = await env.DB.prepare("SELECT value FROM app_config WHERE key = 'backfill_redemptions_v22'").first();
+    if (!bf) {
+      await env.DB.batch([
+        env.DB.prepare("INSERT OR IGNORE INTO setup_redemptions (code, user_id, created_at) SELECT code, telegram_user_id, updated_at FROM user_managed WHERE code IS NOT NULL AND code != ''"),
+        env.DB.prepare(
+          "INSERT OR IGNORE INTO setup_redemptions (code, user_id, created_at) " +
+          "SELECT c, user_id, created_at FROM (SELECT CASE WHEN json_valid(meta) THEN json_extract(meta, '$.code') END AS c, user_id, created_at FROM credit_transactions WHERE type = 'grant') WHERE c IS NOT NULL AND c != ''"
+        ),
+        env.DB.prepare("INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES ('backfill_redemptions_v22', '1', CURRENT_TIMESTAMP)")
+      ]);
+    }
+  } catch (e) { logErr("schema.backfill", e); }
+  schemaReady = true;
+}
