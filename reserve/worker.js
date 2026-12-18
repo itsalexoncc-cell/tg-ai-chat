@@ -1,9 +1,42 @@
+/* VEYRA worker v22
+   Релиз 1: логирование, кэш ключа шифрования, атомарные платежи/начисления, идемпотентная активация кодов,
+            throttle touchUser, убран .github/workflows из белого списка патчей, таблицы user_keys/setup_redemptions.
+   Релиз 2: биллинг — резерв по оценке запроса, ограничение max_tokens, белый список моделей, цена по модели (model_pricing).
+   Релиз 3: откат патчей только по файлам патча (с проверкой конфликтов), защита кошельков платящих при purge.
+   Переключатели (Variables в Cloudflare, все необязательные):
+     STRICT_HOLD=0            — вернуть старый резерв 2000 кредитов без оценки запроса
+     ENFORCE_MODELS=0         — не проверять белый список моделей
+     TEST_MODE_ADMIN_ONLY=1   — тестовая оплата только для админа
+     ENFORCE_CODE_TARGET=1    — персональный код может применить только указанный пользователь
+     CRON_BATCHES=N           — сколько пачек рассылки обрабатывать за один запуск cron (по умолчанию 1)
+     RATE_LIMITER             — необязательный ratelimit-биндинг Cloudflare */
 const ALLOWED_ORIGIN = "https://itsalexoncc-cell.github.io";
 const APP_URL = "https://itsalexoncc-cell.github.io/tg-ai-chat/";
 const CORS_METHODS = "GET, POST, PUT, DELETE, OPTIONS";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function logErr(where, e) {
+  try { console.error("[" + where + "]", (e && e.stack) || (e && e.message) || String(e)); } catch {}
+}
+
+function safeEq(a, b) {
+  a = String(a || ""); b = String(b || "");
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+/* Необязательный лимитер: работает только если в wrangler добавлен ratelimit-биндинг RATE_LIMITER, иначе ничего не ограничивает */
+async function rateLimited(env, key) {
+  try {
+    if (!env.RATE_LIMITER || typeof env.RATE_LIMITER.limit !== "function") return false;
+    const r = await env.RATE_LIMITER.limit({ key });
+    return !!r && r.success === false;
+  } catch { return false; }
+}
 
 function response(data, status = 200, origin = ALLOWED_ORIGIN) {
   return new Response(JSON.stringify(data), {
@@ -55,7 +88,7 @@ async function verifyTelegram(initData, botToken) {
   params.delete("hash");
 
   const dataCheckString = [...params.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([key, value]) => `${key}=${value}`)
     .join("\n");
 
@@ -95,7 +128,17 @@ async function authUser(request, env) {
   return { user, userId, isAdmin };
 }
 
-async function encryptionKey(secret) {
+const _encKeyCache = new Map();
+function encryptionKey(secret) {
+  let p = _encKeyCache.get(secret);
+  if (!p) {
+    p = deriveEncryptionKey(secret).catch(e => { _encKeyCache.delete(secret); throw e; });
+    _encKeyCache.set(secret, p);
+  }
+  return p;
+}
+
+async function deriveEncryptionKey(secret) {
   const material = await crypto.subtle.importKey(
     "raw", encoder.encode(secret), "HKDF", false, ["deriveKey"]
   );
@@ -171,7 +214,9 @@ async function ensureSchema(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, package_id TEXT NOT NULL, credits INTEGER NOT NULL, stars INTEGER NOT NULL, usd_value REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', is_test INTEGER NOT NULL DEFAULT 0, tg_charge_id TEXT, created_at INTEGER NOT NULL, paid_at INTEGER)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_payments_user_time ON payments (user_id, created_at DESC)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_payments_status_time ON payments (status, created_at DESC)"),
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS patch_history (id TEXT PRIMARY KEY, message TEXT NOT NULL, commit_sha TEXT, parent_sha TEXT, files TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'applied', created_at INTEGER NOT NULL)")
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS patch_history (id TEXT PRIMARY KEY, message TEXT NOT NULL, commit_sha TEXT, parent_sha TEXT, files TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'applied', created_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_keys (telegram_user_id TEXT NOT NULL, provider TEXT NOT NULL, encrypted_key TEXT NOT NULL, iv TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (telegram_user_id, provider))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS setup_redemptions (code TEXT NOT NULL, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (code, user_id))")
   ]);
   // однократный перенос уже существующих пользователей (у кого сохранены ключи)
   try {
@@ -202,6 +247,20 @@ async function ensureSchema(env) {
       await env.DB.batch(cOps);
     }
   } catch {}
+  // однократное заполнение списка уже выполненных активаций (чтобы старые коды нельзя было применить повторно ради кредитов)
+  try {
+    const bf = await env.DB.prepare("SELECT value FROM app_config WHERE key = 'backfill_redemptions_v22'").first();
+    if (!bf) {
+      await env.DB.batch([
+        env.DB.prepare("INSERT OR IGNORE INTO setup_redemptions (code, user_id, created_at) SELECT code, telegram_user_id, updated_at FROM user_managed WHERE code IS NOT NULL AND code != ''"),
+        env.DB.prepare(
+          "INSERT OR IGNORE INTO setup_redemptions (code, user_id, created_at) " +
+          "SELECT c, user_id, created_at FROM (SELECT CASE WHEN json_valid(meta) THEN json_extract(meta, '$.code') END AS c, user_id, created_at FROM credit_transactions WHERE type = 'grant') WHERE c IS NOT NULL AND c != ''"
+        ),
+        env.DB.prepare("INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES ('backfill_redemptions_v22', '1', CURRENT_TIMESTAMP)")
+      ]);
+    }
+  } catch (e) { logErr("schema.backfill", e); }
   schemaReady = true;
 }
 
@@ -217,6 +276,12 @@ async function touchUser(env, user) {
       language_code = excluded.language_code,
       blocked = 0,
       last_seen = CURRENT_TIMESTAMP
+    WHERE users.blocked != 0
+       OR users.last_seen IS NULL
+       OR users.last_seen < datetime('now', '-10 minutes')
+       OR COALESCE(users.first_name, '') != COALESCE(excluded.first_name, '')
+       OR COALESCE(users.username, '') != COALESCE(excluded.username, '')
+       OR COALESCE(users.language_code, '') != COALESCE(excluded.language_code, '')
   `).bind(
     String(user.id),
     user.first_name || null,
@@ -524,6 +589,7 @@ async function handleThemes(request, env, url) {
 
     return response({ error: "Method not allowed" }, 405);
   } catch (e) {
+    logErr("http", e);
     return response({ error: (e && e.message) || "Server error" }, 500);
   }
 }
@@ -602,7 +668,8 @@ async function handleConfig(request, env, url) {
 
     return response({ error: "Method not allowed" }, 405);
 
-  } catch {
+  } catch (e) {
+    logErr("http", e);
     return response({ error: "Server error" }, 500);
   }
 }
@@ -1074,11 +1141,12 @@ async function handleWelcomeBonusClaim(env, cq) {
 
 async function handleWebhook(request, env) {
   if (!env.WEBHOOK_SECRET || request.method !== "POST") return new Response("Not found", { status: 404 });
-  if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) {
+  if (!safeEq(request.headers.get("X-Telegram-Bot-Api-Secret-Token"), env.WEBHOOK_SECRET)) {
     return new Response("Forbidden", { status: 403 });
   }
+  let upd = null;
   try {
-    const upd = await request.json();
+    upd = await request.json();
     await ensureSchema(env);
 
     const pcq = upd.pre_checkout_query;
@@ -1095,9 +1163,14 @@ async function handleWebhook(request, env) {
 
     const msg = upd.message;
     if (msg && msg.chat && msg.chat.type === "private" && msg.from && !msg.from.is_bot) {
-      await touchUser(env, msg.from);
+      try { await touchUser(env, msg.from); } catch (e) { logErr("webhook.touchUser", e); }
       if (msg.successful_payment) {
-        await handleSuccessfulPayment(env, msg);
+        try {
+          await handleSuccessfulPayment(env, msg);
+        } catch (e) {
+          logErr("webhook.payment", e);
+          return new Response("payment error", { status: 500 });   // Telegram повторит доставку; обработка идемпотентна
+        }
         return new Response("ok");
       }
       if (typeof msg.text === "string" && /^\/start(\s|$)/i.test(msg.text.trim())) {
@@ -1114,7 +1187,10 @@ async function handleWebhook(request, env) {
         await touchUser(env, mc.from);
       }
     }
-  } catch {}
+  } catch (e) {
+    logErr("webhook", e);
+    if (upd && upd.message && upd.message.successful_payment) return new Response("error", { status: 500 });
+  }
   return new Response("ok");
 }
 
@@ -1171,7 +1247,10 @@ async function readLimited(request, max) {
    СИСТЕМА БАЛАНСА VEYRA CREDITS И API GATEWAY
    ===================================================================== */
 const HOLD_AMOUNT = 2000;
-const STALE_HOLD_MS = 180000;
+const STALE_HOLD_MS = 600000;
+const PARSE_MAX = 2 * 1024 * 1024;     // тело больше этого размера не разбирается целиком (вложения)
+const BIG_BODY_EST_TOKENS = 20000;     // оценка входа для больших запросов с вложениями
+const DEFAULT_OUT_EST = 2000;          // оценка вывода, если клиент не передал max_tokens
 const STREAM_USAGE_PROVS = new Set(["openai", "deepseek", "openrouter", "groq", "xai", "mistral"]);
 
 /* то, что можно показать клиенту: без ключа и без адреса */
@@ -1214,23 +1293,24 @@ async function grantUserCredits(env, userId, amount, type, metaObj) {
   const add = Math.max(0, Math.round(Number(amount) || 0));
   if (!add) return await getUserCredits(env, userId, null);
   const now = Date.now();
-  await env.DB.prepare(`
-    INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, updated_at)
-    VALUES (?, ?, 0, ?, 0, ?)
-    ON CONFLICT(telegram_user_id) DO UPDATE SET
-      balance = balance + excluded.balance,
-      total_granted = total_granted + excluded.total_granted,
-      updated_at = excluded.updated_at
-  `).bind(userId, add, add, now).run();
-  const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
-  const balAfter = row ? Math.max(0, Number(row.balance) || 0) : add;
-  await env.DB.prepare(
-    "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-  ).bind(crypto.randomUUID(), userId, type || "grant", add, balAfter, JSON.stringify(metaObj || {}), now).run();
+  // баланс и запись в журнал — одной транзакцией
+  await env.DB.batch([
+    env.DB.prepare(`
+      INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, updated_at)
+      VALUES (?, ?, 0, ?, 0, ?)
+      ON CONFLICT(telegram_user_id) DO UPDATE SET
+        balance = balance + excluded.balance,
+        total_granted = total_granted + excluded.total_granted,
+        updated_at = excluded.updated_at
+    `).bind(userId, add, add, now),
+    env.DB.prepare(
+      "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, ?, ?, (SELECT balance FROM user_balances WHERE telegram_user_id = ?), ?, ?)"
+    ).bind(crypto.randomUUID(), userId, type || "grant", add, userId, JSON.stringify(metaObj || {}), now)
+  ]);
   return await getUserCredits(env, userId, null);
 }
 
-async function reserveCredits(env, userId, managedData) {
+async function reserveCredits(env, userId, managedData, want, minNeeded) {
   const now = Date.now();
   let row = await env.DB.prepare(
     "SELECT balance, reserved, updated_at FROM user_balances WHERE telegram_user_id = ?"
@@ -1258,7 +1338,9 @@ async function reserveCredits(env, userId, managedData) {
   const avail = balance - Math.max(0, Number(row.reserved) || 0);
   if (avail <= 0) return { enabled: true, insufficient: true, balance, hold: 0 };
 
-  const hold = Math.min(HOLD_AMOUNT, Math.max(1, avail));
+  // не хватает даже на вход запроса — отказываем заранее, а не уходим в минус за счёт владельца ключа
+  if (minNeeded > 0 && avail < minNeeded) return { enabled: true, insufficient: true, balance, hold: 0 };
+  const hold = Math.min(Math.max(HOLD_AMOUNT, Number(want) || 0), Math.max(1, avail));
   const claim = await env.DB.prepare(
     "UPDATE user_balances SET reserved = reserved + ?, updated_at = ? WHERE telegram_user_id = ? AND (balance - reserved) >= ?"
   ).bind(hold, now, userId, hold).run();
@@ -1267,7 +1349,7 @@ async function reserveCredits(env, userId, managedData) {
     const fresh = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
     return { enabled: true, insufficient: true, balance: fresh ? Math.max(0, Number(fresh.balance) || 0) : 0, hold: 0 };
   }
-  return { enabled: true, insufficient: false, balance, hold };
+  return { enabled: true, insufficient: false, balance, hold, available: avail };
 }
 
 async function releaseHold(env, userId, hold) {
@@ -1277,6 +1359,26 @@ async function releaseHold(env, userId, hold) {
       "UPDATE user_balances SET reserved = MAX(0, reserved - ?), updated_at = ? WHERE telegram_user_id = ?"
     ).bind(hold, Date.now(), userId).run();
   } catch {}
+}
+
+let _priceCache = { ts: 0, map: null };
+/* Множитель кредитов за токен для модели. Если модели нет в таблице model_pricing — 1:1, как раньше. */
+async function getModelPrice(env, model) {
+  try {
+    const now = Date.now();
+    if (!_priceCache.map || now - _priceCache.ts > 60000) {
+      const { results } = await env.DB.prepare("SELECT model, price_in, price_out FROM model_pricing").all();
+      const map = new Map();
+      for (const r of (results || [])) {
+        const pi = Number(r.price_in), po = Number(r.price_out);
+        map.set(String(r.model), { in: Number.isFinite(pi) && pi >= 0 ? pi : 1, out: Number.isFinite(po) && po >= 0 ? po : 1 });
+      }
+      _priceCache = { ts: now, map };
+    }
+    const hit = _priceCache.map.get(String(model || ""));
+    if (hit) return hit;
+  } catch (e) { logErr("price", e); }
+  return { in: 1, out: 1 };
 }
 
 async function settleUsage(env, { userId, hold, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status }) {
@@ -1292,7 +1394,8 @@ async function settleUsage(env, { userId, hold, provider, model, promptTokens, c
       outTok = Math.max(1, Math.ceil(outChars / 4));
     }
     // Базовый расход всегда 1:1 (1 токен провайдера = 1 VEYRA Credit)
-    const credits = Math.max(1, inTok + outTok);
+    const pr = await getModelPrice(env, model);
+    const credits = Math.max(1, Math.ceil(inTok * pr.in + outTok * pr.out));
     const pw = await getProviderWallet(env);
     const costUsd = ((inTok + outTok) * (pw.cost_per_1m_usd || 0)) / 1e6;
     const now = Date.now();
@@ -1312,7 +1415,8 @@ async function settleUsage(env, { userId, hold, provider, model, promptTokens, c
         "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, ?, ?, ?)"
       ).bind(crypto.randomUUID(), userId, -credits, balAfter, JSON.stringify({ provider, model, in: inTok, out: outTok }), now)
     ]);
-  } catch {
+  } catch (e) {
+    logErr("settleUsage", e);
     await releaseHold(env, userId, hold);
   }
 }
@@ -1370,6 +1474,54 @@ async function loadManaged(env, userId) {
   }
 }
 
+/* ---- оценка запроса для резерва кредитов ---- */
+function isBlobString(s) {
+  return /^(?:data:[^,]{0,100},)?[A-Za-z0-9+\/=\r\n]{200,}$/.test(s.slice(0, 300));
+}
+
+/* Грубая оценка входных токенов: текст / 3 символа, каждое вложение (base64) считается как 2000 токенов */
+function estimateInputTokens(obj) {
+  let chars = 0, blobs = 0, nodes = 0;
+  const walk = v => {
+    if (++nodes > 200000) return;
+    if (typeof v === "string") {
+      if (v.length > 4000 && isBlobString(v)) blobs++;
+      else chars += v.length;
+    } else if (Array.isArray(v)) {
+      for (const x of v) walk(x);
+    } else if (v && typeof v === "object") {
+      for (const k in v) walk(v[k]);
+    }
+  };
+  walk(obj);
+  return Math.ceil(chars / 3) + blobs * 2000;
+}
+
+function requestedMaxOut(p) {
+  const g = p && p.generationConfig;
+  const v = [p && p.max_tokens, p && p.max_completion_tokens, p && p.max_output_tokens, g && g.maxOutputTokens]
+    .map(Number).find(x => x > 0);
+  return v ? Math.min(Math.round(v), 200000) : 0;
+}
+
+/* Ужимает max_tokens клиента до cap, только если он уже задан. Ничего не добавляет. Возвращает true, если тело изменено. */
+function clampMaxOut(p, cap) {
+  let changed = false;
+  const fix = (o, k) => { if (o && Number(o[k]) > cap) { o[k] = cap; changed = true; } };
+  fix(p, "max_tokens"); fix(p, "max_completion_tokens"); fix(p, "max_output_tokens");
+  fix(p && p.generationConfig, "maxOutputTokens");
+  return changed;
+}
+
+/* Имена моделей из «сырого» тела (для больших запросов, которые не разбираются целиком) */
+function extractModelNames(txt) {
+  const out = [];
+  const re = /"model"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+  let m;
+  while ((m = re.exec(txt)) !== null) { out.push(m[1]); if (out.length > 50) break; }
+  return out;
+}
+
 async function managedProxy(request, env, userId, url, ctx) {
   const d = await loadManaged(env, userId);
   if (!d) return response({ error: "Системное подключение не настроено", code: "no_managed" }, 404);
@@ -1396,14 +1548,51 @@ async function managedProxy(request, env, userId, url, ctx) {
       init = { method: "GET", headers: d.key ? { Authorization: "Bearer " + d.key } : {} };
     }
   } else if (op === "chat") {
+    if (await rateLimited(env, "chat:" + userId)) return response({ error: "Слишком много запросов. Подождите немного.", code: "rate" }, 429);
     const len = parseInt(request.headers.get("Content-Length") || "0");
     if (len > PROXY_MAX_BODY) return response({ error: "Запрос слишком большой: вложения и переписка весят больше " + Math.round(PROXY_MAX_BODY / 1048576) + " МБ", code: "too_large" }, 413);
     // читаем тело целиком с жёстким ограничением: без заголовка Content-Length (chunked) лимит иначе не сработал бы
     let bodyBuf = await readLimited(request, PROXY_MAX_BODY);
     if (!bodyBuf) return response({ error: "Запрос слишком большой: вложения и переписка весят больше " + Math.round(PROXY_MAX_BODY / 1048576) + " МБ", code: "too_large" }, 413);
 
+    // небольшие запросы разбираем целиком; большие (с вложениями) не копируем в память лишний раз
+    let parsed = null, rawModels = null;
+    const bodyBytes = bodyBuf.byteLength;
+    const whitelist = (env.ENFORCE_MODELS !== "0" && Array.isArray(d.models) && d.models.length) ? d.models : null;
+    if (bodyBytes <= PARSE_MAX) {
+      try {
+        const txt = decoder.decode(bodyBuf);
+        reqChars = txt.length;
+        const pj = JSON.parse(txt);
+        if (pj && typeof pj === "object" && !Array.isArray(pj)) parsed = pj;
+      } catch {}
+    } else {
+      reqChars = Math.min(bodyBytes, 400000);
+      if (whitelist && meta.type !== "gemini") {
+        try { rawModels = extractModelNames(decoder.decode(bodyBuf)); } catch { rawModels = []; }
+      }
+    }
+
+    // белый список моделей: проверяем и модель из адреса, и модель из тела запроса
+    if (whitelist) {
+      const bodyModels = parsed ? (typeof parsed.model === "string" ? [parsed.model] : []) : (rawModels || []);
+      const all = (model ? [model] : []).concat(bodyModels);
+      const needBody = meta.type !== "gemini";
+      if (!all.length || (needBody && !bodyModels.length) || all.some(x => whitelist.indexOf(x) < 0)) {
+        return response({ error: "Эта модель недоступна для вашего подключения", code: "bad_request" }, 400);
+      }
+    }
+    if (!model) {
+      if (parsed && typeof parsed.model === "string") model = parsed.model;
+      else if (rawModels && rawModels[0]) model = rawModels[0];
+    }
+
     // проверка баланса VEYRA Credits и атомарный резерв перед отправкой провайдеру
-    billing = await reserveCredits(env, userId, d);
+    const strict = env.STRICT_HOLD !== "0";
+    const estIn = parsed ? estimateInputTokens(parsed) : BIG_BODY_EST_TOKENS;
+    const outReq = parsed ? requestedMaxOut(parsed) : 0;
+    const want = strict ? estIn + (outReq || DEFAULT_OUT_EST) : HOLD_AMOUNT;
+    billing = await reserveCredits(env, userId, d, want, strict ? estIn : 0);
     if (billing.enabled && billing.insufficient) {
       return response({
         error: "Недостаточно VEYRA Credits на балансе. Пополните баланс или примените промокод.",
@@ -1412,17 +1601,20 @@ async function managedProxy(request, env, userId, url, ctx) {
       }, 402);
     }
 
-    // для OpenAI-совместимых провайдеров просим usage в стриме, чтобы списывать по факту
-    try {
-      const txt = decoder.decode(bodyBuf);
-      reqChars = txt.length;
-      const parsed = JSON.parse(txt);
-      if (!model && typeof parsed.model === "string") model = parsed.model;
+    if (parsed) {
+      let changed = false;
+      // потолок вывода по остатку баланса: только если клиент сам задал max_tokens (иначе поведение модели не трогаем)
+      if (strict && billing.enabled && !parsed.thinking) {
+        const cap = Math.max(256, (billing.available || 0) - estIn);
+        if (clampMaxOut(parsed, cap)) changed = true;
+      }
+      // для OpenAI-совместимых провайдеров просим usage в стриме, чтобы списывать по факту
       if (billing.enabled && meta.type === "oai" && STREAM_USAGE_PROVS.has(d.provider) && parsed.stream && !parsed.stream_options) {
         parsed.stream_options = { include_usage: true };
-        bodyBuf = encoder.encode(JSON.stringify(parsed)).buffer;
+        changed = true;
       }
-    } catch {}
+      if (changed) bodyBuf = encoder.encode(JSON.stringify(parsed)).buffer;
+    }
 
     const headers = { "Content-Type": "application/json" };
     if (meta.type === "anthropic") {
@@ -1594,8 +1786,10 @@ async function handleFiles(request, env) {
     if (request.method !== "POST") return response({ error: "Method not allowed" }, 405);
     const a = await authUser(request, env);
     if (a.error) return a.error;
+    if (await rateLimited(env, "files:" + a.userId)) return response({ error: "Слишком много отправок. Подождите минуту.", code: "rate" }, 429);
     return await sendFile(request, env, a.userId);
   } catch (e) {
+    logErr("http", e);
     return response({ error: "Server error", code: "server" }, 500);
   }
 }
@@ -1624,42 +1818,79 @@ async function handleSetup(request, env, url, ctx) {
 
     // проверка кода без списания: есть ли уже системное подключение (нужно для подтверждения перезаписи)
     if (p === "/setup/check" && m === "POST") {
+      if (await rateLimited(env, "setup:" + a.userId)) return response({ error: "Слишком много попыток. Подождите минуту.", code: "rate" }, 429);
       const code = normCode((await request.json()).code);
       if (!code) return response({ error: "Неверный код" }, 400);
       const row = await env.DB.prepare(
-        "SELECT provider, initial_credits FROM setup_codes WHERE code = ? AND revoked = 0 AND uses < max_uses AND expires_at > ?"
-      ).bind(code, Date.now()).first();
-      if (!row) return response({ error: "Код недействителен, уже использован или истёк" }, 400);
+        "SELECT c.provider, c.initial_credits, c.target_user_id, c.uses, c.max_uses, " +
+        "EXISTS (SELECT 1 FROM setup_redemptions r WHERE r.code = c.code AND r.user_id = ?) AS mine " +
+        "FROM setup_codes c WHERE c.code = ? AND c.revoked = 0 AND c.expires_at > ?"
+      ).bind(a.userId, code, Date.now()).first();
+      const mine = !!(row && Number(row.mine));
+      const foreign = !!(row && env.ENFORCE_CODE_TARGET === "1" && row.target_user_id && String(row.target_user_id) !== a.userId);
+      if (!row || (!mine && (Number(row.uses) >= Number(row.max_uses) || foreign))) {
+        return response({ error: "Код недействителен, уже использован или истёк" }, 400);
+      }
       const ex = await env.DB.prepare("SELECT 1 AS x FROM user_managed WHERE telegram_user_id = ?").bind(a.userId).first();
-      return response({ provider: row.provider, initial_credits: Number(row.initial_credits) || 0, existing: !!ex });
+      // повторное применение своего кода кредитов не добавляет
+      return response({ provider: row.provider, initial_credits: mine ? 0 : (Number(row.initial_credits) || 0), existing: !!ex, already_redeemed: mine });
     }
 
     // погашение кода: данные (в том числе ключ) остаются на сервере и НЕ возвращаются клиенту
+    // Один пользователь получает кредиты по одному коду только один раз; повторное применение просто обновляет подключение.
     if (p === "/setup/redeem" && m === "POST") {
+      if (await rateLimited(env, "setup:" + a.userId)) return response({ error: "Слишком много попыток. Подождите минуту.", code: "rate" }, 429);
       const code = normCode((await request.json()).code);
       if (!code) return response({ error: "Неверный код" }, 400);
-      const r = await env.DB.prepare(
-        "UPDATE setup_codes SET uses = uses + 1 WHERE code = ? AND revoked = 0 AND uses < max_uses AND expires_at > ?"
-      ).bind(code, Date.now()).run();
-      if (!r.meta || !r.meta.changes) return response({ error: "Код недействителен, уже использован или истёк" }, 400);
+      const invalid = () => response({ error: "Код недействителен, уже использован или истёк" }, 400);
+      const now = Date.now();
+      const cm = await env.DB.prepare(
+        "SELECT payload, iv, initial_credits, target_user_id, revoked, expires_at FROM setup_codes WHERE code = ?"
+      ).bind(code).first();
+      if (!cm || cm.revoked || Number(cm.expires_at) <= now) return invalid();
+      if (env.ENFORCE_CODE_TARGET === "1" && cm.target_user_id && String(cm.target_user_id) !== a.userId) return invalid();
+
+      // «ворота»: строка в setup_redemptions создаётся атомарно, параллельные запросы не пройдут оба
+      const gate = await env.DB.prepare(
+        "INSERT OR IGNORE INTO setup_redemptions (code, user_id, created_at) VALUES (?, ?, ?)"
+      ).bind(code, a.userId, now).run();
+      const first = !!(gate.meta && gate.meta.changes);
+      if (first) {
+        const r = await env.DB.prepare(
+          "UPDATE setup_codes SET uses = uses + 1 WHERE code = ? AND revoked = 0 AND uses < max_uses AND expires_at > ?"
+        ).bind(code, now).run();
+        if (!r.meta || !r.meta.changes) {
+          await env.DB.prepare("DELETE FROM setup_redemptions WHERE code = ? AND user_id = ?").bind(code, a.userId).run();
+          return invalid();
+        }
+      }
+      let granted = false;
       try {
-        const row = await env.DB.prepare("SELECT payload, iv, initial_credits FROM setup_codes WHERE code = ?").bind(code).first();
         await env.DB.prepare(`
           INSERT INTO user_managed (telegram_user_id, code, payload, iv, updated_at) VALUES (?, ?, ?, ?, ?)
           ON CONFLICT(telegram_user_id) DO UPDATE SET code = excluded.code, payload = excluded.payload, iv = excluded.iv, updated_at = excluded.updated_at
-        `).bind(a.userId, code, row.payload, row.iv, Date.now()).run();
-        const d = JSON.parse(await decryptKey(row.payload, row.iv, env.ENCRYPTION_SECRET));
-        const initCr = Math.max(0, Number(row.initial_credits || d.initial_credits || d.limit || 0));
+        `).bind(a.userId, code, cm.payload, cm.iv, Date.now()).run();
+        const d = JSON.parse(await decryptKey(cm.payload, cm.iv, env.ENCRYPTION_SECRET));
+        const initCr = Math.max(0, Number(cm.initial_credits || d.initial_credits || d.limit || 0));
         let credits;
-        if (initCr > 0) {
+        if (first && initCr > 0) {
           credits = await grantUserCredits(env, a.userId, initCr, "grant", { code, provider: d.provider });
+          granted = true;
         } else {
           credits = await getUserCredits(env, a.userId, d);
         }
         return response(Object.assign(managedMeta(d), { credits }));
       } catch (err) {
-        // не удалось сохранить — возвращаем использование кода
-        await env.DB.prepare("UPDATE setup_codes SET uses = MAX(0, uses - 1) WHERE code = ?").bind(code).run();
+        logErr("setup.redeem", err);
+        // не удалось сохранить — возвращаем использование кода (если кредиты ещё не начислены)
+        if (first && !granted) {
+          try {
+            await env.DB.batch([
+              env.DB.prepare("UPDATE setup_codes SET uses = MAX(0, uses - 1) WHERE code = ?").bind(code),
+              env.DB.prepare("DELETE FROM setup_redemptions WHERE code = ? AND user_id = ?").bind(code, a.userId)
+            ]);
+          } catch (e2) { logErr("setup.redeem.rollback", e2); }
+        }
         return response({ error: "Не удалось применить код" }, 500);
       }
     }
@@ -1734,11 +1965,23 @@ async function handleSetup(request, env, url, ctx) {
         for (const r of (managedRes.results || [])) if (r.telegram_user_id) affected.add(String(r.telegram_user_id));
         for (const r of (txRes.results || [])) if (r.user_id) affected.add(String(r.user_id));
         if (codeRow && codeRow.target_user_id && Number(codeRow.uses) > 0) affected.add(String(codeRow.target_user_id));
+        // у тех, кто покупал кредиты за реальные Stars, кошелёк и история сохраняются
+        const paying = new Set();
+        const ids = Array.from(affected);
+        for (let i = 0; i < ids.length; i += 80) {
+          const part = ids.slice(i, i + 80);
+          const { results: pr } = await env.DB.prepare(
+            "SELECT DISTINCT user_id FROM payments WHERE status = 'paid' AND is_test = 0 AND user_id IN (" + part.map(() => "?").join(",") + ")"
+          ).bind(...part).all();
+          for (const r of (pr || [])) paying.add(String(r.user_id));
+        }
         for (const uid of affected) {
+          ops.push(env.DB.prepare("DELETE FROM user_managed WHERE telegram_user_id = ?").bind(uid));
+          if (paying.has(uid)) continue;
           ops.push(env.DB.prepare("DELETE FROM user_balances WHERE telegram_user_id = ?").bind(uid));
           ops.push(env.DB.prepare("DELETE FROM credit_transactions WHERE user_id = ?").bind(uid));
-          ops.push(env.DB.prepare("DELETE FROM user_managed WHERE telegram_user_id = ?").bind(uid));
         }
+        ops.push(env.DB.prepare("DELETE FROM setup_redemptions WHERE code = ?").bind(code));
         ops.push(env.DB.prepare("DELETE FROM setup_codes WHERE code = ?").bind(code));
       } else {
         ops.push(env.DB.prepare("UPDATE setup_codes SET revoked = 1 WHERE code = ?").bind(code));
@@ -1825,6 +2068,7 @@ async function handleSetup(request, env, url, ctx) {
 
     return response({ error: "Not found" }, 404);
   } catch (e) {
+    logErr("http", e);
     return response({ error: "Server error" }, 500);
   }
 }
@@ -1969,21 +2213,38 @@ async function handleSuccessfulPayment(env, msg) {
   const uid = String(msg.from.id);
   const now = Date.now();
   const chargeId = String(sp.telegram_payment_charge_id || "").slice(0, 200);
+  const txId = "pay:" + pid;
+  const legacy = '%"payment_id":"' + pid + '"%';
 
-  const upd = await env.DB.prepare(
-    "UPDATE payments SET status = 'paid', tg_charge_id = ?, paid_at = ? WHERE id = ? AND status = 'pending' AND is_test = 0"
-  ).bind(chargeId, now, pid).run();
-  if (!upd.meta || !upd.meta.changes) return; // защита от двойного начисления
+  // Статус платежа, баланс и запись в журнал меняются ОДНОЙ транзакцией (D1 batch атомарен).
+  // Идемпотентность: кредиты начисляются, только если для платежа ещё нет записи в журнале, поэтому повторная доставка
+  // того же сообщения от Telegram (в том числе после сбоя посреди обработки) не приведёт ни к потере, ни к двойному начислению.
+  const noTx = "AND NOT EXISTS (SELECT 1 FROM credit_transactions t WHERE t.id = ?) " +
+    "AND NOT EXISTS (SELECT 1 FROM credit_transactions t WHERE t.user_id = p.user_id AND t.type = 'purchase' AND t.meta LIKE ?)";
+  const res = await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE payments SET status = 'paid', tg_charge_id = ?, paid_at = ? WHERE id = ? AND status = 'pending' AND is_test = 0"
+    ).bind(chargeId, now, pid),
+    env.DB.prepare(
+      "INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, updated_at) " +
+      "SELECT p.user_id, p.credits, 0, p.credits, 0, ? FROM payments p " +
+      "WHERE p.id = ? AND p.status = 'paid' AND p.is_test = 0 AND p.tg_charge_id = ? " + noTx + " " +
+      "ON CONFLICT(telegram_user_id) DO UPDATE SET balance = balance + excluded.balance, total_granted = total_granted + excluded.total_granted, updated_at = excluded.updated_at"
+    ).bind(now, pid, chargeId, txId, legacy),
+    env.DB.prepare(
+      "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) " +
+      "SELECT ?, p.user_id, 'purchase', p.credits, (SELECT b.balance FROM user_balances b WHERE b.telegram_user_id = p.user_id), " +
+      "json_object('payment_id', p.id, 'package_id', p.package_id, 'stars', p.stars, 'tg_charge_id', p.tg_charge_id), ? FROM payments p " +
+      "WHERE p.id = ? AND p.status = 'paid' AND p.is_test = 0 AND p.tg_charge_id = ? " + noTx
+    ).bind(txId, now, pid, chargeId, txId, legacy)
+  ]);
+  const granted = !!(res[2] && res[2].meta && res[2].meta.changes);
+  if (!granted) return; // уже обработан раньше (или платёж не найден)
 
   const row = await env.DB.prepare("SELECT user_id, credits, stars, package_id FROM payments WHERE id = ?").bind(pid).first();
   if (!row) return;
   const targetUid = String(row.user_id || uid);
-  const creditsObj = await grantUserCredits(env, targetUid, row.credits, "purchase", {
-    payment_id: pid,
-    package_id: row.package_id,
-    stars: row.stars,
-    tg_charge_id: chargeId
-  });
+  const creditsObj = await getUserCredits(env, targetUid, null);
 
   await tgCall(env, "sendMessage", {
     chat_id: targetUid,
@@ -2019,7 +2280,8 @@ async function handlePayments(request, env, url) {
       if (!pkg) return response({ error: "Выбранный пакет недоступен" }, 400);
 
       const testMode = await getStarsTestMode(env);
-      const useTest = testMode || (a.isAdmin && body.force_test === true);
+      const testOnlyAdmin = env.TEST_MODE_ADMIN_ONLY === "1";
+      const useTest = (testMode && (!testOnlyAdmin || a.isAdmin)) || (a.isAdmin && body.force_test === true);
       const rate = await getStarUsdRate(env);
       const usdValue = Number((pkg.stars * rate).toFixed(4));
       const pid = crypto.randomUUID();
@@ -2050,7 +2312,7 @@ async function handlePayments(request, env, url) {
 
     if (p === "/payments/test-complete" && m === "POST") {
       const testMode = await getStarsTestMode(env);
-      if (!testMode && !a.isAdmin) {
+      if (!a.isAdmin && (!testMode || env.TEST_MODE_ADMIN_ONLY === "1")) {
         return response({ error: "Тестовый режим оплаты отключён" }, 403);
       }
       let body = {};
@@ -2097,6 +2359,7 @@ async function handlePayments(request, env, url) {
 
     return response({ error: "Not found" }, 404);
   } catch (e) {
+    logErr("http", e);
     return response({ error: "Server error" }, 500);
   }
 }
@@ -2468,6 +2731,7 @@ async function handleFinance(request, env, url) {
 
     return response({ error: "Not found" }, 404);
   } catch (e) {
+    logErr("http", e);
     return response({ error: "Server error" }, 500);
   }
 }
@@ -2578,7 +2842,8 @@ async function handleFeedback(request, env, url) {
     }
 
     return response({ error: "Not found" }, 404);
-  } catch {
+  } catch (e) {
+    logErr("http", e);
     return response({ error: "Server error" }, 500);
   }
 }
@@ -2588,7 +2853,7 @@ async function handleFeedback(request, env, url) {
    ===================================================================== */
 const PATCH_MAX_OPS = 60;
 const PATCH_MAX_FILES = 30;
-const PATCH_ALLOWED_PATH_RE = /^(index\.html|README\.md|theme-[a-z0-9_-]{1,50}\.css|themes\/[a-z0-9_-]{1,50}\.css|(?:css|js)\/[a-z0-9._-]{1,60}\.(?:css|js)|\.github\/workflows\/[a-z0-9._-]{1,60}\.ya?ml)$/i;
+const PATCH_ALLOWED_PATH_RE = /^(index\.html|README\.md|theme-[a-z0-9_-]{1,50}\.css|themes\/[a-z0-9_-]{1,50}\.css|(?:css|js)\/[a-z0-9._-]{1,60}\.(?:css|js))$/i;
 const PATCH_PROTECTED_DELETE = new Set(["index.html", "js/core.js", "js/admin.js", "js/init.js", "css/core.css"]);
 
 function decodeBase64Utf8(b64) {
@@ -3090,6 +3355,103 @@ async function commitAtomicPatch(env, plan) {
   return { commit_sha: newCommitSha, parent_sha: headSha };
 }
 
+/* Дерево файлов коммита: путь → {sha, mode} */
+async function ghTreeMap(env, repo, commitSha) {
+  const c = await ghApi(env, "GET", `/repos/${repo}/git/commits/${commitSha}`);
+  if (!c.ok || !c.data || !c.data.tree) throw new Error("Не удалось прочитать коммит " + String(commitSha).slice(0, 7));
+  const t = await ghApi(env, "GET", `/repos/${repo}/git/trees/${c.data.tree.sha}?recursive=1`);
+  if (!t.ok || !t.data || !Array.isArray(t.data.tree)) throw new Error("Не удалось прочитать дерево коммита " + String(commitSha).slice(0, 7));
+  if (t.data.truncated) throw new Error("Дерево репозитория слишком большое для отката");
+  const map = new Map();
+  for (const e of t.data.tree) if (e.type === "blob") map.set(e.path, { sha: e.sha, mode: e.mode });
+  return { treeSha: c.data.tree.sha, map };
+}
+
+async function ghBlobText(env, repo, sha) {
+  const r = await ghApi(env, "GET", `/repos/${repo}/git/blobs/${sha}`);
+  if (!r.ok || !r.data || typeof r.data.content !== "string") throw new Error("Не удалось прочитать файл из GitHub");
+  return decodeBase64Utf8(r.data.content);
+}
+
+/* Поднимает ?v= у перечисленных css/js в index.html (та же логика, что при автосбросе кэша в патчах) */
+function bumpAssetVersions(indexText, assetPaths) {
+  const nums = Array.from(indexText.matchAll(/\?v=(\d+)/g), m => parseInt(m[1], 10)).filter(Number.isFinite);
+  const nextV = (nums.length ? Math.max(...nums) : 41) + 1;
+  let out = indexText, bumped = 0;
+  for (const ap of assetPaths) {
+    const escAp = ap.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`((?:href|src)=["']${escAp})(?:\\?v=\\d+)?(["'])`, "g");
+    const before = out;
+    out = out.replace(re, `$1?v=${nextV}$2`);
+    if (out !== before) bumped++;
+  }
+  return { text: out, nextV, bumped };
+}
+
+/* Откат патча: возвращает ТОЛЬКО файлы этого патча к версии до него. Всё, что менялось после (в том числе руками), не трогается.
+   Если файл патча уже менялся позже — откат отклоняется, чтобы не затереть чужие правки. */
+async function revertPatch(env, repo, branch, row) {
+  let paths = [];
+  try { const arr = JSON.parse(row.files || "[]"); if (Array.isArray(arr)) paths = arr.filter(x => typeof x === "string" && PATCH_ALLOWED_PATH_RE.test(x) && !x.includes("..")); } catch {}
+  if (!paths.length || !row.commit_sha) return { status: 400, body: { error: "В записи патча нет файлов для отката" } };
+
+  const refRes = await ghApi(env, "GET", `/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
+  if (!refRes.ok || !refRes.data || !refRes.data.object) throw new Error("Не удалось прочитать ветку " + branch);
+  const headSha = refRes.data.object.sha;
+
+  const [head, patched, parent] = await Promise.all([
+    ghTreeMap(env, repo, headSha), ghTreeMap(env, repo, row.commit_sha), ghTreeMap(env, repo, row.parent_sha)
+  ]);
+
+  const entries = [], conflicts = [], assets = [];
+  let touchIndex = false;
+  for (const fp of paths) {
+    if (fp === "index.html") { touchIndex = true; continue; }
+    const h = head.map.get(fp), pt = patched.map.get(fp), pr = parent.map.get(fp);
+    const hs = h ? h.sha : null, ps = pt ? pt.sha : null, rs = pr ? pr.sha : null;
+    if (hs !== ps) { conflicts.push(fp); continue; }       // файл менялся после патча
+    if (hs === rs) continue;                                // уже совпадает с версией до патча
+    entries.push({ path: fp, mode: (pr && pr.mode) || "100644", type: "blob", sha: rs });   // sha: null удаляет файл, созданный патчем
+    if (/^(?:css|js)\/[^/]+\.(?:css|js)$/i.test(fp)) assets.push(fp);
+  }
+
+  if (touchIndex) {
+    const hI = head.map.get("index.html"), pI = patched.map.get("index.html"), rI = parent.map.get("index.html");
+    let restoredWhole = false;
+    if (hI && pI && rI) {
+      const norm = s => s.replace(/\?v=\d+/g, "?v=0");
+      const [pText, rText] = await Promise.all([ghBlobText(env, repo, pI.sha), ghBlobText(env, repo, rI.sha)]);
+      if (norm(pText) !== norm(rText)) {
+        // патч менял сам index.html, а не только ?v=
+        if (hI.sha !== pI.sha) conflicts.push("index.html");
+        else { entries.push({ path: "index.html", mode: rI.mode || "100644", type: "blob", sha: rI.sha }); restoredWhole = true; }
+      }
+    }
+    if (!restoredWhole && hI && assets.length) {
+      // index.html остаётся текущим, но у откатываемых файлов поднимается ?v=, чтобы Telegram не держал в кэше версию патча
+      const b = bumpAssetVersions(await ghBlobText(env, repo, hI.sha), assets);
+      if (b.bumped > 0) {
+        const blob = await ghApi(env, "POST", `/repos/${repo}/git/blobs`, { content: b.text, encoding: "utf-8" });
+        if (!blob.ok || !blob.data || !blob.data.sha) throw new Error("Не удалось загрузить index.html (HTTP " + blob.status + ")");
+        entries.push({ path: "index.html", mode: (hI && hI.mode) || "100644", type: "blob", sha: blob.data.sha });
+      }
+    }
+  }
+
+  if (conflicts.length) {
+    return { status: 409, body: { error: "Откат невозможен: эти файлы менялись после патча — " + conflicts.join(", ") + ". Сначала откатите более поздние патчи или исправьте файлы вручную.", conflicts } };
+  }
+  if (!entries.length) return { status: 400, body: { error: "Нечего откатывать: файлы уже совпадают с версией до патча" } };
+
+  const tree = await ghApi(env, "POST", `/repos/${repo}/git/trees`, { base_tree: head.treeSha, tree: entries });
+  if (!tree.ok || !tree.data || !tree.data.sha) throw new Error("Не удалось собрать дерево отката (HTTP " + tree.status + ")");
+  const rev = await ghApi(env, "POST", `/repos/${repo}/git/commits`, { message: "revert: " + row.message, tree: tree.data.sha, parents: [headSha] });
+  if (!rev.ok || !rev.data || !rev.data.sha) throw new Error("Не удалось создать коммит отката");
+  const upd = await ghApi(env, "PATCH", `/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, { sha: rev.data.sha, force: false });
+  if (!upd.ok) throw new Error("Не удалось обновить ветку " + branch + " — возможно, она успела измениться");
+  return { status: 200, commit_sha: rev.data.sha, head_sha: headSha };
+}
+
 async function handlePatches(request, env, url) {
   try {
     const a = await authUser(request, env);
@@ -3178,38 +3540,22 @@ async function handlePatches(request, env, url) {
       if (!row || !row.parent_sha) return response({ error: "Запись патча не найдена" }, 404);
       if (row.status !== "applied") return response({ error: "Этот патч уже откачен" }, 400);
 
-      const refRes = await ghApi(env, "GET", `/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
-      if (!refRes.ok || !refRes.data || !refRes.data.object) throw new Error("Не удалось прочитать ветку " + branch);
-      const headSha = refRes.data.object.sha;
-
-      const parentCommit = await ghApi(env, "GET", `/repos/${repo}/git/commits/${row.parent_sha}`);
-      if (!parentCommit.ok || !parentCommit.data || !parentCommit.data.tree) throw new Error("Не удалось прочитать исходный коммит для отката");
-
-      const revCommit = await ghApi(env, "POST", `/repos/${repo}/git/commits`, {
-        message: "revert: " + row.message,
-        tree: parentCommit.data.tree.sha,
-        parents: [headSha]
-      });
-      if (!revCommit.ok || !revCommit.data || !revCommit.data.sha) throw new Error("Не удалось создать коммит отката");
-
-      const updRef = await ghApi(env, "PATCH", `/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
-        sha: revCommit.data.sha,
-        force: false
-      });
-      if (!updRef.ok) throw new Error("Не удалось обновить ветку " + branch);
+      const rv = await revertPatch(env, repo, branch, row);
+      if (rv.status !== 200) return response(rv.body, rv.status);
 
       await env.DB.batch([
         env.DB.prepare("UPDATE patch_history SET status = 'reverted' WHERE id = ?").bind(row.id),
         env.DB.prepare(
           "INSERT INTO patch_history (id, message, commit_sha, parent_sha, files, status, created_at) VALUES (?, ?, ?, ?, ?, 'revert', ?)"
-        ).bind(crypto.randomUUID(), "revert: " + row.message, revCommit.data.sha, headSha, row.files || "[]", Date.now()),
+        ).bind(crypto.randomUUID(), "revert: " + row.message, rv.commit_sha, rv.head_sha, row.files || "[]", Date.now()),
         env.DB.prepare("DELETE FROM app_config WHERE key = ?").bind(THEMES_CACHE_KEY)
       ]);
-      return response({ ok: true, commit_sha: revCommit.data.sha });
+      return response({ ok: true, commit_sha: rv.commit_sha });
     }
 
     return response({ error: "Not found" }, 404);
   } catch (e) {
+    logErr("http", e);
     return response({ error: (e && e.message) || "Server error" }, 500);
   }
 }
@@ -3327,6 +3673,7 @@ export default {
       }
 
       if (request.method === "PUT") {
+        if (await rateLimited(env, "keys:" + userId)) return response({ error: "Слишком много запросов. Подождите минуту.", code: "rate" }, 429);
         const body = await request.json();
         const selectedProvider = body.provider;
         const apiKey = body.key;
@@ -3372,7 +3719,8 @@ export default {
 
       return response({ error: "Method not allowed" }, 405);
 
-    } catch {
+    } catch (e) {
+      logErr("http", e);
       return response({ error: "Server error" }, 500);
     }
   },
@@ -3380,9 +3728,17 @@ export default {
   /* Необязательный Cron Trigger (раз в минуту): дорассылает незавершённые рассылки, даже если приложение закрыто */
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
-      await ensureSchema(env);
-      const { results } = await env.DB.prepare("SELECT id FROM broadcasts WHERE status = 'sending'").all();
-      for (const r of results) await runBatch(env, r.id);
+      try {
+        await ensureSchema(env);
+        const { results } = await env.DB.prepare("SELECT id FROM broadcasts WHERE status = 'sending'").all();
+        const rounds = Math.max(1, Math.min(20, parseInt(env.CRON_BATCHES) || 1));
+        for (const r of results) {
+          for (let i = 0; i < rounds; i++) {
+            const st = await runBatch(env, r.id);
+            if (!st || st.status !== "sending" || st.busy || st.retry_after) break;
+          }
+        }
+      } catch (e) { logErr("cron", e); }
     })());
   }
 };
