@@ -108,6 +108,15 @@ function webSpec(pid,model){
     if(/embed|moderation|ocr|voxtral|codestral-mamba/i.test(id))return null;
     return {mode:'mistral-conv',tier:'opt'};
   }
+  if(p.custom){
+    if(/embedding|whisper|tts|dall-e|moderation|imagen|veo/i.test(id))return null;
+    if(/api\.deepseek\.com/.test(base))return {mode:'deepseek',tier:'opt'};
+    if(/api\.x\.ai/.test(base))return {mode:'responses',tier:'opt'};
+    if(/api\.mistral\.ai/.test(base))return {mode:'mistral-conv',tier:'opt'};
+    if(/api\.groq\.com/.test(base))return /compound/i.test(id)?{mode:'native',tier:'native'}:{mode:'groq-browser',tier:'opt'};
+    if(/api\.openai\.com/.test(base))return /search/i.test(id)?{mode:'oai-search',tier:'opt'}:{mode:'responses',tier:'opt'};
+    return {mode:'oai-search',tier:'opt'};
+  }
   return null;
 }
 function isWebOn(pid,model){
@@ -256,8 +265,21 @@ box.addEventListener('scroll',()=>{stick=box.scrollHeight-box.scrollTop-box.clie
 const scrollDown=f=>{if(f||stick)box.scrollTop=box.scrollHeight};
 /* Пока идёт ответ, отправленное сообщение закреплено у верхнего края. Закрепление держится, пока пользователь сам не прокрутил чат,
    и переустанавливается при любом изменении размеров (закрылась клавиатура, изменилась высота поля ввода и т.п.) */
-let anchored=false;
+let anchored=false,keepSpaceChat=null;
+function updateSendSpace(){
+  const sp=box.querySelector('.send-space');
+  if(!sp)return;
+  const users=box.querySelectorAll('.m.u'),lu=users[users.length-1];
+  if(!lu){sp.style.height='0px';return}
+  const off=16+(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topH'))||0);
+  const padBot=parseFloat(getComputedStyle(box).paddingBottom)||0;
+  const pairH=sp.getBoundingClientRect().top-lu.getBoundingClientRect().top;
+  const need=Math.max(0,Math.ceil(box.clientHeight-off-padBot-pairH));
+  const h=need+'px';
+  if(sp.style.height!==h)sp.style.height=h;
+}
 function anchorLast(){
+  updateSendSpace();
   const users=box.querySelectorAll('.m.u'),lu=users[users.length-1];
   if(!lu)return;
   const off=16+(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topH'))||0);   // под стеклянной шапкой
@@ -278,7 +300,10 @@ box.addEventListener('scroll',()=>{
   requestAnimationFrame(()=>{anchorQ=false;if(busy&&anchored)anchorLast()});
 },{passive:true});
 if(window.ResizeObserver){
-  const ro=new ResizeObserver(()=>{if(busy&&anchored)anchorLast()});
+  const ro=new ResizeObserver(()=>{
+    if(busy&&anchored)anchorLast();
+    else if(keepSpaceChat===cur)updateSendSpace();
+  });
   ro.observe(box);ro.observe($('#bottom'));
 }
 
@@ -316,10 +341,10 @@ function renderMsgs(){
 
     const waitHtml=(busy&&last&&G&&G.msg===m)?statusHtml(G):'<span class="dots"><i></i><i></i><i></i></span>';
     return '<div class="m a" data-i="'+i+'"><div class="b">'+(m.content?md(m.content):((m.files&&m.files.length)?'':waitHtml))+'</div>'+filesHtml(m)+(busy&&last?'':sourcesHtml(m))+act+'</div>';
-  }).join('')+(busy?'<div class="send-space"></div>':'');
+  }).join('')+((busy||keepSpaceChat===c)?'<div class="send-space"></div>':'');
 
   hydrateAtts();
-  if(busy){
+  if(busy||keepSpaceChat===c){
     anchorLast();
   }else{
     if(stick)scrollDown(true);
@@ -447,6 +472,7 @@ function paint(){
         g.tail.innerHTML=tailText?md(tailText):'';
         g.words=tailText?animWords(g.tail,g.lockedWords,g,now):g.lockedWords;
       }
+      updateSendSpace();
     }else{
       g.idx=m.content.length;   // чат не на экране — печатать нечего
     }
@@ -485,11 +511,11 @@ function finishGen(g){
   if(cur!==chat)return;
   renderTop();
   updateComposer();
-  box.querySelector('.send-space')?.remove();
   if(removed||hasFiles)renderMsgs();
   else{
     const last=box.querySelector('.m.a[data-i="'+(chat.messages.length-1)+'"]');
     if(last&&!last.querySelector('.act'))last.insertAdjacentHTML('beforeend',sourcesHtml(msg)+actHtml(msg,true));
+    updateSendSpace();
   }
   if(failed)showGenError(g);
 }
@@ -1198,7 +1224,7 @@ function hydrateAtts(){
     if(im.getAttribute('src'))return;
     const id=im.dataset.att;let u=urlCache.get(id);
     if(!u){const b=await fileGet(id);if(b)u=getUrl(id,b)}
-    if(u)im.src=u;
+    if(u){im.onload=()=>{if(keepSpaceChat===cur)updateSendSpace()};im.src=u}
     else if(im.isConnected)im.outerHTML=fileBtn({id:id,name:im.alt||'Изображение'});
   });
 }
@@ -1488,7 +1514,7 @@ async function generate(opts){
   const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:hist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
     status:(wm&&wm!=='native')?'searching':'',webMode:wm,webTier:(wm&&ws&&ws.tier!=='native')?'paid':'',opts:opts,kinds:[],saves:[],err:null,
     got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
-  G=g;busy=true;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
+  G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
   const signal=abort.signal;
   const base=mg?'':(c.base||p.base).replace(/\/+$/,'');
   let uIn=0,uOut=0,got=false,completed=false,filtered=false;
@@ -1957,7 +1983,7 @@ $('#chatList').addEventListener('click',async e=>{
     return;
   }
   stopGen();
-  cur=chat;errMsg='';closeDrawer();renderAll();stick=true;
+  keepSpaceChat=null;cur=chat;errMsg='';closeDrawer();renderAll();stick=true;
 });
 function menuSheet(chat,anchor){
   return new Promise(res=>{
