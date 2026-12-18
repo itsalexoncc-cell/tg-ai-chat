@@ -54,16 +54,16 @@ async function mediaCheck(pid,model,atts){
 }
 
 /* ---------- веб-поиск в интернете ----------
-   tier:'auto' — API с бесплатным тарифом и умным встроенным поиском (Gemini, Groq Compound): работает универсально и автоматически, без переключателя.
-   tier:'paid' — платные API / платный плагин поиска (OpenRouter, OpenAI, Claude, Grok): отдельный переключатель (по умолчанию выключен) с предупреждением.
-   null        — модели без выхода в интернет: чистые запросы без лишних параметров. */
+   tier:'auto' — API с бесплатным тарифом и умным встроенным поиском (Gemini, Groq Compound, :online, Sonar): работает автоматически.
+   tier:'paid' — модели с отдельным переключателем поиска (OpenRouter, OpenAI, Claude, xAI, DeepSeek, Mistral, Groq GPT-OSS).
+   null        — модели без выхода в интернет: чистые запросы без лишних параметров.
+   Важно: сбои поиска не блокируют модель навсегда в localStorage — используется только короткая пауза в памяти (webCool). */
 let paidWeb=false;
-const isWebFreeOff=(pid,model)=>{
-  const L=S.caps&&S.caps[capKey(pid,model)];
-  return !!(L&&L.web==='free_off');
-};
+const webCool=new Map();
+const isWebFreeOff=(pid,model)=>((webCool.get(capKey(pid,model))||0)>Date.now());
 function clearWebCaps(pid){
   const pref=pid+'|';
+  webCool.forEach((_,k)=>{if(k.indexOf(pref)===0)webCool.delete(k)});
   if(S.caps){
     let ch=false;
     Object.keys(S.caps).forEach(k=>{
@@ -77,14 +77,16 @@ function clearWebCaps(pid){
 }
 function webSpec(pid,model){
   if(!pid||!model)return null;
-  const L=S.caps&&S.caps[capKey(pid,model)];
-  if(L&&L.web===false)return null;
   const p=provOf(pid),c=S.providers[pid]||{},mg=pid==='managed',id=String(model).toLowerCase(),base=String(c.base||'').toLowerCase();
   if(p.type==='gemini'){
     if(/gemma|embedding|aqa|imagen|image|tts|audio|veo|learnlm|gemini-1\./i.test(id))return null;
     return {mode:'gemini',tier:'auto'};
   }
-  if(p.id==='groq'&&/compound/i.test(id))return {mode:'native',tier:'auto'};
+  if(p.id==='groq'){
+    if(/compound/i.test(id))return {mode:'native',tier:'auto'};
+    if(/gpt-oss-(20b|120b|safeguard-20b)/i.test(id))return {mode:'groq-browser',tier:'paid',noFee:true};
+    return null;
+  }
   if(p.id==='openrouter'||/openrouter\.ai/.test(base)){
     if(/embedding|moderation/i.test(id))return null;
     if(/:online$/i.test(id)||/^perplexity\/sonar/i.test(id))return {mode:'native',tier:'auto'};
@@ -96,22 +98,25 @@ function webSpec(pid,model){
     return {mode:'anthropic',tier:'paid'};
   }
   if(p.id==='xai'){
-    if(/image/i.test(id))return null;
-    return {mode:'xai',tier:'paid'};
+    if(/image|imagine|video/i.test(id))return null;
+    return {mode:'responses',tier:'paid'};
   }
   if(p.id==='openai'){
     if(/search/i.test(id))return {mode:'oai-search',tier:'paid'};
-    if(!mg&&(!base||/api\.openai\.com/.test(base))&&!/^(dall-e|whisper|tts|text-embedding|moderation|gpt-image)/i.test(id))return {mode:'oai-responses',tier:'paid'};
+    if((mg||!base||/api\.openai\.com/.test(base))&&!/^(dall-e|whisper|tts|text-embedding|moderation|gpt-image|sora)/i.test(id))return {mode:'responses',tier:'paid'};
     return null;
+  }
+  if(p.id==='deepseek'){
+    if(/embedding|coder/i.test(id))return null;
+    return {mode:'deepseek',tier:'paid',noFee:true};
+  }
+  if(p.id==='mistral'){
+    if(/embed|moderation|ocr|voxtral|codestral-mamba/i.test(id))return null;
+    return {mode:'mistral-conv',tier:'paid'};
   }
   return null;
 }
 const curWebSpec=()=>{const pm=cur&&cur.model?splitM(cur.model):['',''];return webSpec(pm[0],pm[1])};
-function capSetWeb(pid,model,val){
-  if(!S.caps)S.caps={};
-  const k=capKey(pid,model),c=S.caps[k]||(S.caps[k]={});
-  c.web=val;save();
-}
 function findWebModel(tierOnly){
   const a=avail();
   const score=m=>{
@@ -121,7 +126,7 @@ function findWebModel(tierOnly){
       if(isWebFreeOff(pm[0],pm[1]))return 0;
       return ws.mode==='gemini'?10:9;
     }
-    return ws.mode==='openrouter'?4:ws.mode==='oai-responses'||ws.mode==='oai-search'?3:ws.mode==='anthropic'?2:1;
+    return ws.mode==='deepseek'||ws.mode==='groq-browser'?5:ws.mode==='openrouter'?4:ws.mode==='responses'||ws.mode==='oai-search'?3:ws.mode==='anthropic'||ws.mode==='mistral-conv'?2:1;
   };
   return a.filter(m=>score(m)>0).sort((x,y)=>score(y)-score(x))[0]||'';
 }
@@ -185,7 +190,7 @@ function syncWebBtn(){
   const wic=b.querySelector('.wic');
   if(wic)wic.innerHTML=ic(ws?'lang':'langoff',20);
   b.setAttribute('aria-pressed',String(isPaid&&paidWeb));
-  b.title=isPaid?(paidWeb?'Веб-поиск включён':'Включить веб-поиск (может быть платным)'):'Эта модель без доступа в интернет';
+  b.title=isPaid?(paidWeb?'Веб-поиск включён':(ws.noFee?'Включить веб-поиск':'Включить веб-поиск (может быть платным)')):'Эта модель без доступа в интернет';
   const el=$('#inp');
   if(el)el.placeholder=(isPaid&&paidWeb)?'Спроси — найду в интернете…':'Спроси что угодно…';
   clearTimeout(webHintT);webHintT=0;
@@ -219,8 +224,9 @@ async function toggleWeb(forceOn){
   const pm=splitM(cur.model),pid=pm[0],model=pm[1],ws=webSpec(pid,model);
   if(ws&&ws.tier==='auto'){
     if(isWebFreeOff(pid,model)){
-      if(!forceOn)await infoBox('В бесплатной версии поиск недоступен','У «'+model+'» веб-поиск сейчас не работает, поэтому ответы идут в обычном режиме. Чтобы проверить поиск снова, загрузите список моделей заново в настройках.');
-      return false;
+      webCool.delete(capKey(pid,model));syncWebBtn();hap();
+      toast('Попробуем веб-поиск в следующем запросе');
+      return true;
     }
     if(!forceOn)await infoBox('Поиск работает автоматически','«'+model+'» сама обращается в интернет, когда вы спрашиваете про свежие новости, цены или события. Если поиск не пройдёт, запрос автоматически отправится как обычный.');
     return true;
@@ -230,6 +236,9 @@ async function toggleWeb(forceOn){
       paidWeb=false;syncWebBtn();hap();toast('Веб-поиск выключен');return false;
     }
     if(paidWeb)return true;
+    if(ws.noFee){
+      paidWeb=true;syncWebBtn();hap();toast('Веб-поиск включён');return true;
+    }
     return await confirmPaidWeb(pid,ws);
   }
   const autoAlt=findWebModel('auto'),paidAlt=!autoAlt?findWebModel('paid'):'';
@@ -253,7 +262,7 @@ async function toggleWeb(forceOn){
   }
   const act=await notice({icon:'web',title:'У этой модели нет доступа в интернет',
     text:'«'+model+'» ('+provName(pid)+') отвечает только по своим знаниям и не видит свежих новостей, курсов и цен.',
-    tips:['Для бесплатного автоматического поиска подключите Google Gemini (или Groq Compound).','Также веб-поиск по переключателю доступен в OpenRouter, Claude, OpenAI и Grok (может быть платным).'],
+    tips:['Для бесплатного автоматического поиска подключите Google Gemini (или Groq Compound).','Также веб-поиск по переключателю доступен в OpenRouter, OpenAI, Claude, Grok, DeepSeek, Mistral и Groq GPT-OSS.'],
     actions:[{id:'set',label:'Открыть настройки',kind:'pri'},{id:'close',label:'Понятно',kind:'ghost'}],dismiss:'close'});
   if(act==='set')openSettings();
   return false;
@@ -1581,14 +1590,13 @@ function canWebFallback(e,g){
   const k=classify(e,genCtx(g));
   if(k==='auth'&&st!==403)return false;
   if(k==='region'||k==='toolarge'||k==='context'||k==='toomany'||k==='nofiles'||k==='safety')return false;
-  if(k==='network'&&g.webMode!=='oai-responses')return false;
+  if(k==='network'&&g.webMode!=='responses'&&g.webMode!=='mistral-conv')return false;
   return true;
 }
 /* Окно с ошибкой генерации и действиями: повторить, без файлов, без поиска, другая модель… */
 async function showGenError(g){
   const info=errInfo(g.err,genCtx(g));
   if(info.kind==='nofiles'&&g.kinds.length)capSet(g.pid,g.model,g.kinds,false);   // запоминаем: эта модель не принимает такие файлы
-  if(info.kind==='noweb'&&g.webMode){capSetWeb(g.pid,g.model,false);syncWebBtn()}
   const act=await notice(info.dialog);
   const o=g.opts||{};
   if(act==='topup')openWallet();
@@ -1656,33 +1664,84 @@ async function generate(opts){
 
     const runProvider=async activeWm=>{
       const think=thinkFilter(push,()=>setGenStatus(g,'thinking'));
-      if(p.type==='oai'&&activeWm==='oai-responses'&&!mg){
-        const input=W.map(m=>({role:m.role,content:m.role==='assistant'
-          ?[{type:'output_text',text:m.text}]
-          :(m.text?[{type:'input_text',text:m.text}]:[]).concat(m.files.map(f=>f.kind==='pdf'
+      if(p.type==='oai'&&activeWm==='responses'){
+        const input=W.map(m=>m.files.length
+          ?{role:m.role,content:(m.text?[{type:'input_text',text:m.text}]:[]).concat(m.files.map(f=>f.kind==='pdf'
               ?{type:'input_file',filename:f.name||'document.pdf',file_data:'data:application/pdf;base64,'+f.data}
-              :{type:'input_image',image_url:'data:'+f.type+';base64,'+f.data}))}));
+              :{type:'input_image',image_url:'data:'+f.type+';base64,'+f.data}))}
+          :{role:m.role,content:m.text});
         const body={model:model,input:input,tools:[{type:'web_search'}],stream:true};
         if(sysPrompt())body.instructions=sysPrompt();
-        const res=await fetch(base+'/responses',{method:'POST',signal:signal,
-          headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
+        const res=mg?await managedFetch('responses',model,JSON.stringify(body),signal)
+          :await fetch(base+'/responses',{method:'POST',signal:signal,
+            headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
-        await sse(res,j=>{
-          if(j.type==='response.web_search_call.in_progress'||j.type==='response.web_search_call.searching')setGenStatus(g,'searching');
-          else if(j.type==='response.reasoning_summary_text.delta')setGenStatus(g,'thinking');
+        const onResp=j=>{
+          if(!j||typeof j!=='object')return;
+          if(j.type==='response.web_search_call.in_progress'||j.type==='response.web_search_call.searching'||j.type==='response.custom_tool_call.in_progress')setGenStatus(g,'searching');
+          else if(j.type==='response.reasoning_summary_text.delta'||j.type==='response.reasoning_text.delta')setGenStatus(g,'thinking');
           else if(j.type==='response.output_text.delta'&&j.delta)think.feed(j.delta);
-          else if(j.type==='response.output_text.annotation.added'&&j.annotation&&j.annotation.type==='url_citation')addSource(g,j.annotation.url,j.annotation.title);
+          else if(j.type==='response.output_text.annotation.added'&&j.annotation&&j.annotation.url)addSource(g,j.annotation.url,j.annotation.title);
           else if(j.type==='response.completed'&&j.response){
             const u=j.response.usage;
-            if(u){uIn=u.input_tokens||0;uOut=u.output_tokens||0;got=true}
+            if(u){uIn=u.input_tokens||u.prompt_tokens||0;uOut=u.output_tokens||u.completion_tokens||0;got=true}
             (j.response.output||[]).forEach(o=>{
-              (o.content||[]).forEach(ct=>{(ct.annotations||[]).forEach(a=>{if(a&&a.type==='url_citation')addSource(g,a.url,a.title)})});
+              (o.content||[]).forEach(ct=>{(ct.annotations||[]).forEach(a=>{if(a&&a.url)addSource(g,a.url,a.title)})});
             });
-          }else if(j.type==='response.failed'||j.type==='error'){
-            const er=new Error((j.error&&j.error.message)||(j.response&&j.response.error&&j.response.error.message)||'Ошибка API');
-            er.raw=er.message;throw er;
+          }else if(j.type==='response.failed'||j.type==='error'||j.error){
+            const er=new Error((j.error&&j.error.message)||(j.response&&j.response.error&&j.response.error.message)||pickMsg(j.error)||'Ошибка API');
+            er.raw=er.message;er.status=+(j.error&&(j.error.code||j.error.status))||0;throw er;
+          }else if(Array.isArray(j.output)){
+            j.output.forEach(o=>{(o.content||[]).forEach(ct=>{
+              if(ct&&typeof ct.text==='string')think.feed(ct.text);
+              (ct&&ct.annotations||[]).forEach(a=>{if(a&&a.url)addSource(g,a.url,a.title)});
+            })});
+            if(j.usage){uIn=j.usage.input_tokens||j.usage.prompt_tokens||0;uOut=j.usage.output_tokens||j.usage.completion_tokens||0;got=true}
           }
+        };
+        if(/application\/json/i.test(res.headers.get('content-type')||''))onResp(await res.json());
+        else await sse(res,onResp);
+      }else if(p.type==='oai'&&activeWm==='mistral-conv'){
+        const inputs=W.map(m=>{
+          const imgs=m.files.filter(f=>f.kind==='image');
+          return imgs.length
+            ?{role:m.role,content:(m.text?[{type:'text',text:m.text}]:[]).concat(imgs.map(f=>({type:'image_url',image_url:{url:'data:'+f.type+';base64,'+f.data}})))}
+            :{role:m.role,content:m.text};
         });
+        const body={model:model,inputs:inputs,tools:[{type:'web_search'}],store:false,stream:true};
+        if(sysPrompt())body.instructions=sysPrompt();
+        const res=mg?await managedFetch('conversations',model,JSON.stringify(body),signal)
+          :await fetch(base+'/conversations',{method:'POST',signal:signal,
+            headers:Object.assign({'Content-Type':'application/json','Accept':'text/event-stream'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
+        if(!res.ok)throw await apiErr(res);
+        const feedMistral=ct=>{
+          if(typeof ct==='string'){if(ct)think.feed(ct);return}
+          const arr=Array.isArray(ct)?ct:(ct&&typeof ct==='object'?[ct]:[]);
+          arr.forEach(x=>{
+            if(!x)return;
+            if(typeof x==='string'){if(x)think.feed(x)}
+            else if(x.type==='thinking')setGenStatus(g,'thinking');
+            else if(x.type==='tool_reference'&&x.url)addSource(g,x.url,x.title);
+            else if(typeof x.text==='string'&&x.text)think.feed(x.text);
+          });
+        };
+        const onMistral=j=>{
+          if(!j||typeof j!=='object')return;
+          if(j.type==='conversation.response.error'||j.type==='error'||j.error){
+            const er=new Error(j.message||pickMsg(j.error||j)||'Ошибка API');
+            er.raw=er.message;er.status=+(j.code||(j.error&&(j.error.code||j.error.status)))||0;throw er;
+          }
+          if(j.type==='tool.execution.started')setGenStatus(g,'searching');
+          else if(j.type==='message.output.delta')feedMistral(j.content);
+          else if(j.type==='conversation.response.done'){
+            if(j.usage){uIn=j.usage.prompt_tokens||0;uOut=j.usage.completion_tokens||0;got=true}
+          }else if(Array.isArray(j.outputs)){
+            j.outputs.forEach(o=>{if(o&&o.type==='message.output')feedMistral(o.content)});
+            if(j.usage){uIn=j.usage.prompt_tokens||0;uOut=j.usage.completion_tokens||0;got=true}
+          }
+        };
+        if(/application\/json/i.test(res.headers.get('content-type')||''))onMistral(await res.json());
+        else await sse(res,onMistral);
       }else if(p.type==='oai'){
         const msgs=W.map(m=>m.files.length
           ?{role:m.role,content:(m.text?[{type:'text',text:m.text}]:[]).concat(m.files.map(f=>f.kind==='pdf'
@@ -1692,9 +1751,11 @@ async function generate(opts){
         const body={model:model,messages:(sysPrompt()?[{role:'system',content:sysPrompt()}]:[]).concat(msgs),stream:true};
         if(p.usage)body.stream_options={include_usage:true};
         if(p.id==='openrouter'&&/image/i.test(model))body.modalities=['image','text'];   // модели, которые умеют рисовать
-        if(activeWm==='openrouter')body.plugins=[{id:'web'}];
+        if(activeWm==='openrouter')body.tools=[{type:'openrouter:web_search'}];
+        else if(activeWm==='openrouter-plugin')body.plugins=[{id:'web'}];
         else if(activeWm==='oai-search')body.web_search_options={};
-        else if(activeWm==='xai')body.search_parameters={mode:'on'};
+        else if(activeWm==='deepseek')body.tools=[{type:'deepseek_web_search',name:'deepseek_web_search'},{type:'deepseek_read_url',name:'deepseek_read_url'}];
+        else if(activeWm==='groq-browser')body.tools=[{type:'browser_search'}];
         const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal)
           :await fetch(base+'/chat/completions',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
@@ -1708,12 +1769,17 @@ async function generate(opts){
           const ch=j.choices&&j.choices[0];
           if(ch){
             const dl=ch.delta||ch.message||{};
+            if(activeWm&&dl.tool_calls&&dl.tool_calls.length)setGenStatus(g,'searching');
             if(dl.reasoning_content||dl.reasoning)setGenStatus(g,'thinking');
             const t=Array.isArray(dl.content)?dl.content.map(x=>(x&&(!x.type||x.type==='text'||x.type==='output_text')&&x.text)||'').join(''):(typeof dl.content==='string'?dl.content:'');
             if(t)think.feed(t);
             (dl.annotations||(ch.message&&ch.message.annotations)||[]).forEach(a=>{
               const uc=a&&(a.url_citation||a);
               if(uc&&uc.url)addSource(g,uc.url,uc.title);
+            });
+            (dl.executed_tools||(ch.message&&ch.message.executed_tools)||[]).forEach(et=>{
+              const resList=et&&et.search_results&&et.search_results.results;
+              if(Array.isArray(resList))resList.forEach(sr=>{if(sr&&sr.url)addSource(g,sr.url,sr.title)});
             });
             (dl.images||[]).forEach(im=>{
               const u=im&&((im.image_url&&im.image_url.url)||im.url),mm=/^data:([^;,]+);base64,(.+)$/.exec(u||'');
@@ -1762,7 +1828,7 @@ async function generate(opts){
             parts:m.files.map(f=>({inline_data:{mime_type:f.type,data:f.data}})).concat(m.files.length&&!m.text?[]:[{text:m.text}])})),
           generationConfig:{maxOutputTokens:Math.max(256,+S.maxTokens||4096)}};
         if(/image/i.test(model))body.generationConfig.responseModalities=['TEXT','IMAGE'];   // модели, которые умеют рисовать
-        if(activeWm==='gemini')body.tools=[{google_search:{}}];
+        if(activeWm==='gemini')body.tools=[{googleSearch:{}}];
         if(sysPrompt())body.systemInstruction={parts:[{text:sysPrompt()}]};
         const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
           {method:'POST',signal:signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -1790,29 +1856,38 @@ async function generate(opts){
 
     try{
       await runProvider(wm);
+      completed=true;
     }catch(e){
-      /* Если веб-поиск не прошёл (нет квоты/баланса на поиск, ошибка инструмента и т.п.) — сразу отправляем обычный запрос без подтверждения */
-      if(!g.stopped&&wm&&wm!=='native'&&!msg.content&&!(msg.files&&msg.files.length)&&canWebFallback(e,g)){
-        const prevCtx=genCtx(g),wasPaid=g.webTier==='paid',errKind=classify(e,prevCtx);
-        g.webMode=null;g.webTier='';g.status='';
-        if(cur===chat){
-          const idx=chat.messages.indexOf(msg);
-          const nEl=idx>=0?box.querySelector('.m.a[data-i="'+idx+'"] .b'):null;
-          if(nEl)nEl.innerHTML=statusHtml(g);
-        }
-        uIn=0;uOut=0;got=false;filtered=false;
-        await runProvider(null);
-        /* Обычный запрос прошёл: запоминаем, что именно веб-поиск сейчас не сработал */
-        if(errKind==='noweb')capSetWeb(pid,model,false);
-        else if(!wasPaid)capSetWeb(pid,model,'free_off');
-        if(wasPaid)paidWeb=false;
-        if(cur===chat){
-          syncWebBtn();
-          toast(wasPaid?'Веб-поиск не прошёл — отправлен обычный запрос':'Поиск в сети недоступен — ответ без интернета');
-        }
-      }else throw e;
+      /* OpenRouter: если модель не поддерживает инструмент openrouter:web_search, пробуем универсальный плагин web */
+      if(!g.stopped&&wm==='openrouter'&&!msg.content&&!(msg.files&&msg.files.length)&&canWebFallback(e,g)){
+        try{
+          g.webMode='openrouter-plugin';
+          uIn=0;uOut=0;got=false;filtered=false;
+          await runProvider('openrouter-plugin');
+          completed=true;
+        }catch(e2){e=e2}
+      }
+      if(!completed){
+        /* Если веб-поиск не прошёл — сразу отправляем обычный запрос, НЕ отключая поддержку поиска навсегда */
+        if(!g.stopped&&wm&&wm!=='native'&&!msg.content&&!(msg.files&&msg.files.length)&&canWebFallback(e,g)){
+          const wasPaid=g.webTier==='paid';
+          g.webMode=null;g.webTier='';g.status='';
+          if(cur===chat){
+            const idx=chat.messages.indexOf(msg);
+            const nEl=idx>=0?box.querySelector('.m.a[data-i="'+idx+'"] .b'):null;
+            if(nEl)nEl.innerHTML=statusHtml(g);
+          }
+          uIn=0;uOut=0;got=false;filtered=false;
+          await runProvider(null);
+          if(!wasPaid)webCool.set(capKey(pid,model),Date.now()+5*60*1000);
+          if(cur===chat){
+            syncWebBtn();
+            toast(wasPaid?'Веб-поиск не прошёл — отправлен обычный запрос':'Поиск в сети временно недоступен — ответ без интернета');
+          }
+          completed=true;
+        }else throw e;
+      }
     }
-    completed=true;
   }catch(e){
     if(g.stopped||(e&&e.name==='AbortError')){/* остановлено пользователем */}
     else g.err=e;
