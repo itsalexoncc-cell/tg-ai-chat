@@ -413,8 +413,8 @@ async function qLoadModels(){
     toast('Загружено моделей: '+list.length+'. Отметьте нужные галочками');
   }catch(e){showError(e,{where:'models',provider:p.name,title:'Не удалось загрузить список моделей',noNav:true})}
 }
-/* ---------- отдельная страница «Обращения» (2 вкладки: Заявки и Отзывы) ---------- */
-const FB={items:[],tab:'req',arch:false,loading:false,loaded:false,notReady:false};
+/* ---------- отдельная страница «Пользователи» (3 вкладки: Балансы, Заявки и Отзывы) ---------- */
+const FB={items:[],tab:'users',arch:false,loading:false,loaded:false,notReady:false};
 const FB_LBL={review:'Отзыв',idea:'Предложение',bug:'Ошибка',code:'Заявка на код'};
 function syncFbBadges(){
   const n=unreadFeedback>0?String(unreadFeedback):'';
@@ -558,7 +558,7 @@ function fbEntryCard(e,now){
     codeBar+extrasHtml+actsHtml+'</div>';
 }
 function fbRender(){
-  const tabsEl=$('#fbTabs'),reqPane=$('#fbReqPane'),revPane=$('#fbRevPane');
+  const tabsEl=$('#fbTabs'),balPane=$('#fbBalPane'),reqPane=$('#fbReqPane'),revPane=$('#fbRevPane');
   const reqList=$('#fbReqList'),revList=$('#fbRevList');
   const reqAllBtn=$('#fbReqReadAll'),revAllBtn=$('#fbRevReadAll');
   const unread=FB.loaded?FB.items.filter(x=>x.status!=='read').length:unreadFeedback;
@@ -571,19 +571,22 @@ function fbRender(){
   const revUnread=revs.filter(x=>x.status!=='read').length;
   /* вкладки создаём один раз и дальше меняем только класс и счётчик: кнопки не пересоздаются и не мигают */
   if(!tabsEl.firstChild)tabsEl.innerHTML=
+    '<button class="fb-tab" data-fba="tab" data-tab="users"><span>Балансы</span></button>'+
     '<button class="fb-tab" data-fba="tab" data-tab="req"><span>Заявки</span><span class="fb-tbadge" hidden></span></button>'+
     '<button class="fb-tab" data-fba="tab" data-tab="rev"><span>Отзывы</span><span class="fb-tbadge" hidden></span></button>';
-  [['req',reqUnread],['rev',revUnread]].forEach(t=>{
+  [['users',0],['req',reqUnread],['rev',revUnread]].forEach(t=>{
     const b=tabsEl.querySelector('[data-tab="'+t[0]+'"]');if(!b)return;
     b.classList.toggle('on',FB.tab===t[0]);
     const bd=b.querySelector('.fb-tbadge');
     if(bd){const v=t[1]?String(t[1]):'';if(bd.textContent!==v)bd.textContent=v;bd.hidden=!v}
   });
   const paneChanged=tabsEl.__tab!==FB.tab||tabsEl.__arch!==FB.arch;tabsEl.__tab=FB.tab;tabsEl.__arch=FB.arch;
+  if(balPane)balPane.hidden=FB.tab!=='users';
   if(reqPane)reqPane.hidden=FB.tab!=='req';
   if(revPane)revPane.hidden=FB.tab!=='rev';
   if(reqAllBtn)reqAllBtn.hidden=FB.arch||!reqUnread;
   if(revAllBtn)revAllBtn.hidden=!revUnread;
+  if(typeof renderFinUsers==='function')renderFinUsers(paneChanged&&FB.tab==='users');
 
   // Вкладка «Заявки»: активные заявки и коды отдельно, использованные/неактивные коды — в «Архив»
   const now=Date.now();
@@ -658,12 +661,17 @@ async function fbLoadRun(silent){
 }
 function openFbPage(tab){
   if(!isAdmin)return;
-  if(tab==='req'||tab==='rev')FB.tab=tab;
+  if(tab==='users'||tab==='req'||tab==='rev')FB.tab=tab;
   FB.arch=false;
-  if($('#fbPage').classList.contains('open')){fbRender();return}
+  if($('#fbPage').classList.contains('open')){
+    fbRender();
+    if(FB.tab==='users'&&typeof loadFin==='function'&&(!FIN.ts.users||Date.now()-FIN.ts.users>FIN_TTL))loadFin(!!FIN.ts.users,'users');
+    return;
+  }
   buildQSection();
   $('#fbPage').classList.add('open');pushLayer(closeFbPage);
   syncNotifySw();fbRender();
+  if(typeof loadFin==='function'&&(!FIN.ts.users||Date.now()-FIN.ts.users>FIN_TTL))loadFin(!!FIN.ts.users,'users');
   if(!FB.loaded||Date.now()-(FB.ts||0)>30000)fbLoad(true);
   if(!Q_CODES.loaded||Date.now()-(Q_CODES.ts||0)>30000)qLoad(true);
 }
@@ -680,8 +688,14 @@ function closeFbPage(){
 $('#fbBack').innerHTML=ic('back',24);
 $('#fbBack').addEventListener('click',closeFbPage);
 $('#fbRefresh').innerHTML=ic('refresh',20);
-$('#fbRefresh').addEventListener('click',()=>{hap();fbLoad(false);qLoad(false)});
+$('#fbRefresh').addEventListener('click',()=>{hap();if(typeof loadFin==='function')loadFin(false,'users');fbLoad(false);qLoad(false)});
 $('#fbPageBody').addEventListener('input',e=>{
+  if(e.target.id==='finSearch'&&typeof FIN!=='undefined'){
+    FIN.q=e.target.value;
+    if(typeof renderFinUsers==='function')renderFinUsers();
+    const s=$('#finSearch');if(s){s.focus();s.setSelectionRange(s.value.length,s.value.length)}
+    return;
+  }
   if(e.target.id!=='qFilter')return;
   const t=e.target,q=t.value.trim().toLowerCase();
   t.size=Math.max(6,t.value.length+1);
@@ -690,6 +704,16 @@ $('#fbPageBody').addEventListener('input',e=>{
 $('#fbPageBody').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='qNew'){e.preventDefault();qModelAdd()}});
 $('#fbPageBody').addEventListener('change',e=>{if(e.target.id==='qProv'){QM.all=[];QM.on=new Set();qModelsRender()}});
 $('#fbPage').addEventListener('click',async e=>{
+  const fbFin=e.target.closest('[data-fin]');
+  if(fbFin){
+    const fa=fbFin.dataset.fin;
+    if(fa==='adj')openAdjustDialog(fbFin.dataset.uid,fbFin.dataset.nm,+fbFin.dataset.dir);
+    else if(fa==='adjbyid')openAdjustDialog('','Пользователь по ID',1);
+    else if(fa==='utx')openUserTxModal(fbFin.dataset.uid,fbFin.dataset.nm);
+    else if(fa==='umodels')openUserModelsModal(fbFin.dataset.uid,fbFin.dataset.nm);
+    else if(fa==='udel'&&typeof deleteFinUser==='function')deleteFinUser(fbFin.dataset.uid,fbFin.dataset.nm,fbFin);
+    return;
+  }
   const ub=e.target.closest('[data-u]');
   if(ub){
     const ua=ub.dataset.u;
@@ -705,9 +729,9 @@ $('#fbPage').addEventListener('click',async e=>{
     }
     else if(ua==='qclearTarget'){Q_TARGET=null;qTargetRender();hap()}
     else if(ua==='qdel'){
-      const ok=await dialog({title:'Удалить код?',text:'Код '+ub.dataset.id+' пропадёт из списка. Подключение и запись о балансе пользователя, активировавшего этот код, тоже будут удалены.',ok:'Удалить',danger:true});
+      const ok=await dialog({title:'Удалить запись о коде?',text:'Запись о коде '+ub.dataset.id+' будет удалена из списка. Системное подключение и баланс пользователя не затронутся.',ok:'Удалить',danger:true});
       if(!ok)return;
-      try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id+'?purge=1');FIN.ts.stats=0;FIN.ts.users=0;qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось удалить код'})}
+      try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id+'?purge=1');qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось удалить код'})}
     }
     else if(ua==='qrev'){try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id);qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось отозвать код'})}}
     else if(ua==='ntftog'){
@@ -730,7 +754,15 @@ $('#fbPage').addEventListener('click',async e=>{
   }
   const b=e.target.closest('[data-fba]');if(!b)return;
   const a=b.dataset.fba;
-  if(a==='tab'){FB.tab=b.dataset.tab==='rev'?'rev':'req';if(FB.tab==='req')FB.arch=false;fbRender();hap()}
+  if(a==='tab'){
+    FB.tab=b.dataset.tab==='rev'?'rev':b.dataset.tab==='req'?'req':'users';
+    if(FB.tab==='req')FB.arch=false;
+    fbRender();hap();
+    if(FB.tab==='users'&&typeof loadFin==='function'){
+      if(!FIN.ts.users)loadFin(false,'users');
+      else if(Date.now()-FIN.ts.users>FIN_TTL)loadFin(true,'users');
+    }
+  }
   else if(a==='arch'){FB.arch=!FB.arch;fbRender();hap()}
   else if(a==='read'){
     const id=b.dataset.id;b.disabled=true;
@@ -794,7 +826,7 @@ $('#fbPage').addEventListener('click',async e=>{
     const cids=(b.dataset.codes||'').split(',').filter(Boolean);
     const title=rids.length&&cids.length?'Удалить заявку и код?':cids.length?'Удалить код?':'Удалить заявку?';
     const text=cids.length
-      ?(rids.length?'Заявка и код ('+cids.join(', ')+') будут удалены. Если код был использован, системное подключение и запись о балансе пользователя тоже удалятся.':'Код '+cids.join(', ')+' будет удалён вместе с подключением и записью о балансе пользователя.')
+      ?(rids.length?'Заявка и запись о коде ('+cids.join(', ')+') будут удалены. Системное подключение и баланс пользователя не затронутся.':'Запись о коде '+cids.join(', ')+' будет удалена из списка. Системное подключение и баланс пользователя не затронутся.')
       :'Заявка будет удалена из панели управления без возможности восстановления.';
     const ok=await dialog({title:title,text:text,ok:'Удалить',danger:true});
     if(!ok)return;
@@ -804,7 +836,7 @@ $('#fbPage').addEventListener('click',async e=>{
         ...cids.map(c=>upApi('DELETE','/admin/setup-codes/'+encodeURIComponent(c)+'?purge=1')),
         ...rids.map(id=>upApi('DELETE','/admin/feedback/'+encodeURIComponent(id)))
       ]);
-      if(cids.length){Q_CODES.items=Q_CODES.items.filter(x=>cids.indexOf(x.code)<0);FIN.ts.stats=0;FIN.ts.users=0}
+      if(cids.length)Q_CODES.items=Q_CODES.items.filter(x=>cids.indexOf(x.code)<0);
       if(rids.length)FB.items=FB.items.filter(x=>rids.indexOf(String(x.id))<0);
       fbRender();toast('Удалено');
     }catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось удалить запись'})}
@@ -1004,8 +1036,8 @@ function toggleThemesAcc(){
 function buildUpd(){
   if(UP.built)return;UP.built=true;
   $('#updBody').innerHTML=
-   '<h3>Монетизация</h3><button class="manbtn" data-u="openfinpage"><span>Финансы и VEYRA Credits</span><span class="chev" id="finUpdChev"></span></button>'+
-   '<h3>Обратная связь</h3><button class="manbtn" data-u="openfbpage"><span>Обращения пользователей</span><span class="mright"><span class="fb-badge" id="fbBadge" hidden></span><span class="chev" id="fbUpdChev"></span></span></button>'+
+   '<h3>Монетизация</h3><button class="manbtn" data-u="openfinpage"><span>Финансы</span><span class="chev" id="finUpdChev"></span></button>'+
+   '<h3>Пользователи</h3><button class="manbtn" data-u="openfbpage"><span>Пользователи</span><span class="mright"><span class="fb-badge" id="fbBadge" hidden></span><span class="chev" id="fbUpdChev"></span></span></button>'+
    '<h3>Обновления</h3><button class="manbtn" data-u="openrelpage"><span>Обновления</span><span class="chev" id="relUpdChev"></span></button>'+
    '<h3>Оформление</h3>'+
    '<div class="pv th-acc'+(thAccOpen?' open':'')+'" id="thAcc">'+

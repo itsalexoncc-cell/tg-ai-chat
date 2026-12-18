@@ -8,7 +8,7 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="css/core.css?v=35">
 <link rel="stylesheet" href="css/components.css?v=35">
-<link rel="stylesheet" href="css/surfaces.css?v=43">
+<link rel="stylesheet" href="css/surfaces.css?v=45">
 <link rel="stylesheet" href="css/glass.css?v=35">
 </head>
 <body>
@@ -63,11 +63,12 @@
 
   <section id="fbPage">
     <div class="fb-sticky">
-      <div class="sh"><button class="ib" id="fbBack" aria-label="Назад"></button><h2>Обращения</h2><span class="fb-badge" id="fbPageBadge" hidden></span><button class="ib" id="fbRefresh" aria-label="Обновить" style="margin-left:auto"></button></div>
+      <div class="sh"><button class="ib" id="fbBack" aria-label="Назад"></button><h2>Пользователи</h2><span class="fb-badge" id="fbPageBadge" hidden></span><button class="ib" id="fbRefresh" aria-label="Обновить" style="margin-left:auto"></button></div>
       <div class="fb-tabs" id="fbTabs"></div>
     </div>
     <div id="fbPageBody">
-      <div id="fbReqPane">
+      <div id="fbBalPane"></div>
+      <div id="fbReqPane" hidden>
         <div class="gb ntf-box ntf-inline">
           <div class="ntf-row"><div class="ntf-lbl"><b>Уведомления о заявках</b><small>Присылать в бот при новой заявке на код</small></div><button class="ntf-sw" id="ntfReq" data-u="ntftog" data-k="req" role="switch" aria-checked="true" aria-label="Уведомления о заявках"><i></i></button></div>
         </div>
@@ -103,7 +104,7 @@
 
   <section id="finPage">
     <div class="fin-sticky">
-      <div class="sh"><button class="ib" id="finBack" aria-label="Назад"></button><h2>Финансы</h2><div class="tsw fsw" id="finTestSw"><span class="ico ftest" data-fmode="1" aria-label="Тестовый режим">🧪</span><button class="sw" id="finTestToggle" role="switch" aria-checked="false" aria-label="Переключатель режима оплаты"><i></i></button><span class="ico flive" data-fmode="0" aria-label="Обычный режим Stars">⭐</span></div><button class="ib" id="finRefresh" aria-label="Обновить"></button></div>
+      <div class="sh"><button class="ib" id="finBack" aria-label="Назад"></button><h2>Финансы</h2><button class="ib" id="finRefresh" aria-label="Обновить" style="margin-left:auto"></button></div>
       <div class="fin-tabs" id="finTabs"></div>
     </div>
     <div id="finBody">
@@ -154,8 +155,8 @@
 <script defer src="js/core.js?v=44"></script>
 <script defer src="js/chat.js?v=32"></script>
 <script defer src="js/settings.js?v=32"></script>
-<script defer src="js/admin.js?v=44"></script>
-<script defer src="js/finance.js?v=32"></script>
+<script defer src="js/admin.js?v=45"></script>
+<script defer src="js/finance.js?v=45"></script>
 <script defer src="js/init.js?v=32"></script>
 </body>
 </html>

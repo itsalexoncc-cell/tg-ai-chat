@@ -1,52 +1,72 @@
 'use strict';
 /* ---------- Финансовая админ-панель (Этап 6) ---------- */
-const FIN={tab:'stats',days:30,payDays:0,stats:null,users:[],q:'',payments:[],packages:[],testMode:true,loading:false,ts:{stats:0,users:0,payments:0,packs:0},inflightAll:null,inflight:{}};const FIN_TTL=45000;
+const FIN={tab:'stats',days:30,payDays:0,stats:null,users:[],q:'',payments:[],packages:[],loading:false,ts:{stats:0,users:0,payments:0,packs:0},inflightAll:null,inflight:{}};const FIN_TTL=45000;
 const FIN_PERS=[[1,'Сегодня'],[7,'7 дней'],[30,'30 дней'],[0,'Всё время']];
 const fmtUsd=n=>{const v=Number(n)||0,a=Math.abs(v);return (v<0?'−':'')+'$'+a.toFixed(a>0&&a<1?4:2)};
 
-function syncFinTestSw(){
-  const sw=$('#finTestSw'),bt=$('#finTestToggle');
-  if(!sw)return;
-  const live=!FIN.testMode;
-  sw.classList.toggle('live',live);
-  sw.classList.toggle('rdy',!!(FIN.ts.stats||FIN.ts.packs||FIN.ts.payments||FIN.ts.users||FIN.tried));
-  if(bt){
-    bt.setAttribute('aria-checked',String(live));
-    bt.setAttribute('aria-label',live?'Обычный режим Stars':'Тестовый режим оплаты');
-  }
-}
-let finModeBusy=false;
-async function setFinTestMode(nextTest){
-  nextTest=!!nextTest;
-  if(finModeBusy||nextTest===FIN.testMode)return;
-  finModeBusy=true;
-  const prev=FIN.testMode;
-  FIN.testMode=nextTest;
-  if(FIN.stats)FIN.stats.test_mode=FIN.testMode;
-  syncFinTestSw();hap();
-  try{
-    const j=await upApi('PUT','/admin/finance/test-mode',{enabled:nextTest});
-    FIN.testMode=!!j.test_mode;
-    if(FIN.stats)FIN.stats.test_mode=FIN.testMode;
-    WAL.ts=0;if(WAL.data)WAL.data.test_mode=FIN.testMode;if(S.walMeta)S.walMeta.test_mode=FIN.testMode;save();
-    syncFinTestSw();if(FIN.tab==='packs'&&$('#finPage').classList.contains('open'))renderFin();
-    toast(FIN.testMode?'🧪 Тестовый режим оплаты включён':'⭐ Обычный режим Telegram Stars включён!');
-  }catch(err){
-    FIN.testMode=prev;
-    if(FIN.stats)FIN.stats.test_mode=prev;
-    syncFinTestSw();
-    showError(err,{where:'cloud',title:'Не удалось переключить режим',noNav:true});
-  }
-  finModeBusy=false;
-}
 function renderFinTabs(){
   const el=$('#finTabs');if(!el)return;
-  const tabs=[['stats','Сводка'],['users','Балансы'],['payments','Оплаты'],['packs','Пакеты']];
+  const tabs=[['stats','Сводка'],['payments','Оплаты'],['packs','Пакеты']];
   if(!el.firstChild)el.innerHTML=tabs.map(t=>'<button class="fin-tab" data-fin="tab" data-t="'+t[0]+'">'+t[1]+'</button>').join('');
   el.querySelectorAll('.fin-tab').forEach(b=>b.classList.toggle('on',b.dataset.t===FIN.tab));
 }
+function renderFinUsers(forceFade){
+  const el=$('#fbBalPane');if(!el)return;
+  const q=(FIN.q||'').trim().toLowerCase();
+  const list=(FIN.users||[]).filter(u=>!q||String(u.user_id).indexOf(q)>=0||String(u.first_name||'').toLowerCase().indexOf(q)>=0||String(u.username||'').toLowerCase().indexOf(q)>=0);
+  const html=
+    '<div class="row" style="margin:2px 0 12px;gap:8px">'+
+      '<label class="search" style="flex:1"><span>'+ic('search',16)+'</span><input id="finSearch" value="'+esc(FIN.q)+'" placeholder="Поиск по имени, @username, ID" autocomplete="off"></label>'+
+      '<button class="btn pri sm" data-fin="adjbyid" style="height:44px;padding:0 14px;white-space:nowrap">+ По ID</button>'+
+    '</div>'+
+    (FIN.loading&&!FIN.ts.users?skel([110,110,110]):
+      !list.length?'<div class="fb-empty">Пользователи не найдены.</div>':
+      list.map(u=>{
+        const nm=u.first_name||('ID '+u.user_id);
+        const sub=[u.username?'@'+String(u.username).replace(/^@/,''):'','ID '+u.user_id,u.has_managed?'промокод':'свой API'].filter(Boolean).join(' · ');
+        return '<div class="fin-u"><div class="fin-u-top"><div class="fin-u-who"><b>'+esc(nm)+'</b><small>'+esc(sub)+'</small></div>'+
+          '<div class="fin-u-bal">'+fmtCr(u.balance)+'<small>потр. '+fmt(u.total_spent)+'</small></div></div>'+
+          '<div class="rc-acts">'+
+            '<button class="btn pri sm" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="1">+ Начислить</button>'+
+            '<button class="btn sm" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="-1">− Списать</button>'+
+            (u.has_managed?'<button class="btn sm" data-fin="umodels" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'">Модели</button>':'')+
+            '<button class="btn sm" data-fin="utx" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'">История</button>'+
+            '<button class="btn dan sm rc-del" data-fin="udel" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" aria-label="Удалить пользователя">'+ic('trash',15)+'</button>'+
+          '</div></div>';
+      }).join(''));
+  setHtml(el,html,forceFade?'force':true);
+}
+async function deleteFinUser(uid,name,btn){
+  const nm=name||('ID '+uid);
+  const ok=await dialog({
+    title:'Удалить пользователя?',
+    text:'У «'+nm+'» будет сброшено системное подключение, полностью удалены вся информация о пользователе, баланс, история операций и карточка. Сводка выданных кредитов обновится.',
+    ok:'Удалить',
+    danger:true
+  });
+  if(!ok)return;
+  if(btn)btn.disabled=true;
+  try{
+    await upApi('DELETE','/admin/finance/users/'+encodeURIComponent(uid)+'/balance');
+    FIN.users=(FIN.users||[]).filter(u=>String(u.user_id)!==String(uid));
+    FIN.ts.users=Date.now();
+    FIN.ts.stats=0;
+    renderFinUsers();
+    loadFin(true,'stats').catch(()=>{});
+    if(user&&String(user.id)===String(uid)){
+      WAL.ts=0;
+      syncManaged().then(()=>{save();renderTop();if(typeof renderUsageSafe==='function')renderUsageSafe();if(typeof syncDrawerWal==='function')syncDrawerWal()}).catch(()=>{});
+    }
+    hap('medium');
+    toast('Пользователь и подключение удалены');
+  }catch(err){
+    if(btn)btn.disabled=false;
+    showError(err,{where:'cloud',title:'Не удалось удалить пользователя',noNav:true});
+  }
+}
 function renderFin(){
-  renderFinTabs();syncFinTestSw();
+  if(FIN.tab==='users')FIN.tab='stats';
+  renderFinTabs();
   const el=$('#finContent');if(!el)return;
   const tabChanged=el.__tab!==FIN.tab;el.__tab=FIN.tab;
   const put=h=>{setHtml(el,h,tabChanged?'force':true)};
@@ -110,46 +130,19 @@ function renderFin(){
     return;
   }
 
-  if(FIN.tab==='users'){
-    const q=(FIN.q||'').trim().toLowerCase();
-    const list=FIN.users.filter(u=>!q||String(u.user_id).indexOf(q)>=0||String(u.first_name||'').toLowerCase().indexOf(q)>=0||String(u.username||'').toLowerCase().indexOf(q)>=0);
-    put(
-      '<div class="row" style="margin:2px 0 12px;gap:8px">'+
-        '<label class="search" style="flex:1"><span>'+ic('search',16)+'</span><input id="finSearch" value="'+esc(FIN.q)+'" placeholder="Поиск по имени, @username, ID" autocomplete="off"></label>'+
-        '<button class="btn pri sm" data-fin="adjbyid" style="height:44px;padding:0 14px;white-space:nowrap">+ По ID</button>'+
-      '</div>'+
-      (FIN.loading&&!FIN.ts.users?skel([110,110,110]):
-        !list.length?'<div class="fb-empty">Пользователи не найдены.</div>':
-        list.map(u=>{
-          const sub=[u.username?'@'+String(u.username).replace(/^@/,''):'','ID '+u.user_id,u.has_managed?'промокод':'свой API'].filter(Boolean).join(' · ');
-          return '<div class="fin-u"><div class="fin-u-top"><div class="fin-u-who"><b>'+esc(u.first_name||('ID '+u.user_id))+'</b><small>'+esc(sub)+'</small></div>'+
-            '<div class="fin-u-bal">'+fmtCr(u.balance)+'<small>потр. '+fmt(u.total_spent)+'</small></div></div>'+
-            '<div class="rc-acts">'+
-              '<button class="btn pri sm" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(u.first_name||('ID '+u.user_id))+'" data-dir="1">+ Начислить</button>'+
-              '<button class="btn sm" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(u.first_name||('ID '+u.user_id))+'" data-dir="-1">− Списать</button>'+
-              (u.has_managed?'<button class="btn sm" data-fin="umodels" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(u.first_name||('ID '+u.user_id))+'">Модели</button>':'')+
-              '<button class="btn sm" data-fin="utx" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(u.first_name||('ID '+u.user_id))+'">История</button>'+
-            '</div></div>';
-        }).join('')));
-    return;
-  }
-
   if(FIN.tab==='payments'){
     const perObj=FIN_PERS.find(x=>x[0]===FIN.payDays)||FIN_PERS[3];
     const list=FIN.payments||[];
-    const hasTests=list.some(x=>x.is_test);
     const barHtml=
       '<div class="fin-bar1">'+
         '<button class="fin-actbtn" data-fin="paypermenu"><span>'+esc(perObj[1])+'</span>'+ic('chev',15)+'</button>'+
-        (hasTests?'<button class="btn dan sm" data-fin="cleartests">Очистить тесты</button>':'')+
       '</div>';
     if(FIN.loading&&!FIN.ts.payments){putSk(barHtml+skel([66,66,66]));return}
     if(!list.length){put(barHtml+'<div class="fb-empty">Оплат за выбранный период пока нет.</div>');return}
     put(barHtml+'<div class="tx-list">'+list.map(p=>{
       const who=[p.first_name||('ID '+p.user_id),p.username?'@'+String(p.username).replace(/^@/,''):''].filter(Boolean).join(' · ');
-      const isT=!!p.is_test;
       return '<div class="tx"><div class="tx-l">'+
-        '<div style="display:flex;align-items:center;gap:6px"><b style="min-width:0">'+esc(who)+'</b><span class="pay-tag '+(isT?'test':'real')+'">'+(isT?'🧪 Тест':'⭐ Оплата')+'</span></div>'+
+        '<div style="display:flex;align-items:center;gap:6px"><b style="min-width:0">'+esc(who)+'</b><span class="pay-tag real">⭐ Оплата</span></div>'+
         '<small>'+esc(fbDate(p.paid_at||p.created_at))+' · +'+fmtCr(p.credits)+' Cr</small></div>'+
         '<div class="tx-r"><b class="pos">'+fmtCr(p.stars)+' ⭐</b><small>'+fmtUsd(p.usd_value)+'</small></div></div>';
     }).join('')+'</div>');
@@ -196,7 +189,6 @@ function renderFin(){
           '<div class="wal-unit">VEYRA Credits</div>'+
           '<div class="wal-sub"><span>Начислено: 200 000</span><span>Потрачено: 0</span></div>'+
           '<div class="bar" style="margin-top:10px"><i style="width:100%"></i></div>'+
-          (FIN.testMode?'<div class="wal-mode">🧪 Тестовый режим · реальные ⭐ не списываются</div>':'')+
         '</div>'+
         '<div class="wp-h">Пополнить через Telegram Stars</div>'+
         prevCards+
@@ -219,13 +211,12 @@ async function loadFinAll(silent){
       if(Array.isArray(j.users)){FIN.users=j.users;FIN.ts.users=now}
       if(Array.isArray(j.payments)){FIN.payments=j.payments;FIN.ts.payments=now}
       if(Array.isArray(j.packages)){FIN.packages=j.packages;FIN.ts.packs=now}
-      if(j.test_mode!=null)FIN.testMode=!!j.test_mode;
     }catch(e){
       // совместимость со старой версией воркера без /admin/finance/all
       if(e&&e.status===404){
         const now=Date.now();
         await Promise.all([
-          upApi('GET','/admin/finance/stats?days='+FIN.days).then(j=>{FIN.stats=j;FIN.testMode=!!j.test_mode;FIN.ts.stats=now}).catch(()=>{}),
+          upApi('GET','/admin/finance/stats?days='+FIN.days).then(j=>{FIN.stats=j;FIN.ts.stats=now}).catch(()=>{}),
           upApi('GET','/admin/finance/users').then(j=>{FIN.users=Array.isArray(j.items)?j.items:[];FIN.ts.users=now}).catch(()=>{}),
           upApi('GET','/admin/finance/payments?days='+FIN.payDays).then(j=>{FIN.payments=Array.isArray(j.items)?j.items:[];FIN.ts.payments=now}).catch(()=>{}),
           upApi('GET','/admin/finance/packages').then(j=>{FIN.packages=Array.isArray(j.packages)?j.packages:[];FIN.ts.packs=now}).catch(()=>{})
@@ -236,10 +227,11 @@ async function loadFinAll(silent){
     }finally{
       FIN.loading=false;FIN.inflightAll=null;FIN.tried=true;
       if(rb)rb.classList.remove('spin');
-      syncFinTestSw();
       /* открытую страницу обновляем сразу (если что-то изменилось), закрытую — тихо, в момент простоя, чтобы к открытию всё уже было готово */
       if($('#finPage')&&$('#finPage').classList.contains('open'))renderFin();
       else idle(()=>{try{renderFin()}catch(e){}});
+      if($('#fbPage')&&$('#fbPage').classList.contains('open'))renderFinUsers();
+      else idle(()=>{try{renderFinUsers()}catch(e){}});
     }
   })();
   FIN.inflightAll=p;
@@ -248,36 +240,41 @@ async function loadFinAll(silent){
 async function loadFin(silent,tabOverride){
   const tab=tabOverride||FIN.tab;
   if(FIN.inflight[tab])return FIN.inflight[tab];
-  const open=$('#finPage')&&$('#finPage').classList.contains('open');
-  const rb=$('#finRefresh');
+  const finOpen=$('#finPage')&&$('#finPage').classList.contains('open');
+  const fbOpen=$('#fbPage')&&$('#fbPage').classList.contains('open');
+  const rb=tab==='users'?$('#fbRefresh'):$('#finRefresh');
   const hasData=!!FIN.ts[tab];
   if(rb&&!silent)rb.classList.add('spin');
   FIN.loading=true;
-  if(open&&!hasData)renderFin();
+  if(tab==='users'){if(fbOpen&&!hasData)renderFinUsers()}
+  else if(finOpen&&!hasData)renderFin();
   const p=(async()=>{
     try{
       if(tab==='stats'){
         const j=await upApi('GET','/admin/finance/stats?days='+FIN.days);
-        FIN.stats=j;FIN.testMode=!!j.test_mode;FIN.ts.stats=Date.now();
+        FIN.stats=j;FIN.ts.stats=Date.now();
       }else if(tab==='users'){
         const j=await upApi('GET','/admin/finance/users');
         FIN.users=Array.isArray(j.items)?j.items:[];FIN.ts.users=Date.now();
       }else if(tab==='payments'){
         const j=await upApi('GET','/admin/finance/payments?days='+FIN.payDays);
-        FIN.payments=Array.isArray(j.items)?j.items:[];FIN.testMode=!!j.test_mode;FIN.ts.payments=Date.now();
+        FIN.payments=Array.isArray(j.items)?j.items:[];FIN.ts.payments=Date.now();
       }else if(tab==='packs'){
         const j=await upApi('GET','/admin/finance/packages');
-        FIN.packages=Array.isArray(j.packages)?j.packages:[];FIN.testMode=!!j.test_mode;FIN.ts.packs=Date.now();
+        FIN.packages=Array.isArray(j.packages)?j.packages:[];FIN.ts.packs=Date.now();
       }
     }catch(e){
       if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить данные финансов',noNav:true});
     }finally{
       FIN.loading=false;FIN.inflight[tab]=null;FIN.tried=true;
       if(rb)rb.classList.remove('spin');
-      syncFinTestSw();
-      /* открытую страницу обновляем сразу (если что-то изменилось), закрытую — тихо, в момент простоя, чтобы к открытию всё уже было готово */
-      if($('#finPage')&&$('#finPage').classList.contains('open'))renderFin();
-      else idle(()=>{try{renderFin()}catch(e){}});
+      if(tab==='users'){
+        if($('#fbPage')&&$('#fbPage').classList.contains('open'))renderFinUsers();
+        else idle(()=>{try{renderFinUsers()}catch(e){}});
+      }else{
+        if($('#finPage')&&$('#finPage').classList.contains('open'))renderFin();
+        else idle(()=>{try{renderFin()}catch(e){}});
+      }
     }
   })();
   FIN.inflight[tab]=p;
@@ -566,16 +563,8 @@ function openPkgModal(idx){
 }
 $('#finBack').innerHTML=ic('back',24);
 $('#finBack').addEventListener('click',closeFinPage);
-$('#finTestSw').addEventListener('click',e=>{
-  const m=e.target.closest('[data-fmode]');
-  if(m)setFinTestMode(m.dataset.fmode==='1');
-  else setFinTestMode(!FIN.testMode);
-});
 $('#finRefresh').innerHTML=ic('refresh',20);
 $('#finRefresh').addEventListener('click',()=>{hap();loadFinAll(false)});
-$('#finBody').addEventListener('input',e=>{
-  if(e.target.id==='finSearch'){FIN.q=e.target.value;renderFin();const s=$('#finSearch');if(s){s.focus();s.setSelectionRange(s.value.length,s.value.length)}}
-});
 $('#finPage').addEventListener('click',async e=>{
   const b=e.target.closest('[data-fin]');if(!b)return;
   const a=b.dataset.fin;
@@ -601,16 +590,6 @@ $('#finPage').addEventListener('click',async e=>{
     }catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось сохранить баланс',noNav:true})}
   }
   else if(a==='pwedit'){openProviderWalletModal()}
-  else if(a==='cleartests'){
-    const ok=await dialog({title:'Очистить тестовые оплаты?',text:'Удалятся записи о тестовых платежах из истории. Реальные платежи и балансы не затронутся.',ok:'Очистить',danger:true});
-    if(!ok)return;
-    try{await upApi('DELETE','/admin/finance/test-payments');toast('Тестовые оплаты очищены');FIN.ts.payments=0;FIN.ts.stats=0;loadFin(true,'payments');loadFin(true,'stats')}
-    catch(err){showError(err,{where:'cloud',title:'Не удалось очистить',noNav:true})}
-  }
-  else if(a==='adj'){openAdjustDialog(b.dataset.uid,b.dataset.nm,+b.dataset.dir)}
-  else if(a==='adjbyid'){openAdjustDialog('','Пользователь по ID',1)}
-  else if(a==='utx'){openUserTxModal(b.dataset.uid,b.dataset.nm)}
-  else if(a==='umodels'){openUserModelsModal(b.dataset.uid,b.dataset.nm)}
   else if(a==='pkadd'){openPkgModal(null)}
   else if(a==='pkedit'){openPkgModal(+b.dataset.i)}
   else if(a==='pkdel'){

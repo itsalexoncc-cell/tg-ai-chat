@@ -288,6 +288,8 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 /* Вкладки-облачка на странице «Обращения» и статусы единого списка заявок и кодов */
 .fb-tabs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:2px 0 10px;padding:2px 0 6px}
 .fb-tab{display:flex;align-items:center;justify-content:center;gap:7px;height:42px;padding:0 14px;border:0;border-radius:999px;font-size:14.5px;font-weight:600;color:var(--muted);background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);transition:transform .14s ease,background .16s ease,color .16s ease,box-shadow .16s ease}
+#fbPage .fb-tabs{grid-template-columns:repeat(3,1fr);gap:6px}
+#fbPage .fb-tab{padding:0 8px;gap:5px;font-size:13.5px}
 .fb-tab:active{transform:scale(.97)}
 .fb-tab.on{background:var(--pri-bg);color:#121212;box-shadow:var(--pri-sh)}
 :root[data-theme="light"] .fb-tab.on{color:#fff}
@@ -356,8 +358,6 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .wal-num{font-size:32px;font-weight:800;letter-spacing:-.02em;margin:4px 0 2px;line-height:1.15}
 .wal-unit{font-size:13px;color:var(--muted);font-weight:600}
 .wal-sub{display:flex;justify-content:center;gap:16px;margin-top:10px;font-size:12.5px;color:var(--muted)}
-.wal-mode{display:inline-flex;align-items:center;gap:6px;margin-top:10px;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:600;background:rgba(251,191,36,.16);color:#f5b942}
-:root[data-theme="light"] .wal-mode{background:#fff1d6;color:#9a5b00}
 .pkg-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 4px}
 .pkg{position:relative;display:flex;flex-direction:column;justify-content:space-between;gap:8px;padding:14px 13px;border-radius:24px;background:var(--flt-bg);box-shadow:var(--flt-sh);text-align:left;transition:transform .14s ease}
 .pkg:active{transform:scale(.97)}
@@ -405,12 +405,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .tx-sr b{display:block;font-size:13px;font-weight:600}
 .tx-sr small{display:block;font-size:11px;color:var(--muted)}
 /* Финансовая админка */
-.fsw .ico{font-size:15px;line-height:1;opacity:.42;filter:grayscale(.4);transition:opacity .2s,filter .2s,transform .2s}
-.fsw:not(.live) .ftest{opacity:1;filter:none;transform:scale(1.08)}
-.fsw.live .flive{opacity:1;filter:none;transform:scale(1.08)}
-.fsw .sw i,:root:not([data-theme="light"]) .fsw .sw i{transform:translateX(0)}
-.fsw.live .sw i,:root:not([data-theme="light"]) .fsw.live .sw i{transform:translateX(20px)}
-.fin-tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:2px 0 8px;padding:4px 0 10px}
+.fin-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:2px 0 8px;padding:4px 0 10px}
 .fin-tab{height:38px;padding:0 6px;border:0;border-radius:999px;font-size:13px;font-weight:600;color:var(--muted);background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:transform .14s ease,background .16s ease,color .16s ease}
 .fin-tab:active{transform:scale(.96)}
 .fin-tab.on{background:var(--pri-bg);color:#121212;box-shadow:var(--pri-sh)}
@@ -451,9 +446,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 :root[data-theme="light"] .fin-margin.neg{background:#fde8e8;color:#b4232b}
 .pay-tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
 .pay-tag.real{background:rgba(74,222,128,.16);color:#4ade80}
-.pay-tag.test{background:rgba(251,191,36,.16);color:#f5b942}
 :root[data-theme="light"] .pay-tag.real{background:#dff3e4;color:#1f7a3a}
-:root[data-theme="light"] .pay-tag.test{background:#fff1d6;color:#9a5b00}
 .fin-u{padding:11px 13px;border-radius:22px;background:var(--flt-bg);box-shadow:var(--flt-sh-sm);margin-bottom:9px}
 .fin-u-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .fin-u-who{min-width:0;flex:1}
