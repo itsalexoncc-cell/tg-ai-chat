@@ -1,7 +1,6 @@
 # tg-ai-chat
 
-<h2>📱 Скриншоты</h2>
-
+# 📱 Скриншоты
 <p align="center">
   <img src="screenshots/chat.png" width="18%" style="border-radius: 14px;">
   <img src="screenshots/sidebar.png" width="18%" style="border-radius: 14px;">
