@@ -1328,6 +1328,8 @@ async function attachProblems(rej,warn){
   if(rej.length){
     const one=rej.length===1;
     const unsupported=rej.some(r=>['type','media','archive','legacy','zipEmpty'].indexOf(r.why)>=0);
+    const det=['Раздел: attach'].concat(rej.map(r=>'Файл: '+(r.name||'файл')+' · причина: '+r.why+(r.ext?' (.'+r.ext+')':'')+(r.size?' · размер: '+fmtSize(r.size):'')));
+    det.push('Тип: file_attach · '+new Date().toLocaleString('ru-RU'));
     await notice({icon:'file',
       title:one?(REJ_TITLE[rej[0].why]||'Не удалось добавить файл'):'Не все файлы удалось добавить',
       text:one?rejText(rej[0]):'Эти файлы не добавлены:',
@@ -1335,6 +1337,9 @@ async function attachProblems(rej,warn){
       tips:[unsupported?'Подходят: фото (JPEG, PNG, WebP, GIF), PDF, Word/Excel/PowerPoint (.docx, .xlsx, .pptx), Apple Pages/Keynote (.pages, .key), LibreOffice (.odt, .ods, .odp), RTF, EPUB, FB2, ZIP с кодом/текстом, а также любые текстовые файлы.':null,
         rej.some(r=>r.why==='size'||r.why==='total')?'Сожмите файл или разделите его на части.':null,
         rej.some(r=>r.why==='count')?'Отправьте остальные файлы следующим сообщением.':null],
+      details:det.join('\n'),
+      errKind:'file_attach',
+      isError:true,
       actions:[{id:'ok',label:'Понятно',kind:'pri'}]});
   }
   for(const w of warn)await infoBox('Файл добавлен с оговоркой','«'+w.name+'»: '+w.msg);

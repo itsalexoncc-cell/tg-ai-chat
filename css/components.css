@@ -224,6 +224,13 @@
 .nt-det pre{margin:6px 0 8px;padding:10px;border-radius:12px;background:rgba(127,127,127,.12);white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;max-height:160px;overflow:auto;user-select:text;-webkit-user-select:text}
 .nt-btns{display:flex;flex-direction:column;gap:8px;margin-top:14px}
 .nt-btns .btn{width:100%;min-height:48px;border-radius:999px;font-size:16px;text-align:center}
+.dcard.nt.nt-sm{width:min(100%,328px);padding:20px 18px 16px;border-radius:24px}
+.dcard.nt.nt-sm .nt-ic{width:44px;height:44px;margin:0 auto 10px}
+.dcard.nt.nt-sm h4{margin:0 0 6px;font-size:17px}
+.dcard.nt.nt-sm .nt-p{margin:0 0 8px;font-size:14px;line-height:1.4}
+.dcard.nt.nt-sm .nt-list{margin:4px 0 8px;font-size:13.5px}
+.dcard.nt.nt-sm .nt-btns{gap:7px;margin-top:12px}
+.dcard.nt.nt-sm .nt-btns .btn{min-height:44px;font-size:15px}
 :root[data-theme="light"] #dlg2{background:rgba(0,0,0,.35)}
 :root[data-theme="light"] .nt-ic.warn,:root[data-theme="light"] .nt-ic.error{background:#fde8e8;color:#c62828}
 :root[data-theme="light"] .nt-ic.info,:root[data-theme="light"] .nt-ic.file,:root[data-theme="light"] .nt-ic.img,:root[data-theme="light"] .nt-ic.bot{background:#e3efff;color:#1769c2}

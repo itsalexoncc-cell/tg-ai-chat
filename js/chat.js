@@ -1415,6 +1415,9 @@ async function generate(opts){
         const a=await notice({icon:'file',title:'Не удалось извлечь текст из PDF',
           text:'Модель «'+model+'» не читает PDF напрямую, а извлечь текст из «'+pErrs.map(x=>x.name).join('», «')+'» не получилось.',
           tips:['Возможно, файл защищён паролем или повреждён. Выберите модель с нативной поддержкой PDF (Claude, Gemini, GPT) или отправьте сообщение без файла.'],
+          details:'Раздел: chat/pdf_extract\nСервис: '+provName(pid)+'\nМодель: '+model+'\nФайлы: '+pErrs.map(x=>x.name).join(', ')+'\nТип: pdf_extract · '+new Date().toLocaleString('ru-RU'),
+          errKind:'pdf_extract',
+          isError:true,
           actions:[{id:'model',label:'Выбрать другую модель',kind:'pri'},{id:'nomedia',label:'Отправить без PDF'},{id:'cancel',label:'Отмена',kind:'ghost'}],dismiss:'cancel'});
         if(a==='model'){g.cancelled=true;setTimeout(openPicker,60);return false}
         if(a==='nomedia'){opts.noMedia=true;return prepareWire(pdfAsText,true)}

@@ -686,6 +686,8 @@ function syncFailedNotice(){
   notice({icon:'net',title:'Не удалось загрузить ваши ключи',
     text:'Приложение не смогло связаться со своим сервером, поэтому сохранённые API-ключи пока недоступны.',
     tips:['Проверьте интернет.','Когда соединение появится, нажмите «Повторить».'],
+    details:'Раздел: sync/keys\nТип: network · '+new Date().toLocaleString('ru-RU'),
+    isError:true,
     actions:[{id:'retry',label:'Повторить',kind:'pri'},{id:'close',label:'Закрыть',kind:'ghost'}],dismiss:'close'
   }).then(async a=>{
     if(a!=='retry')return;
@@ -740,8 +742,9 @@ const KB=1024,MB=1024*KB;
 const fmtSize=n=>{n=+n||0;return n>=MB?(n/MB).toFixed(n>=10*MB?0:1).replace('.',',')+' МБ':n>=KB?Math.round(n/KB)+' КБ':n+' Б'};
 
 /* ---------- диалоги-уведомления (вместо исчезающих тостов и сырых ошибок) ----------
-   notice({icon,title,text,list,tips,details,actions:[{id,label,kind}],dismiss}) → Promise<id | dismiss>
-   Окна показываются по очереди, поверх любых других окон; закрываются кнопкой, тапом по фону или кнопкой «назад» Telegram. */
+   notice({icon,title,text,list,tips,details,isError,reportable,actions:[{id,label,kind}],dismiss}) → Promise<id | dismiss>
+   Для обычных пользователей системные ошибки компактные: кратко суть + «Понятно» (синяя) и «Отправить отчёт» (серая),
+   без подсказок и технических данных. Для админа окно показывается полностью со всеми техническими данными. */
 const NT_ICON={error:'warn',warn:'warn',info:'info',ok:'okc',net:'net',lock:'lock',img:'img',file:'file',bot:'send',web:'lang'};
 let ntQ=Promise.resolve();
 function notice(o){
@@ -749,33 +752,104 @@ function notice(o){
   ntQ=p.then(()=>{},()=>{});
   return p;
 }
+function envDiagLine(){
+  const plat=(tg&&tg.platform)||'web';
+  const ver=(tg&&tg.version)||'';
+  const env=IS_DEV?'dev':'prod';
+  const m=(cur&&cur.model)?cur.model:'';
+  return 'Среда: '+plat+(ver?' (TG '+ver+')':'')+' · '+env+(m?' · модель '+m:'');
+}
+function buildAutoDetails(o){
+  const lines=[];
+  if(o.details)lines.push(String(o.details));
+  else{
+    if(o.title)lines.push('Ошибка: '+o.title);
+    if(o.list&&o.list.length)lines.push('Детали: '+o.list.join(' | '));
+    lines.push('Тип: '+(o.errKind||o.icon||'warn')+' · '+new Date().toLocaleString('ru-RU'));
+  }
+  const envLine=envDiagLine();
+  if(lines.join('\n').indexOf('Среда:')<0)lines.push(envLine);
+  return lines.join('\n');
+}
+function buildErrorReport(o){
+  const parts=['[Автоотчёт об ошибке]'];
+  if(o.title)parts.push('Ошибка: '+o.title);
+  if(o.text)parts.push('Текст: '+String(o.text).replace(/\s+/g,' ').trim());
+  if(o.list&&o.list.length)parts.push('Файлы/список:\n- '+o.list.join('\n- '));
+  parts.push('\nТехнические данные:\n'+buildAutoDetails(o));
+  const s=parts.join('\n');
+  return s.length>1950?(s.slice(0,1947)+'…'):s;
+}
+async function sendErrorReport(o){
+  if(!tg||!tg.initData){toast('Отправка отчёта доступна только в Telegram');return false}
+  const text=buildErrorReport(o);
+  try{
+    await cloudJson('POST','/feedback',{type:'bug',text:text,anonymous:false});
+    if(typeof fbLastSent==='number')fbLastSent=Date.now();
+    if(isAdmin){unreadFeedback++;if(typeof syncFbBadges==='function')syncFbBadges()}
+    hap('medium');
+    toast('Отчёт отправлен администратору');
+    return true;
+  }catch(err){
+    if(err&&err.status===429)toast((err&&err.message)||'Отчёт уже недавно отправлялся');
+    else toast('Не удалось отправить отчёт');
+    return false;
+  }
+}
 function ntShow(o){
   return new Promise(res=>{
     const d=$('#dlg2');
-    const acts=(o.actions&&o.actions.length)?o.actions:[{id:'ok',label:'Понятно',kind:'pri'}];
+    const admin=!!isAdmin;
+    const isErr=!!o.isError;
+    const compact=!admin&&(isErr||o.errKind==='nocredits');
+    const canReport=isErr&&o.reportable!==false&&!!(tg&&tg.initData);
+    let acts;
+    if(!admin&&isErr&&!o.keepActions){
+      const okId=o.dismiss!==undefined&&o.dismiss!==null?o.dismiss:'ok';
+      acts=[{id:okId,label:'Понятно',kind:'pri'}];
+      if(canReport)acts.push({id:'__report',label:'Отправить отчёт',kind:''});
+    }else if(!admin&&o.errKind==='nocredits'){
+      acts=[{id:'topup',label:'Пополнить баланс',kind:'pri'},{id:'close',label:'Понятно',kind:''}];
+    }else{
+      acts=(o.actions&&o.actions.length)?o.actions:[{id:'ok',label:'Понятно',kind:'pri'}];
+    }
     const para=(o.text?String(o.text).split(/\n{2,}/):[]).map(t=>'<p class="nt-p">'+esc(t)+'</p>').join('');
     const ico=o.icon||'info';
-    d.innerHTML='<div class="dcard nt" role="alertdialog" aria-modal="true">'+
-      '<div class="nt-ic '+esc(ico)+'">'+ic(NT_ICON[ico]||'info',30)+'</div>'+
+    const showTips=admin||(!isErr&&o.errKind!=='nocredits');
+    const tips=showTips&&o.tips?o.tips.filter(Boolean):[];
+    const detText=admin&&(o.details||isErr)?buildAutoDetails(o):'';
+    d.innerHTML='<div class="dcard nt'+(compact?' nt-sm':'')+'" role="alertdialog" aria-modal="true">'+
+      '<div class="nt-ic '+esc(ico)+'">'+ic(NT_ICON[ico]||'info',compact?24:30)+'</div>'+
       '<h4>'+esc(o.title||'')+'</h4>'+para+
       (o.list&&o.list.length?'<ul class="nt-list">'+o.list.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'')+
-      (o.tips&&o.tips.filter(Boolean).length?'<ul class="nt-tips">'+o.tips.filter(Boolean).map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'')+
-      (o.details?'<details class="nt-det"><summary>Технические подробности</summary><pre>'+esc(o.details)+'</pre><button class="btn sm" data-nt="__copy">Скопировать</button></details>':'')+
+      (tips.length?'<ul class="nt-tips">'+tips.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'')+
+      (detText?'<details class="nt-det" open><summary>Технические подробности</summary><pre>'+esc(detText)+'</pre><button class="btn sm" data-nt="__copy">Скопировать</button></details>':'')+
       '<div class="nt-btns">'+acts.map(a=>'<button class="btn '+esc(a.kind||'')+'" data-nt="'+esc(a.id)+'">'+esc(a.label)+'</button>').join('')+'</div></div>';
     d.classList.add('on');
     try{document.activeElement&&document.activeElement.blur&&document.activeElement.blur()}catch(e){}
+    let sending=false;
     const done=v=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;popLayer(cancel);res(v)};
-    const cancel=()=>done(o.dismiss!==undefined?o.dismiss:null);
+    const cancel=()=>{if(!sending)done(o.dismiss!==undefined?o.dismiss:null)};
     pushLayer(cancel);
-    d.onclick=e=>{
+    d.onclick=async e=>{
       if(e.target===d){cancel();return}
       const b=e.target.closest('[data-nt]');if(!b)return;
-      if(b.dataset.nt==='__copy'){copyText(o.details||'');return}
+      if(b.dataset.nt==='__copy'){copyText(detText);return}
+      if(b.dataset.nt==='__report'){
+        if(sending||b.disabled)return;
+        sending=true;b.disabled=true;b.textContent='Отправка…';
+        const ok=await sendErrorReport(o);
+        sending=false;
+        if(ok)done(o.dismiss!==undefined?o.dismiss:null);
+        else if(b.isConnected){b.disabled=false;b.textContent='Отправить отчёт'}
+        return;
+      }
+      if(sending)return;
       done(b.dataset.nt);
     };
   });
 }
-const warnBox=(title,text,o)=>notice(Object.assign({icon:'warn',title:title,text:text},o||{}));
+const warnBox=(title,text,o)=>notice(Object.assign({icon:'warn',title:title,text:text,isError:true},o||{}));
 const infoBox=(title,text,o)=>notice(Object.assign({icon:'info',title:title,text:text},o||{}));
 
 /* ---------- разбор ответа с ошибкой от провайдера ---------- */
@@ -985,7 +1059,7 @@ function copyFor(kind,ctx,e){
     }
     default:
       return {icon:'error',title:'Что-то пошло не так',
-        text:'Не удалось выполнить действие. Попробуйте ещё раз. Если ошибка повторяется, отправьте технические подробности разработчику.',acts:['retry','close']};
+        text:'Не удалось выполнить действие. Попробуйте ещё раз или отправьте отчёт.',acts:['retry','close']};
   }
 }
 
@@ -996,12 +1070,14 @@ function errInfo(e,ctx){
   let title=C.title;
   if(ctx.title&&GENERIC_KINDS.indexOf(kind)>=0)title=ctx.title;
   const lines=[];
+  if(ctx.where)lines.push('Раздел: '+ctx.where);
   if(e&&e.status)lines.push('Код ответа: '+e.status);
   if(e&&e.code)lines.push('Код ошибки: '+e.code);
-  if(ctx.provider)lines.push('Сервис: '+ctx.provider);
+  if(ctx.provider)lines.push('Сервис: '+ctx.provider+(ctx.managed?' (системный)':''));
   if(ctx.model)lines.push('Модель: '+ctx.model);
+  if(ctx.web)lines.push('Веб-поиск: да');
   if(ctx.kinds&&ctx.kinds.length)lines.push('Вложения: '+ctx.kinds.join(', '));
-  const raw=String((e&&(e.raw||e.message))||'').slice(0,600);
+  const raw=String((e&&(e.raw||e.message))||'').slice(0,700);
   if(raw)lines.push('Ответ сервера: '+raw);
   lines.push('Тип: '+kind+' · '+new Date().toLocaleString('ru-RU'));
   const chat=ctx.where==='chat';
@@ -1014,6 +1090,7 @@ function errInfo(e,ctx){
   if(!acts.length)acts=['ok'];
   return {kind:kind,title:title,short:title,
     dialog:{icon:C.icon||'error',title:title,text:C.text,tips:C.tips,details:lines.join('\n'),
+      errKind:kind,isError:kind!=='nocredits',reportable:kind!=='nocredits'&&kind!=='needtg',
       actions:acts.map(id=>ACT[id]),dismiss:'close'}};
 }
 /* Показывает окно ошибки; «Выбрать модель», «Настройки», «Новый чат» выполняются сразу, остальное возвращается вызывающему коду */
