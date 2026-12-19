@@ -370,6 +370,6 @@ export async function handleFinance(request, env, url) {
     return response({ error: "Not found" }, 404);
   } catch (e) {
     logErr("http", e);
-    return response({ error: "Server error" }, 500);
+    return response({ error: "Server error", code: "server" }, 500);
   }
 }

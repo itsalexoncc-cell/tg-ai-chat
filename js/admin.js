@@ -968,6 +968,7 @@ function renderThemesAdmin(){
   setHtml(el,'<div class="th-list th-unified">'+defCard+itemsHtml+'</div>'+emptyNote);
 }
 const TH_DEF_REPO='itsalexoncc-cell/tg-ai-chat';
+const TH_DEF_BRANCH=IS_DEV?'dev':'main';
 function parseThemeMetaClient(file,cssText,sha){
   const head=String(cssText||'').slice(0,2000);
   const pick=k=>{const m=head.match(new RegExp('@theme-'+k+'\\s*:\\s*([^\\r\\n*]+)','i'));return m?m[1].trim():''};
@@ -984,16 +985,17 @@ function parseThemeMetaClient(file,cssText,sha){
   const accent=/^#[0-9a-f]{3,8}$/i.test(rawAcc)?rawAcc:'';
   return {file:file,name:name,desc:desc,dates:dates,order:order,effect:effect,accent:accent,sha:String(sha||'').slice(0,10)};
 }
-async function fetchThemesFromBrowser(repo){
-  const rp=repo||TH_DEF_REPO,hdr={Accept:'application/vnd.github+json'};
+async function fetchThemesFromBrowser(repo,branch){
+  const rp=repo||TH_DEF_REPO,br=branch||(rp==='itsalexoncc-cell/tg-ai-chat-dev'?'main':TH_DEF_BRANCH);
+  const refQ=br?('?ref='+encodeURIComponent(br)):'',hdr={Accept:'application/vnd.github+json'};
   let list=[];
-  const rd=await fetch('https://api.github.com/repos/'+rp+'/contents/themes',{headers:hdr});
+  const rd=await fetch('https://api.github.com/repos/'+rp+'/contents/themes'+refQ,{headers:hdr});
   if(rd.ok){
     const fd=await rd.json();
     list=(Array.isArray(fd)?fd:[]).filter(f=>f&&f.type==='file'&&/^[a-z0-9_-]{1,50}\.css$/i.test(f.name)).slice(0,20).map(f=>({path:f.path||('themes/'+f.name),sha:f.sha,download_url:f.download_url}));
   }
   if(!list.length){
-    const r=await fetch('https://api.github.com/repos/'+rp+'/contents',{headers:hdr});
+    const r=await fetch('https://api.github.com/repos/'+rp+'/contents'+refQ,{headers:hdr});
     if(!r.ok)throw new Error('GitHub API: '+r.status);
     const files=await r.json();
     list=(Array.isArray(files)?files:[]).filter(f=>f&&f.type==='file'&&SEASON_FILE_RE.test(f.name)).slice(0,20).map(f=>({path:f.name,sha:f.sha,download_url:f.download_url}));
@@ -1026,11 +1028,12 @@ async function loadThemesAdmin(force,silent){
       }catch(e){workerErr=e}
       let items=(j&&Array.isArray(j.items))?j.items:[];
       const repo=(j&&j.repo)||TH.repo||TH_DEF_REPO;
+      const branch=(j&&j.branch)||TH.branch||TH_DEF_BRANCH;
       if(j&&'active' in j)applySeasonalTheme(j.active||null,true);
       // Если сервер не смог достучаться до GitHub API (лимит общих IP Cloudflare), подгружаем список напрямую с устройства
       if(!items.length&&(workerErr||(j&&j.github_error))){
         try{
-          items=await fetchThemesFromBrowser(repo);
+          items=await fetchThemesFromBrowser(repo,branch);
           workerErr=null;
         }catch(be){
           if(!workerErr)workerErr=be;
@@ -1039,6 +1042,7 @@ async function loadThemesAdmin(force,silent){
       if(workerErr&&!items.length)throw workerErr;
       TH.items=sortThemesList(items);
       TH.repo=repo;
+      TH.branch=branch;
       TH.stale=!!(j&&j.stale);
       TH.loaded=true;TH.ts=Date.now();
       if(force&&!silent)toast(TH.items.length?'Найдено тем в GitHub: '+TH.items.length:'Файлы тем в папке themes/ на GitHub не найдены');
@@ -1205,9 +1209,9 @@ function renderRelTabs(){
 function renderPatchUi(){
   const stEl=$('#ptStatus'),prevEl=$('#patchPrev'),histEl=$('#patchHist'),applyBtn=$('#ptApplyBtn');
   if(stEl){
-    const repoLbl=(PT.repo||'itsalexoncc-cell/tg-ai-chat')+' · '+(PT.branch||'main');
+    const repoLbl=(PT.repo||TH_DEF_REPO)+' · '+(PT.branch||TH_DEF_BRANCH);
     const ok=PT.configured;
-    stEl.innerHTML='<div class="pt-st"><div class="pt-st-l"><span class="pt-dot'+(ok?' ok':'')+'"></span><div style="min-width:0"><b>'+esc(repoLbl)+'</b><small>'+(PT.loading&&!PT.loaded?'Проверка подключения…':ok?'Токен GitHub подключён · автокоммит активен':'Добавьте секрет GITHUB_TOKEN в Cloudflare Worker для применения')+'</small></div></div></div>';
+    stEl.innerHTML='<div class="pt-st"><div class="pt-st-l"><span class="pt-dot'+(ok?' ok':'')+'"></span><div style="min-width:0"><b>'+esc(repoLbl)+'</b><small>'+(PT.loading&&!PT.loaded?'Проверка подключения…':ok?'Токен GitHub подключён · автокоммит активен':(PT.loaded&&!PT.branch?'Задайте переменную GITHUB_BRANCH в Cloudflare Worker':'Добавьте секрет GITHUB_TOKEN в Cloudflare Worker для применения'))+'</small></div></div></div>';
   }
   const curRaw=$('#patchInput')?$('#patchInput').value.trim():'';
   const canApply=!!(PT.preview&&PT.preview.ok&&curRaw&&curRaw===PT.previewRaw&&!PT.busy);

@@ -1382,6 +1382,32 @@ function est(hist){let n=sysPrompt().length;hist.forEach(m=>n+=m.content.length)
 function b64(blob){
   return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=()=>rej(r.error);r.readAsDataURL(blob)});
 }
+/* Собирает историю для отправки модели: не теряет ответы ассистента только с файлами (msg.files)
+   и склеивает подряд идущие сообщения одной роли (например, два user после прерванного/упавшего запроса),
+   чтобы API со строгим чередованием ролей (Anthropic, Gemini, часть моделей OpenRouter) не возвращали 400. */
+function buildHist(messages,lastAttSet){
+  const out=[];
+  for(let i=0;i<messages.length;i++){
+    const m=messages[i],atts=m.attachments||[],files=m.files||[];
+    let text=m.content||'';
+    if(!text&&!atts.length&&!files.length)continue;
+    if(!text&&m.role==='assistant'&&files.length){
+      const allImg=files.every(f=>kindOf(f)==='image');
+      text='['+(allImg?(files.length>1?'Сгенерированы изображения':'Сгенерировано изображение'):'Сгенерирован файл')+': '+files.map(f=>f.name||'file').join(', ')+']';
+    }
+    const prev=out.length?out[out.length-1]:null;
+    if(prev&&prev.role===m.role){
+      if(text)prev.content=prev.content?(prev.content+'\n\n'+text):text;
+      if(atts.length)prev.attachments=(prev.attachments||[]).concat(atts);
+    }else{
+      out.push({role:m.role,content:text,attachments:atts.length?atts.slice():undefined,lastAttSet:lastAttSet});
+    }
+  }
+  if(out.length&&out[0].role!=='user'){
+    out.unshift({role:'user',content:'…',attachments:undefined,lastAttSet:lastAttSet});
+  }
+  return out;
+}
 /* Превращает историю в нейтральный вид {role,text,files:[{type,kind,data,name}]}.
    Текстовые файлы вставляются в текст сообщения; фото и PDF — как вложения. Если запрос получается слишком тяжёлым,
    вложения убираются из самых старых сообщений (последнее сообщение не трогаем). */
@@ -1395,20 +1421,23 @@ async function wireHist(hist,o){
     if(m.role!=='user'||!atts.length){out.push({role:m.role,text:m.content,files:[]});continue}
     let text=m.content||'';const files=[],notes=[];
     for(const a of atts){
+      const isLastAtt=m.lastAttSet?m.lastAttSet.has(a):(i===lastU);
       const k=kindOf(a),b=await fileGet(a.id);
-      if(!b){missing.push({name:a.name,last:i===lastU});notes.push('[Файл «'+a.name+'» недоступен]');continue}
+      if(!b){missing.push({name:a.name,last:isLastAtt});notes.push('[Файл «'+a.name+'» недоступен]');continue}
       if(k==='text'){text+='\n\n<attached_file name="'+String(a.name).replace(/"/g,"'")+'">\n'+await blobText(b)+'\n</attached_file>';continue}
-      if(o.skip&&o.skip(a,i===lastU)){notes.push('[К сообщению '+(k==='pdf'?'прикладывался PDF-документ':'прикладывалось изображение')+' «'+a.name+'», но модель не может его просмотреть]');continue}
-      files.push({type:a.type,kind:k,data:await b64(b),name:a.name});
+      if(o.skip&&o.skip(a,isLastAtt)){notes.push('[К сообщению '+(k==='pdf'?'прикладывался PDF-документ':'прикладывалось изображение')+' «'+a.name+'», но модель не может его просмотреть]');continue}
+      files.push({type:a.type,kind:k,data:await b64(b),name:a.name,last:isLastAtt});
     }
     out.push({role:'user',text:(text+(notes.length?'\n'+notes.join('\n'):'')).trim(),files:files,last:i===lastU});
   }
   const size=()=>out.reduce((s,m)=>s+m.files.reduce((t,f)=>t+f.data.length,0),0);
   let total=size();
   for(let i=0;i<out.length&&total>limit;i++){
-    const m=out[i];if(!m.files.length||m.last)continue;
-    m.text=(m.text+'\n'+m.files.map(f=>'[Вложение «'+f.name+'» не передано повторно: слишком большой диалог]').join('\n')).trim();
-    m.files.forEach(f=>dropped.push(f.name));m.files=[];total=size();
+    const m=out[i];if(!m.files.length)continue;
+    const keep=m.files.filter(f=>f.last),drop=m.files.filter(f=>!f.last);
+    if(!drop.length)continue;
+    m.text=(m.text+'\n'+drop.map(f=>'[Вложение «'+f.name+'» не передано повторно: слишком большой диалог]').join('\n')).trim();
+    drop.forEach(f=>dropped.push(f.name));m.files=keep;total=size();
   }
   if(total>limit){const er=new Error('too large');er.kind='toolarge';er.raw='Вложения занимают '+fmtSize(total)+', лимит запроса около '+fmtSize(limit);throw er}
   out.info={missing:missing,dropped:dropped};
@@ -1498,16 +1527,17 @@ async function generate(opts){
   const chat=cur;
   let n=chat.messages.length;while(n&&chat.messages[n-1].role==='assistant')n--;
   if(!n)return;
+  const lastUserMsg=chat.messages[n-1];
   const pm=splitM(chat.model),pid=pm[0],model=pm[1];
   if(!pid||!isAvail(pid)){await needModel();return}
   if(!opts.checked&&!opts.noMedia&&!opts.force){
-    const chk=await mediaCheck(pid,model,chat.messages[n-1].attachments||[]);
+    const chk=await mediaCheck(pid,model,lastUserMsg.attachments||[]);
     if(chk==='stop'||busy||cur!==chat)return;
     Object.assign(opts,chk);
   }
   while(chat.messages.length&&chat.messages[chat.messages.length-1].role==='assistant')chat.messages.pop();
   const p=provOf(pid),c=S.providers[pid],mg=pid==='managed',caps=capsFor(pid,model);
-  const hist=chat.messages.filter(m=>m.content||(m.attachments&&m.attachments.length)).map(m=>({role:m.role,content:m.content||'',attachments:m.attachments}));
+  const hist=buildHist(chat.messages,new Set(lastUserMsg.attachments||[]));
   const msg={role:'assistant',content:'',model:chat.model};
   chat.messages.push(msg);
   const abort=new AbortController();
@@ -1524,12 +1554,13 @@ async function generate(opts){
   try{
     await Promise.race([configP,new Promise(r=>setTimeout(r,1500))]);
     if(signal.aborted)return;
-    // что из вложений отправлять: старые фото/PDF не отправляем, если модель их не читает
+    // что из вложений отправлять: старые фото/PDF отправляем только если поддержка модели подтверждена (true)
     const skip=(a,isLast)=>{
       const k=kindOf(a);if(k==='text')return false;
       if(opts.noMedia)return true;
       if(opts.noOld&&!isLast)return true;
-      return !isLast&&(k==='image'?caps.img===false:caps.pdf===false);
+      if(opts.force&&isLast)return false;
+      return !isLast&&(k==='image'?caps.img!==true:caps.pdf!==true);
     };
     const W=await wireHist(hist,{limitMb:p.type==='anthropic'?28:p.type==='gemini'?18:24,skip:skip});
     if(signal.aborted)return;

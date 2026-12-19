@@ -18,13 +18,14 @@ export async function handlePatches(request, env, url) {
 
     const p = url.pathname, m = request.method;
     const repo = String(env.GITHUB_REPO || GITHUB_REPO).trim();
-    const branch = String(env.GITHUB_BRANCH || "main").trim();
+    const rawBranch = String(env.GITHUB_BRANCH || "").trim();
+    const branch = rawBranch;
 
     if (p === "/admin/patches" && m === "GET") {
       const { results } = await env.DB.prepare(
         "SELECT id, message, commit_sha, parent_sha, files, status, created_at FROM patch_history ORDER BY created_at DESC LIMIT 20"
       ).all();
-      return response({ configured: !!env.GITHUB_TOKEN, repo, branch, items: results || [] });
+      return response({ configured: !!(env.GITHUB_TOKEN && rawBranch), repo, branch: rawBranch, items: results || [] });
     }
 
     if (p === "/admin/patches/preview" && m === "POST") {
@@ -52,6 +53,9 @@ export async function handlePatches(request, env, url) {
     if (p === "/admin/patches/apply" && m === "POST") {
       if (!env.GITHUB_TOKEN) {
         return response({ error: "Не задан секрет GITHUB_TOKEN в Cloudflare Worker (нужен токен GitHub с правом Contents: Read & Write)." }, 400);
+      }
+      if (!rawBranch) {
+        return response({ error: "Не задана переменная окружения GITHUB_BRANCH в Cloudflare Worker (укажите ветку dev или main)." }, 400);
       }
       let body = {};
       try { body = await request.json(); } catch { return response({ ok: false, errors: ["Некорректный формат запроса"] }, 400); }
@@ -88,6 +92,9 @@ export async function handlePatches(request, env, url) {
       if (!env.GITHUB_TOKEN) {
         return response({ error: "Не задан секрет GITHUB_TOKEN в Cloudflare Worker." }, 400);
       }
+      if (!rawBranch) {
+        return response({ error: "Не задана переменная окружения GITHUB_BRANCH в Cloudflare Worker (укажите ветку dev или main)." }, 400);
+      }
       let body = {};
       try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
       const id = String(body.id || "").trim();
@@ -113,6 +120,6 @@ export async function handlePatches(request, env, url) {
     return response({ error: "Not found" }, 404);
   } catch (e) {
     logErr("http", e);
-    return response({ error: (e && e.message) || "Server error" }, 500);
+    return response({ error: (e && e.message) || "Server error", code: "server" }, 500);
   }
 }

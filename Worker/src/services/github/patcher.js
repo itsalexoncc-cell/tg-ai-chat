@@ -18,7 +18,15 @@ import {
 
 export async function preparePatchPlan(env, rawPatch) {
   const repo = String(env.GITHUB_REPO || GITHUB_REPO).trim();
-  const branch = String(env.GITHUB_BRANCH || "main").trim();
+  const branch = String(env.GITHUB_BRANCH || "").trim();
+  if (!branch) {
+    return {
+      ok: false,
+      errors: ["Не задана переменная окружения GITHUB_BRANCH в Cloudflare Worker (укажите целевую ветку, например dev или main)."],
+      repo,
+      branch: ""
+    };
+  }
   const errors = [];
   let spec;
   try {

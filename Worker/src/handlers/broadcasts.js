@@ -89,6 +89,6 @@ export async function handleAdmin(request, env, url) {
 
     return response({ error: "Not found" }, 404);
   } catch (e) {
-    return response({ error: "Server error: " + ((e && e.message) || "unknown") }, 500);
+    return response({ error: "Server error: " + ((e && e.message) || "unknown"), code: "server" }, 500);
   }
 }
