@@ -3,7 +3,7 @@
    Значения: true — умеет, false — не умеет, null — неизвестно (пробуем и смотрим на ответ).
    Сначала смотрим на то, что приложение выяснило само (S.caps), затем на название модели. */
 const NOVIS_RE=/(gpt-3\.5|gpt-4(-0\d{3}|-32k|-base)?$|o1-mini|o1-preview|text-davinci|babbage|embedding|whisper|tts|dall-e|moderation|claude-(2|instant)|deepseek-(chat|reasoner|coder|v[23]|r1)|mixtral|codestral|llama-?3(\.[013])?-(?!.*vision)|llama3-|llama-2|gemma-?[12]\b|grok-3|grok-code)/i;
-const VIS_RE=/(gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-4-turbo|gpt-4-vision|chatgpt-4o|(^|[\/:-])o1($|[^-])|(^|[\/:-])o3|(^|[\/:-])o4|claude|gemini|pixtral|llava|vision|[-_]vl([-_\d.]|$)|qwen.*vl|internvl|minicpm-v|llama-?4|llama-3\.2-(11|90)b|grok-(4|2-vision|vision)|mistral-(medium|small)|mistral-large-(2512|3)|molmo|nova-(lite|pro|premier)|glm-4\.?\dv|kimi-vl|phi-4-multimodal)/i;
+const VIS_RE=/(gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-4-turbo|gpt-4-vision|chatgpt-4o|(^|[\/:-])o1($|[^-])|(^|[\/:-])o3|(^|[\/:-])o4|claude|gemini|gemma-?3|deepseek-vl|pixtral|llava|vision|[-_]vl([-_\d.]|$)|qwen.*vl|internvl|minicpm-v|llama-?4|llama-3\.2-(11|90)b|grok-(4|2-vision|vision)|mistral-(medium|small)|mistral-large-(2512|3)|molmo|nova-(lite|pro|premier)|glm-4\.?\dv|kimi-vl|phi-4-multimodal)/i;
 function guessCaps(p,model){
   const id=String(model||'').toLowerCase(),real=p&&p.id,t=p&&p.type;
   let img=null,pdf=null;
@@ -357,6 +357,7 @@ let G=null;   // текущая генерация
 
 function statusHtml(g){
   if(g&&g.status==='converting')return '<div class="gstat"><span class="gstat-ic no-spin">'+ic('file',16)+'</span><span>Конвертирую файл в текст</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
+  if(g&&g.status==='retrying')return '<div class="gstat"><span>Переподключаюсь</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='searching')return '<div class="gstat"><span class="gstat-ic">'+ic('lang',16)+'</span><span>Ищу в интернете</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='thinking')return '<div class="gstat"><span>Думает</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   return '<span class="dots"><i></i><i></i><i></i></span>';
@@ -807,11 +808,15 @@ async function addFiles(list){
     const slot={id:uid(),name:nm,state:'up',kind:'file',type:'',size:f.size||0};
     pending.push(slot);renderAtts();
     try{
-      const r=await prepareFile(f);
+      let r=await prepareFile(f);
       if(pending.indexOf(slot)<0)continue;                      // пользователь убрал файл, пока он обрабатывался
       if(r.kind!=='text'){
         const used=pending.reduce((s,a)=>s+(a!==slot&&a.state==='ok'&&a.kind!=='text'?a.size:0),0);
-        if(used+r.size>LIM.total)throw new Rej('total');
+        if(used+r.size>LIM.total){
+          const fit=r.kind==='image'?await recompressImageToBudget(r,LIM.total-used):null;
+          if(fit)r=fit;
+          else throw new Rej('total');
+        }
       }
       Object.assign(slot,{kind:r.kind,type:r.type,blob:r.blob,textBlob:r.textBlob||null,size:r.size,textSize:r.textSize||0,w:r.w,h:r.h,from:r.from,state:'ok'});
       if(r.warn)warn.push({name:nm,msg:r.warn});
@@ -1323,10 +1328,39 @@ function canPdfFallback(e,g){
   }
   return false;
 }
+/* Разовый тихий повтор только для реально временных сбоев провайдера (до первого токена).
+   Ошибки ключа, квоты, баланса, безопасности и региона никогда не повторяются и не скрываются. */
+function canTransientRetry(e,g){
+  if(!e||e.name==='AbortError'||g.transientRetried)return false;
+  if(e.cloud&&e.code!=='upstream'&&e.code!=='server')return false;
+  const st=e.status||0;
+  if(st===401||st===402||st===403||st===404||st===413||st===422)return false;
+  const k=classify(e,genCtx(g));
+  if(k==='server'||k==='timeout'||k==='empty'||k==='rate')return true;
+  if(k==='network'&&!e.cloud)return true;
+  return st===502||st===503||st===504||st===529;
+}
+function trimHistForContext(h){
+  if(!h||h.length<=2)return null;
+  let cut=Math.max(1,Math.floor(h.length*0.45));
+  while(cut<h.length-1&&h[cut].role!=='user')cut++;
+  if(cut>=h.length)cut=h.length-1;
+  const next=h.slice(cut);
+  return next.length<h.length?next:null;
+}
+function sleepSignal(ms,signal){
+  return new Promise((res,rej)=>{
+    if(signal&&signal.aborted){const e=new Error('abort');e.name='AbortError';rej(e);return}
+    const t=setTimeout(()=>{if(signal)signal.removeEventListener('abort',onAb);res()},ms);
+    const onAb=()=>{clearTimeout(t);const e=new Error('abort');e.name='AbortError';rej(e)};
+    if(signal)signal.addEventListener('abort',onAb,{once:true});
+  });
+}
 /* Окно с ошибкой генерации и действиями: повторить, без файлов, без поиска, другая модель… */
 async function showGenError(g){
   const info=errInfo(g.err,genCtx(g));
   if(info.kind==='nofiles'&&g.kinds.length)capSet(g.pid,g.model,g.kinds,false);   // запоминаем: эта модель не принимает такие файлы
+  if(info.kind==='model'&&g.pid==='managed'){syncManaged().then(()=>save()).catch(()=>{})}
   const act=await notice(info.dialog);
   const o=g.opts||{};
   if(act==='topup')openWallet();
@@ -1354,15 +1388,16 @@ async function generate(opts){
   }
   while(chat.messages.length&&chat.messages[chat.messages.length-1].role==='assistant')chat.messages.pop();
   const p=provOf(pid),c=S.providers[pid],mg=pid==='managed',caps=capsFor(pid,model);
-  const hist=buildHist(chat.messages,new Set(lastUserMsg.attachments||[]));
+  let activeHist=buildHist(chat.messages,new Set(lastUserMsg.attachments||[]));
   const msg={role:'assistant',content:'',model:chat.model};
   chat.messages.push(msg);
   const abort=new AbortController();
   const ws=opts.noWeb?null:webSpec(pid,model);
   const wm=(ws&&isWebOn(pid,model))?ws.mode:null;
-  const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:hist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
+  const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:activeHist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
     status:(wm&&wm!=='native')?'searching':'',webMode:wm,webTier:(wm&&ws&&ws.tier!=='native')?'paid':'',opts:opts,kinds:[],saves:[],err:null,
-    pdfConverted:false,got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
+    pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,foldSystem:false,
+    got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
   G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
   const signal=abort.signal;
   const base=mg?'':(c.base||p.base).replace(/\/+$/,'');
@@ -1381,7 +1416,7 @@ async function generate(opts){
         if(opts.force&&isLast)return false;
         return !isLast&&(k==='image'?caps.img!==true:caps.pdf!==true);
       };
-      const built=await wireHist(hist,{
+      const built=await wireHist(activeHist,{
         limitMb:limitMb,
         skip:skip,
         pdfAsText:pdfAsText,
@@ -1526,8 +1561,20 @@ async function generate(opts){
               ?{type:'file',file:{filename:f.name||'document.pdf',file_data:'data:application/pdf;base64,'+f.data}}
               :{type:'image_url',image_url:{url:'data:'+f.type+';base64,'+f.data}}))}
           :{role:m.role,content:m.text});
-        const body={model:model,messages:(sysPrompt()?[{role:'system',content:sysPrompt()}]:[]).concat(msgs),stream:true};
-        if(p.usage)body.stream_options={include_usage:true};
+        const sp=sysPrompt();
+        let oaiMsgs=msgs;
+        if(sp){
+          if(g.foldSystem&&msgs.length){
+            const first=msgs[0];
+            oaiMsgs=[typeof first.content==='string'
+              ?{role:first.role,content:sp+'\n\n'+first.content}
+              :{role:first.role,content:[{type:'text',text:sp}].concat(first.content)}].concat(msgs.slice(1));
+          }else{
+            oaiMsgs=[{role:'system',content:sp}].concat(msgs);
+          }
+        }
+        const body={model:model,messages:oaiMsgs,stream:true};
+        if(p.usage&&!g.noStreamUsage)body.stream_options={include_usage:true};
         if(p.id==='openrouter'&&/image/i.test(model))body.modalities=['image','text'];   // модели, которые умеют рисовать
         if(activeWm==='openrouter')body.tools=[{type:'openrouter:web_search'}];
         else if(activeWm==='openrouter-plugin')body.plugins=[{id:'web'}];
@@ -1665,21 +1712,69 @@ async function generate(opts){
       }
     };
 
-    try{
-      await runWithWebFallback();
-      completed=true;
-    }catch(e){
-      /* Если модель ответила, что не поддерживает PDF — запоминаем это, конвертируем PDF в текст и повторяем запрос */
-      if(!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)&&canPdfFallback(e,g)){
-        const errKind=classify(e,genCtx(g));
-        if(errKind==='nofiles')capSet(pid,model,['pdf'],false);
-        g.pdfConverted=true;
-        if(!(await prepareWire(true,true)))return;
-        if(signal.aborted)return;
+    for(let guard=0;guard<6;guard++){
+      try{
         uIn=0;uOut=0;got=false;filtered=false;
         await runWithWebFallback();
+        if(!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)&&!filtered&&!g.transientRetried){
+          const er=new Error('empty');er.kind='empty';throw er;
+        }
         completed=true;
-      }else throw e;
+        break;
+      }catch(e){
+        if(g.stopped||signal.aborted||msg.content||(msg.files&&msg.files.length))throw e;
+        const errKind=classify(e,genCtx(g));
+        const rawMsg=String((e&&(e.raw||e.message))||'');
+        /* 1) Модель не поддерживает нативный PDF → запоминаем и конвертируем в текст */
+        if(canPdfFallback(e,g)){
+          if(errKind==='nofiles')capSet(pid,model,['pdf'],false);
+          g.pdfConverted=true;
+          if(!(await prepareWire(true,true)))return;
+          if(signal.aborted)return;
+          continue;
+        }
+        /* 2) Слишком много/тяжёлые старые вложения → разово отправляем только свежие */
+        const hasOldFiles=W.some(m=>m.files&&m.files.some(f=>!f.last));
+        if(!g.noOldTried&&(errKind==='toomany'||errKind==='toolarge')&&hasOldFiles){
+          g.noOldTried=true;opts.noOld=true;
+          if(!(await prepareWire(g.pdfConverted,true)))return;
+          if(signal.aborted)return;
+          if(cur===chat)toast('Старые вложения пропущены, чтобы запрос прошёл');
+          continue;
+        }
+        /* 3) Переполнение контекста → разово подрезаем старую часть истории */
+        if(!g.ctxTrimmed&&errKind==='context'&&activeHist.length>2){
+          const trimmed=trimHistForContext(activeHist);
+          if(trimmed){
+            g.ctxTrimmed=true;activeHist=trimmed;g.hist=activeHist;
+            if(!(await prepareWire(g.pdfConverted,true)))return;
+            if(signal.aborted)return;
+            if(cur===chat)toast('Часть старой переписки сжата под память модели');
+            continue;
+          }
+        }
+        /* 4) Совместимость OpenAI-прокси: отклонение stream_options или роли system */
+        if(!g.compatTried&&p.type==='oai'&&errKind==='badreq'){
+          if(p.usage&&!g.noStreamUsage&&/stream_options|include_usage|extra_forbidden|unrecognized|unknown field/i.test(rawMsg)){
+            g.compatTried=true;g.noStreamUsage=true;
+            continue;
+          }
+          if(sysPrompt()&&!g.foldSystem&&/system|developer|role/i.test(rawMsg)){
+            g.compatTried=true;g.foldSystem=true;
+            continue;
+          }
+        }
+        /* 5) Разовый тихий повтор при временном сбое провайдера (502/503/504/529/429/empty) */
+        if(canTransientRetry(e,g)){
+          g.transientRetried=true;
+          setGenStatus(g,'retrying');
+          await sleepSignal(errKind==='rate'?2000:1400,signal);
+          if(signal.aborted)return;
+          setGenStatus(g,(g.webMode&&g.webMode!=='native')?'searching':'');
+          continue;
+        }
+        throw e;
+      }
     }
   }catch(e){
     if(g.stopped||(e&&e.name==='AbortError')){/* остановлено пользователем */}

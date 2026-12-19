@@ -143,6 +143,40 @@ function loadConfig(){
 }
 const configP=loadConfig();
 
+/* Безопасный повтор запросов к своему серверу при кратковременном обрыве сети или 502/503/504.
+   Повторяются только идемпотентные методы (GET/PUT/DELETE/HEAD), 4xx и 500 никогда не скрываются. */
+const RETRY_METHODS=new Set(['GET','PUT','DELETE','HEAD']);
+const RETRY_STATUSES=new Set([502,503,504]);
+async function fetchRetry(url,init,opts){
+  init=init||{};opts=opts||{};
+  const method=String(init.method||'GET').toUpperCase();
+  const canRetry=opts.retry!=null?!!opts.retry:RETRY_METHODS.has(method);
+  const maxTries=canRetry?(opts.tries||3):1;
+  const timeoutMs=opts.timeoutMs||18000;
+  let lastErr=null;
+  for(let attempt=0;attempt<maxTries;attempt++){
+    if(attempt>0)await new Promise(r=>setTimeout(r,attempt===1?600:1400));
+    const ctrl=typeof AbortController!=='undefined'?new AbortController():null;
+    const t=ctrl?setTimeout(()=>{try{ctrl.abort()}catch(e){}},timeoutMs):0;
+    try{
+      const res=await fetch(url,ctrl?Object.assign({},init,{signal:ctrl.signal}):init);
+      if(t)clearTimeout(t);
+      if(canRetry&&RETRY_STATUSES.has(res.status)&&attempt+1<maxTries){
+        try{res.body&&res.body.cancel&&res.body.cancel()}catch(e){}
+        continue;
+      }
+      return res;
+    }catch(e){
+      if(t)clearTimeout(t);
+      const isTimeout=ctrl&&ctrl.signal.aborted;
+      const err=isTimeout?Object.assign(new Error('timeout'),{status:504,raw:'Превышено время ожидания сервера'}):e;
+      lastErr=err;
+      if(!canRetry||attempt+1>=maxTries)throw err;
+    }
+  }
+  throw lastErr||new TypeError('network');
+}
+
 async function cloudKeyRequest(method,provider,key){
   if(!tg||!tg.initData)throw needTg();
   const query=(method==='GET'||method==='DELETE')?'?provider='+encodeURIComponent(provider):'';
@@ -151,7 +185,7 @@ async function cloudKeyRequest(method,provider,key){
     options.headers['Content-Type']='application/json';
     options.body=JSON.stringify({provider,key});
   }
-  const res=await fetch(CLOUD_API+'/keys'+query,options);
+  const res=await fetchRetry(CLOUD_API+'/keys'+query,options);
   let data={};try{data=await res.json()}catch(e){}
   if(!res.ok)throw cloudErr(res,data);
   return data;
@@ -595,7 +629,7 @@ async function cloudJson(method,path,body){
   if(!tg||!tg.initData)throw needTg();
   const h={'X-Telegram-Init-Data':tg.initData};
   if(body!==undefined)h['Content-Type']='application/json';
-  const res=await fetch(CLOUD_API+path,{method:method,headers:h,body:body!==undefined?JSON.stringify(body):undefined});
+  const res=await fetchRetry(CLOUD_API+path,{method:method,headers:h,body:body!==undefined?JSON.stringify(body):undefined});
   let j={};try{j=await res.json()}catch(e){}
   if(!res.ok)throw cloudErr(res,j);
   return j;

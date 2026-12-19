@@ -16,7 +16,7 @@ async function upApi(method,path,body){
   if(!tg||!tg.initData)throw needTg();
   const h={'X-Telegram-Init-Data':tg.initData};
   if(body)h['Content-Type']='application/json';
-  const r=await fetch(CLOUD_API+path,{method:method,headers:h,body:body?JSON.stringify(body):undefined});
+  const r=await fetchRetry(CLOUD_API+path,{method:method,headers:h,body:body?JSON.stringify(body):undefined},{timeoutMs:25000});
   let j={};try{j=await r.json()}catch(e){}
   if(!r.ok){const er=cloudErr(r,j);er.data=j;throw er}
   return j;

@@ -12,7 +12,7 @@ export async function verifyTelegram(initData, botToken) {
   if (!Number.isFinite(authDate)) return null;
 
   const now = Math.floor(Date.now() / 1000);
-  if (authDate > now + 60 || now - authDate > 86400) return null;
+  if (authDate > now + 60 || now - authDate > 604800) return null;
 
   params.delete("hash");
 

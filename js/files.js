@@ -181,6 +181,32 @@ async function prepImageFile(f,mime){
   if(direct&&!gif&&mx<=LIM.imgDim&&out.size>=f.size)return {kind:'image',type:mime,blob:f.type===mime?f:new Blob([f],{type:mime}),size:f.size,w:w,h:h};
   return {kind:'image',type:'image/jpeg',blob:out,size:out.size,w:Math.round(w*k),h:Math.round(h*k)};
 }
+/* Дополнительное сжатие фото под оставшийся бюджет LIM.total, чтобы не отказывать при загрузке нескольких фото */
+async function recompressImageToBudget(r,budget){
+  if(!r||r.kind!=='image'||budget<64*KB)return null;
+  let im;
+  try{im=await decodeImg(r.blob)}catch(e){return null}
+  const w=im.naturalWidth||im.width,h=im.naturalHeight||im.height,mx=Math.max(w,h);
+  if(!w||!h){if(im.close)im.close();return null}
+  let k=Math.min(1,1600/mx),q=.78,out=null;
+  try{
+    for(let i=0;i<4;i++){
+      const cv=document.createElement('canvas');
+      cv.width=Math.max(1,Math.round(w*k));cv.height=Math.max(1,Math.round(h*k));
+      const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,cv.width,cv.height);cx.drawImage(im,0,0,cv.width,cv.height);
+      out=await new Promise(res=>cv.toBlob(res,'image/jpeg',q));
+      cv.width=cv.height=0;
+      if(!out)break;
+      if(out.size<=budget){
+        if(im.close)im.close();
+        return {kind:'image',type:'image/jpeg',blob:out,size:out.size,w:Math.round(w*k),h:Math.round(h*k)};
+      }
+      k*=.72;q=Math.max(.45,q-.1);
+    }
+  }catch(e){}
+  if(im.close)im.close();
+  return null;
+}
 
 /* ----- текст и общие утилиты ----- */
 function looksBinary(u){
@@ -1102,11 +1128,12 @@ const prepOffice=prepDoc;   // псевдоним для совместимос�
 
 /* ----- Ленивая загрузка pdf.js и конвертация PDF → текст / JPEG-страницы (для сканов) ----- */
 const PDFJS_VER='3.11.174';
-const PDFJS_BASES=[
-  'https://cdn.jsdelivr.net/npm/pdfjs-dist@'+PDFJS_VER,
-  'https://unpkg.com/pdfjs-dist@'+PDFJS_VER
+const PDFJS_MIRRORS=[
+  {script:'https://cdn.jsdelivr.net/npm/pdfjs-dist@'+PDFJS_VER+'/build/pdf.min.js',worker:'https://cdn.jsdelivr.net/npm/pdfjs-dist@'+PDFJS_VER+'/build/pdf.worker.min.js',cmaps:'https://cdn.jsdelivr.net/npm/pdfjs-dist@'+PDFJS_VER+'/cmaps/',fonts:'https://cdn.jsdelivr.net/npm/pdfjs-dist@'+PDFJS_VER+'/standard_fonts/'},
+  {script:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/'+PDFJS_VER+'/pdf.min.js',worker:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/'+PDFJS_VER+'/pdf.worker.min.js',cmaps:'',fonts:''},
+  {script:'https://unpkg.com/pdfjs-dist@'+PDFJS_VER+'/build/pdf.min.js',worker:'https://unpkg.com/pdfjs-dist@'+PDFJS_VER+'/build/pdf.worker.min.js',cmaps:'https://unpkg.com/pdfjs-dist@'+PDFJS_VER+'/cmaps/',fonts:'https://unpkg.com/pdfjs-dist@'+PDFJS_VER+'/standard_fonts/'}
 ];
-let pdfLibP=null,pdfBase='',pdfWorkerOk=false;
+let pdfLibP=null,pdfMirror=null,pdfWorkerOk=false;
 
 function loadScriptUrl(src,ms){
   return new Promise((res,rej)=>{
@@ -1124,16 +1151,16 @@ async function loadPdfJs(){
   if(pdfLibP)return pdfLibP;
   pdfLibP=(async()=>{
     let lastErr=null;
-    for(const base of PDFJS_BASES){
+    for(const m of PDFJS_MIRRORS){
       try{
-        await loadScriptUrl(base+'/build/pdf.min.js',14000);
-        if(window.pdfjsLib){pdfBase=base;break}
+        await loadScriptUrl(m.script,14000);
+        if(window.pdfjsLib){pdfMirror=m;break}
       }catch(e){lastErr=e}
     }
     if(!window.pdfjsLib){pdfLibP=null;throw lastErr||new Error('pdfjs')}
     // Пробуем загрузить воркер в same-origin Blob URL (иначе cross-origin Worker заблокирован)
     try{
-      const r=await fetch(pdfBase+'/build/pdf.worker.min.js');
+      const r=await fetch(pdfMirror.worker);
       if(r.ok){
         const code=await r.text();
         window.pdfjsLib.GlobalWorkerOptions.workerSrc=URL.createObjectURL(new Blob([code],{type:'application/javascript'}));
@@ -1153,10 +1180,10 @@ async function openPdfDoc(blob){
     isEvalSupported:false,
     useSystemFonts:true
   };
-  if(pdfBase){
-    opts.cMapUrl=pdfBase+'/cmaps/';
+  if(pdfMirror&&pdfMirror.cmaps){
+    opts.cMapUrl=pdfMirror.cmaps;
     opts.cMapPacked=true;
-    opts.standardFontDataUrl=pdfBase+'/standard_fonts/';
+    opts.standardFontDataUrl=pdfMirror.fonts;
   }
   try{
     return await lib.getDocument(opts).promise;
