@@ -1,0 +1,1 @@
+Галерея скриншотов TG AI Chat\n\nЗагрузите папку gallery целиком в корень репозитория GitHub. После включения GitHub Pages (Settings → Pages) страница будет доступна по адресу https://itsalexoncc-cell.github.io/tg-ai-chat/gallery/ (если Pages опубликован из корня репозитория).\n\nДобавьте в README.md ссылку: [Посмотреть скриншоты](./gallery/)\n
