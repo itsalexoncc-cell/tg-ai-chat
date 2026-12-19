@@ -33,7 +33,8 @@ const DIRECT_IMG=['image/jpeg','image/png','image/webp','image/gif'];
 const OFFICE_EXT=new Set(['docx','xlsx','pptx']);
 const ODF_EXT=new Set(['odt','ods','odp']);
 const EBOOK_EXT=new Set(['epub','fb2']);
-const LEGACY_EXT=new Set(['doc','xls','ppt','pages','numbers','key','wps']);
+const IWORK_EXT=new Set(['pages','key']);
+const LEGACY_EXT=new Set(['doc','xls','ppt','numbers','wps']);
 const AV_EXT=new Set(['mp3','wav','ogg','oga','m4a','aac','flac','opus','amr','mp4','mov','avi','mkv','webm','m4v','3gp','wmv']);
 const ARCH_EXT=new Set(['rar','7z','tar','gz','tgz','bz2','xz','apk','exe','dmg','iso','msi','jar']);
 const SKIP_ZIP_DIR=/(^|\/)(__MACOSX|\.git|node_modules|\.svn|\.hg|\.DS_Store)(\/|$)/i;
@@ -223,10 +224,16 @@ async function inflateRaw(u8){
   w.write(u8);w.close();
   return new Uint8Array(await new Response(ds.readable).arrayBuffer());
 }
+async function gunzip(u8){
+  const ds=new DecompressionStream('gzip'),w=ds.writable.getWriter();
+  w.write(u8);w.close();
+  return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+}
 async function unzip(buf,want,opts){
   opts=opts||{};
   const maxEntry=opts.maxEntry||40*MB,maxTotal=opts.maxTotal||80*MB,maxFiles=opts.maxFiles||500;
-  const u8=new Uint8Array(buf),dv=new DataView(buf),out=new Map();
+  const u8=buf instanceof Uint8Array?buf:new Uint8Array(buf);
+  const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength),out=new Map();
   let e=u8.length-22;const min=Math.max(0,u8.length-65557);
   for(;e>=min;e--)if(dv.getUint32(e,true)===0x06054b50)break;
   if(e<min)throw new Error('zip');
@@ -798,10 +805,269 @@ async function prepZip(f){
   return {kind:'text',type:f.type||'application/zip',blob:f,textBlob:textBlob,size:f.size,textSize:textBlob.size,from:'zip',warn:warn};
 }
 
-/* ----- Документы Office / ODF / EPUB / FB2 / RTF ----- */
+/* ----- Apple iWork (.pages, .key): Snappy + Protobuf (.iwa), Index.zip и iWork '09 (index.xml) ----- */
+function snappyDecompress(src){
+  let p=0,n=0,shift=0;
+  while(p<src.length){
+    const b=src[p++];
+    n+=(b&0x7f)*Math.pow(2,shift);
+    if(!(b&0x80))break;
+    shift+=7;
+    if(shift>35)throw new Error('snappy');
+  }
+  if(n<0||n>40*MB)throw new Error('snappy');
+  const out=new Uint8Array(n);
+  let op=0;
+  while(p<src.length){
+    const tag=src[p++],t=tag&3;
+    if(t===0){
+      let len=tag>>2;
+      if(len>=60){
+        const extra=len-59;
+        if(p+extra>src.length)throw new Error('snappy');
+        len=0;
+        for(let k=0;k<extra;k++)len+=src[p+k]*Math.pow(2,8*k);
+        p+=extra;
+      }
+      len+=1;
+      if(p+len>src.length||op+len>n)throw new Error('snappy');
+      out.set(src.subarray(p,p+len),op);
+      p+=len;op+=len;
+    }else{
+      let len,off;
+      if(t===1){
+        if(p>=src.length)throw new Error('snappy');
+        len=((tag>>2)&7)+4;
+        off=((tag&0xe0)<<3)|src[p++];
+      }else if(t===2){
+        if(p+2>src.length)throw new Error('snappy');
+        len=(tag>>2)+1;
+        off=src[p]|(src[p+1]<<8);
+        p+=2;
+      }else{
+        if(p+4>src.length)throw new Error('snappy');
+        len=(tag>>2)+1;
+        off=(src[p]|(src[p+1]<<8)|(src[p+2]<<16)|(src[p+3]<<24))>>>0;
+        p+=4;
+      }
+      if(!off||off>op||op+len>n)throw new Error('snappy');
+      for(let k=0;k<len;k++){out[op]=out[op-off];op++}
+    }
+  }
+  if(op!==n)throw new Error('snappy');
+  return out;
+}
+function unframeIwa(u8){
+  const parts=[];
+  let p=0,total=0;
+  while(p+4<=u8.length){
+    const type=u8[p],len=u8[p+1]|(u8[p+2]<<8)|(u8[p+3]<<16);
+    p+=4;
+    if(p+len>u8.length)throw new Error('iwa');
+    const chunk=u8.subarray(p,p+len);
+    p+=len;
+    const dec=type===0?snappyDecompress(chunk):(type===1?chunk:null);
+    if(!dec)throw new Error('iwa');
+    total+=dec.byteLength;
+    if(total>40*MB)throw new Error('iwa');
+    parts.push(dec);
+  }
+  const res=new Uint8Array(total);
+  let off=0;
+  for(const part of parts){res.set(part,off);off+=part.byteLength}
+  return res;
+}
+function pbVarint(u8,pos,end){
+  let p=pos,v=0,mul=1;
+  while(p<end){
+    const b=u8[p++];
+    v+=(b&0x7f)*mul;
+    if(!(b&0x80))return {v:v,p:p};
+    mul*=128;
+    if(p-pos>10)return null;
+  }
+  return null;
+}
+function pbFields(u8,start,end){
+  const out=[];
+  let p=start;
+  while(p<end){
+    const tag=pbVarint(u8,p,end);
+    if(!tag)break;
+    p=tag.p;
+    const field=Math.floor(tag.v/8),wire=tag.v&7;
+    if(wire===0){
+      const val=pbVarint(u8,p,end);if(!val)break;
+      p=val.p;out.push({f:field,w:0,v:val.v});
+    }else if(wire===1){
+      if(p+8>end)break;
+      p+=8;out.push({f:field,w:1});
+    }else if(wire===2){
+      const len=pbVarint(u8,p,end);if(!len||p+len.v>end)break;
+      p=len.p;out.push({f:field,w:2,b:u8.subarray(p,p+len.v)});p+=len.v;
+    }else if(wire===5){
+      if(p+4>end)break;
+      p+=4;out.push({f:field,w:5});
+    }else break;
+  }
+  return out;
+}
+function cleanIworkStr(s){
+  return String(s||'')
+    .replace(/[\u2028\u2029\u000b\u0004-\u0007]/g,'\n')
+    .replace(/\u000c/g,'\n\n')
+    .replace(/\ufffc/g,'')
+    .replace(/[\u0000-\u0008\u000e-\u001f]/g,'')
+    .replace(/[ \t]+\n/g,'\n')
+    .replace(/\n{3,}/g,'\n\n')
+    .trim();
+}
+function extractIwaBlocks(raw){
+  const td=new TextDecoder('utf-8');
+  const storages=[],tableStrings=[];
+  let p=0,end=raw.length;
+  while(p<end){
+    const al=pbVarint(raw,p,end);
+    if(!al||al.v<=0||al.p+al.v>end)break;
+    const aiBytes=raw.subarray(al.p,al.p+al.v);
+    p=al.p+al.v;
+    const mis=[];
+    for(const f of pbFields(aiBytes,0,aiBytes.length)){
+      if(f.f===2&&f.w===2){
+        let type=0,len=0;
+        for(const mf of pbFields(f.b,0,f.b.length)){
+          if(mf.f===1&&mf.w===0)type=mf.v;
+          else if(mf.f===3&&mf.w===0)len=mf.v;
+        }
+        mis.push({type:type,len:len});
+      }
+    }
+    for(const mi of mis){
+      if(p+mi.len>end){p=end;break}
+      const payload=raw.subarray(p,p+mi.len);
+      p+=mi.len;
+      if(mi.type===2001){   // TSWP.StorageArchive — основной текст, сноски, текстовые блоки и слайды
+        let kind=0;
+        const parts=[];
+        for(const pf of pbFields(payload,0,payload.length)){
+          if(pf.f===1&&pf.w===0)kind=pf.v;
+          else if(pf.f===3&&pf.w===2){
+            const s=cleanIworkStr(td.decode(pf.b));
+            if(s)parts.push(s);
+          }
+        }
+        if(parts.length)storages.push({kind:kind,text:parts.join('\n')});
+      }else if(mi.type===6005||mi.type===6218){   // TST.TableDataList — строковые ячейки таблиц
+        let listType=0;
+        const entries=[];
+        for(const pf of pbFields(payload,0,payload.length)){
+          if(pf.f===1&&pf.w===0)listType=pf.v;
+          else if(pf.f===3&&pf.w===2){
+            for(const ef of pbFields(pf.b,0,pf.b.length)){
+              if(ef.f===3&&ef.w===2){
+                const s=cleanIworkStr(td.decode(ef.b));
+                if(s)entries.push(s);
+              }
+            }
+          }
+        }
+        if(listType===1&&entries.length)tableStrings.push(entries);
+      }
+    }
+  }
+  return {storages:storages,tableStrings:tableStrings};
+}
+function iworkLegacyXmlText(xml){
+  const dom=parseXmlDom(xml);
+  if(dom){
+    const ps=dom.getElementsByTagNameNS('*','p');
+    const lines=[];
+    for(let i=0;i<ps.length;i++){
+      const t=cleanIworkStr(ps[i].textContent||'');
+      if(t)lines.push(t);
+    }
+    if(lines.length)return lines.join('\n\n');
+  }
+  return cleanIworkStr(xmlDec(xml.replace(/<\/sf:p>|<sf:br[^>]*\/>|<sf:crbr[^>]*\/>/gi,'\n').replace(/<sf:tab[^>]*\/>/gi,'\t').replace(/<[^>]+>/g,'')));
+}
+async function iworkText(buf,ext){
+  const outer=await unzip(buf,n=>/(^|\/)(Index\.zip|[^/]+\.iwa|Tables\/[^/]+\.iwa|index\.(xml|apxl)(\.gz)?|QuickLook\/Preview\.pdf)$/i.test(n),{skipBad:true});
+  const iwaMap=new Map();
+  for(const [k,v] of outer){
+    if(/\.iwa$/i.test(k))iwaMap.set(k,v);
+  }
+  // В файлах из Pages for iCloud и части версий macOS файлы .iwa лежат внутри вложенного Index.zip
+  for(const [k,v] of outer){
+    if(/(^|\/)Index\.zip$/i.test(k)){
+      try{
+        const inner=await unzip(v,n=>/\.iwa$/i.test(n),{skipBad:true});
+        for(const [ik,iv] of inner)iwaMap.set(ik,iv);
+      }catch(e){}
+    }
+  }
+  if(iwaMap.size){
+    const seen=new Set();
+    const pushUnique=(arr,s)=>{if(s&&!seen.has(s)){seen.add(s);arr.push(s)}};
+    if(ext==='key'){
+      const slideKeys=Array.from(iwaMap.keys()).filter(k=>/Slide[^/]*\.iwa$/i.test(k)&&!/MasterSlide/i.test(k))
+        .sort((a,b)=>(parseInt(a.replace(/\D+/g,''),10)||0)-(parseInt(b.replace(/\D+/g,''),10)||0));
+      const slides=[];
+      for(let i=0;i<slideKeys.length;i++){
+        try{
+          const blk=extractIwaBlocks(unframeIwa(iwaMap.get(slideKeys[i])));
+          const lines=[];
+          blk.storages.forEach(st=>pushUnique(lines,st.text));
+          if(lines.length)slides.push('## Слайд '+(i+1)+'\n'+lines.join('\n\n'));
+        }catch(e){}
+      }
+      if(slides.length)return slides.join('\n\n');
+    }
+    const skipIwa=/(DocumentStylesheet|Metadata|ViewState|CalculationEngine|AnnotationAuthorStorage|MasterSlide)\.iwa$/i;
+    const keys=Array.from(iwaMap.keys()).filter(k=>!skipIwa.test(k))
+      .sort((a,b)=>(/Document\.iwa$/i.test(b)?1:0)-(/Document\.iwa$/i.test(a)?1:0));
+    const body=[],extra=[],tables=[];
+    for(const k of keys){
+      try{
+        const blk=extractIwaBlocks(unframeIwa(iwaMap.get(k)));
+        blk.storages.forEach(st=>{
+          if(st.kind===0)pushUnique(body,st.text);
+          else pushUnique(extra,st.text);
+        });
+        blk.tableStrings.forEach(list=>{
+          const line=list.filter(s=>!seen.has(s)).join(' | ');
+          if(line){list.forEach(s=>seen.add(s));tables.push(line)}
+        });
+      }catch(e){}
+    }
+    const out=[];
+    if(body.length)out.push(body.join('\n\n'));
+    if(extra.length)out.push(extra.join('\n\n'));
+    if(tables.length)out.push('## Таблицы\n'+tables.join('\n'));
+    const joined=out.join('\n\n').trim();
+    if(joined)return joined;
+  }
+  // Legacy iWork '09: index.xml / index.xml.gz / index.apxl
+  for(const [k,v] of outer){
+    if(/(^|\/)index\.(xml|apxl)(\.gz)?$/i.test(k)){
+      const raw=/\.gz$/i.test(k)?await gunzip(v):v;
+      const t=iworkLegacyXmlText(decodeText(raw));
+      if(t)return t;
+    }
+  }
+  // Запасной вариант: встроенный QuickLook/Preview.pdf (если сохранён внутри .pages)
+  for(const [k,v] of outer){
+    if(/(^|\/)QuickLook\/Preview\.pdf$/i.test(k)){
+      const r=await extractPdfText(new Blob([v],{type:'application/pdf'}));
+      if(r&&!r.isScan&&r.text)return r.text;
+    }
+  }
+  return '';
+}
+
+/* ----- Документы Office / ODF / Apple iWork / EPUB / FB2 / RTF ----- */
 async function prepDoc(f,e){
   if(f.size>LIM.doc)throw new Rej('size',{size:f.size,max:LIM.doc});
-  const needZip=OFFICE_EXT.has(e)||ODF_EXT.has(e)||e==='epub';
+  const needZip=OFFICE_EXT.has(e)||ODF_EXT.has(e)||IWORK_EXT.has(e)||e==='epub';
   if(needZip&&typeof DecompressionStream==='undefined')throw new Rej('nodecomp');
   let txt='';
   try{
@@ -810,6 +1076,8 @@ async function prepDoc(f,e){
       txt=rtfText(buf);
     }else if(e==='fb2'){
       txt=fb2Text(buf);
+    }else if(IWORK_EXT.has(e)){
+      txt=await iworkText(buf,e);
     }else if(e==='epub'){
       const files=await unzip(buf,n=>/\.(xml|opf|x?html?)$/i.test(n),{skipBad:true});
       txt=epubText(files);
@@ -1027,7 +1295,7 @@ async function prepareFile(f){
     if(!String.fromCharCode.apply(null,head).includes('%PDF-'))throw new Rej('badpdf');
     return {kind:'pdf',type:'application/pdf',blob:f.type==='application/pdf'?f:new Blob([f],{type:'application/pdf'}),size:f.size};
   }
-  if(OFFICE_EXT.has(e)||ODF_EXT.has(e)||EBOOK_EXT.has(e)||e==='rtf')return prepDoc(f,e);
+  if(OFFICE_EXT.has(e)||ODF_EXT.has(e)||EBOOK_EXT.has(e)||IWORK_EXT.has(e)||e==='rtf')return prepDoc(f,e);
   if(e==='zip'||t==='application/zip'||t==='application/x-zip-compressed')return prepZip(f);
   if(LEGACY_EXT.has(e))throw new Rej('legacy',{ext:e});
   if(/^(audio|video)\//.test(t)||AV_EXT.has(e))throw new Rej('media');
@@ -1064,7 +1332,7 @@ async function attachProblems(rej,warn){
       title:one?(REJ_TITLE[rej[0].why]||'Не удалось добавить файл'):'Не все файлы удалось добавить',
       text:one?rejText(rej[0]):'Эти файлы не добавлены:',
       list:one?null:rej.map(rejText),
-      tips:[unsupported?'Подходят: фото (JPEG, PNG, WebP, GIF), PDF, Word/Excel/PowerPoint (.docx, .xlsx, .pptx), LibreOffice (.odt, .ods, .odp), RTF, EPUB, FB2, ZIP с кодом/текстом, а также любые текстовые файлы.':null,
+      tips:[unsupported?'Подходят: фото (JPEG, PNG, WebP, GIF), PDF, Word/Excel/PowerPoint (.docx, .xlsx, .pptx), Apple Pages/Keynote (.pages, .key), LibreOffice (.odt, .ods, .odp), RTF, EPUB, FB2, ZIP с кодом/текстом, а также любые текстовые файлы.':null,
         rej.some(r=>r.why==='size'||r.why==='total')?'Сожмите файл или разделите его на части.':null,
         rej.some(r=>r.why==='count')?'Отправьте остальные файлы следующим сообщением.':null],
       actions:[{id:'ok',label:'Понятно',kind:'pri'}]});
