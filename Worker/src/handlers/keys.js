@@ -93,6 +93,6 @@ export async function handleKeys(request, env, url) {
     return response({ error: "Method not allowed" }, 405);
   } catch (e) {
     logErr("http", e);
-    return response({ error: "Server error" }, 500);
+    return response({ error: "Server error", code: "server" }, 500);
   }
 }

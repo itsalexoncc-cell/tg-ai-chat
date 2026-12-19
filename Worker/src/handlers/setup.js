@@ -265,6 +265,6 @@ export async function handleSetup(request, env, url, ctx) {
     return response({ error: "Not found" }, 404);
   } catch (e) {
     logErr("http", e);
-    return response({ error: "Server error" }, 500);
+    return response({ error: "Server error", code: "server" }, 500);
   }
 }

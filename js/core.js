@@ -805,7 +805,7 @@ async function apiErr(res){
   if(body&&typeof body.code==='string'&&APP_CODES.indexOf(body.code)>=0){er.cloud=true;er.code=body.code}   // ответил наш сервер, а не провайдер ИИ
   return er;
 }
-const APP_CODES=['session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server'];
+const APP_CODES=['need_telegram','session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server','rate'];
 const needTg=()=>{const er=new Error('need telegram');er.cloud=true;er.code='need_telegram';return er};
 /* Ошибка собственного сервера (Worker) */
 function cloudErr(res,j){
@@ -827,11 +827,11 @@ function classify(e,ctx){
     if(e.code==='no_managed')return 'nomanaged';
     if(e.code==='no_credits')return 'nocredits';
     if(e.code==='upstream')return 'server';
-    if(st===401)return 'session';
-    if(st===403)return 'forbidden';
-    if(st===413)return 'toolarge';
-    if(st===429)return 'rate';
-    if(st>=500)return 'cloudserver';
+    if(e.code==='rate'||st===429)return 'rate';
+    if(e.code==='too_large'||st===413)return 'toolarge';
+    if(e.code==='session'||st===401)return 'session';
+    if(e.code==='forbidden'||st===403)return 'forbidden';
+    if(e.code==='server'||st>=500)return 'cloudserver';
     return 'msg';
   }
   const files=!!(ctx.kinds&&ctx.kinds.length);
@@ -978,7 +978,7 @@ function copyFor(kind,ctx,e){
         text:'На вашем балансе не осталось VEYRA Credits. Пополните баланс или примените новый промокод, чтобы продолжить общение.',
         tips:['Нажмите «Пополнить баланс», чтобы выбрать пакет VEYRA Credits и сразу продолжить работу.','Либо переключитесь на свой API-ключ.'],acts:['topup','model','close']};
     case 'cloudserver':
-      return {icon:'warn',title:'Сервер приложения временно недоступен',text:'Это сбой на стороне приложения, не ваш. Повторите попытку чуть позже.',acts:['ok']};
+      return {icon:'warn',title:'Сервер приложения временно недоступен',text:'Это сбой на стороне приложения, не ваш. Повторите попытку чуть позже.',acts:['retry','close']};
     case 'msg': {
       const t=String((e&&e.message)||'');
       return {icon:'error',title:'Не получилось',text:/[А-Яа-яЁё]/.test(t)?t:'Сервер не принял запрос. Попробуйте ещё раз.',acts:['ok']};

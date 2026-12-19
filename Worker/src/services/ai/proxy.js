@@ -26,7 +26,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
 
   const meta = PROVIDER_META[d.provider] || { type: "oai", base: "" };
   const base = String(d.base || meta.base || "").replace(/\/+$/, "");
-  if (!/^https:\/\//i.test(base)) return response({ error: "Некорректный адрес провайдера" }, 500);
+  if (!/^https:\/\//i.test(base)) return response({ error: "Некорректный адрес провайдера", code: "server" }, 500);
 
   const op = url.searchParams.get("op");
   const isGenOp = op === "chat" || op === "responses" || op === "conversations";
@@ -130,7 +130,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     } else if (meta.type === "gemini") {
       if (!/^[\w.\-]{1,100}$/.test(model)) {
         await releaseHold(env, userId, billing.hold);
-        return response({ error: "Некорректная модель" }, 400);
+        return response({ error: "Некорректная модель", code: "bad_request" }, 400);
       }
       target = base + "/models/" + encodeURIComponent(model) + ":streamGenerateContent?alt=sse";
       headers["x-goog-api-key"] = d.key;
@@ -140,7 +140,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     }
     init = { method: "POST", headers, body: bodyBuf };
   } else {
-    return response({ error: "Неизвестная операция" }, 400);
+    return response({ error: "Неизвестная операция", code: "bad_request" }, 400);
   }
 
   let up;

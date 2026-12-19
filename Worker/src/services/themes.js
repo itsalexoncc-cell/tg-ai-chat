@@ -90,14 +90,18 @@ async function listGithubThemesViaWeb(repo, branch, dir) {
 
 export async function listGithubThemes(env, forceRefresh) {
   const repo = String(env.GITHUB_REPO || GITHUB_REPO).trim();
-  const branch = String(env.GITHUB_BRANCH || "main").trim();
+  const branch = String(env.GITHUB_BRANCH || "").trim();
+  if (!branch) {
+    return { items: [], repo, branch: "", stale: true, source: "none", github_error: "Не задана переменная окружения GITHUB_BRANCH" };
+  }
   let cached = null;
   try {
     const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(THEMES_CACHE_KEY).first();
     if (row && row.value) cached = JSON.parse(row.value);
   } catch {}
-  if (!forceRefresh && cached && Array.isArray(cached.items) && cached.items.length && Date.now() - Number(cached.ts || 0) < 300000) {
-    return { items: cached.items, repo, cached: true, source: "cache" };
+  const sameTarget = cached && (!cached.repo || cached.repo === repo) && (!cached.branch || cached.branch === branch);
+  if (!forceRefresh && sameTarget && Array.isArray(cached.items) && cached.items.length && Date.now() - Number(cached.ts || 0) < 300000) {
+    return { items: cached.items, repo, branch, cached: true, source: "cache" };
   }
 
   let themeFiles = null;
@@ -108,7 +112,7 @@ export async function listGithubThemes(env, forceRefresh) {
   try {
     const headers = { "User-Agent": "veyra-ai-worker", "Accept": "application/vnd.github+json" };
     if (env.GITHUB_TOKEN) headers.Authorization = "Bearer " + env.GITHUB_TOKEN;
-    const refQuery = branch ? ("?ref=" + encodeURIComponent(branch)) : "";
+    const refQuery = "?ref=" + encodeURIComponent(branch);
     const resDir = await fetch(`https://api.github.com/repos/${repo}/contents/${THEME_DIR}${refQuery}`, { headers });
     if (resDir.ok) {
       const files = await resDir.json();
@@ -154,10 +158,10 @@ export async function listGithubThemes(env, forceRefresh) {
   }
 
   if (!themeFiles) {
-    if (cached && Array.isArray(cached.items)) {
-      return { items: cached.items, repo, stale: true, source: "cache", github_error: lastErr };
+    if (sameTarget && Array.isArray(cached.items)) {
+      return { items: cached.items, repo, branch, stale: true, source: "cache", github_error: lastErr };
     }
-    return { items: [], repo, stale: true, source: "none", github_error: lastErr };
+    return { items: [], repo, branch, stale: true, source: "none", github_error: lastErr };
   }
 
   const items = await Promise.all(themeFiles.map(async f => {
@@ -170,8 +174,8 @@ export async function listGithubThemes(env, forceRefresh) {
     await env.DB.prepare(`
       INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-    `).bind(THEMES_CACHE_KEY, JSON.stringify({ ts: Date.now(), items })).run();
+    `).bind(THEMES_CACHE_KEY, JSON.stringify({ ts: Date.now(), repo, branch, items })).run();
   } catch {}
 
-  return { items, repo, cached: false, source };
+  return { items, repo, branch, cached: false, source };
 }

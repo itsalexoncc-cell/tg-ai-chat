@@ -25,6 +25,7 @@ export async function handleThemes(request, env, url) {
         active,
         items: listed.items,
         repo: listed.repo,
+        branch: listed.branch || "",
         stale: !!listed.stale,
         source: listed.source || "api",
         github_error: listed.github_error || ""
@@ -65,6 +66,6 @@ export async function handleThemes(request, env, url) {
     return response({ error: "Method not allowed" }, 405);
   } catch (e) {
     logErr("http", e);
-    return response({ error: (e && e.message) || "Server error" }, 500);
+    return response({ error: (e && e.message) || "Server error", code: "server" }, 500);
   }
 }

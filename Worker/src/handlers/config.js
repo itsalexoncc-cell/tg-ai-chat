@@ -88,6 +88,6 @@ export async function handleConfig(request, env, url) {
 
   } catch (e) {
     logErr("http", e);
-    return response({ error: "Server error" }, 500);
+    return response({ error: "Server error", code: "server" }, 500);
   }
 }
