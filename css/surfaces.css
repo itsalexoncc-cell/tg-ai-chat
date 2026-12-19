@@ -352,12 +352,16 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .dr-wal{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 12px 2px;padding:10px 14px;border-radius:20px;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);width:calc(100% - 24px);text-align:left;transition:transform .14s ease}
 .dr-wal:active{transform:scale(.98)}
 .dr-wal b{display:block;font-size:14.5px;font-weight:600}
+.dr-wal b.inf{font-size:22px;line-height:1;color:var(--acc)}
 .dr-wal small{display:block;font-size:12px;color:var(--muted)}
 .dr-wal .dr-topup{flex:none;padding:5px 11px;border-radius:999px;font-size:12px;font-weight:600;background:var(--pri-bg);color:#121212;box-shadow:var(--pri-sh)}
 :root[data-theme="light"] .dr-wal .dr-topup{color:#fff}
 .wal-hero{padding:18px 18px 16px;text-align:center}
 .wal-lbl{font-size:13px;color:var(--muted);font-weight:500}
 .wal-num{font-size:32px;font-weight:800;letter-spacing:-.02em;margin:4px 0 2px;line-height:1.15}
+.wal-num.inf{font-size:46px;line-height:1.02;color:var(--acc)}
+.wal-zero{margin-top:12px;padding:9px 12px;border-radius:16px;background:rgba(255,107,107,.14);color:#ff8a8a;font-size:12.5px;line-height:1.35;text-align:center}
+:root[data-theme="light"] .wal-zero{background:#fde8e8;color:#b4232b}
 .wal-unit{font-size:13px;color:var(--muted);font-weight:600}
 .wal-sub{display:flex;justify-content:center;gap:16px;margin-top:10px;font-size:12.5px;color:var(--muted)}
 .pkg-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 4px}
@@ -456,6 +460,10 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .fin-u-who small{display:block;font-size:12px;color:var(--muted);margin-top:1px}
 .fin-u-bal{flex:none;text-align:right;font-size:14.5px;font-weight:700}
 .fin-u-bal small{display:block;font-size:11px;font-weight:500;color:var(--muted)}
+.inf-sym{display:inline-block;font-size:22px;font-weight:800;line-height:1;color:var(--acc)}
+.fin-adj-row{display:flex;align-items:center;gap:8px}
+.btn.inf-btn{flex:none;width:50px;height:50px;padding:0;border-radius:50%;display:grid;place-items:center;font-size:26px;font-weight:700;line-height:1;background:var(--sel-bg);color:var(--acc);box-shadow:var(--sel-sh)}
+.btn.inf-btn.on{background:var(--pri-bg);color:#fff;box-shadow:var(--pri-sh)}
 .fin-chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px}
 .fin-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 /* Архив кодов (серая кликабельная надпись справа от «Заявки и коды») */

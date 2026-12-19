@@ -3,7 +3,7 @@
    Значения: true — умеет, false — не умеет, null — неизвестно (пробуем и смотрим на ответ).
    Сначала смотрим на то, что приложение выяснило само (S.caps), затем на название модели. */
 const NOVIS_RE=/(gpt-3\.5|gpt-4(-0\d{3}|-32k|-base)?$|o1-mini|o1-preview|text-davinci|babbage|embedding|whisper|tts|dall-e|moderation|claude-(2|instant)|deepseek-(chat|reasoner|coder|v[23]|r1)|mixtral|codestral|llama-?3(\.[013])?-(?!.*vision)|llama3-|llama-2|gemma-?[12]\b|grok-3|grok-code)/i;
-const VIS_RE=/(gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-4-turbo|gpt-4-vision|chatgpt-4o|(^|[\/:-])o1($|[^-])|(^|[\/:-])o3|(^|[\/:-])o4|claude|gemini|pixtral|llava|vision|[-_]vl([-_\d.]|$)|qwen.*vl|internvl|minicpm-v|llama-?4|llama-3\.2-(11|90)b|grok-(4|2-vision|vision)|mistral-(medium|small)|mistral-large-(2512|3)|molmo|nova-(lite|pro|premier)|glm-4\.?\dv|kimi-vl|phi-4-multimodal)/i;
+const VIS_RE=/(gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-4-turbo|gpt-4-vision|chatgpt-4o|(^|[\/:-])o1($|[^-])|(^|[\/:-])o3|(^|[\/:-])o4|claude|gemini|gemma-?3|deepseek-vl|pixtral|llava|vision|[-_]vl([-_\d.]|$)|qwen.*vl|internvl|minicpm-v|llama-?4|llama-3\.2-(11|90)b|grok-(4|2-vision|vision)|mistral-(medium|small)|mistral-large-(2512|3)|molmo|nova-(lite|pro|premier)|glm-4\.?\dv|kimi-vl|phi-4-multimodal)/i;
 function guessCaps(p,model){
   const id=String(model||'').toLowerCase(),real=p&&p.id,t=p&&p.type;
   let img=null,pdf=null;
@@ -40,11 +40,11 @@ function unsupportedDialog(kinds,pid,model){
     actions:[{id:'model',label:'Выбрать другую модель',kind:'pri'},{id:'text',label:'Отправить без '+(img&&pdf?'файлов':pdf?'PDF':'фото')},{id:'force',label:'Всё равно отправить',kind:'ghost'}],
     dismiss:null});
 }
-/* Проверка перед отправкой: что приложено → поддерживает ли модель. Возвращает 'stop' или параметры отправки */
+/* Проверка перед отправкой: фото (медиа) требуют vision-модели; PDF и документы конвертируются в текст автоматически, если модель не поддерживает PDF */
 async function mediaCheck(pid,model,atts){
   const caps=capsFor(pid,model);
-  const kinds=[];(atts||[]).forEach(a=>{const k=kindOf(a);if(k!=='text'&&kinds.indexOf(k)<0)kinds.push(k)});
-  const bad=kinds.filter(k=>k==='image'?caps.img===false:caps.pdf===false);
+  const kinds=[];(atts||[]).forEach(a=>{const k=kindOf(a);if(k==='image'&&kinds.indexOf(k)<0)kinds.push(k)});
+  const bad=kinds.filter(k=>caps.img===false);
   if(!bad.length)return {};
   const act=await unsupportedDialog(bad,pid,model);
   if(act==='model'){openPicker();return 'stop'}
@@ -356,6 +356,8 @@ function renderMsgs(){
 let G=null;   // текущая генерация
 
 function statusHtml(g){
+  if(g&&g.status==='converting')return '<div class="gstat"><span class="gstat-ic no-spin">'+ic('file',16)+'</span><span>Конвертирую файл в текст</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
+  if(g&&g.status==='retrying')return '<div class="gstat"><span>Переподключаюсь</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='searching')return '<div class="gstat"><span class="gstat-ic">'+ic('lang',16)+'</span><span>Ищу в интернете</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='thinking')return '<div class="gstat"><span>Думает</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   return '<span class="dots"><i></i><i></i><i></i></span>';
@@ -797,335 +799,7 @@ $('#btnSend').addEventListener('click',()=>{
 });
 $('#btnAttach').addEventListener('click',()=>$('#file').click());
 
-/* ---------- вложения: фото, PDF, текстовые файлы и документы Office ----------
-   Всё, что можно прочитать как текст (код, txt, csv, docx, xlsx, pptx), уходит модели обычным текстом — это работает с любой моделью.
-   Фото и PDF уходят как вложения и требуют поддержки модели. */
-const LIM={
-  files:5,                 // файлов в одном сообщении
-  img:30*MB,               // исходное фото (дальше всё равно сжимается)
-  imgKeep:1.5*MB,          // фото меньше этого размера и разрешения не пересжимаем
-  imgDim:2048,             // длинная сторона после сжатия
-  imgOut:3*MB,             // целевой размер сжатого фото
-  gif:2*MB,                // GIF больше этого превращаем в обычную картинку
-  pdf:12*MB,
-  doc:15*MB,               // исходный docx / xlsx / pptx
-  text:300*KB,             // текст одного файла (≈ 100 страниц)
-  total:12*MB,             // фото + PDF в одном сообщении (после сжатия)
-  botSend:25*MB            // файл, отправляемый через бота
-};
-const IMG_MIME={jpg:'image/jpeg',jpeg:'image/jpeg',jpe:'image/jpeg',jfif:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',heic:'image/heic',heif:'image/heif',bmp:'image/bmp',avif:'image/avif',tif:'image/tiff',tiff:'image/tiff'};
-const DIRECT_IMG=['image/jpeg','image/png','image/webp','image/gif'];
-const OFFICE_EXT=new Set(['docx','xlsx','pptx']);
-const LEGACY_EXT=new Set(['doc','xls','ppt','odt','ods','odp','pages','numbers','key','wps']);
-const AV_EXT=new Set(['mp3','wav','ogg','oga','m4a','aac','flac','opus','amr','mp4','mov','avi','mkv','webm','m4v','3gp','wmv']);
-const ARCH_EXT=new Set(['zip','rar','7z','tar','gz','tgz','bz2','xz','apk','exe','dmg','iso','msi','jar']);
-const fext=n=>{const m=/\.([a-z0-9]+)$/i.exec(n||'');return m?m[1].toLowerCase():''};
-const isPdf=t=>t==='application/pdf';
-/* вид вложения: image | pdf | text (у старых сообщений поля kind нет — определяем по типу) */
-function kindOf(a){
-  if(a&&a.kind)return a.kind;
-  const t=(a&&a.type)||'';
-  return /^image\//.test(t)?'image':isPdf(t)?'pdf':'text';
-}
-class Rej extends Error{constructor(why,x){super(why);this.why=why;if(x)Object.assign(this,x)}}
-
-const pending=[];            // вложения, ещё не отправленные: {id,name,state:'up'|'ok',kind,type,size,blob,w,h}
-const memFiles=new Map();    // копия в памяти, пока файл не записан в IndexedDB (или если она недоступна)
-const urlCache=new Map();    // id -> object URL для превью
-const IDB_NAME=(IS_DEV?'dev.':'')+'tgai.files';
-let dbP=null;
-function idb(){
-  if(dbP)return dbP;
-  dbP=new Promise((res,rej)=>{
-    try{
-      const r=indexedDB.open(IDB_NAME,1);
-      r.onupgradeneeded=()=>r.result.createObjectStore('files',{keyPath:'id'});
-      r.onsuccess=()=>res(r.result);
-      r.onerror=()=>rej(r.error);
-      r.onblocked=()=>rej(new Error('blocked'));
-    }catch(e){rej(e)}
-  });
-  return dbP;
-}
-const readBuf=b=>b.arrayBuffer?b.arrayBuffer():new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error);r.readAsArrayBuffer(b)});
-const blobText=async b=>b.text?b.text():new TextDecoder().decode(await readBuf(b));
-/* В IndexedDB кладём ArrayBuffer, а не Blob: на iOS Blob в IndexedDB бывает нечитаемым после перезапуска */
-async function fileSave(id,blob){
-  memFiles.set(id,blob);
-  try{
-    const buf=await readBuf(blob),db=await idb();
-    await new Promise((res,rej)=>{const t=db.transaction('files','readwrite');t.objectStore('files').put({id:id,buf:buf,type:blob.type||''});t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error||new Error('abort'))});
-    memFiles.delete(id);
-    return true;
-  }catch(e){return false}   // файл остаётся в памяти на время сессии
-}
-async function fileGet(id){
-  if(memFiles.has(id))return memFiles.get(id);
-  try{
-    const db=await idb();
-    const r=await new Promise((res,rej)=>{const q=db.transaction('files').objectStore('files').get(id);q.onsuccess=()=>res(q.result||null);q.onerror=()=>rej(q.error)});
-    if(!r)return null;
-    if(r.buf)return new Blob([r.buf],{type:r.type||''});
-    return r.blob||null;   // записи старого формата
-  }catch(e){return null}
-}
-async function fileDel(ids){
-  ids=(ids||[]).filter(Boolean);if(!ids.length)return;
-  ids.forEach(id=>{memFiles.delete(id);const u=urlCache.get(id);if(u){try{URL.revokeObjectURL(u)}catch(e){}urlCache.delete(id)}});
-  try{
-    const db=await idb();
-    await new Promise(res=>{const t=db.transaction('files','readwrite');const st=t.objectStore('files');ids.forEach(id=>st.delete(id));t.oncomplete=res;t.onerror=res;t.onabort=res});
-  }catch(e){}
-}
-const msgFileIds=m=>[].concat((m.attachments||[]).map(a=>a.id),(m.files||[]).map(a=>a.id));
-async function gcFiles(){   // удаляет файлы, не привязанные ни к одному сообщению (например, не отправленные)
-  try{
-    const used=new Set();
-    S.chats.forEach(c=>c.messages.forEach(m=>msgFileIds(m).forEach(id=>used.add(id))));
-    const db=await idb();
-    const keys=await new Promise((res,rej)=>{const q=db.transaction('files').objectStore('files').getAllKeys();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>rej(q.error)});
-    await fileDel(keys.filter(k=>!used.has(k)));
-  }catch(e){}
-}
-const chatFileIds=c=>{const r=[];c.messages.forEach(m=>msgFileIds(m).forEach(id=>r.push(id)));return r};
-function getUrl(id,blob){let u=urlCache.get(id);if(!u){u=URL.createObjectURL(blob);urlCache.set(id,u)}return u}
-function findAtt(id){
-  const scan=c=>{for(const m of c.messages){for(const a of msgFiles(m))if(a.id===id)return a}return null};
-  return (cur&&scan(cur))||S.chats.reduce((r,c)=>r||scan(c),null);
-}
-const msgFiles=m=>[].concat(m.attachments||[],m.files||[]);
-
-/* ----- фото ----- */
-function loadImg(blob){
-  return new Promise((res,rej)=>{
-    const u=URL.createObjectURL(blob),i=new Image();
-    i.onload=()=>{URL.revokeObjectURL(u);res(i)};
-    i.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('img'))};
-    i.src=u;
-  });
-}
-async function decodeImg(blob){
-  if(window.createImageBitmap){try{return await createImageBitmap(blob)}catch(e){}}
-  return loadImg(blob);
-}
-async function prepImageFile(f,mime){
-  const e=fext(f.name);
-  let im;
-  try{im=await decodeImg(f.type===mime?f:new Blob([f],{type:mime}))}catch(err){throw new Rej('decode',{ext:e})}
-  const w=im.naturalWidth||im.width,h=im.naturalHeight||im.height,mx=Math.max(w,h);
-  if(!w||!h){if(im.close)im.close();throw new Rej('decode',{ext:e})}
-  const direct=DIRECT_IMG.indexOf(mime)>=0,gif=mime==='image/gif';
-  const needs=!direct||(gif?f.size>LIM.gif:(f.size>LIM.imgKeep||mx>LIM.imgDim));
-  if(!needs){if(im.close)im.close();return {kind:'image',type:mime,blob:f.type===mime?f:new Blob([f],{type:mime}),size:f.size,w:w,h:h}}
-  // сжимаем: длинная сторона до imgDim, JPEG; если вышло тяжело — ещё раз поменьше
-  let k=Math.min(1,LIM.imgDim/mx),q=.86,out=null;
-  try{
-    for(let i=0;i<3;i++){
-      const cv=document.createElement('canvas');
-      cv.width=Math.max(1,Math.round(w*k));cv.height=Math.max(1,Math.round(h*k));
-      const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,cv.width,cv.height);cx.drawImage(im,0,0,cv.width,cv.height);
-      out=await new Promise(r=>cv.toBlob(r,'image/jpeg',q));
-      cv.width=cv.height=0;
-      if(!out)throw new Error('toBlob');
-      if(out.size<=LIM.imgOut)break;
-      k*=.75;q-=.08;
-    }
-  }catch(err){if(im.close)im.close();throw new Rej('decode',{ext:e})}
-  if(im.close)im.close();
-  if(direct&&!gif&&mx<=LIM.imgDim&&out.size>=f.size)return {kind:'image',type:mime,blob:f.type===mime?f:new Blob([f],{type:mime}),size:f.size,w:w,h:h};
-  return {kind:'image',type:'image/jpeg',blob:out,size:out.size,w:Math.round(w*k),h:Math.round(h*k)};
-}
-
-/* ----- текст ----- */
-function looksBinary(u){
-  const n=Math.min(u.length,8192);let ctl=0;
-  for(let i=0;i<n;i++){const b=u[i];if(b===0)return true;if(b<9||(b>13&&b<32&&b!==27))ctl++}
-  return n>0&&ctl/n>0.1;
-}
-const bomOf=u=>(u[0]===0xFF&&u[1]===0xFE)?'utf-16le':(u[0]===0xFE&&u[1]===0xFF)?'utf-16be':'';
-function decodeText(buf){
-  const u=new Uint8Array(buf),bom=bomOf(u);
-  if(bom)return new TextDecoder(bom).decode(u);
-  try{return new TextDecoder('utf-8',{fatal:true}).decode(u)}catch(e){}
-  try{return new TextDecoder('windows-1251').decode(u)}catch(e){}   // старые русские .txt и .csv
-  return new TextDecoder('utf-8').decode(u);
-}
-async function prepText(f){
-  const head=new Uint8Array(await readBuf(f.slice(0,8192)));
-  if(!bomOf(head)&&looksBinary(head))throw new Rej('type');
-  if(f.size>LIM.text)throw new Rej('size',{size:f.size,max:LIM.text});
-  const txt=decodeText(await readBuf(f));
-  if(!txt.trim())throw new Rej('empty');
-  const blob=new Blob([txt],{type:'text/plain;charset=utf-8'});
-  return {kind:'text',type:'text/plain',blob:blob,size:blob.size};
-}
-
-/* ----- документы Office: достаём текст прямо в браузере (docx, xlsx, pptx — это zip с XML) ----- */
-async function inflateRaw(u8){
-  const ds=new DecompressionStream('deflate-raw'),w=ds.writable.getWriter();
-  w.write(u8);w.close();
-  return new Uint8Array(await new Response(ds.readable).arrayBuffer());
-}
-async function unzip(buf,want){
-  const u8=new Uint8Array(buf),dv=new DataView(buf),out=new Map();
-  let e=u8.length-22;const min=Math.max(0,u8.length-65557);
-  for(;e>=min;e--)if(dv.getUint32(e,true)===0x06054b50)break;
-  if(e<min)throw new Error('zip');
-  const cnt=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);
-  const td=new TextDecoder();
-  for(let i=0;i<cnt;i++){
-    if(dv.getUint32(p,true)!==0x02014b50)throw new Error('zip');
-    const method=dv.getUint16(p+10,true),csize=dv.getUint32(p+20,true),usize=dv.getUint32(p+24,true);
-    const nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lho=dv.getUint32(p+42,true);
-    const name=td.decode(u8.subarray(p+46,p+46+nl));
-    p+=46+nl+xl+cl;
-    if(!want(name))continue;
-    if(usize>40*MB)throw new Error('zip bomb');
-    const start=lho+30+dv.getUint16(lho+26,true)+dv.getUint16(lho+28,true),data=u8.subarray(start,start+csize);
-    out.set(name,method===0?data:await inflateRaw(data));
-  }
-  return out;
-}
-const XENT={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'"};
-const xmlDec=s=>s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi,(m,g)=>{
-  if(g[0]==='#'){const c=g[1]==='x'||g[1]==='X'?parseInt(g.slice(2),16):parseInt(g.slice(1),10);try{return String.fromCodePoint(c)}catch(e){return ''}}
-  return XENT[g.toLowerCase()]||m;
-});
-function docxText(files){
-  const xml=new TextDecoder().decode(files.get('word/document.xml')||new Uint8Array());
-  let out='';
-  const re=/<\/w:p>|<w:tab\/>|<w:br[^>]*\/>|<\/w:tc>|<\/w:tr>|<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g;let m;
-  while((m=re.exec(xml))){
-    const s=m[0];
-    if(m[1]!==undefined)out+=xmlDec(m[1]);
-    else if(s==='</w:p>'||s==='</w:tr>'||s.indexOf('<w:br')===0)out+='\n';
-    else out+='\t';
-  }
-  return out.replace(/\n{3,}/g,'\n\n');
-}
-function pptxText(files){
-  const td=new TextDecoder(),names=Array.from(files.keys()).sort((a,b)=>parseInt(a.replace(/\D+/g,''))-parseInt(b.replace(/\D+/g,'')));
-  return names.map((n,i)=>{
-    let t='';const re=/<\/a:p>|<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>/g;let m;const xml=td.decode(files.get(n));
-    while((m=re.exec(xml)))t+=m[1]!==undefined?xmlDec(m[1]):'\n';
-    return '--- Слайд '+(i+1)+' ---\n'+t.replace(/\n{2,}/g,'\n').trim();
-  }).join('\n\n');
-}
-function xlsxText(files){
-  const td=new TextDecoder(),get=n=>files.has(n)?td.decode(files.get(n)):'';
-  const ss=[];
-  for(const m of get('xl/sharedStrings.xml').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g))
-    ss.push(xmlDec(Array.from(m[1].matchAll(/<t(?:\s[^>]*)?>([^<]*)<\/t>/g),x=>x[1]).join('')));
-  const rel={};
-  for(const m of get('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b[^>]*>/g)){
-    const id=/\bId="([^"]+)"/.exec(m[0]),tg=/\bTarget="([^"]+)"/.exec(m[0]);
-    if(id&&tg)rel[id[1]]=tg[1];
-  }
-  const sheets=[];
-  for(const m of get('xl/workbook.xml').matchAll(/<sheet\b[^>]*>/g)){
-    const n=/\bname="([^"]*)"/.exec(m[0]),r=/\br:id="([^"]+)"/.exec(m[0]);
-    let path=r&&rel[r[1]]?rel[r[1]].replace(/^\//,''):'';
-    if(path&&path.indexOf('xl/')!==0)path='xl/'+path;
-    if(n)sheets.push({name:xmlDec(n[1]),path:path});
-  }
-  if(!sheets.length)Array.from(files.keys()).filter(n=>/^xl\/worksheets\//.test(n)).sort().forEach((n,i)=>sheets.push({name:'Лист '+(i+1),path:n}));
-  const col=s=>{let n=0;for(const ch of s)n=n*26+ch.charCodeAt(0)-64;return n-1};
-  return sheets.map(sh=>{
-    const xml=get(sh.path);if(!xml)return '';
-    const lines=[];
-    for(const rm of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)){
-      const row=[];
-      for(const cm of rm[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){
-        const at=cm[1],inner=cm[2]||'',ref=/\br="([A-Z]+)\d+"/.exec(at),t=/\bt="(\w+)"/.exec(at),v=/<v>([\s\S]*?)<\/v>/.exec(inner);
-        let val='';
-        if(t&&t[1]==='s'&&v)val=ss[+v[1]]||'';
-        else if(t&&t[1]==='inlineStr')val=xmlDec(Array.from(inner.matchAll(/<t[^>]*>([^<]*)<\/t>/g),x=>x[1]).join(''));
-        else if(t&&t[1]==='b')val=v&&v[1]==='1'?'TRUE':'FALSE';
-        else if(v)val=xmlDec(v[1]);
-        const c=ref?col(ref[1]):row.length;
-        if(c<300)row[c]=val;
-      }
-      const line=Array.from(row,x=>x==null?'':x).join('\t').replace(/\t+$/,'');
-      if(line.trim())lines.push(line);
-    }
-    return lines.length?'## Лист «'+sh.name+'»\n'+lines.join('\n'):'';
-  }).filter(Boolean).join('\n\n');
-}
-async function prepOffice(f,e){
-  if(f.size>LIM.doc)throw new Rej('size',{size:f.size,max:LIM.doc});
-  if(typeof DecompressionStream==='undefined')throw new Rej('nodecomp');
-  let txt;
-  try{
-    const want=e==='docx'?n=>n==='word/document.xml'
-      :e==='xlsx'?n=>/^xl\/(sharedStrings\.xml|workbook\.xml|_rels\/workbook\.xml\.rels|worksheets\/[^/]+\.xml)$/.test(n)
-      :n=>/^ppt\/slides\/slide\d+\.xml$/.test(n);
-    const files=await unzip(await readBuf(f),want);
-    txt=e==='docx'?docxText(files):e==='xlsx'?xlsxText(files):pptxText(files);
-  }catch(err){throw new Rej('office')}
-  txt=txt.replace(/[ \t]+\n/g,'\n').trim();
-  if(!txt)throw new Rej('officeEmpty');
-  let warn='';
-  if(txt.length>LIM.text){txt=txt.slice(0,LIM.text)+'\n\n[…текст обрезан: документ слишком большой]';warn='Документ очень большой: модель получит только его начало (около '+fmtSize(LIM.text)+' текста).'}
-  const blob=new Blob([txt],{type:'text/plain;charset=utf-8'});
-  return {kind:'text',type:'text/plain',blob:blob,size:blob.size,from:e,warn:warn};
-}
-
-/* ----- общий разбор файла ----- */
-async function prepareFile(f){
-  const name=f.name||'',e=fext(name),t=(f.type||'').toLowerCase();
-  if(!f.size)throw new Rej('empty');
-  if((/^image\//.test(t)&&t!=='image/svg+xml')||(IMG_MIME[e]&&(!t||t==='application/octet-stream'))){
-    if(f.size>LIM.img)throw new Rej('size',{size:f.size,max:LIM.img});
-    return prepImageFile(f,(t==='image/jpg'?'image/jpeg':t)||IMG_MIME[e]);
-  }
-  if(t==='application/pdf'||e==='pdf'){
-    if(f.size>LIM.pdf)throw new Rej('size',{size:f.size,max:LIM.pdf});
-    const head=new Uint8Array(await readBuf(f.slice(0,1024)));
-    if(!String.fromCharCode.apply(null,head).includes('%PDF-'))throw new Rej('badpdf');
-    return {kind:'pdf',type:'application/pdf',blob:f.type==='application/pdf'?f:new Blob([f],{type:'application/pdf'}),size:f.size};
-  }
-  if(OFFICE_EXT.has(e))return prepOffice(f,e);
-  if(LEGACY_EXT.has(e))throw new Rej('legacy',{ext:e});
-  if(/^(audio|video)\//.test(t)||AV_EXT.has(e))throw new Rej('media');
-  if(ARCH_EXT.has(e)||/zip|rar|7z|tar|gzip/.test(t))throw new Rej('archive');
-  return prepText(f);
-}
-
-const REJ_TITLE={empty:'Файл пустой',size:'Файл слишком большой',count:'Слишком много файлов',total:'Слишком большой общий размер',legacy:'Этот формат не поддерживается',media:'Аудио и видео не поддерживаются',archive:'Архивы не поддерживаются',type:'Этот файл не поддерживается',badpdf:'Не удалось открыть PDF',decode:'Не удалось открыть фото',office:'Не удалось открыть документ',officeEmpty:'В документе нет текста',nodecomp:'Документ не открывается на этом устройстве',read:'Не удалось прочитать файл'};
-function rejText(r){
-  const n='«'+(r.name||'файл')+'»';
-  switch(r.why){
-    case 'empty':return n+' пустой или ещё не скачан на устройство. Если файл лежит в облаке (Google Диск, iCloud), сначала скачайте его на телефон.';
-    case 'size':return n+' слишком большой: '+fmtSize(r.size)+', а можно до '+fmtSize(r.max)+'.';
-    case 'count':return n+' не добавлен: к одному сообщению можно приложить не больше '+LIM.files+' файлов.';
-    case 'total':return n+' не добавлен: фото и PDF в одном сообщении вместе могут весить не больше '+fmtSize(LIM.total)+'.';
-    case 'legacy':return n+' — старый формат (.'+r.ext+'), его нельзя прочитать. Сохраните файл как .docx, .xlsx, .pptx или PDF.';
-    case 'media':return n+' — аудио и видео пока нельзя отправить модели.';
-    case 'archive':return n+' — архив. Распакуйте его и приложите нужные файлы по отдельности.';
-    case 'type':return n+' — неизвестный или двоичный формат, прочитать его нельзя.';
-    case 'badpdf':return n+' повреждён или это не PDF-документ.';
-    case 'decode':return n+' не удалось открыть: файл повреждён или формат'+(r.ext?' .'+r.ext:'')+' не поддерживается. Попробуйте JPEG или PNG.';
-    case 'office':return n+' не удалось прочитать: файл повреждён или защищён паролем.';
-    case 'officeEmpty':return n+': текст в документе не найден (возможно, там только картинки). Сохраните его как PDF и приложите PDF.';
-    case 'nodecomp':return n+': это устройство не умеет распаковывать документы. Сохраните как PDF или вставьте текст в сообщение.';
-    default:return n+' не удалось прочитать. Если файл лежит в облаке, скачайте его на устройство и попробуйте снова.';
-  }
-}
-async function attachProblems(rej,warn){
-  if(rej.length){
-    const one=rej.length===1;
-    const unsupported=rej.some(r=>['type','media','archive','legacy'].indexOf(r.why)>=0);
-    await notice({icon:'file',
-      title:one?(REJ_TITLE[rej[0].why]||'Не удалось добавить файл'):'Не все файлы удалось добавить',
-      text:one?rejText(rej[0]):'Эти файлы не добавлены:',
-      list:one?null:rej.map(rejText),
-      tips:[unsupported?'Подходят: фото (JPEG, PNG, WebP, GIF), PDF, документы Word, Excel и PowerPoint (.docx, .xlsx, .pptx), а также текстовые файлы и код.':null,
-        rej.some(r=>r.why==='size'||r.why==='total')?'Сожмите файл или разделите его на части.':null,
-        rej.some(r=>r.why==='count')?'Отправьте остальные файлы следующим сообщением.':null],
-      actions:[{id:'ok',label:'Понятно',kind:'pri'}]});
-  }
-  for(const w of warn)await infoBox('Файл добавлен с оговоркой','«'+w.name+'»: '+w.msg);
-}
+/* ---------- вложения: логика хранения, парсинга и конвертации PDF вынесена в js/files.js ---------- */
 async function addFiles(list){
   const rej=[],warn=[];
   for(const f of Array.from(list)){
@@ -1134,15 +808,20 @@ async function addFiles(list){
     const slot={id:uid(),name:nm,state:'up',kind:'file',type:'',size:f.size||0};
     pending.push(slot);renderAtts();
     try{
-      const r=await prepareFile(f);
+      let r=await prepareFile(f);
       if(pending.indexOf(slot)<0)continue;                      // пользователь убрал файл, пока он обрабатывался
       if(r.kind!=='text'){
         const used=pending.reduce((s,a)=>s+(a!==slot&&a.state==='ok'&&a.kind!=='text'?a.size:0),0);
-        if(used+r.size>LIM.total)throw new Rej('total');
+        if(used+r.size>LIM.total){
+          const fit=r.kind==='image'?await recompressImageToBudget(r,LIM.total-used):null;
+          if(fit)r=fit;
+          else throw new Rej('total');
+        }
       }
-      Object.assign(slot,{kind:r.kind,type:r.type,blob:r.blob,size:r.size,w:r.w,h:r.h,from:r.from,state:'ok'});
+      Object.assign(slot,{kind:r.kind,type:r.type,blob:r.blob,textBlob:r.textBlob||null,size:r.size,textSize:r.textSize||0,w:r.w,h:r.h,from:r.from,state:'ok'});
       if(r.warn)warn.push({name:nm,msg:r.warn});
       await fileSave(slot.id,r.blob);
+      if(r.textBlob)await fileSave(txtKey(slot.id),r.textBlob);
     }catch(e){
       const i=pending.indexOf(slot);if(i>=0)pending.splice(i,1);
       rej.push({name:nm,why:(e&&e.why)||'read',size:e&&e.size,max:e&&e.max,ext:e&&e.ext});
@@ -1292,17 +971,63 @@ async function saveFlow(blob,name,anchor,mode){
 async function downloadAtt(a,anchor,mode){
   const b=await fileGet(a.id);
   if(!b){await infoBox('Файл недоступен','«'+a.name+'» больше не хранится на этом устройстве. Такое бывает, если память приложения очистили. Приложите файл заново.');return}
-  return saveFlow(b,dlName(a),anchor,mode);
+  // В новом формате оригинал лежит под a.id, а текст в a.id:txt; в старых чатах под a.id лежал .txt
+  const hasTxt=a.from?!!(await fileGet(txtKey(a.id))):true;
+  return saveFlow(b,hasTxt?a.name:dlName(a),anchor,mode);
+}
+async function getAttReadableText(a){
+  if(kindOf(a)==='pdf'){
+    const cached=await fileGet(txtKey(a.id));
+    if(cached)return {text:await blobText(cached)};
+    toast('Извлекаем текст из PDF…');
+    try{
+      const r=await ensurePdfText(a);
+      if(!r)return {missing:true};
+      if(r.isScan)return {scan:true};
+      return {text:r.text||''};
+    }catch(e){return {error:true}}
+  }
+  const tb=await fileGetTextBlob(a);
+  if(!tb)return {missing:true};
+  return {text:await blobText(tb)};
+}
+function showFileTextModal(name,text){
+  return new Promise(res=>{
+    const d=$('#dlg'),prev=text.length>60000?(text.slice(0,60000)+'\n\n[…показаны первые 60 000 символов; при копировании скопируется весь текст]'):text;
+    const meta=text.length.toLocaleString('ru-RU')+' симв. · ~'+estTokens(text.length).toLocaleString('ru-RU')+' токенов';
+    d.innerHTML='<div class="dcard"><h3>'+esc(name||'Текст файла')+'</h3><div class="ftxt-meta">'+esc(meta)+'</div><pre class="ftxt-pre">'+esc(prev)+'</pre><div class="da"><button class="btn" data-ft="close">Закрыть</button><button class="btn pri" data-ft="copy">Копировать</button></div></div>';
+    d.classList.add('on');
+    const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;popLayer(close);res()};
+    pushLayer(close);
+    d.onclick=e=>{
+      if(e.target===d)return close();
+      const b=e.target.closest('[data-ft]');if(!b)return;
+      if(b.dataset.ft==='copy')copyText(text);
+      close();
+    };
+  });
 }
 async function openFileSheet(id,anchor){
   const a=findAtt(id);if(!a)return;
+  const k=kindOf(a);
   const items=[{id:'dl',icon:'download',label:'Скачать'}];
   if(tg&&tg.initData)items.push({id:'bot',icon:'send',label:'Прислать в чат с ботом'});
-  if(kindOf(a)==='text')items.push({id:'copy',icon:'copy',label:'Скопировать текст'});
+  if(k==='text'||k==='pdf'){
+    items.push({id:'view',icon:'file',label:'Посмотреть текст'});
+    items.push({id:'copy',icon:'copy',label:'Скопировать текст'});
+  }
   const v=await sheet(anchor,items);
   if(v==='dl')downloadAtt(a,null);
   else if(v==='bot')downloadAtt(a,null,'bot');
-  else if(v==='copy'){const b=await fileGet(a.id);if(b)copyText(await blobText(b))}
+  else if(v==='copy'||v==='view'){
+    const r=await getAttReadableText(a);
+    if(r.missing){await infoBox('Файл недоступен','«'+a.name+'» больше не хранится на этом устройстве.');return}
+    if(r.scan){await infoBox('В PDF нет текстового слоя','«'+a.name+'» состоит из отсканированных страниц — извлечь текст напрямую не получилось.');return}
+    if(r.error){await infoBox('Не удалось извлечь текст','Не удалось прочитать текст из «'+a.name+'».');return}
+    if(!r.text){toast('Текст не найден');return}
+    if(v==='copy')copyText(r.text);
+    else await showFileTextModal(a.name,r.text);
+  }
 }
 
 /* код из ответа модели — в файл */
@@ -1410,26 +1135,110 @@ function buildHist(messages,lastAttSet){
   return out;
 }
 /* Превращает историю в нейтральный вид {role,text,files:[{type,kind,data,name}]}.
-   Текстовые файлы вставляются в текст сообщения; фото и PDF — как вложения. Если запрос получается слишком тяжёлым,
-   вложения убираются из самых старых сообщений (последнее сообщение не трогаем). */
+   Текстовые файлы и документы вставляются в текст сообщения (с контролем бюджета контекста для старых сообщений);
+   фото — как медиа-вложения; PDF — нативно для моделей с поддержкой PDF, либо автоматически конвертируется
+   в текст (или в JPEG-страницы, если это скан и модель умеет vision), когда o.pdfAsText === true. */
 async function wireHist(hist,o){
   o=o||{};
   const limit=(o.limitMb||24)*MB;
   let lastU=-1;for(let i=hist.length-1;i>=0;i--)if(hist[i].role==='user'){lastU=i;break}
-  const out=[],missing=[],dropped=[];
+  const out=[],missing=[],dropped=[],convertedPdfs=[],scanBlocked=[],pdfErrors=[],trimmedText=[];
   for(let i=0;i<hist.length;i++){
     const m=hist[i],atts=m.attachments||[];
-    if(m.role!=='user'||!atts.length){out.push({role:m.role,text:m.content,files:[]});continue}
-    let text=m.content||'';const files=[],notes=[];
+    if(m.role!=='user'||!atts.length){out.push({role:m.role,text:m.content,files:[],textAtts:[]});continue}
+    const baseText=m.content||'',files=[],notes=[],textAtts=[];
     for(const a of atts){
       const isLastAtt=m.lastAttSet?m.lastAttSet.has(a):(i===lastU);
-      const k=kindOf(a),b=await fileGet(a.id);
+      const k=kindOf(a);
+      if(k==='text'){
+        const tb=await fileGetTextBlob(a);
+        if(!tb){missing.push({name:a.name,last:isLastAtt});notes.push('[Файл «'+a.name+'» недоступен]');continue}
+        textAtts.push({name:a.name,format:a.from||'text',content:await blobText(tb),last:isLastAtt});
+        continue;
+      }
+      if(k==='pdf'&&o.pdfAsText){
+        if(o.skip&&o.skip(a,isLastAtt)){notes.push('[К сообщению прикладывался PDF-документ «'+a.name+'», но он пропущен]');continue}
+        const b=await fileGet(a.id);
+        if(!b){missing.push({name:a.name,last:isLastAtt});notes.push('[Файл «'+a.name+'» недоступен]');continue}
+        const hasCache=!!(await fileGet(txtKey(a.id)));
+        if(!hasCache&&o.onConvert)o.onConvert(a);
+        let res=null;
+        try{res=await ensurePdfText(a,b)}catch(err){
+          console.warn('pdf extract failed',err);
+          pdfErrors.push({name:a.name,last:isLastAtt});
+          notes.push('[Не удалось извлечь текст из PDF «'+a.name+'»]');
+          continue;
+        }
+        if(res&&!res.isScan&&res.text){
+          textAtts.push({name:a.name,format:'pdf-text',content:res.text,last:isLastAtt});
+          convertedPdfs.push({name:a.name,mode:'text',last:isLastAtt,pages:res.pages,totalPages:res.totalPages});
+          continue;
+        }
+        if(res&&res.isScan){
+          if(o.canVision){
+            if(o.onConvert)o.onConvert(a);
+            try{
+              const rendered=await pdfScanToImages(a,b,LIM.pdfScanPages);
+              if(rendered.images.length){
+                for(const im of rendered.images){
+                  files.push({type:im.type,kind:'image',data:await b64(im.blob),name:im.name,last:isLastAtt});
+                }
+                convertedPdfs.push({name:a.name,mode:'images',last:isLastAtt,count:rendered.images.length,totalPages:rendered.totalPages});
+                if(rendered.totalPages>rendered.images.length){
+                  notes.push('[PDF «'+a.name+'» — скан ('+rendered.totalPages+' стр.), модели отправлены первые '+rendered.images.length+' стр. как изображения]');
+                }
+                continue;
+              }
+            }catch(err){console.warn('pdf scan render failed',err)}
+          }
+          scanBlocked.push({name:a.name,totalPages:res.totalPages,last:isLastAtt});
+          notes.push('[PDF «'+a.name+'» — скан без текстового слоя, модель не может его прочитать]');
+          continue;
+        }
+        pdfErrors.push({name:a.name,last:isLastAtt});
+        notes.push('[В PDF «'+a.name+'» не найден текст]');
+        continue;
+      }
+      const b=await fileGet(a.id);
       if(!b){missing.push({name:a.name,last:isLastAtt});notes.push('[Файл «'+a.name+'» недоступен]');continue}
-      if(k==='text'){text+='\n\n<attached_file name="'+String(a.name).replace(/"/g,"'")+'">\n'+await blobText(b)+'\n</attached_file>';continue}
       if(o.skip&&o.skip(a,isLastAtt)){notes.push('[К сообщению '+(k==='pdf'?'прикладывался PDF-документ':'прикладывалось изображение')+' «'+a.name+'», но модель не может его просмотреть]');continue}
       files.push({type:a.type,kind:k,data:await b64(b),name:a.name,last:isLastAtt});
     }
-    out.push({role:'user',text:(text+(notes.length?'\n'+notes.join('\n'):'')).trim(),files:files,last:i===lastU});
+    out.push({role:'user',text:baseText,notes:notes,files:files,textAtts:textAtts,last:i===lastU});
+  }
+  // Контроль расхода токенов для текстовых вложений из СТАРЫХ сообщений (последнее сообщение всегда целиком)
+  let histBudget=LIM.histText;
+  for(let i=out.length-1;i>=0;i--){
+    const m=out[i];
+    if(!m.textAtts||!m.textAtts.length)continue;
+    for(let j=m.textAtts.length-1;j>=0;j--){
+      const ta=m.textAtts[j];
+      if(ta.last)continue;
+      if(ta.content.length<=histBudget){
+        histBudget-=ta.content.length;
+      }else{
+        ta.omitted=true;
+        trimmedText.push(ta.name);
+      }
+    }
+  }
+  // Собираем финальный текст каждого сообщения
+  for(let i=0;i<out.length;i++){
+    const m=out[i];
+    if(!m.textAtts&&!m.notes)continue;
+    let txt=m.text||'';
+    const notes=(m.notes||[]).slice();
+    (m.textAtts||[]).forEach(ta=>{
+      if(ta.omitted){
+        notes.push('[Содержимое файла «'+ta.name+'» из раннего сообщения скрыто для экономии контекста и токенов]');
+      }else{
+        const fmt=ta.format&&ta.format!=='text'?(' format="'+String(ta.format).replace(/"/g,"'")+'"'):'';
+        txt+='\n\n<attached_file name="'+String(ta.name).replace(/"/g,"'")+'"'+fmt+'>\n'+ta.content+'\n</attached_file>';
+      }
+    });
+    if(notes.length)txt+=(txt?'\n':'')+notes.join('\n');
+    m.text=txt.trim();
+    delete m.textAtts;delete m.notes;
   }
   const size=()=>out.reduce((s,m)=>s+m.files.reduce((t,f)=>t+f.data.length,0),0);
   let total=size();
@@ -1441,7 +1250,7 @@ async function wireHist(hist,o){
     drop.forEach(f=>dropped.push(f.name));m.files=keep;total=size();
   }
   if(total>limit){const er=new Error('too large');er.kind='toolarge';er.raw='Вложения занимают '+fmtSize(total)+', лимит запроса около '+fmtSize(limit);throw er}
-  out.info={missing:missing,dropped:dropped};
+  out.info={missing:missing,dropped:dropped,convertedPdfs:convertedPdfs,scanBlocked:scanBlocked,pdfErrors:pdfErrors,trimmedText:trimmedText};
   return out;
 }
 function addUsage(pid,model,i,o){
@@ -1507,10 +1316,51 @@ function canWebFallback(e,g){
   if(k==='network'&&g.webMode!=='responses'&&g.webMode!=='mistral-conv')return false;
   return true;
 }
+/* Если модель отклонила нативный PDF — автоматически конвертируем его в текст и повторяем запрос */
+function canPdfFallback(e,g){
+  if(!e||e.name==='AbortError'||e.cloud||g.pdfConverted)return false;
+  if(!g.kinds||g.kinds.indexOf('pdf')<0)return false;
+  const k=classify(e,genCtx(g));
+  if(k==='nofiles')return true;
+  if(k==='badreq'||k==='toolarge'){
+    const s=String((e&&(e.raw||e.message))||'').toLowerCase();
+    if(/pdf|document|file|input_file|file_data|mime|media[_ ]?type|unsupported|not support|page|content|invalid type|unknown variant/.test(s))return true;
+  }
+  return false;
+}
+/* Разовый тихий повтор только для реально временных сбоев провайдера (до первого токена).
+   Ошибки ключа, квоты, баланса, безопасности и региона никогда не повторяются и не скрываются. */
+function canTransientRetry(e,g){
+  if(!e||e.name==='AbortError'||g.transientRetried)return false;
+  if(e.cloud&&e.code!=='upstream'&&e.code!=='server')return false;
+  const st=e.status||0;
+  if(st===401||st===402||st===403||st===404||st===413||st===422)return false;
+  const k=classify(e,genCtx(g));
+  if(k==='server'||k==='timeout'||k==='empty'||k==='rate')return true;
+  if(k==='network'&&!e.cloud)return true;
+  return st===502||st===503||st===504||st===529;
+}
+function trimHistForContext(h){
+  if(!h||h.length<=2)return null;
+  let cut=Math.max(1,Math.floor(h.length*0.45));
+  while(cut<h.length-1&&h[cut].role!=='user')cut++;
+  if(cut>=h.length)cut=h.length-1;
+  const next=h.slice(cut);
+  return next.length<h.length?next:null;
+}
+function sleepSignal(ms,signal){
+  return new Promise((res,rej)=>{
+    if(signal&&signal.aborted){const e=new Error('abort');e.name='AbortError';rej(e);return}
+    const t=setTimeout(()=>{if(signal)signal.removeEventListener('abort',onAb);res()},ms);
+    const onAb=()=>{clearTimeout(t);const e=new Error('abort');e.name='AbortError';rej(e)};
+    if(signal)signal.addEventListener('abort',onAb,{once:true});
+  });
+}
 /* Окно с ошибкой генерации и действиями: повторить, без файлов, без поиска, другая модель… */
 async function showGenError(g){
   const info=errInfo(g.err,genCtx(g));
   if(info.kind==='nofiles'&&g.kinds.length)capSet(g.pid,g.model,g.kinds,false);   // запоминаем: эта модель не принимает такие файлы
+  if(info.kind==='model'&&g.pid==='managed'){syncManaged().then(()=>save()).catch(()=>{})}
   const act=await notice(info.dialog);
   const o=g.opts||{};
   if(act==='topup')openWallet();
@@ -1538,43 +1388,91 @@ async function generate(opts){
   }
   while(chat.messages.length&&chat.messages[chat.messages.length-1].role==='assistant')chat.messages.pop();
   const p=provOf(pid),c=S.providers[pid],mg=pid==='managed',caps=capsFor(pid,model);
-  const hist=buildHist(chat.messages,new Set(lastUserMsg.attachments||[]));
+  let activeHist=buildHist(chat.messages,new Set(lastUserMsg.attachments||[]));
   const msg={role:'assistant',content:'',model:chat.model};
   chat.messages.push(msg);
   const abort=new AbortController();
   const ws=opts.noWeb?null:webSpec(pid,model);
   const wm=(ws&&isWebOn(pid,model))?ws.mode:null;
-  const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:hist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
+  const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:activeHist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
     status:(wm&&wm!=='native')?'searching':'',webMode:wm,webTier:(wm&&ws&&ws.tier!=='native')?'paid':'',opts:opts,kinds:[],saves:[],err:null,
+    pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,foldSystem:false,
     got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
   G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
   const signal=abort.signal;
   const base=mg?'':(c.base||p.base).replace(/\/+$/,'');
-  let uIn=0,uOut=0,got=false,completed=false,filtered=false;
+  let uIn=0,uOut=0,got=false,completed=false,filtered=false,W=[];
   const push=d=>{if(g.stopped)return;msg.content+=d;paint()};
   try{
     await Promise.race([configP,new Promise(r=>setTimeout(r,1500))]);
     if(signal.aborted)return;
-    // что из вложений отправлять: старые фото/PDF отправляем только если поддержка модели подтверждена (true)
-    const skip=(a,isLast)=>{
-      const k=kindOf(a);if(k==='text')return false;
-      if(opts.noMedia)return true;
-      if(opts.noOld&&!isLast)return true;
-      if(opts.force&&isLast)return false;
-      return !isLast&&(k==='image'?caps.img!==true:caps.pdf!==true);
+    const limitMb=p.type==='anthropic'?28:p.type==='gemini'?18:24;
+    const prepareWire=async(pdfAsText,isFallback)=>{
+      const skip=(a,isLast)=>{
+        const k=kindOf(a);if(k==='text')return false;
+        if(opts.noMedia)return true;
+        if(opts.noOld&&!isLast)return true;
+        if(k==='pdf'&&pdfAsText)return false;   // при конвертации PDF в текст включаем и прошлые PDF (с учётом бюджета контекста)
+        if(opts.force&&isLast)return false;
+        return !isLast&&(k==='image'?caps.img!==true:caps.pdf!==true);
+      };
+      const built=await wireHist(activeHist,{
+        limitMb:limitMb,
+        skip:skip,
+        pdfAsText:pdfAsText,
+        canVision:caps.img!==false,
+        onConvert:()=>setGenStatus(g,'converting')
+      });
+      if(signal.aborted)return false;
+      setGenStatus(g,(g.webMode&&g.webMode!=='native')?'searching':'');
+      if(!isFallback){
+        const lost=built.info.missing.filter(x=>x.last);
+        if(lost.length){
+          const a=await notice({icon:'file',title:'Файл больше недоступен',
+            text:'«'+lost.map(x=>x.name).join('», «')+'» больше не хранится на этом устройстве (память приложения была очищена). Модель его не увидит.',
+            tips:['Можно отправить сообщение без этого файла или приложить файл заново.'],
+            actions:[{id:'go',label:'Отправить без файла',kind:'pri'},{id:'cancel',label:'Отмена',kind:'ghost'}],dismiss:'cancel'});
+          if(a!=='go'){g.cancelled=true;return false}
+        }
+      }
+      const scans=built.info.scanBlocked.filter(x=>x.last);
+      if(scans.length){
+        const a=await notice({icon:'file',title:'PDF оказался сканом без текста',
+          text:'«'+scans.map(x=>x.name).join('», «')+'» состоит из отсканированных страниц без текстового слоя. Модель «'+model+'» работает только с текстом и не сможет его прочитать.',
+          tips:['Выберите модель с поддержкой PDF или изображений (например, Claude, Gemini, GPT-4o / GPT-5).'],
+          actions:[{id:'model',label:'Выбрать другую модель',kind:'pri'},{id:'nomedia',label:'Отправить без PDF'},{id:'cancel',label:'Отмена',kind:'ghost'}],dismiss:'cancel'});
+        if(a==='model'){g.cancelled=true;setTimeout(openPicker,60);return false}
+        if(a==='nomedia'){opts.noMedia=true;return prepareWire(pdfAsText,true)}
+        g.cancelled=true;return false;
+      }
+      const pErrs=built.info.pdfErrors.filter(x=>x.last);
+      if(pErrs.length){
+        const a=await notice({icon:'file',title:'Не удалось извлечь текст из PDF',
+          text:'Модель «'+model+'» не читает PDF напрямую, а извлечь текст из «'+pErrs.map(x=>x.name).join('», «')+'» не получилось.',
+          tips:['Возможно, файл защищён паролем или повреждён. Выберите модель с нативной поддержкой PDF (Claude, Gemini, GPT) или отправьте сообщение без файла.'],
+          details:'Раздел: chat/pdf_extract\nСервис: '+provName(pid)+'\nМодель: '+model+'\nФайлы: '+pErrs.map(x=>x.name).join(', ')+'\nТип: pdf_extract · '+new Date().toLocaleString('ru-RU'),
+          errKind:'pdf_extract',
+          isError:true,
+          actions:[{id:'model',label:'Выбрать другую модель',kind:'pri'},{id:'nomedia',label:'Отправить без PDF'},{id:'cancel',label:'Отмена',kind:'ghost'}],dismiss:'cancel'});
+        if(a==='model'){g.cancelled=true;setTimeout(openPicker,60);return false}
+        if(a==='nomedia'){opts.noMedia=true;return prepareWire(pdfAsText,true)}
+        g.cancelled=true;return false;
+      }
+      W=built;
+      g.kinds=[];
+      W.forEach(m=>m.files.forEach(f=>{if(g.kinds.indexOf(f.kind)<0)g.kinds.push(f.kind)}));
+      if(built.info.dropped.length)toast('Старые вложения не переданы модели: не хватило места в запросе');
+      else if(cur===chat&&built.info.convertedPdfs.some(x=>x.last)){
+        const hasImgs=built.info.convertedPdfs.some(x=>x.last&&x.mode==='images');
+        if(isFallback)toast(hasImgs?'Модель не читает PDF — скан отправлен как фото':'Модель не читает PDF — файл сконвертирован в текст');
+        else if(hasImgs)toast('PDF оказался сканом — страницы отправлены как фото');
+        else toast('PDF сконвертирован в текст для этой модели');
+      }
+      return true;
     };
-    const W=await wireHist(hist,{limitMb:p.type==='anthropic'?28:p.type==='gemini'?18:24,skip:skip});
-    if(signal.aborted)return;
-    W.forEach(m=>m.files.forEach(f=>{if(g.kinds.indexOf(f.kind)<0)g.kinds.push(f.kind)}));
-    const lost=W.info.missing.filter(x=>x.last);
-    if(lost.length){
-      const a=await notice({icon:'file',title:'Файл больше недоступен',
-        text:'«'+lost.map(x=>x.name).join('», «')+'» больше не хранится на этом устройстве (память приложения была очищена). Модель его не увидит.',
-        tips:['Можно отправить сообщение без этого файла или приложить файл заново.'],
-        actions:[{id:'go',label:'Отправить без файла',kind:'pri'},{id:'cancel',label:'Отмена',kind:'ghost'}],dismiss:'cancel'});
-      if(a!=='go'){g.cancelled=true;return}
-    }
-    if(W.info.dropped.length)toast('Старые вложения не переданы модели: не хватило места в запросе');
+    const initialPdfAsText=!opts.force&&caps.pdf===false;
+    if(initialPdfAsText)g.pdfConverted=true;
+    if(!(await prepareWire(initialPdfAsText,false)))return;
     if(signal.aborted)return;
 
     const runProvider=async activeWm=>{
@@ -1663,8 +1561,20 @@ async function generate(opts){
               ?{type:'file',file:{filename:f.name||'document.pdf',file_data:'data:application/pdf;base64,'+f.data}}
               :{type:'image_url',image_url:{url:'data:'+f.type+';base64,'+f.data}}))}
           :{role:m.role,content:m.text});
-        const body={model:model,messages:(sysPrompt()?[{role:'system',content:sysPrompt()}]:[]).concat(msgs),stream:true};
-        if(p.usage)body.stream_options={include_usage:true};
+        const sp=sysPrompt();
+        let oaiMsgs=msgs;
+        if(sp){
+          if(g.foldSystem&&msgs.length){
+            const first=msgs[0];
+            oaiMsgs=[typeof first.content==='string'
+              ?{role:first.role,content:sp+'\n\n'+first.content}
+              :{role:first.role,content:[{type:'text',text:sp}].concat(first.content)}].concat(msgs.slice(1));
+          }else{
+            oaiMsgs=[{role:'system',content:sp}].concat(msgs);
+          }
+        }
+        const body={model:model,messages:oaiMsgs,stream:true};
+        if(p.usage&&!g.noStreamUsage)body.stream_options={include_usage:true};
         if(p.id==='openrouter'&&/image/i.test(model))body.modalities=['image','text'];   // модели, которые умеют рисовать
         if(activeWm==='openrouter')body.tools=[{type:'openrouter:web_search'}];
         else if(activeWm==='openrouter-plugin')body.plugins=[{id:'web'}];
@@ -1769,22 +1679,21 @@ async function generate(opts){
       think.end();
     };
 
-    try{
-      await runProvider(wm);
-      completed=true;
-    }catch(e){
-      /* OpenRouter: если модель не поддерживает инструмент openrouter:web_search, пробуем универсальный плагин web */
-      if(!g.stopped&&wm==='openrouter'&&!msg.content&&!(msg.files&&msg.files.length)&&canWebFallback(e,g)){
-        try{
-          g.webMode='openrouter-plugin';
-          uIn=0;uOut=0;got=false;filtered=false;
-          await runProvider('openrouter-plugin');
-          completed=true;
-        }catch(e2){e=e2}
-      }
-      if(!completed){
+    const runWithWebFallback=async()=>{
+      try{
+        await runProvider(g.webMode);
+      }catch(e){
+        /* OpenRouter: если модель не поддерживает инструмент openrouter:web_search, пробуем универсальный плагин web */
+        if(!g.stopped&&g.webMode==='openrouter'&&!msg.content&&!(msg.files&&msg.files.length)&&canWebFallback(e,g)){
+          try{
+            g.webMode='openrouter-plugin';
+            uIn=0;uOut=0;got=false;filtered=false;
+            await runProvider('openrouter-plugin');
+            return;
+          }catch(e2){e=e2}
+        }
         /* Если веб-поиск не прошёл — сразу отправляем обычный запрос, не ломая настройку модели */
-        if(!g.stopped&&wm&&wm!=='native'&&!msg.content&&!(msg.files&&msg.files.length)&&canWebFallback(e,g)){
+        if(!g.stopped&&g.webMode&&g.webMode!=='native'&&!msg.content&&!(msg.files&&msg.files.length)&&canWebFallback(e,g)){
           g.webMode=null;g.webTier='';g.status='';
           if(cur===chat){
             const idx=chat.messages.indexOf(msg);
@@ -1797,8 +1706,74 @@ async function generate(opts){
             syncWebBtn();
             toast('Веб-поиск не прошёл — отправлен обычный запрос');
           }
-          completed=true;
-        }else throw e;
+          return;
+        }
+        throw e;
+      }
+    };
+
+    for(let guard=0;guard<6;guard++){
+      try{
+        uIn=0;uOut=0;got=false;filtered=false;
+        await runWithWebFallback();
+        if(!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)&&!filtered&&!g.transientRetried){
+          const er=new Error('empty');er.kind='empty';throw er;
+        }
+        completed=true;
+        break;
+      }catch(e){
+        if(g.stopped||signal.aborted||msg.content||(msg.files&&msg.files.length))throw e;
+        const errKind=classify(e,genCtx(g));
+        const rawMsg=String((e&&(e.raw||e.message))||'');
+        /* 1) Модель не поддерживает нативный PDF → запоминаем и конвертируем в текст */
+        if(canPdfFallback(e,g)){
+          if(errKind==='nofiles')capSet(pid,model,['pdf'],false);
+          g.pdfConverted=true;
+          if(!(await prepareWire(true,true)))return;
+          if(signal.aborted)return;
+          continue;
+        }
+        /* 2) Слишком много/тяжёлые старые вложения → разово отправляем только свежие */
+        const hasOldFiles=W.some(m=>m.files&&m.files.some(f=>!f.last));
+        if(!g.noOldTried&&(errKind==='toomany'||errKind==='toolarge')&&hasOldFiles){
+          g.noOldTried=true;opts.noOld=true;
+          if(!(await prepareWire(g.pdfConverted,true)))return;
+          if(signal.aborted)return;
+          if(cur===chat)toast('Старые вложения пропущены, чтобы запрос прошёл');
+          continue;
+        }
+        /* 3) Переполнение контекста → разово подрезаем старую часть истории */
+        if(!g.ctxTrimmed&&errKind==='context'&&activeHist.length>2){
+          const trimmed=trimHistForContext(activeHist);
+          if(trimmed){
+            g.ctxTrimmed=true;activeHist=trimmed;g.hist=activeHist;
+            if(!(await prepareWire(g.pdfConverted,true)))return;
+            if(signal.aborted)return;
+            if(cur===chat)toast('Часть старой переписки сжата под память модели');
+            continue;
+          }
+        }
+        /* 4) Совместимость OpenAI-прокси: отклонение stream_options или роли system */
+        if(!g.compatTried&&p.type==='oai'&&errKind==='badreq'){
+          if(p.usage&&!g.noStreamUsage&&/stream_options|include_usage|extra_forbidden|unrecognized|unknown field/i.test(rawMsg)){
+            g.compatTried=true;g.noStreamUsage=true;
+            continue;
+          }
+          if(sysPrompt()&&!g.foldSystem&&/system|developer|role/i.test(rawMsg)){
+            g.compatTried=true;g.foldSystem=true;
+            continue;
+          }
+        }
+        /* 5) Разовый тихий повтор при временном сбое провайдера (502/503/504/529/429/empty) */
+        if(canTransientRetry(e,g)){
+          g.transientRetried=true;
+          setGenStatus(g,'retrying');
+          await sleepSignal(errKind==='rate'?2000:1400,signal);
+          if(signal.aborted)return;
+          setGenStatus(g,(g.webMode&&g.webMode!=='native')?'searching':'');
+          continue;
+        }
+        throw e;
       }
     }
   }catch(e){
@@ -1986,7 +1961,17 @@ function openConn(view){
 
 /* ---------- drawer ---------- */
 let dOpen=false;
-function syncDrawerWal(){const b=$('#btnDrawerWal');if(!b)return;const c=S.providers.managed,show=!isAdmin&&(isAvail('managed')||(c.credits&&c.credits.enabled));b.hidden=!show;if(show)$('#drWalBal').textContent=fmtCr((c.credits&&c.credits.balance)||0)}
+function syncDrawerWal(){
+  const b=$('#btnDrawerWal');if(!b)return;
+  const c=S.providers.managed,cr=c.credits,show=!isAdmin&&(isAvail('managed')||(cr&&cr.enabled));
+  b.hidden=!show;
+  if(!show)return;
+  const isInf=!!(cr&&cr.unlimited);
+  const balEl=$('#drWalBal');
+  if(balEl){balEl.textContent=isInf?'∞':fmtCr((cr&&cr.balance)||0);balEl.classList.toggle('inf',isInf)}
+  const topEl=b.querySelector('.dr-topup');
+  if(topEl)topEl.textContent=isInf?'Безлимит':'Пополнить';
+}
 function openDrawer(){if(dOpen)return;dOpen=true;$('#q').value='';renderDrawer();syncDrawerWal();$('#drawer').classList.add('open');$('#scrim').classList.add('on');pushLayer(closeDrawer);inp.blur();if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{})}
 function closeDrawer(){if(!dOpen)return;dOpen=false;$('#drawer').classList.remove('open');$('#scrim').classList.remove('on');popLayer(closeDrawer)}
 $('#btnMenu').addEventListener('click',openDrawer);

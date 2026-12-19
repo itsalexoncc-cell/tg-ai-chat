@@ -17,7 +17,7 @@ import {
   getStarUsdRate,
   sanitizePackages
 } from "../services/billingConfig.js";
-import { adjustUserCredits } from "../services/credits.js";
+import { adjustUserCredits, setUserUnlimited } from "../services/credits.js";
 import { loadManaged, managedMeta } from "../services/managed.js";
 import { tgCall } from "../services/telegram.js";
 
@@ -41,7 +41,7 @@ export async function handleFinance(request, env, url) {
           "SELECT COUNT(*) AS reqs, COALESCE(SUM(prompt_tokens), 0) AS pin, COALESCE(SUM(completion_tokens), 0) AS pout, COALESCE(SUM(credits_charged), 0) AS cr, COALESCE(SUM(cost_usd), 0) AS cost FROM usage_logs WHERE created_at >= ?"
         ).bind(since).first(),
         env.DB.prepare(
-          "SELECT COUNT(*) AS users, COALESCE(SUM(balance), 0) AS bal, COALESCE(SUM(total_granted), 0) AS granted, COALESCE(SUM(total_spent), 0) AS spent FROM user_balances"
+          "SELECT COUNT(*) AS users, COALESCE(SUM(CASE WHEN COALESCE(unlimited, 0) = 1 THEN 0 ELSE balance END), 0) AS bal, COALESCE(SUM(total_granted), 0) AS granted, COALESCE(SUM(total_spent), 0) AS spent FROM user_balances"
         ).first()
       ]);
 
@@ -100,6 +100,7 @@ export async function handleFinance(request, env, url) {
         COALESCE(b.reserved, 0) AS reserved,
         COALESCE(b.total_granted, 0) AS total_granted,
         COALESCE(b.total_spent, 0) AS total_spent,
+        COALESCE(b.unlimited, 0) AS unlimited,
         CASE WHEN b.telegram_user_id IS NOT NULL THEN 1 ELSE 0 END AS has_wallet,
         CASE WHEN m.telegram_user_id IS NOT NULL THEN 1 ELSE 0 END AS has_managed,
         m.code AS managed_code,
@@ -108,7 +109,7 @@ export async function handleFinance(request, env, url) {
       LEFT JOIN user_balances b ON b.telegram_user_id = u.telegram_user_id
       LEFT JOIN user_managed m ON m.telegram_user_id = u.telegram_user_id
       WHERE b.telegram_user_id IS NOT NULL OR m.telegram_user_id IS NOT NULL
-      ORDER BY has_wallet DESC, has_managed DESC, balance DESC, u.last_seen DESC
+      ORDER BY COALESCE(b.unlimited, 0) DESC, has_wallet DESC, has_managed DESC, balance DESC, u.last_seen DESC
       LIMIT 200
     `).all();
 
@@ -220,27 +221,44 @@ export async function handleFinance(request, env, url) {
       return response({ items: results });
     }
 
-    // Ручное начисление / списание кредитов пользователю
+    // Ручное начисление / списание кредитов или установка безлимита (∞) пользователю
     const madj = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/adjust$/);
     if (madj && m === "POST") {
       const uid = madj[1];
       let body = {};
       try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const reason = String(body.reason || "").trim().slice(0, 120);
+      if (body.unlimited === true || body.unlimited === false) {
+        await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_user_id) VALUES (?)").bind(uid).run();
+        const credits = await setUserUnlimited(env, uid, !!body.unlimited, { reason, by: a.userId });
+        if (body.notify !== false && body.unlimited === true) {
+          try {
+            await tgCall(env, "sendMessage", {
+              chat_id: uid,
+              text: "♾ <b>Безлимитный доступ VEYRA Credits</b>\n\nНа ваш баланс установлен <b>безлимитный доступ (∞)</b> — лимиты на кредиты сняты." +
+                (reason ? "\nКомментарий: " + escHtml(reason) : "") +
+                "\nТекущий баланс: <b>∞ VEYRA Credits</b>",
+              parse_mode: "HTML"
+            });
+          } catch {}
+        }
+        return response({ ok: true, credits });
+      }
       const amount = Math.round(Number(body.amount) || 0);
       if (!amount || Math.abs(amount) > 1000000000) {
         return response({ error: "Укажите ненулевую сумму кредитов" }, 400);
       }
-      const reason = String(body.reason || "").trim().slice(0, 120);
       await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_user_id) VALUES (?)").bind(uid).run();
       const credits = await adjustUserCredits(env, uid, amount, amount > 0 ? "admin_grant" : "admin_debit", { reason, by: a.userId });
 
       if (body.notify !== false && amount > 0) {
+        const balLabel = credits.unlimited ? "∞" : Number(credits.balance).toLocaleString("ru-RU");
         try {
           await tgCall(env, "sendMessage", {
             chat_id: uid,
             text: "🎁 <b>Начисление VEYRA Credits</b>\n\nНа ваш баланс начислено: <b>+" + amount.toLocaleString("ru-RU") + " VEYRA Credits</b>" +
               (reason ? "\nКомментарий: " + escHtml(reason) : "") +
-              "\nТекущий баланс: <b>" + Number(credits.balance).toLocaleString("ru-RU") + " VEYRA Credits</b>",
+              "\nТекущий баланс: <b>" + balLabel + " VEYRA Credits</b>",
             parse_mode: "HTML"
           });
         } catch {}

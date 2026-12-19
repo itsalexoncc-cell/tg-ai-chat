@@ -23,12 +23,13 @@ function renderFinUsers(forceFade){
       !list.length?'<div class="fb-empty">Пользователи не найдены.</div>':
       list.map(u=>{
         const nm=u.first_name||('ID '+u.user_id);
+        const isInf=!!Number(u.unlimited);
         const sub=[u.username?'@'+String(u.username).replace(/^@/,''):'','ID '+u.user_id,u.has_managed?'промокод':'свой API'].filter(Boolean).join(' · ');
         return '<div class="fin-u"><div class="fin-u-top"><div class="fin-u-who"><b>'+esc(nm)+'</b><small>'+esc(sub)+'</small></div>'+
-          '<div class="fin-u-bal">'+fmtCr(u.balance)+'<small>потр. '+fmt(u.total_spent)+'</small></div></div>'+
+          '<div class="fin-u-bal">'+(isInf?'<span class="inf-sym" aria-label="Безлимит">∞</span>':fmtCr(u.balance))+'<small>потр. '+fmt(u.total_spent)+'</small></div></div>'+
           '<div class="rc-acts">'+
-            '<button class="btn pri sm" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="1">+ Начислить</button>'+
-            '<button class="btn sm" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="-1">− Списать</button>'+
+            '<button class="btn pri sm" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="1" data-inf="'+(isInf?'1':'0')+'">+ Начислить</button>'+
+            '<button class="btn sm" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="-1" data-inf="'+(isInf?'1':'0')+'">− Списать</button>'+
             (u.has_managed?'<button class="btn sm" data-fin="umodels" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'">Модели</button>':'')+
             '<button class="btn sm" data-fin="utx" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'">История</button>'+
             '<button class="btn dan sm rc-del" data-fin="udel" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" aria-label="Удалить пользователя">'+ic('trash',15)+'</button>'+
@@ -360,20 +361,27 @@ function openProviderWalletModal(){
     }
   };
 }
-function openAdjustDialog(uid,name,dir){
+function openAdjustDialog(uid,name,dir,isInf){
   const d=$('#dlg');if(d.classList.contains('on'))return;
   const isAdd=dir>=0;
+  const inf=!!isInf;
   d.classList.remove('context');
   d.innerHTML=
     '<div class="dcard fb fin-dialog" role="dialog" aria-modal="true">'+
       '<div class="fb-h"><h4>'+(isAdd?'Начислить кредиты':'Списать кредиты')+'</h4><button class="ib" data-fa="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
-      '<p class="hint" style="margin:8px 2px 10px">'+esc(name)+(uid?' · ID '+esc(uid):'')+'</p>'+
+      '<p class="hint" style="margin:8px 2px 10px">'+esc(name)+(uid?' · ID '+esc(uid):'')+(inf?' · <b style="color:var(--acc)">Безлимит (∞)</b>':'')+'</p>'+
       (!uid?'<input id="faUid" inputmode="numeric" placeholder="Telegram ID пользователя" autocomplete="off">':'')+
       '<input id="faAmt" inputmode="numeric" placeholder="Количество VEYRA Credits" value="'+(isAdd?'200000':'')+'" autocomplete="off">'+
       '<div class="fin-chips">'+[50000,200000,500000,1000000].map(v=>'<button class="fb-chip" data-fa="preset" data-v="'+v+'">+'+fmt(v)+'</button>').join('')+'</div>'+
       '<input id="faReason" maxlength="120" placeholder="Комментарий (необязательно)" autocomplete="off">'+
       (isAdd?'<label class="fb-anon" style="margin:0 2px 12px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="faNotify" checked><span>Уведомить пользователя в боте</span></label>':'')+
-      '<button class="btn '+(isAdd?'pri':'dan')+' cn-b" data-fa="go">'+(isAdd?'Начислить':'Списать')+'</button>'+
+      (isAdd
+        ?'<div class="fin-adj-row">'+
+          '<button class="btn pri cn-b" data-fa="go" style="flex:1">Начислить</button>'+
+          '<button class="btn inf-btn'+(inf?' on':'')+'" data-fa="inf" title="Выдать безлимит (∞)" aria-label="Бесконечный баланс (∞)">∞</button>'+
+         '</div>'
+        :'<button class="btn dan cn-b" data-fa="go">Списать</button>')+
+      (inf?'<button class="btn dan cn-b" data-fa="uninf" style="margin-top:8px">Снять безлимит (∞)</button>':'')+
     '</div>';
   d.classList.add('finance-dialog','on');
   const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';popLayer(close)};
@@ -384,6 +392,21 @@ function openAdjustDialog(uid,name,dir){
     const a=b.dataset.fa;
     if(a==='close'){close();return}
     if(a==='preset'){const i=$('#faAmt');if(i)i.value=b.dataset.v;hap();return}
+    if(a==='inf'||a==='uninf'){
+      const targetId=(uid||($('#faUid')&&$('#faUid').value.trim())||'').trim();
+      if(!/^\d{3,20}$/.test(targetId)){infoBox('Неверный ID','Введите числовой Telegram ID пользователя.');return}
+      const makeInf=a==='inf';
+      const reason=($('#faReason')&&$('#faReason').value.trim())||'';
+      const notify=makeInf&&!!($('#faNotify')&&$('#faNotify').checked);
+      b.disabled=true;
+      try{
+        await upApi('POST','/admin/finance/users/'+encodeURIComponent(targetId)+'/adjust',{unlimited:makeInf,reason:reason,notify:notify});
+        close();hap('medium');toast(makeInf?'Выдан безлимит (∞)':'Безлимит снят');
+        FIN.ts.stats=0;FIN.ts.users=0;loadFin(true,'users');loadFin(true,'stats');
+        if(user&&String(user.id)===targetId){WAL.ts=0;loadWallet(true).catch(()=>{})}
+      }catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось изменить баланс',noNav:true})}
+      return;
+    }
     if(a==='go'){
       const targetId=(uid||($('#faUid')&&$('#faUid').value.trim())||'').trim();
       if(!/^\d{3,20}$/.test(targetId)){infoBox('Неверный ID','Введите числовой Telegram ID пользователя.');return}

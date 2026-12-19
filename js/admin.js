@@ -16,7 +16,7 @@ async function upApi(method,path,body){
   if(!tg||!tg.initData)throw needTg();
   const h={'X-Telegram-Init-Data':tg.initData};
   if(body)h['Content-Type']='application/json';
-  const r=await fetch(CLOUD_API+path,{method:method,headers:h,body:body?JSON.stringify(body):undefined});
+  const r=await fetchRetry(CLOUD_API+path,{method:method,headers:h,body:body?JSON.stringify(body):undefined},{timeoutMs:25000});
   let j={};try{j=await r.json()}catch(e){}
   if(!r.ok){const er=cloudErr(r,j);er.data=j;throw er}
   return j;
@@ -707,8 +707,8 @@ $('#fbPage').addEventListener('click',async e=>{
   const fbFin=e.target.closest('[data-fin]');
   if(fbFin){
     const fa=fbFin.dataset.fin;
-    if(fa==='adj')openAdjustDialog(fbFin.dataset.uid,fbFin.dataset.nm,+fbFin.dataset.dir);
-    else if(fa==='adjbyid')openAdjustDialog('','Пользователь по ID',1);
+    if(fa==='adj')openAdjustDialog(fbFin.dataset.uid,fbFin.dataset.nm,+fbFin.dataset.dir,fbFin.dataset.inf==='1');
+    else if(fa==='adjbyid')openAdjustDialog('','Пользователь по ID',1,false);
     else if(fa==='utx')openUserTxModal(fbFin.dataset.uid,fbFin.dataset.nm);
     else if(fa==='umodels')openUserModelsModal(fbFin.dataset.uid,fbFin.dataset.nm);
     else if(fa==='udel'&&typeof deleteFinUser==='function')deleteFinUser(fbFin.dataset.uid,fbFin.dataset.nm,fbFin);
@@ -918,6 +918,8 @@ function themeIconKey(t){
   const eff=String((t&&t.effect)||'').toLowerCase();
   if(TH_ICON_BY_EFF[eff])return TH_ICON_BY_EFF[eff];
   const f=String((t&&t.file)||'').toLowerCase();
+  if(/liquid|glass/.test(f))return 'th_glass';
+  if(/default-v2|v2/.test(f))return 'th_v2';
   if(/winter|snow/.test(f))return 'th_snow';
   if(/sakura|petal/.test(f))return 'th_petals';
   if(/easter/.test(f))return 'th_easter';
@@ -928,7 +930,8 @@ function themeIconKey(t){
 }
 
 function sortThemesList(list){
-  return (list||[]).slice().sort((a,b)=>((Number(a.order)||99)-(Number(b.order)||99))||String(a.name||'').localeCompare(String(b.name||''),'ru'));
+  const ord=t=>(t&&t.order!==''&&t.order!=null&&Number.isFinite(Number(t.order)))?Number(t.order):99;
+  return (list||[]).slice().sort((a,b)=>(ord(a)-ord(b))||String(a.name||'').localeCompare(String(b.name||''),'ru'));
 }
 function syncThemesAccHead(){
   const curEl=$('#thAccCur'),cntEl=$('#thAccCnt');
@@ -945,8 +948,8 @@ function renderThemesAdmin(){
   const activeFile=activeSeason?activeSeason.file:'';
   const defCard=
     '<button class="th-item'+(!activeFile?' on':'')+'" data-u="thset" data-file="">'+
-      '<span class="th-dot">'+ic('sun',16)+'</span>'+
-      '<span class="th-info"><b><span>Обычное оформление</span><span class="th-date">Всегда</span></b><small>Стандартная тема Liquid Glass</small></span>'+
+      '<span class="th-dot">'+ic('th_v2',16)+'</span>'+
+      '<span class="th-info"><b><span>Обычное оформление</span><span class="th-date">Всегда</span></b><small>Чёткий минимализм, контраст, акценты</small></span>'+
       (!activeFile?'<span class="th-badge">Активна</span>':'')+
     '</button>';
   const itemsHtml=sortThemesList(TH.items).map(t=>{

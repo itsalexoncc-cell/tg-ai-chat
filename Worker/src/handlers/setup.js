@@ -97,6 +97,11 @@ export async function handleSetup(request, env, url, ctx) {
           credits = await grantUserCredits(env, a.userId, initCr, "grant", { code, provider: d.provider });
           granted = true;
         } else {
+          if (first) {
+            await env.DB.prepare(
+              "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at) VALUES (?, 0, 0, 0, 0, 0, ?)"
+            ).bind(a.userId, Date.now()).run();
+          }
           credits = await getUserCredits(env, a.userId, d);
         }
         return response(Object.assign(managedMeta(d), { credits }));
@@ -147,7 +152,7 @@ export async function handleSetup(request, env, url, ctx) {
         name: typeof b.name === "string" ? b.name.trim().slice(0, 40) : "",
         limit: initialCredits,
         initial_credits: initialCredits,
-        billing: initialCredits > 0,
+        billing: true,
         models: (Array.isArray(b.models) ? b.models : []).filter(x => typeof x === "string" && x.length < 120).slice(0, 100)
       };
       const maxUses = Math.min(100, Math.max(1, parseInt(b.max_uses) || 1));

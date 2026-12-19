@@ -78,7 +78,9 @@ const I={
  th_leaves:'<path d="M19 4C11.5 4 6 8.5 6 15.5c0 1.4.4 2.6 1 3.5.9.6 2.1 1 3.5 1C17.5 20 20 14.5 20 7c0-1.1-.3-2.2-1-3Z"/><path d="M5 19c2.5-2.5 6-6 10-9"/>',
  th_halloween:'<path d="M12 6.5c0-1.8.8-2.8 2.2-3.3M12 6.5c-4.7 0-8 2.7-8 6.7S7.3 20 12 20s8-2.8 8-6.8-3.3-6.7-8-6.7Z"/><circle cx="9.2" cy="12" r=".95" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12" r=".95" fill="currentColor" stroke="none"/><path d="M8.5 15.5l1.7 1.2 1.8-1 1.8 1 1.7-1.2"/>',
  th_stars:'<path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2Z"/>',
- th_rain:'<path d="M7 15a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.2 8.5 3.5 3.5 0 0 1 17 15H7Z"/><path d="M9 18.5l-1 2M15 18.5l-1 2"/>'
+ th_rain:'<path d="M7 15a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.2 8.5 3.5 3.5 0 0 1 17 15H7Z"/><path d="M9 18.5l-1 2M15 18.5l-1 2"/>',
+ th_v2:'<path d="M12 3 3 7.5 12 12l9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
+ th_glass:'<path d="M12 2.8S5.5 9.6 5.5 14.2a6.5 6.5 0 0 0 13 0C18.5 9.6 12 2.8 12 2.8Z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5"/>'
 };
 const ic=(n,s)=>{s=s||22;return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+I[n]+'</svg>'};
 
@@ -143,6 +145,40 @@ function loadConfig(){
 }
 const configP=loadConfig();
 
+/* Безопасный повтор запросов к своему серверу при кратковременном обрыве сети или 502/503/504.
+   Повторяются только идемпотентные методы (GET/PUT/DELETE/HEAD), 4xx и 500 никогда не скрываются. */
+const RETRY_METHODS=new Set(['GET','PUT','DELETE','HEAD']);
+const RETRY_STATUSES=new Set([502,503,504]);
+async function fetchRetry(url,init,opts){
+  init=init||{};opts=opts||{};
+  const method=String(init.method||'GET').toUpperCase();
+  const canRetry=opts.retry!=null?!!opts.retry:RETRY_METHODS.has(method);
+  const maxTries=canRetry?(opts.tries||3):1;
+  const timeoutMs=opts.timeoutMs||18000;
+  let lastErr=null;
+  for(let attempt=0;attempt<maxTries;attempt++){
+    if(attempt>0)await new Promise(r=>setTimeout(r,attempt===1?600:1400));
+    const ctrl=typeof AbortController!=='undefined'?new AbortController():null;
+    const t=ctrl?setTimeout(()=>{try{ctrl.abort()}catch(e){}},timeoutMs):0;
+    try{
+      const res=await fetch(url,ctrl?Object.assign({},init,{signal:ctrl.signal}):init);
+      if(t)clearTimeout(t);
+      if(canRetry&&RETRY_STATUSES.has(res.status)&&attempt+1<maxTries){
+        try{res.body&&res.body.cancel&&res.body.cancel()}catch(e){}
+        continue;
+      }
+      return res;
+    }catch(e){
+      if(t)clearTimeout(t);
+      const isTimeout=ctrl&&ctrl.signal.aborted;
+      const err=isTimeout?Object.assign(new Error('timeout'),{status:504,raw:'Превышено время ожидания сервера'}):e;
+      lastErr=err;
+      if(!canRetry||attempt+1>=maxTries)throw err;
+    }
+  }
+  throw lastErr||new TypeError('network');
+}
+
 async function cloudKeyRequest(method,provider,key){
   if(!tg||!tg.initData)throw needTg();
   const query=(method==='GET'||method==='DELETE')?'?provider='+encodeURIComponent(provider):'';
@@ -151,7 +187,7 @@ async function cloudKeyRequest(method,provider,key){
     options.headers['Content-Type']='application/json';
     options.body=JSON.stringify({provider,key});
   }
-  const res=await fetch(CLOUD_API+'/keys'+query,options);
+  const res=await fetchRetry(CLOUD_API+'/keys'+query,options);
   let data={};try{data=await res.json()}catch(e){}
   if(!res.ok)throw cloudErr(res,data);
   return data;
@@ -174,7 +210,7 @@ function hexToRgb(h){
   return [parseInt(x.slice(0,2),16),parseInt(x.slice(2,4),16),parseInt(x.slice(4,6),16)];
 }
 function syncTgChrome(){
-  const defRgb=currentTheme==='light'?[214,217,228]:[18,18,18];
+  const defRgb=currentTheme==='light'?[248,250,252]:[11,13,18];
   const bgVar=document.documentElement.dataset.adminOpen==='1'?'--base-bg':'--bg';
   const cssBg=(getComputedStyle(document.documentElement).getPropertyValue(bgVar)||'').trim();
   const parsedBg=hexToRgb(cssBg)||parseRgba(cssBg)||defRgb;
@@ -595,7 +631,7 @@ async function cloudJson(method,path,body){
   if(!tg||!tg.initData)throw needTg();
   const h={'X-Telegram-Init-Data':tg.initData};
   if(body!==undefined)h['Content-Type']='application/json';
-  const res=await fetch(CLOUD_API+path,{method:method,headers:h,body:body!==undefined?JSON.stringify(body):undefined});
+  const res=await fetchRetry(CLOUD_API+path,{method:method,headers:h,body:body!==undefined?JSON.stringify(body):undefined});
   let j={};try{j=await res.json()}catch(e){}
   if(!res.ok)throw cloudErr(res,j);
   return j;
@@ -686,6 +722,8 @@ function syncFailedNotice(){
   notice({icon:'net',title:'Не удалось загрузить ваши ключи',
     text:'Приложение не смогло связаться со своим сервером, поэтому сохранённые API-ключи пока недоступны.',
     tips:['Проверьте интернет.','Когда соединение появится, нажмите «Повторить».'],
+    details:'Раздел: sync/keys\nТип: network · '+new Date().toLocaleString('ru-RU'),
+    isError:true,
     actions:[{id:'retry',label:'Повторить',kind:'pri'},{id:'close',label:'Закрыть',kind:'ghost'}],dismiss:'close'
   }).then(async a=>{
     if(a!=='retry')return;
@@ -740,8 +778,9 @@ const KB=1024,MB=1024*KB;
 const fmtSize=n=>{n=+n||0;return n>=MB?(n/MB).toFixed(n>=10*MB?0:1).replace('.',',')+' МБ':n>=KB?Math.round(n/KB)+' КБ':n+' Б'};
 
 /* ---------- диалоги-уведомления (вместо исчезающих тостов и сырых ошибок) ----------
-   notice({icon,title,text,list,tips,details,actions:[{id,label,kind}],dismiss}) → Promise<id | dismiss>
-   Окна показываются по очереди, поверх любых других окон; закрываются кнопкой, тапом по фону или кнопкой «назад» Telegram. */
+   notice({icon,title,text,list,tips,details,isError,reportable,actions:[{id,label,kind}],dismiss}) → Promise<id | dismiss>
+   Для обычных пользователей системные ошибки компактные: кратко суть + «Понятно» (синяя) и «Отправить отчёт» (серая),
+   без подсказок и технических данных. Для админа окно показывается полностью со всеми техническими данными. */
 const NT_ICON={error:'warn',warn:'warn',info:'info',ok:'okc',net:'net',lock:'lock',img:'img',file:'file',bot:'send',web:'lang'};
 let ntQ=Promise.resolve();
 function notice(o){
@@ -749,33 +788,104 @@ function notice(o){
   ntQ=p.then(()=>{},()=>{});
   return p;
 }
+function envDiagLine(){
+  const plat=(tg&&tg.platform)||'web';
+  const ver=(tg&&tg.version)||'';
+  const env=IS_DEV?'dev':'prod';
+  const m=(cur&&cur.model)?cur.model:'';
+  return 'Среда: '+plat+(ver?' (TG '+ver+')':'')+' · '+env+(m?' · модель '+m:'');
+}
+function buildAutoDetails(o){
+  const lines=[];
+  if(o.details)lines.push(String(o.details));
+  else{
+    if(o.title)lines.push('Ошибка: '+o.title);
+    if(o.list&&o.list.length)lines.push('Детали: '+o.list.join(' | '));
+    lines.push('Тип: '+(o.errKind||o.icon||'warn')+' · '+new Date().toLocaleString('ru-RU'));
+  }
+  const envLine=envDiagLine();
+  if(lines.join('\n').indexOf('Среда:')<0)lines.push(envLine);
+  return lines.join('\n');
+}
+function buildErrorReport(o){
+  const parts=['[Автоотчёт об ошибке]'];
+  if(o.title)parts.push('Ошибка: '+o.title);
+  if(o.text)parts.push('Текст: '+String(o.text).replace(/\s+/g,' ').trim());
+  if(o.list&&o.list.length)parts.push('Файлы/список:\n- '+o.list.join('\n- '));
+  parts.push('\nТехнические данные:\n'+buildAutoDetails(o));
+  const s=parts.join('\n');
+  return s.length>1950?(s.slice(0,1947)+'…'):s;
+}
+async function sendErrorReport(o){
+  if(!tg||!tg.initData){toast('Отправка отчёта доступна только в Telegram');return false}
+  const text=buildErrorReport(o);
+  try{
+    await cloudJson('POST','/feedback',{type:'bug',text:text,anonymous:false});
+    if(typeof fbLastSent==='number')fbLastSent=Date.now();
+    if(isAdmin){unreadFeedback++;if(typeof syncFbBadges==='function')syncFbBadges()}
+    hap('medium');
+    toast('Отчёт отправлен администратору');
+    return true;
+  }catch(err){
+    if(err&&err.status===429)toast((err&&err.message)||'Отчёт уже недавно отправлялся');
+    else toast('Не удалось отправить отчёт');
+    return false;
+  }
+}
 function ntShow(o){
   return new Promise(res=>{
     const d=$('#dlg2');
-    const acts=(o.actions&&o.actions.length)?o.actions:[{id:'ok',label:'Понятно',kind:'pri'}];
+    const admin=!!isAdmin;
+    const isErr=!!o.isError;
+    const compact=!admin&&(isErr||o.errKind==='nocredits');
+    const canReport=isErr&&o.reportable!==false&&!!(tg&&tg.initData);
+    let acts;
+    if(!admin&&isErr&&!o.keepActions){
+      const okId=o.dismiss!==undefined&&o.dismiss!==null?o.dismiss:'ok';
+      acts=[{id:okId,label:'Понятно',kind:'pri'}];
+      if(canReport)acts.push({id:'__report',label:'Отправить отчёт',kind:''});
+    }else if(!admin&&o.errKind==='nocredits'){
+      acts=[{id:'topup',label:'Пополнить баланс',kind:'pri'},{id:'close',label:'Понятно',kind:''}];
+    }else{
+      acts=(o.actions&&o.actions.length)?o.actions:[{id:'ok',label:'Понятно',kind:'pri'}];
+    }
     const para=(o.text?String(o.text).split(/\n{2,}/):[]).map(t=>'<p class="nt-p">'+esc(t)+'</p>').join('');
     const ico=o.icon||'info';
-    d.innerHTML='<div class="dcard nt" role="alertdialog" aria-modal="true">'+
-      '<div class="nt-ic '+esc(ico)+'">'+ic(NT_ICON[ico]||'info',30)+'</div>'+
+    const showTips=admin||(!isErr&&o.errKind!=='nocredits');
+    const tips=showTips&&o.tips?o.tips.filter(Boolean):[];
+    const detText=admin&&(o.details||isErr)?buildAutoDetails(o):'';
+    d.innerHTML='<div class="dcard nt'+(compact?' nt-sm':'')+'" role="alertdialog" aria-modal="true">'+
+      '<div class="nt-ic '+esc(ico)+'">'+ic(NT_ICON[ico]||'info',compact?24:30)+'</div>'+
       '<h4>'+esc(o.title||'')+'</h4>'+para+
       (o.list&&o.list.length?'<ul class="nt-list">'+o.list.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'')+
-      (o.tips&&o.tips.filter(Boolean).length?'<ul class="nt-tips">'+o.tips.filter(Boolean).map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'')+
-      (o.details?'<details class="nt-det"><summary>Технические подробности</summary><pre>'+esc(o.details)+'</pre><button class="btn sm" data-nt="__copy">Скопировать</button></details>':'')+
+      (tips.length?'<ul class="nt-tips">'+tips.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'')+
+      (detText?'<details class="nt-det" open><summary>Технические подробности</summary><pre>'+esc(detText)+'</pre><button class="btn sm" data-nt="__copy">Скопировать</button></details>':'')+
       '<div class="nt-btns">'+acts.map(a=>'<button class="btn '+esc(a.kind||'')+'" data-nt="'+esc(a.id)+'">'+esc(a.label)+'</button>').join('')+'</div></div>';
     d.classList.add('on');
     try{document.activeElement&&document.activeElement.blur&&document.activeElement.blur()}catch(e){}
+    let sending=false;
     const done=v=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;popLayer(cancel);res(v)};
-    const cancel=()=>done(o.dismiss!==undefined?o.dismiss:null);
+    const cancel=()=>{if(!sending)done(o.dismiss!==undefined?o.dismiss:null)};
     pushLayer(cancel);
-    d.onclick=e=>{
+    d.onclick=async e=>{
       if(e.target===d){cancel();return}
       const b=e.target.closest('[data-nt]');if(!b)return;
-      if(b.dataset.nt==='__copy'){copyText(o.details||'');return}
+      if(b.dataset.nt==='__copy'){copyText(detText);return}
+      if(b.dataset.nt==='__report'){
+        if(sending||b.disabled)return;
+        sending=true;b.disabled=true;b.textContent='Отправка…';
+        const ok=await sendErrorReport(o);
+        sending=false;
+        if(ok)done(o.dismiss!==undefined?o.dismiss:null);
+        else if(b.isConnected){b.disabled=false;b.textContent='Отправить отчёт'}
+        return;
+      }
+      if(sending)return;
       done(b.dataset.nt);
     };
   });
 }
-const warnBox=(title,text,o)=>notice(Object.assign({icon:'warn',title:title,text:text},o||{}));
+const warnBox=(title,text,o)=>notice(Object.assign({icon:'warn',title:title,text:text,isError:true},o||{}));
 const infoBox=(title,text,o)=>notice(Object.assign({icon:'info',title:title,text:text},o||{}));
 
 /* ---------- разбор ответа с ошибкой от провайдера ---------- */
@@ -843,7 +953,7 @@ function classify(e,ctx){
   if(/context[_ ](length|window)|maximum context|too many tokens|token limit|prompt is too long|input is too long|reduce the length|input token count|tokens? (exceed|limit)|exceeds the.*tokens/.test(s))return 'context';
   if(st===413||/request[_ ]entity too large|payload too large|request too large|body.*too large|image.*(exceeds|larger than|too big|too large)|(exceeds|larger than).*(\d+ ?mb|size limit)|image size|more than \d+ pages|page limit|content[_ ]length/.test(s))return 'toolarge';
   if(ctx.web&&(st===400||st===404||st===405||st===410||st===422||st===501)&&/web[_ ]?search|google[_ ]?search|browser_search|deepseek_web_search|openrouter:web_search|search_parameters|web_search_options|conversations|responses|plugins|grounding|tool|online|unknown field|extra_forbidden|unrecognized|not support|unsupported/.test(s))return 'noweb';
-  if(files&&(st===400||st===404||st===415||st===422||st===500)&&/image|vision|multimodal|multi-modal|modalit|pdf|document|file|attachment|content|must be a string|valid string|expected a string|invalid type|unknown variant|does not support|not support|unsupported|cannot (read|process)|image_url|mime|base64/.test(s))return 'nofiles';
+  if(files&&(st===400||st===404||st===415||st===422||st===500||st===501)&&/image|vision|multimodal|multi-modal|modalit|pdf|document|file|attachment|content|must be a string|valid string|expected a string|invalid type|unknown variant|does not support|not support|unsupported|cannot (read|process)|image_url|mime|base64/.test(s))return 'nofiles';
   if(st===403)return 'auth';
   if(st===404||/model.*(not found|does not exist|not available|decommissioned|deprecated|no longer)|unknown model|invalid model|no such model|is not a valid model/.test(s))return 'model';
   if(/safety|content[_ ]policy|content_filter|moderation|prohibited|refus/.test(s))return 'safety';
@@ -985,7 +1095,7 @@ function copyFor(kind,ctx,e){
     }
     default:
       return {icon:'error',title:'Что-то пошло не так',
-        text:'Не удалось выполнить действие. Попробуйте ещё раз. Если ошибка повторяется, отправьте технические подробности разработчику.',acts:['retry','close']};
+        text:'Не удалось выполнить действие. Попробуйте ещё раз или отправьте отчёт.',acts:['retry','close']};
   }
 }
 
@@ -996,12 +1106,14 @@ function errInfo(e,ctx){
   let title=C.title;
   if(ctx.title&&GENERIC_KINDS.indexOf(kind)>=0)title=ctx.title;
   const lines=[];
+  if(ctx.where)lines.push('Раздел: '+ctx.where);
   if(e&&e.status)lines.push('Код ответа: '+e.status);
   if(e&&e.code)lines.push('Код ошибки: '+e.code);
-  if(ctx.provider)lines.push('Сервис: '+ctx.provider);
+  if(ctx.provider)lines.push('Сервис: '+ctx.provider+(ctx.managed?' (системный)':''));
   if(ctx.model)lines.push('Модель: '+ctx.model);
+  if(ctx.web)lines.push('Веб-поиск: да');
   if(ctx.kinds&&ctx.kinds.length)lines.push('Вложения: '+ctx.kinds.join(', '));
-  const raw=String((e&&(e.raw||e.message))||'').slice(0,600);
+  const raw=String((e&&(e.raw||e.message))||'').slice(0,700);
   if(raw)lines.push('Ответ сервера: '+raw);
   lines.push('Тип: '+kind+' · '+new Date().toLocaleString('ru-RU'));
   const chat=ctx.where==='chat';
@@ -1014,6 +1126,7 @@ function errInfo(e,ctx){
   if(!acts.length)acts=['ok'];
   return {kind:kind,title:title,short:title,
     dialog:{icon:C.icon||'error',title:title,text:C.text,tips:C.tips,details:lines.join('\n'),
+      errKind:kind,isError:kind!=='nocredits',reportable:kind!=='nocredits'&&kind!=='needtg',
       actions:acts.map(id=>ACT[id]),dismiss:'close'}};
 }
 /* Показывает окно ошибки; «Выбрать модель», «Настройки», «Новый чат» выполняются сразу, остальное возвращается вызывающему коду */
@@ -1435,7 +1548,8 @@ function startSeasonFx(effect){
   SFX.raf=requestAnimationFrame(tick);
 }
 function applySeasonalTheme(theme,persist){
-  const valid=theme&&typeof theme==='object'&&SEASON_FILE_RE.test(String(theme.file||''));
+  const rawFile=theme&&typeof theme==='object'?String(theme.file||''):'';
+  const valid=Boolean(rawFile)&&SEASON_FILE_RE.test(rawFile)&&!/^(?:themes\/)?theme-default-v2\.css$/i.test(rawFile);
   activeSeason=valid?{
     file:String(theme.file),
     name:String(theme.name||theme.file),

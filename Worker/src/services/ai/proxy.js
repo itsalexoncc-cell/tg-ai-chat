@@ -103,7 +103,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     if (parsed) {
       let changed = false;
       // потолок вывода по остатку баланса: только если клиент сам задал max_tokens (иначе поведение модели не трогаем)
-      if (strict && billing.enabled && !parsed.thinking) {
+      if (strict && billing.enabled && !billing.unlimited && !parsed.thinking) {
         const cap = Math.max(256, (billing.available || 0) - estIn);
         if (clampMaxOut(parsed, cap)) changed = true;
       }
@@ -176,7 +176,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     const acc = { inTok: 0, outTok: 0, outChars: 0, got: false };
     try { extractUsageFromEvent(JSON.parse(rawText), meta.type, acc); } catch {}
     const settleP = settleUsage(env, {
-      userId, hold: billing.hold, provider: d.provider, model,
+      userId, hold: billing.hold, unlimited: !!billing.unlimited, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
       reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok"
     });
@@ -208,7 +208,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     settled = true;
     try { sseBuf += sseDec.decode(); parseSseBuf(true); } catch {}
     const p = settleUsage(env, {
-      userId, hold: billing.hold, provider: d.provider, model,
+      userId, hold: billing.hold, unlimited: !!billing.unlimited, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
       reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok"
     });

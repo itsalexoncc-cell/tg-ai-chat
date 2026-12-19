@@ -597,6 +597,8 @@ const TX_LBL={
   purchase:'Покупка (Telegram Stars)',
   admin_grant:'Начисление админом',
   admin_debit:'Списание админом',
+  admin_unlimited:'Безлимитный доступ (∞)',
+  admin_limited:'Снятие безлимита',
   spend:'Запрос к ИИ'
 };
 function txDesc(tx){
@@ -653,8 +655,9 @@ function renderTxList(list){
       const sub=[r.count+' запр.',totTok?(fmt(totTok)+' ток.'):''].filter(Boolean).join(' · ');
       const det=r.items.map(it=>{
         const io=(it.inTok||it.outTok)?(fmt(it.inTok)+' / '+fmt(it.outTok)+' ток.'):'';
+        const balTxt=Number(it.bal)<0?'∞':fmtCr(it.bal);
         return '<div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+(io?'<small>'+esc(io)+'</small>':'')+'</div>'+
-          '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+fmtCr(it.bal)+'</small></div></div>';
+          '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></div></div>';
       }).join('');
       return '<div class="tx-grp">'+
         '<button class="tx-gh" data-txg aria-expanded="false">'+
@@ -666,9 +669,18 @@ function renderTxList(list){
       '</div>';
     }
     const tx=r.tx,d=txDesc(tx),amt=Number(tx.amount)||0,pos=amt>=0;
+    const balTxt=Number(tx.balance_after)<0?'∞':fmtCr(tx.balance_after);
+    if(tx.type==='admin_unlimited'){
+      return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
+        '<div class="tx-r"><b class="pos" style="font-size:19px;line-height:1">∞</b><small>Без ограничений</small></div></div>';
+    }
+    if(tx.type==='admin_limited'){
+      return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
+        '<div class="tx-r"><b class="neg">Лимит</b><small>Остаток: '+balTxt+'</small></div></div>';
+    }
     return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
       '<div class="tx-r"><b class="'+(pos?'pos':'neg')+'">'+(pos?'+':'−')+fmtCr(Math.abs(amt))+'</b>'+
-      '<small>Остаток: '+fmtCr(tx.balance_after)+'</small></div></div>';
+      '<small>Остаток: '+balTxt+'</small></div></div>';
   }).join('')+'</div>';
 }
 async function resetManagedConn(btn){
@@ -697,9 +709,10 @@ async function resetManagedConn(btn){
 function renderWallet(){
   const el=$('#walBody');if(!el)return;
   const d=WAL.data,c=S.providers.managed;
-  const cr=d||c.credits||{balance:0,total_granted:0,total_spent:0};
+  const cr=d||c.credits||{balance:0,total_granted:0,total_spent:0,unlimited:false};
+  const isInf=!!cr.unlimited;
   const bal=Math.max(0,Number(cr.balance)||0),gr=Math.max(bal,Number(cr.total_granted)||0);
-  const pc=gr>0?Math.min(100,bal/gr*100):0;
+  const pc=isInf?100:(gr>0?Math.min(100,bal/gr*100):0);
   const cachedMeta=(S.walMeta&&typeof S.walMeta==='object')?S.walMeta:null;
   const pkgs=(d&&Array.isArray(d.packages))?d.packages:(cachedMeta&&Array.isArray(cachedMeta.packages)?cachedMeta.packages:[]);
 
@@ -727,10 +740,11 @@ function renderWallet(){
   el.innerHTML=
     '<div class="uc wal-hero">'+
       '<div class="wal-lbl">Текущий баланс</div>'+
-      '<div class="wal-num">'+fmtCr(bal)+'</div>'+
-      '<div class="wal-unit">VEYRA Credits</div>'+
-      '<div class="wal-sub"><span>Начислено: '+fmtCr(cr.total_granted)+'</span><span>Потрачено: '+fmtCr(cr.total_spent)+'</span></div>'+
-      (gr>0?'<div class="bar" style="margin-top:12px"><i class="'+(pc<15||bal<=0?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>':'')+
+      '<div class="wal-num'+(isInf?' inf':'')+'">'+(isInf?'∞':fmtCr(bal))+'</div>'+
+      '<div class="wal-unit">'+(isInf?'VEYRA Credits · Безлимит':'VEYRA Credits')+'</div>'+
+      '<div class="wal-sub"><span>'+(isInf?'Лимит: без ограничений':'Начислено: '+fmtCr(cr.total_granted))+'</span><span>Потрачено: '+fmtCr(cr.total_spent)+'</span></div>'+
+      (isInf||gr>0?'<div class="bar" style="margin-top:12px"><i class="'+(!isInf&&(pc<15||bal<=0)?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>':'')+
+      (!isInf&&bal<=0?'<div class="wal-zero">На балансе 0 кредитов — пополните баланс или примените промокод, чтобы отправлять запросы.</div>':'')+
     '</div>'+
     '<h3>Пополнить через Telegram Stars</h3>'+pkgHtml+
     '<p class="hint">Кредиты зачисляются автоматически сразу после подтверждения оплаты в Telegram Stars.</p>'+
@@ -754,7 +768,7 @@ async function loadWallet(silent){
     try{
       const j=await cloudJson('GET','/credits');
       WAL.data=j;WAL.ts=Date.now();
-      S.providers.managed.credits={enabled:j.enabled,balance:j.balance,reserved:j.reserved,available:j.available,total_granted:j.total_granted,total_spent:j.total_spent};
+      S.providers.managed.credits={enabled:j.enabled,unlimited:!!j.unlimited,balance:j.balance,reserved:j.reserved,available:j.available,total_granted:j.total_granted,total_spent:j.total_spent};
       if(Array.isArray(j.packages))S.walMeta={packages:j.packages};
       save();renderUsageSafe();syncDrawerWal();
     }catch(e){
