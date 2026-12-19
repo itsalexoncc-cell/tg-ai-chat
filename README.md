@@ -1,15 +1,11 @@
 # tg-ai-chat
 
-## 📱 Скриншоты
+<h2>📱 Скриншоты</h2>
 
-| Чат | Боковая панель |
-|:---:|:---:|
-| <img src="screenshots/chat.png" width="100%"> | <img src="screenshots/sidebar.png" width="100%"> |
-
-| Настройки | AI-провайдеры |
-|:---:|:---:|
-| <img src="screenshots/settings.png" width="100%"> | <img src="screenshots/api-providers.png" width="100%"> |
-
-| Кредиты |
-|:---:|
-| <img src="screenshots/credits.png" width="50%"> |
+<p align="center">
+  <img src="screenshots/chat.png" width="18%" style="border-radius: 14px;">
+  <img src="screenshots/sidebar.png" width="18%" style="border-radius: 14px;">
+  <img src="screenshots/settings.png" width="18%" style="border-radius: 14px;">
+  <img src="screenshots/api-providers.png" width="18%" style="border-radius: 14px;">
+  <img src="screenshots/credits.png" width="18%" style="border-radius: 14px;">
+</p>
