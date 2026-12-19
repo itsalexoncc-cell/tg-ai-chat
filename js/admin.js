@@ -8,7 +8,7 @@ function tgHtml(title,text){
   let s=String(text||'').replace(/`([^`\n]+)`/g,(m,c)=>{codes.push(c);return '\u0000'+(codes.length-1)+'\u0000'});
   s=esc(s).replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>')
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g,'$1<i>$2</i>')
-    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g,'<a href="$2">$1</a>');
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g,(m,t,u)=>'<a href="'+u.replace(/"/g,'&quot;')+'">'+t+'</a>');
   s=s.replace(/\u0000(\d+)\u0000/g,(m,i)=>'<code>'+esc(codes[+i])+'</code>');
   return ((title?'<b>'+esc(title)+'</b>\n\n':'')+s).trim();
 }
@@ -1170,8 +1170,10 @@ function buildRelPage(){
       '<button class="attach-btn" data-u="attach">'+ic('plus',18)+'<span>Фото или видео</span><small>до 10</small></button>'+
       '<div class="atts" id="uAtts"></div>'+
       '<label>Заголовок</label><input id="uTitle" maxlength="200" placeholder="🚀 Вышло новое обновление!" autocomplete="off">'+
-      '<label>Текст</label><textarea id="uText" rows="8" placeholder="Версия 1.5&#10;&#10;Что нового:&#10;• Добавлена новая функция&#10;• Улучшена скорость работы&#10;• Исправлены ошибки&#10;&#10;Спасибо, что пользуетесь нашим ботом! ❤️"></textarea>'+
-      '<p class="hint" style="margin:6px 0 0">Форматирование: **жирный**, *курсив*, `код`, [ссылка](https://…)</p></div>'+
+      '<label>Текст</label>'+
+      '<div class="fmt-bar" id="uFmt"><button type="button" class="btn sm" data-fmt="b" aria-label="Жирный"><b>Ж</b></button><button type="button" class="btn sm" data-fmt="i" aria-label="Курсив"><i>К</i></button><button type="button" class="btn sm" data-fmt="code" aria-label="Код">&lt;/&gt;</button><button type="button" class="btn sm" data-fmt="link" aria-label="Вставить ссылку">🔗 Ссылка</button></div>'+
+      '<textarea id="uText" rows="8" placeholder="Версия 1.5&#10;&#10;Что нового:&#10;• Добавлена новая функция&#10;• Улучшена скорость работы&#10;• Исправлены ошибки&#10;&#10;Спасибо, что пользуетесь нашим ботом! ❤️"></textarea>'+
+      '<p class="hint" style="margin:6px 0 0">Форматирование: **жирный**, *курсив*, `код`, [ссылка](https://…). Текст с ссылками и жирным можно вставлять копированием из Docs/Notion/сайта — разметка подставится сама.</p></div>'+
       '<h3>Предпросмотр</h3><div id="uPrev"></div>'+
       '<p class="hint" id="uCount"></p>'+
       '<div class="btns one"><button class="btn" data-u="test">Тест себе</button><button class="btn pri" data-u="send">Разослать всем</button></div>'+
@@ -1379,6 +1381,74 @@ $('#upFile').addEventListener('change',e=>{
   const list=Array.prototype.slice.call(e.target.files||[]);e.target.value='';
   if(list.length)upAdd(list);
 });
+/* Вставка форматированного текста: HTML из буфера (ссылки, жирный, курсив, код) → мини-разметка */
+function htmlToMd(html){
+  const doc=new DOMParser().parseFromString(html,'text/html');
+  const wrap=(t,m)=>{const r=t.match(/^(\s*)([\s\S]*?)(\s*)$/);return r[2]?r[1]+m+r[2]+m+r[3]:t};
+  const walk=n=>{
+    if(n.nodeType===3)return n.nodeValue.replace(/\s+/g,' ');
+    if(n.nodeType!==1)return '';
+    const tag=n.tagName.toLowerCase();
+    if(tag==='script'||tag==='style'||tag==='head'||tag==='meta')return '';
+    if(tag==='br')return '\n';
+    let t=Array.prototype.map.call(n.childNodes,walk).join('');
+    const st=(n.getAttribute&&n.getAttribute('style'))||'';
+    const bold=tag==='b'||tag==='strong'||/^h[1-6]$/.test(tag)||/font-weight:\s*(bold|[6-9]00)/i.test(st);
+    const ital=tag==='i'||tag==='em'||/font-style:\s*italic/i.test(st);
+    if(tag==='a'){
+      const href=(n.getAttribute('href')||'').trim();
+      const label=t.replace(/\s+/g,' ').replace(/[\[\]]/g,'').trim();
+      if(/^https?:\/\//i.test(href)&&label)t=' '.repeat(/^\s/.test(t)?1:0)+'['+label+']('+href.replace(/\s/g,'%20').replace(/\)/g,'%29')+')'+' '.repeat(/\s$/.test(t)?1:0);
+      return t;
+    }
+    if(tag==='code'||tag==='kbd'||tag==='tt'){const c=t.trim();return c&&c.indexOf('`')<0?'`'+c+'`':t}
+    if(bold&&!/font-weight:\s*(normal|400)/i.test(st))t=wrap(t,'**');
+    if(ital)t=wrap(t,'*');
+    if(tag==='li')return '• '+t.trim()+'\n';
+    if(tag==='p'||/^h[1-6]$/.test(tag))return t.trim()+'\n\n';
+    if(tag==='div'||tag==='tr'||tag==='ul'||tag==='ol'||tag==='blockquote')return t.replace(/^\s+|\s+$/g,'')+'\n';
+    return t;
+  };
+  return walk(doc.body).replace(/[ \t]*\n[ \t]*/g,'\n').replace(/\n{3,}/g,'\n\n').replace(/\*\*\*\*/g,'').trim();
+}
+function uTextInsert(ta,str,selFrom,selTo){
+  const a=ta.selectionStart,b=ta.selectionEnd;
+  ta.setRangeText(str,a,b,'end');
+  if(selFrom!=null)ta.setSelectionRange(a+selFrom,a+selTo);
+  ta.focus();
+  ta.dispatchEvent(new Event('input',{bubbles:true}));
+}
+$('#relPage').addEventListener('paste',e=>{
+  const ta=e.target;if(!ta||ta.id!=='uText')return;
+  const cd=e.clipboardData;if(!cd)return;
+  const html=cd.getData('text/html'),plain=(cd.getData('text/plain')||'').trim();
+  /* ссылка поверх выделенного текста → [выделенное](ссылка) */
+  const selTxt=ta.value.slice(ta.selectionStart,ta.selectionEnd);
+  if(selTxt&&/^https?:\/\/\S+$/i.test(plain)){e.preventDefault();uTextInsert(ta,'['+selTxt.replace(/[\[\]]/g,'')+']('+plain+')');return}
+  if(html&&/<(a|b|strong|i|em|code|li)\b|font-weight|font-style/i.test(html)){
+    const md=htmlToMd(html);
+    if(md){e.preventDefault();uTextInsert(ta,md)}
+  }
+});
+$('#relPage').addEventListener('click',async e=>{
+  const fb=e.target.closest('[data-fmt]');if(!fb)return;
+  e.preventDefault();e.stopPropagation();
+  const ta=$('#uText');if(!ta)return;
+  const f=fb.dataset.fmt,sel=ta.value.slice(ta.selectionStart,ta.selectionEnd);
+  hap();
+  if(f==='b'||f==='i'||f==='code'){
+    const m=f==='b'?'**':f==='i'?'*':'`';
+    uTextInsert(ta,m+(sel||'текст')+m,m.length,m.length+(sel||'текст').length);
+    return;
+  }
+  const a=ta.selectionStart,b=ta.selectionEnd;
+  const url=await dialog({title:'Вставить ссылку',text:sel?'Адрес для выделенного текста «'+sel+'»':'Введите адрес ссылки (https://…)',input:'https://',ok:'Вставить'});
+  if(!url||typeof url!=='string')return;
+  if(!/^https?:\/\/\S+$/i.test(url)){infoBox('Некорректная ссылка','Ссылка должна начинаться с http:// или https://');return}
+  ta.setSelectionRange(a,b);
+  const label=(sel||url).replace(/[\[\]]/g,'');
+  uTextInsert(ta,'['+label+']('+url.replace(/\)/g,'%29')+')');
+},true);
 $('#relPage').addEventListener('input',e=>{
   if(e.target.id==='uTitle'||e.target.id==='uText'){UP.token=null;upPrev()}
   else if(e.target.id==='patchInput'){renderPatchUi()}
