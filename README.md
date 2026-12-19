@@ -1,2 +1,3 @@
 # tg-ai-chat
-[📱 Посмотреть скриншоты](./gallery/)
+## 📱 Скриншоты
+[Открыть галерею](https://itsalexoncc-cell.github.io/tg-ai-chat/gallery/)
