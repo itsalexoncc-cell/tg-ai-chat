@@ -24,7 +24,7 @@ jobs:
           rm -rf "$MIRROR_DIR"
           mkdir -p "$MIRROR_DIR"
           cp -a . "$MIRROR_DIR/"
-          rm -rf "$MIRROR_DIR/.git" "$MIRROR_DIR/.github" "$MIRROR_DIR/node_modules" "$MIRROR_DIR/.env" "$MIRROR_DIR/.env."* "$MIRROR_DIR/Worker" "$MIRROR_DIR/worker" "$MIRROR_DIR/reserve" "$MIRROR_DIR/_config.yml" "$MIRROR_DIR/AGENTS.md"
+          rm -rf "$MIRROR_DIR/.git" "$MIRROR_DIR/.github" "$MIRROR_DIR/node_modules" "$MIRROR_DIR/.env" "$MIRROR_DIR/.env."* "$MIRROR_DIR/worker" "$MIRROR_DIR/reserve" "$MIRROR_DIR/_config.yml" "$MIRROR_DIR/AGENTS.md"
           touch "$MIRROR_DIR/.nojekyll"
 
       - name: Push snapshot to tg-ai-chat-dev
