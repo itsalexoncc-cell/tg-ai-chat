@@ -707,8 +707,8 @@ $('#fbPage').addEventListener('click',async e=>{
   const fbFin=e.target.closest('[data-fin]');
   if(fbFin){
     const fa=fbFin.dataset.fin;
-    if(fa==='adj')openAdjustDialog(fbFin.dataset.uid,fbFin.dataset.nm,+fbFin.dataset.dir);
-    else if(fa==='adjbyid')openAdjustDialog('','Пользователь по ID',1);
+    if(fa==='adj')openAdjustDialog(fbFin.dataset.uid,fbFin.dataset.nm,+fbFin.dataset.dir,fbFin.dataset.inf==='1');
+    else if(fa==='adjbyid')openAdjustDialog('','Пользователь по ID',1,false);
     else if(fa==='utx')openUserTxModal(fbFin.dataset.uid,fbFin.dataset.nm);
     else if(fa==='umodels')openUserModelsModal(fbFin.dataset.uid,fbFin.dataset.nm);
     else if(fa==='udel'&&typeof deleteFinUser==='function')deleteFinUser(fbFin.dataset.uid,fbFin.dataset.nm,fbFin);

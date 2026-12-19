@@ -1961,7 +1961,17 @@ function openConn(view){
 
 /* ---------- drawer ---------- */
 let dOpen=false;
-function syncDrawerWal(){const b=$('#btnDrawerWal');if(!b)return;const c=S.providers.managed,show=!isAdmin&&(isAvail('managed')||(c.credits&&c.credits.enabled));b.hidden=!show;if(show)$('#drWalBal').textContent=fmtCr((c.credits&&c.credits.balance)||0)}
+function syncDrawerWal(){
+  const b=$('#btnDrawerWal');if(!b)return;
+  const c=S.providers.managed,cr=c.credits,show=!isAdmin&&(isAvail('managed')||(cr&&cr.enabled));
+  b.hidden=!show;
+  if(!show)return;
+  const isInf=!!(cr&&cr.unlimited);
+  const balEl=$('#drWalBal');
+  if(balEl){balEl.textContent=isInf?'∞':fmtCr((cr&&cr.balance)||0);balEl.classList.toggle('inf',isInf)}
+  const topEl=b.querySelector('.dr-topup');
+  if(topEl)topEl.textContent=isInf?'Безлимит':'Пополнить';
+}
 function openDrawer(){if(dOpen)return;dOpen=true;$('#q').value='';renderDrawer();syncDrawerWal();$('#drawer').classList.add('open');$('#scrim').classList.add('on');pushLayer(closeDrawer);inp.blur();if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{})}
 function closeDrawer(){if(!dOpen)return;dOpen=false;$('#drawer').classList.remove('open');$('#scrim').classList.remove('on');popLayer(closeDrawer)}
 $('#btnMenu').addEventListener('click',openDrawer);

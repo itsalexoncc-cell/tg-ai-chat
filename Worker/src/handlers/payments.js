@@ -62,7 +62,7 @@ export async function handleSuccessfulPayment(env, msg) {
     ).bind(now, pid, chargeId, txId, legacy),
     env.DB.prepare(
       "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) " +
-      "SELECT ?, p.user_id, 'purchase', p.credits, (SELECT b.balance FROM user_balances b WHERE b.telegram_user_id = p.user_id), " +
+      "SELECT ?, p.user_id, 'purchase', p.credits, (SELECT CASE WHEN COALESCE(b.unlimited, 0) = 1 THEN -1 ELSE b.balance END FROM user_balances b WHERE b.telegram_user_id = p.user_id), " +
       "json_object('payment_id', p.id, 'package_id', p.package_id, 'stars', p.stars, 'tg_charge_id', p.tg_charge_id), ? FROM payments p " +
       "WHERE p.id = ? AND p.status = 'paid' AND p.is_test = 0 AND p.tg_charge_id = ? " + noTx
     ).bind(txId, now, pid, chargeId, txId, legacy)
@@ -74,10 +74,11 @@ export async function handleSuccessfulPayment(env, msg) {
   if (!row) return;
   const targetUid = String(row.user_id || uid);
   const creditsObj = await getUserCredits(env, targetUid, null);
+  const balLabel = creditsObj.unlimited ? "∞" : Number(creditsObj.balance).toLocaleString("ru-RU");
 
   await tgCall(env, "sendMessage", {
     chat_id: targetUid,
-    text: "✅ <b>Оплата прошла успешно!</b>\n\nНачислено: <b>+" + Number(row.credits).toLocaleString("ru-RU") + " VEYRA Credits</b>\nТекущий баланс: <b>" + Number(creditsObj.balance).toLocaleString("ru-RU") + " VEYRA Credits</b>",
+    text: "✅ <b>Оплата прошла успешно!</b>\n\nНачислено: <b>+" + Number(row.credits).toLocaleString("ru-RU") + " VEYRA Credits</b>\nТекущий баланс: <b>" + balLabel + " VEYRA Credits</b>",
     parse_mode: "HTML",
     reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: getAppUrl(env) } }]] }
   });

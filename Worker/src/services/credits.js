@@ -4,26 +4,28 @@ import { getProviderWallet } from "./billingConfig.js";
 
 export async function getUserCredits(env, userId, managedData) {
   const row = await env.DB.prepare(
-    "SELECT balance, reserved, total_granted, total_spent, updated_at FROM user_balances WHERE telegram_user_id = ?"
+    "SELECT balance, reserved, total_granted, total_spent, COALESCE(unlimited, 0) AS unlimited, updated_at FROM user_balances WHERE telegram_user_id = ?"
   ).bind(userId).first();
   if (row) {
+    const unlimited = Number(row.unlimited) === 1;
     const stale = Number(row.reserved) > 0 && Date.now() - Number(row.updated_at || 0) > STALE_HOLD_MS;
-    const reserved = stale ? 0 : Math.max(0, Number(row.reserved) || 0);
+    const reserved = unlimited || stale ? 0 : Math.max(0, Number(row.reserved) || 0);
     const balance = Math.max(0, Number(row.balance) || 0);
     return {
       enabled: true,
+      unlimited,
       balance,
       reserved,
-      available: Math.max(0, balance - reserved),
+      available: unlimited ? 0 : Math.max(0, balance - reserved),
       total_granted: Math.max(0, Number(row.total_granted) || 0),
       total_spent: Math.max(0, Number(row.total_spent) || 0)
     };
   }
   const initCr = managedData ? Math.max(0, Number(managedData.initial_credits != null ? managedData.initial_credits : managedData.limit) || 0) : 0;
-  if (initCr > 0) {
-    return { enabled: true, balance: initCr, reserved: 0, available: initCr, total_granted: initCr, total_spent: 0 };
+  if (managedData) {
+    return { enabled: true, unlimited: false, balance: initCr, reserved: 0, available: initCr, total_granted: initCr, total_spent: 0 };
   }
-  return { enabled: false, balance: 0, reserved: 0, available: 0, total_granted: 0, total_spent: 0 };
+  return { enabled: false, unlimited: false, balance: 0, reserved: 0, available: 0, total_granted: 0, total_spent: 0 };
 }
 
 export async function grantUserCredits(env, userId, amount, type, metaObj) {
@@ -33,17 +35,48 @@ export async function grantUserCredits(env, userId, amount, type, metaObj) {
   // баланс и запись в журнал — одной транзакцией
   await env.DB.batch([
     env.DB.prepare(`
-      INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, updated_at)
-      VALUES (?, ?, 0, ?, 0, ?)
+      INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at)
+      VALUES (?, ?, 0, ?, 0, 0, ?)
       ON CONFLICT(telegram_user_id) DO UPDATE SET
         balance = balance + excluded.balance,
         total_granted = total_granted + excluded.total_granted,
         updated_at = excluded.updated_at
     `).bind(userId, add, add, now),
     env.DB.prepare(
-      "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, ?, ?, (SELECT balance FROM user_balances WHERE telegram_user_id = ?), ?, ?)"
+      "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, ?, ?, (SELECT CASE WHEN COALESCE(unlimited, 0) = 1 THEN -1 ELSE balance END FROM user_balances WHERE telegram_user_id = ?), ?, ?)"
     ).bind(crypto.randomUUID(), userId, type || "grant", add, userId, JSON.stringify(metaObj || {}), now)
   ]);
+  return await getUserCredits(env, userId, null);
+}
+
+export async function setUserUnlimited(env, userId, unlimited, metaObj) {
+  const flag = unlimited ? 1 : 0;
+  const now = Date.now();
+  await env.DB.prepare(`
+    INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at)
+    VALUES (?, 0, 0, 0, 0, ?, ?)
+    ON CONFLICT(telegram_user_id) DO UPDATE SET
+      unlimited = excluded.unlimited,
+      reserved = CASE WHEN excluded.unlimited = 1 THEN 0 ELSE reserved END,
+      updated_at = excluded.updated_at
+  `).bind(userId, flag, now).run();
+
+  const row = await env.DB.prepare(
+    "SELECT balance FROM user_balances WHERE telegram_user_id = ?"
+  ).bind(userId).first();
+  const balAfter = flag ? -1 : (row ? Math.max(0, Number(row.balance) || 0) : 0);
+
+  await env.DB.prepare(
+    "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, ?, 0, ?, ?, ?)"
+  ).bind(
+    crypto.randomUUID(),
+    userId,
+    flag ? "admin_unlimited" : "admin_limited",
+    balAfter,
+    JSON.stringify(Object.assign({}, metaObj || {}, { unlimited: !!flag })),
+    now
+  ).run();
+
   return await getUserCredits(env, userId, null);
 }
 
@@ -52,26 +85,27 @@ export async function adjustUserCredits(env, userId, delta, type, metaObj) {
   if (!d) return await getUserCredits(env, userId, null);
   const now = Date.now();
   const row = await env.DB.prepare(
-    "SELECT balance FROM user_balances WHERE telegram_user_id = ?"
+    "SELECT balance, COALESCE(unlimited, 0) AS unlimited FROM user_balances WHERE telegram_user_id = ?"
   ).bind(userId).first();
   const curBal = row ? Math.max(0, Number(row.balance) || 0) : 0;
   const newBal = Math.max(0, curBal + d);
   const actualDelta = newBal - curBal;
+  const keepUnlimited = row && Number(row.unlimited) === 1 && d > 0 ? 1 : 0;
 
   if (!row) {
     await env.DB.prepare(
-      "INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, updated_at) VALUES (?, ?, 0, ?, 0, ?)"
+      "INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at) VALUES (?, ?, 0, ?, 0, 0, ?)"
     ).bind(userId, newBal, actualDelta > 0 ? actualDelta : 0, now).run();
   } else {
     await env.DB.prepare(
-      "UPDATE user_balances SET balance = ?, total_granted = MAX(0, total_granted + ?), updated_at = ? WHERE telegram_user_id = ?"
-    ).bind(newBal, actualDelta, now, userId).run();
+      "UPDATE user_balances SET balance = ?, total_granted = MAX(0, total_granted + ?), unlimited = ?, updated_at = ? WHERE telegram_user_id = ?"
+    ).bind(newBal, actualDelta, keepUnlimited, now, userId).run();
   }
 
   const txType = type || (actualDelta >= 0 ? "admin_grant" : "admin_debit");
   await env.DB.prepare(
     "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-  ).bind(crypto.randomUUID(), userId, txType, actualDelta, newBal, JSON.stringify(metaObj || {}), now).run();
+  ).bind(crypto.randomUUID(), userId, txType, actualDelta, keepUnlimited ? -1 : newBal, JSON.stringify(metaObj || {}), now).run();
 
   return await getUserCredits(env, userId, null);
 }
@@ -79,20 +113,24 @@ export async function adjustUserCredits(env, userId, delta, type, metaObj) {
 export async function reserveCredits(env, userId, managedData, want, minNeeded) {
   const now = Date.now();
   let row = await env.DB.prepare(
-    "SELECT balance, reserved, updated_at FROM user_balances WHERE telegram_user_id = ?"
+    "SELECT balance, reserved, COALESCE(unlimited, 0) AS unlimited, updated_at FROM user_balances WHERE telegram_user_id = ?"
   ).bind(userId).first();
 
   if (!row) {
     const initCr = Math.max(0, Number(managedData.initial_credits != null ? managedData.initial_credits : managedData.limit) || 0);
-    if (initCr <= 0 && !managedData.billing) return { enabled: false, hold: 0 };
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, updated_at) VALUES (?, ?, 0, ?, 0, ?)"
+      "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at) VALUES (?, ?, 0, ?, 0, 0, ?)"
     ).bind(userId, initCr, initCr, now).run();
     row = await env.DB.prepare(
-      "SELECT balance, reserved, updated_at FROM user_balances WHERE telegram_user_id = ?"
+      "SELECT balance, reserved, COALESCE(unlimited, 0) AS unlimited, updated_at FROM user_balances WHERE telegram_user_id = ?"
     ).bind(userId).first();
   }
-  if (!row) return { enabled: false, hold: 0 };
+  if (!row) return { enabled: true, unlimited: false, insufficient: true, balance: 0, hold: 0 };
+
+  // безлимитный режим: никаких ограничений и списаний с баланса
+  if (Number(row.unlimited) === 1) {
+    return { enabled: true, unlimited: true, insufficient: false, balance: 0, hold: 0, available: Number.MAX_SAFE_INTEGER };
+  }
 
   // сбрасываем зависший резерв, если предыдущий поток оборвался аварийно
   if (Number(row.reserved) > 0 && now - Number(row.updated_at || 0) > STALE_HOLD_MS) {
@@ -102,10 +140,10 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded) 
 
   const balance = Math.max(0, Number(row.balance) || 0);
   const avail = balance - Math.max(0, Number(row.reserved) || 0);
-  if (avail <= 0) return { enabled: true, insufficient: true, balance, hold: 0 };
+  if (balance <= 0 || avail <= 0) return { enabled: true, unlimited: false, insufficient: true, balance, hold: 0 };
 
   // не хватает даже на вход запроса — отказываем заранее, а не уходим в минус за счёт владельца ключа
-  if (minNeeded > 0 && avail < minNeeded) return { enabled: true, insufficient: true, balance, hold: 0 };
+  if (minNeeded > 0 && avail < minNeeded) return { enabled: true, unlimited: false, insufficient: true, balance, hold: 0 };
   const hold = Math.min(Math.max(HOLD_AMOUNT, Number(want) || 0), Math.max(1, avail));
   const claim = await env.DB.prepare(
     "UPDATE user_balances SET reserved = reserved + ?, updated_at = ? WHERE telegram_user_id = ? AND (balance - reserved) >= ?"
@@ -113,9 +151,9 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded) 
 
   if (!claim.meta || !claim.meta.changes) {
     const fresh = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
-    return { enabled: true, insufficient: true, balance: fresh ? Math.max(0, Number(fresh.balance) || 0) : 0, hold: 0 };
+    return { enabled: true, unlimited: false, insufficient: true, balance: fresh ? Math.max(0, Number(fresh.balance) || 0) : 0, hold: 0 };
   }
-  return { enabled: true, insufficient: false, balance, hold, available: avail };
+  return { enabled: true, unlimited: false, insufficient: false, balance, hold, available: avail };
 }
 
 export async function releaseHold(env, userId, hold) {
@@ -148,7 +186,7 @@ export async function getModelPrice(env, model) {
   return { in: 1, out: 1 };
 }
 
-export async function settleUsage(env, { userId, hold, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status }) {
+export async function settleUsage(env, { userId, hold, unlimited, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status }) {
   try {
     let inTok = Math.max(0, Math.round(Number(promptTokens) || 0));
     let outTok = Math.max(0, Math.round(Number(completionTokens) || 0));
@@ -167,12 +205,19 @@ export async function settleUsage(env, { userId, hold, provider, model, promptTo
     const costUsd = ((inTok + outTok) * (pw.cost_per_1m_usd || 0)) / 1e6;
     const now = Date.now();
 
-    await env.DB.prepare(
-      "UPDATE user_balances SET balance = MAX(0, balance - ?), reserved = MAX(0, reserved - ?), total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
-    ).bind(credits, Math.max(0, hold || 0), credits, now, userId).run();
+    let balAfter = -1;
+    if (unlimited) {
+      await env.DB.prepare(
+        "UPDATE user_balances SET reserved = 0, total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
+      ).bind(credits, now, userId).run();
+    } else {
+      await env.DB.prepare(
+        "UPDATE user_balances SET balance = MAX(0, balance - ?), reserved = MAX(0, reserved - ?), total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
+      ).bind(credits, Math.max(0, hold || 0), credits, now, userId).run();
 
-    const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
-    const balAfter = row ? Math.max(0, Number(row.balance) || 0) : 0;
+      const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
+      balAfter = row ? Math.max(0, Number(row.balance) || 0) : 0;
+    }
 
     await env.DB.batch([
       env.DB.prepare(
@@ -180,7 +225,7 @@ export async function settleUsage(env, { userId, hold, provider, model, promptTo
       ).bind(crypto.randomUUID(), userId, String(provider || ""), String(model || ""), inTok, outTok, credits, costUsd, status || "ok", now),
       env.DB.prepare(
         "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, ?, ?, ?)"
-      ).bind(crypto.randomUUID(), userId, -credits, balAfter, JSON.stringify({ provider, model, in: inTok, out: outTok }), now)
+      ).bind(crypto.randomUUID(), userId, -credits, balAfter, JSON.stringify(unlimited ? { provider, model, in: inTok, out: outTok, unlimited: true } : { provider, model, in: inTok, out: outTok }), now)
     ]);
   } catch (e) {
     logErr("settleUsage", e);
