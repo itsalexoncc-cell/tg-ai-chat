@@ -1,1 +1,1 @@
-# tg-ai-chatз
+# tg-ai-chat
