@@ -247,6 +247,7 @@ let settingsGeneralOpen=false;
 function openSettings(){
   if($('#settings').classList.contains('open'))return;
   renderSettings();$('#settings').classList.add('open');pushLayer(closeSettings);
+  if(!configLoaded&&typeof loadConfig==='function')loadConfig();
   VISIBLE.forEach(p=>{if(p.balance&&S.providers[p.id].key)fetchBal(p.id,true)});
   if(Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{});
   else if(isAvail('managed'))syncManaged().then(()=>{save();renderUsageSafe()}).catch(()=>{});

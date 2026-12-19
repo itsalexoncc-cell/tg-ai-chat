@@ -2,7 +2,7 @@ import { APP_URL } from "../config/constants.js";
 import { authUser } from "../core/auth.js";
 import { decryptKey, encryptKey } from "../core/crypto.js";
 import { escHtml } from "../core/html.js";
-import { logErr, response, validProvider } from "../core/http.js";
+import { logErr, readJson, response, validProvider } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
 import { managedProxy } from "../services/ai/proxy.js";
@@ -35,7 +35,9 @@ export async function handleSetup(request, env, url, ctx) {
     // проверка кода без списания: есть ли уже системное подключение (нужно для подтверждения перезаписи)
     if (p === "/setup/check" && m === "POST") {
       if (await rateLimited(env, "setup:" + a.userId)) return response({ error: "Слишком много попыток. Подождите минуту.", code: "rate" }, 429);
-      const code = normCode((await request.json()).code);
+      const body = await readJson(request);
+      if (!body) return response({ error: "Некорректный формат запроса" }, 400);
+      const code = normCode(body.code);
       if (!code) return response({ error: "Неверный код" }, 400);
       const row = await env.DB.prepare(
         "SELECT c.provider, c.initial_credits, c.target_user_id, c.uses, c.max_uses, " +
@@ -56,7 +58,9 @@ export async function handleSetup(request, env, url, ctx) {
     // Один пользователь получает кредиты по одному коду только один раз; повторное применение просто обновляет подключение.
     if (p === "/setup/redeem" && m === "POST") {
       if (await rateLimited(env, "setup:" + a.userId)) return response({ error: "Слишком много попыток. Подождите минуту.", code: "rate" }, 429);
-      const code = normCode((await request.json()).code);
+      const body = await readJson(request);
+      if (!body) return response({ error: "Некорректный формат запроса" }, 400);
+      const code = normCode(body.code);
       if (!code) return response({ error: "Неверный код" }, 400);
       const invalid = () => response({ error: "Код недействителен, уже использован или истёк" }, 400);
       const now = Date.now();
@@ -130,7 +134,8 @@ export async function handleSetup(request, env, url, ctx) {
     if (!a.isAdmin) return response({ error: "Forbidden" }, 403);
 
     if (p === "/admin/setup-codes" && m === "POST") {
-      const b = await request.json();
+      const b = await readJson(request);
+      if (!b) return response({ error: "Некорректный формат запроса" }, 400);
       if (!validProvider(b.provider)) return response({ error: "Неверный провайдер" }, 400);
       const key = typeof b.key === "string" ? b.key.trim() : "";
       if (key.length > 10000) return response({ error: "Ключ слишком длинный" }, 400);

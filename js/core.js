@@ -115,24 +115,33 @@ const sysPrompt=()=>{
   const u=(S.system||'').trim();
   return (base+(u?'\n\n'+u:'')).trim();
 };
-const configP=(async function(){
-  try{
-    if(!window.Telegram||!window.Telegram.WebApp||!window.Telegram.WebApp.initData)return;
-    const r=await fetch(CLOUD_API+'/config',{headers:{'X-Telegram-Init-Data':window.Telegram.WebApp.initData}});
-    if(!r.ok)return;
-    const j=await r.json();
-    if(typeof j.system_prompt==='string')remoteSystem=j.system_prompt;
-    isAdmin=!!j.admin;
-    if(typeof j.unread_feedback==='number')unreadFeedback=Math.max(0,j.unread_feedback);
-    if(j.admin_notify&&typeof j.admin_notify==='object')adminNotify={req:j.admin_notify.req!==false,rev:j.admin_notify.rev!==false};
-    if('seasonal_theme' in j&&typeof applySeasonalTheme==='function')applySeasonalTheme(j.seasonal_theme||null,true);
-    syncFbBadges();
-    if(typeof syncNotifySw==='function')syncNotifySw();
-    if(typeof syncDrawerWal==='function')syncDrawerWal();
-    if($('#settings')&&$('#settings').classList.contains('open'))renderSettings();
-    if(isAdmin&&typeof bgReady!=='undefined'&&bgReady&&typeof bgPreloadAdmin==='function')bgPreloadAdmin();
-  }catch(e){}
-})();
+let configLoaded=false,configInFlight=null;
+function loadConfig(){
+  if(configLoaded)return Promise.resolve();
+  if(configInFlight)return configInFlight;
+  configInFlight=(async function(){
+    try{
+      if(!window.Telegram||!window.Telegram.WebApp||!window.Telegram.WebApp.initData)return;
+      const r=await fetch(CLOUD_API+'/config',{headers:{'X-Telegram-Init-Data':window.Telegram.WebApp.initData}});
+      if(!r.ok)return;
+      const j=await r.json();
+      configLoaded=true;
+      if(typeof j.system_prompt==='string')remoteSystem=j.system_prompt;
+      isAdmin=!!j.admin;
+      if(typeof j.unread_feedback==='number')unreadFeedback=Math.max(0,j.unread_feedback);
+      if(j.admin_notify&&typeof j.admin_notify==='object')adminNotify={req:j.admin_notify.req!==false,rev:j.admin_notify.rev!==false};
+      if('seasonal_theme' in j&&typeof applySeasonalTheme==='function')applySeasonalTheme(j.seasonal_theme||null,true);
+      syncFbBadges();
+      if(typeof syncNotifySw==='function')syncNotifySw();
+      if(typeof syncDrawerWal==='function')syncDrawerWal();
+      if($('#settings')&&$('#settings').classList.contains('open'))renderSettings();
+      if(isAdmin&&typeof bgReady!=='undefined'&&bgReady&&typeof bgPreloadAdmin==='function')bgPreloadAdmin();
+    }catch(e){}
+    finally{configInFlight=null}
+  })();
+  return configInFlight;
+}
+const configP=loadConfig();
 
 async function cloudKeyRequest(method,provider,key){
   if(!tg||!tg.initData)throw needTg();
@@ -696,7 +705,7 @@ function syncFailedNotice(){
 const allModels=pid=>{const c=S.providers[pid];return Array.isArray(c.models)?c.models:PROV[pid].models};
 /* модели, отмеченные галочкой (доступны на главном экране); если галочки ещё не трогали — доступны все */
 const getModels=pid=>{const c=S.providers[pid],all=allModels(pid);return Array.isArray(c.enabled)?all.filter(m=>c.enabled.indexOf(m)>=0):all};
-const provName=pid=>{const c=S.providers[pid];if(pid==='managed')return (c.meta&&(c.meta.name||PROV[c.meta.provider].name))||'Системный';return (PROV[pid].custom&&c&&c.name)||PROV[pid].name};
+const provName=pid=>{const c=S.providers[pid];if(pid==='managed')return (c&&c.meta&&(c.meta.name||(PROV[c.meta.provider]&&PROV[c.meta.provider].name)))||'Системный';const p=PROV[pid];return (p&&p.custom&&c&&c.name)||(p&&p.name)||pid||'Модель'};
 const isAvail=pid=>{const p=PROV[pid],c=S.providers[pid];return p.managed?!!c.meta:p.custom?!!c.base:!!c.key};
 const hasSetup=()=>PROVIDERS.some(p=>isAvail(p.id));
 const avail=()=>{const r=[];PROVIDERS.forEach(p=>{if(isAvail(p.id))getModels(p.id).forEach(m=>r.push(p.id+'|'+m))});return r};

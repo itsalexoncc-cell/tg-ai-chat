@@ -1,5 +1,5 @@
 import { APP_URL, WELCOME_BONUS_TEXT } from "../config/constants.js";
-import { logErr, safeEq } from "../core/http.js";
+import { logErr, readJson, safeEq } from "../core/http.js";
 import { ensureSchema } from "../db/schema.js";
 import { touchUser } from "../db/users.js";
 import { notifyAdminFeedback } from "../services/notifications.js";
@@ -125,9 +125,9 @@ export async function handleWebhook(request, env) {
   if (!safeEq(request.headers.get("X-Telegram-Bot-Api-Secret-Token"), env.WEBHOOK_SECRET)) {
     return new Response("Forbidden", { status: 403 });
   }
-  let upd = null;
+  const upd = await readJson(request);
+  if (!upd) return new Response("Bad request", { status: 400 });
   try {
-    upd = await request.json();
     await ensureSchema(env);
 
     const pcq = upd.pre_checkout_query;
