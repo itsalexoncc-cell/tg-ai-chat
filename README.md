@@ -69,4 +69,9 @@ AI Chat объединяет нейросети от разных провайд
 <p align="center">
   <strong>Один интерфейс. Разные нейросети. Без лишних ограничений.</strong>
 </p>
-[🤖 Открыть AI-бота](https://t.me/Ghataimodel_bot)
+
+<p align="center">
+  <a href="https://t.me/Ghataimodel_bot">
+    🚀 <b>Запустить TG AI Chat</b>
+  </a>
+</p>
