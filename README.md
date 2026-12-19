@@ -1,4 +1,4 @@
-# tg-ai-chat
+# Telegram miniApp LLM Gateway
 
 # 📱 Скриншоты
 <p align="center">
