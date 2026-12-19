@@ -171,7 +171,8 @@ export async function listGithubThemes(env, forceRefresh) {
     return parseThemeMeta(f.name, txt, f.sha || String(Date.now()).slice(-8));
   }));
 
-  items.sort((a, b) => (Number(a.order || 99) - Number(b.order || 99)) || a.name.localeCompare(b.name, "ru"));
+  const ord = t => (t && t.order !== "" && t.order != null && Number.isFinite(Number(t.order))) ? Number(t.order) : 99;
+  items.sort((a, b) => (ord(a) - ord(b)) || a.name.localeCompare(b.name, "ru"));
   try {
     await env.DB.prepare(`
       INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)

@@ -918,6 +918,7 @@ function themeIconKey(t){
   const eff=String((t&&t.effect)||'').toLowerCase();
   if(TH_ICON_BY_EFF[eff])return TH_ICON_BY_EFF[eff];
   const f=String((t&&t.file)||'').toLowerCase();
+  if(/default-v2|v2/.test(f))return 'th_v2';
   if(/winter|snow/.test(f))return 'th_snow';
   if(/sakura|petal/.test(f))return 'th_petals';
   if(/easter/.test(f))return 'th_easter';
@@ -928,7 +929,8 @@ function themeIconKey(t){
 }
 
 function sortThemesList(list){
-  return (list||[]).slice().sort((a,b)=>((Number(a.order)||99)-(Number(b.order)||99))||String(a.name||'').localeCompare(String(b.name||''),'ru'));
+  const ord=t=>(t&&t.order!==''&&t.order!=null&&Number.isFinite(Number(t.order)))?Number(t.order):99;
+  return (list||[]).slice().sort((a,b)=>(ord(a)-ord(b))||String(a.name||'').localeCompare(String(b.name||''),'ru'));
 }
 function syncThemesAccHead(){
   const curEl=$('#thAccCur'),cntEl=$('#thAccCnt');

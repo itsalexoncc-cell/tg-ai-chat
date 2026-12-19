@@ -78,7 +78,8 @@ const I={
  th_leaves:'<path d="M19 4C11.5 4 6 8.5 6 15.5c0 1.4.4 2.6 1 3.5.9.6 2.1 1 3.5 1C17.5 20 20 14.5 20 7c0-1.1-.3-2.2-1-3Z"/><path d="M5 19c2.5-2.5 6-6 10-9"/>',
  th_halloween:'<path d="M12 6.5c0-1.8.8-2.8 2.2-3.3M12 6.5c-4.7 0-8 2.7-8 6.7S7.3 20 12 20s8-2.8 8-6.8-3.3-6.7-8-6.7Z"/><circle cx="9.2" cy="12" r=".95" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12" r=".95" fill="currentColor" stroke="none"/><path d="M8.5 15.5l1.7 1.2 1.8-1 1.8 1 1.7-1.2"/>',
  th_stars:'<path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2Z"/>',
- th_rain:'<path d="M7 15a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.2 8.5 3.5 3.5 0 0 1 17 15H7Z"/><path d="M9 18.5l-1 2M15 18.5l-1 2"/>'
+ th_rain:'<path d="M7 15a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.2 8.5 3.5 3.5 0 0 1 17 15H7Z"/><path d="M9 18.5l-1 2M15 18.5l-1 2"/>',
+ th_v2:'<path d="M12 3 3 7.5 12 12l9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>'
 };
 const ic=(n,s)=>{s=s||22;return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+I[n]+'</svg>'};
 

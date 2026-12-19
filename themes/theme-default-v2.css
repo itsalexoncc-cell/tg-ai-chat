@@ -1,0 +1,384 @@
+/* @theme-name: Обычное оформление V2 */
+/* @theme-desc: Чёткий минимализм, контраст, акценты */
+/* @theme-effect: none */
+/* @theme-accent: #2563eb */
+/* @theme-order: -1 */
+/* @theme-dates: Всегда */
+
+/* =====================================================================
+   ОБЫЧНОЕ ОФОРМЛЕНИЕ V2 — Precision Editorial & SaaS Minimalism
+   Построено по дизайн-системе uiux-designer: высокий контраст (WCAG AA/AAA),
+   архитектурные 1px-рамки, чёткие радиусы, быстрый отклик без тяжёлого блюра.
+   ===================================================================== */
+
+:root{
+  --bg:#0b0d12;
+  --surface:#12151d;
+  --card:#161a24;
+  --card2:#12151d;
+  --border:rgba(255,255,255,.09);
+  --line:rgba(255,255,255,.09);
+  --text:#f1f5f9;
+  --muted:#94a3b8;
+  --danger:#f87171;
+  --ok:#22c55e;
+
+  --acc:#3b82f6;
+  --fade:rgba(11,13,18,.84);
+  --glass-blur:none;
+  --amb:radial-gradient(85% 42% at 50% -6%,rgba(59,130,246,.085),transparent 72%);
+
+  --rim:inset 0 0 0 1px rgba(255,255,255,.085),inset 0 1px 0 rgba(255,255,255,.04);
+  --flt-bg:#131720;
+  --flt-bg-hi:#171c27;
+  --flt-btn:#1b212e;
+  --flt-sh:0 1px 2px rgba(0,0,0,.45),0 8px 24px -12px rgba(0,0,0,.65),var(--rim);
+  --flt-sh-sm:0 1px 2px rgba(0,0,0,.36),0 4px 12px -6px rgba(0,0,0,.50),var(--rim);
+  --flt-sh-lg:0 20px 50px -12px rgba(0,0,0,.78),0 4px 16px -4px rgba(0,0,0,.50),inset 0 0 0 1px rgba(255,255,255,.11);
+
+  --deb-bg:#0d1017;
+  --deb-sh:inset 0 0 0 1px rgba(255,255,255,.10),inset 0 1px 2px rgba(0,0,0,.35);
+
+  --pri-bg:linear-gradient(180deg,#3b82f6 0%,#2563eb 100%);
+  --pri-sh:0 1px 2px rgba(0,0,0,.35),0 6px 16px -6px rgba(37,99,235,.55),inset 0 1px 0 rgba(255,255,255,.22);
+
+  --sel-bg:rgba(59,130,246,.14);
+  --sel-sh:inset 0 0 0 1px rgba(59,130,246,.46),0 2px 8px -4px rgba(37,99,235,.28);
+
+  --dan-bg:rgba(239,68,68,.13);
+  --dan-sh:inset 0 0 0 1px rgba(248,113,113,.32);
+
+  --v2-focus:0 0 0 3px rgba(59,130,246,.22),inset 0 0 0 1px #3b82f6;
+  --v2-hover:rgba(255,255,255,.05);
+}
+
+:root[data-theme="light"]{
+  --bg:#f8fafc;
+  --surface:#ffffff;
+  --card:#ffffff;
+  --card2:#ffffff;
+  --border:#e2e8f0;
+  --line:#e2e8f0;
+  --text:#0f172a;
+  --muted:#475569;
+  --danger:#dc2626;
+  --ok:#16a34a;
+
+  --acc:#2563eb;
+  --fade:rgba(248,250,252,.86);
+  --glass-blur:none;
+  --amb:radial-gradient(85% 42% at 50% -6%,rgba(37,99,235,.055),transparent 72%);
+
+  --rim:inset 0 0 0 1px #e2e8f0;
+  --flt-bg:#ffffff;
+  --flt-bg-hi:#ffffff;
+  --flt-btn:#f1f5f9;
+  --flt-sh:0 1px 2px rgba(15,23,42,.04),0 4px 12px -4px rgba(15,23,42,.06),var(--rim);
+  --flt-sh-sm:0 1px 2px rgba(15,23,42,.04),0 2px 6px -2px rgba(15,23,42,.05),var(--rim);
+  --flt-sh-lg:0 20px 44px -12px rgba(15,23,42,.16),0 4px 14px -4px rgba(15,23,42,.08),inset 0 0 0 1px #cbd5e1;
+
+  --deb-bg:#f1f5f9;
+  --deb-sh:inset 0 0 0 1px #cbd5e1,inset 0 1px 2px rgba(15,23,42,.04);
+
+  --pri-bg:linear-gradient(180deg,#2563eb 0%,#1d4ed8 100%);
+  --pri-sh:0 1px 2px rgba(15,23,42,.12),0 6px 14px -6px rgba(37,99,235,.45),inset 0 1px 0 rgba(255,255,255,.18);
+
+  --sel-bg:#eff6ff;
+  --sel-sh:inset 0 0 0 1px #93c5fd,0 1px 3px rgba(37,99,235,.08);
+
+  --dan-bg:#fef2f2;
+  --dan-sh:inset 0 0 0 1px #fecaca;
+
+  --v2-focus:0 0 0 3px rgba(37,99,235,.16),inset 0 0 0 1px #2563eb;
+  --v2-hover:rgba(15,23,42,.04);
+}
+
+/* ---------- Чистая типографика и табличные числа ---------- */
+#setBody h3,#walBody h3{
+  font-size:11.5px;
+  font-weight:600;
+  letter-spacing:.07em;
+  color:var(--muted);
+}
+.sh h2,.empty-t,.wal-num,.pkg-cr,.dcard h4,.cn-h h4,.fb-h h4,.bk-title{
+  letter-spacing:-.015em;
+}
+.wal-num,.pkg-cr,.pkg-st,.tx-r b,.dr-wal b,.fb-badge{
+  font-variant-numeric:tabular-nums;
+}
+
+/* ---------- Плавающие шапки и нижняя панель ---------- */
+#top::before,#bottom::before,
+#settings .sh::before,#manual .sh::before,#wallet .sh::before{
+  -webkit-backdrop-filter:blur(14px);
+  backdrop-filter:blur(14px);
+}
+#top .circle,#top .pill,
+#settings .sh > .ib,#settings .sh h2,#settings .sh .tsw,
+#manual .sh > .ib,#manual .sh h2,
+#wallet .sh > .ib,#wallet .sh h2{
+  border-radius:12px;
+}
+#top .pill{
+  padding:0 12px 0 14px;
+  font-size:14.5px;
+  font-weight:600;
+  text-shadow:none;
+}
+.sh h2{
+  font-size:15px;
+  font-weight:600;
+  padding:0 14px;
+}
+
+/* ---------- Архитектурные радиусы карточек, кнопок и полей ---------- */
+#settings .uc,#settings .pv,#settings .gb,#settings .manbtn,#setBody .pv.general-card,
+#manual .pv,#manual .gb,
+#wallet .uc,#wallet .gb,#wallet .pkg,#wallet .tx,#wallet .tx-grp,
+#drawer .dr-wal,
+.code,.err,.sk{
+  border-radius:16px;
+}
+#setBody .pv.general-card .general-toggle{border-radius:16px}
+#manual .pvh{border-radius:16px}
+
+#drawer{
+  border-radius:0 20px 20px 0;
+  background:var(--flt-bg);
+  box-shadow:var(--flt-sh-lg);
+}
+:root[data-theme="light"] #drawer{
+  background:#ffffff;
+}
+
+:root:not([data-admin-open="1"]) .pcard,
+:root:not([data-admin-open="1"]) .dcard,
+:root:not([data-admin-open="1"]) .dcard.cn,
+:root:not([data-admin-open="1"]) .dcard.nt,
+:root:not([data-admin-open="1"]) .dcard.fb{
+  border-radius:20px;
+}
+:root:not([data-admin-open="1"]) #dlg.context .dcard{
+  border-radius:14px;
+  background:var(--flt-bg);
+  box-shadow:var(--flt-sh-lg);
+}
+:root:not([data-admin-open="1"]) #toast{
+  border-radius:12px;
+  font-weight:500;
+}
+
+/* Кнопки */
+#settings .btn,#manual .btn,#wallet .btn,#wallet .pkg-st,
+#drawer .dr-wal .dr-topup,
+:root:not([data-admin-open="1"]) #dlg .btn,
+:root:not([data-admin-open="1"]) #dlg2 .btn,
+:root:not([data-admin-open="1"]) .fb-type,
+:root:not([data-admin-open="1"]) .nt-btns .btn,
+:root:not([data-admin-open="1"]) .cn-b,
+.err button{
+  border-radius:12px;
+  font-weight:600;
+  text-shadow:none;
+}
+.pill,.send:not(:disabled),.btn.pri,.fb-type.on,.fb-chip.on,.pkg-st,.dr-wal .dr-topup,
+:root[data-theme="light"] .pill,:root[data-theme="light"] .send:not(:disabled),:root[data-theme="light"] .btn.pri,
+:root[data-theme="light"] .fb-type.on,:root[data-theme="light"] .fb-chip.on,
+:root[data-theme="light"] .pkg-st,:root[data-theme="light"] .dr-wal .dr-topup{
+  text-shadow:none;
+}
+:root[data-theme="light"] .btn.dan{
+  color:#b91c1c;
+}
+.btn.dan{
+  color:#fca5a5;
+}
+.cn-ibtn{
+  background:rgba(255,255,255,.16);
+  color:#fff;
+  border-color:rgba(255,255,255,.42);
+}
+.cn-ibtn:active{
+  background:rgba(255,255,255,.28);
+}
+
+/* Поля ввода, поиск, текстовые области и фокус-кольца */
+#drawer .search,
+#settings .gb input,#settings .gb textarea,#settings .gb select,
+#manual .pvb input,#manual .pvb textarea,#manual .mbox,
+#wallet .gb input,#wallet .gb textarea,
+:root:not([data-admin-open="1"]) .dcard input,
+:root:not([data-admin-open="1"]) .fb-ta,
+:root:not([data-admin-open="1"]) .nt-tips,
+:root:not([data-admin-open="1"]) .nt-det pre,
+:root:not([data-admin-open="1"]) .ftxt-pre{
+  border-radius:12px;
+  transition:box-shadow .16s ease,background-color .16s ease;
+}
+#drawer .search:focus-within,
+#settings .gb input:focus,#settings .gb textarea:focus,#settings .gb select:focus,
+#manual .pvb input:focus,#manual .pvb textarea:focus,
+:root:not([data-admin-open="1"]) .dcard input:focus,
+:root:not([data-admin-open="1"]) .fb-ta:focus{
+  box-shadow:var(--v2-focus);
+}
+
+/* Список чатов, модели, строки меню */
+#drawer .ci,#drawer .newc,
+:root:not([data-admin-open="1"]) .pi,
+#manual .mrow{
+  border-radius:10px;
+}
+:root[data-theme="light"] .pi.sel,
+:root[data-theme="light"] .ci.sel,
+:root[data-theme="light"] .mrow.on{
+  color:#1d4ed8;
+}
+
+/* Поле ввода чата и подсказки (концентрические радиусы: 20px снаружи, 13px внутри) */
+#bottom .composer{
+  border-radius:20px;
+  padding:7px;
+  transition:box-shadow .18s ease,background-color .18s ease;
+}
+#bottom .composer:focus-within{
+  box-shadow:var(--v2-focus),0 8px 24px -12px rgba(37,99,235,.28);
+}
+#bottom .send{
+  width:42px;
+  height:42px;
+  border-radius:13px;
+}
+#bottom .send:disabled,
+:root[data-theme="light"] #bottom .send:disabled{
+  background:var(--flt-btn);
+  color:var(--muted);
+  box-shadow:var(--rim);
+  opacity:.72;
+}
+#bottom .sc{
+  border-radius:16px;
+  padding:8px 14px 8px 8px;
+}
+#bottom .sc .tile{
+  border-radius:10px;
+}
+
+/* ---------- Сообщения и блоки кода ---------- */
+:root[data-theme] .m.u .b{
+  background:var(--pri-bg);
+  color:#ffffff;
+  border:0;
+  border-radius:18px 18px 5px 18px;
+  box-shadow:var(--pri-sh);
+}
+.m.a .b a{
+  color:var(--acc);
+  text-decoration:underline;
+  text-underline-offset:3px;
+}
+.m.a .b code{
+  background:rgba(148,163,184,.14);
+  border:1px solid var(--border);
+  border-radius:6px;
+  padding:1px 6px;
+}
+:root[data-theme="light"] .m.a .b code{
+  background:#f1f5f9;
+  border-color:#e2e8f0;
+  color:#0f172a;
+}
+:root[data-theme] .code{
+  background:#0d1017;
+  box-shadow:var(--flt-sh-sm);
+}
+:root[data-theme="light"] .code{
+  background:#ffffff;
+  box-shadow:var(--flt-sh-sm);
+}
+:root[data-theme] .code .ch{
+  background:rgba(255,255,255,.035);
+  border-bottom:1px solid var(--line);
+  color:var(--muted);
+  font-size:12.5px;
+  font-weight:500;
+}
+:root[data-theme="light"] .code .ch{
+  background:#f8fafc;
+  border-bottom:1px solid #e2e8f0;
+}
+
+/* Прогресс-бары и статус-чипы */
+:root[data-theme] .bar{
+  background:var(--deb-bg);
+  box-shadow:var(--deb-sh);
+}
+:root[data-theme] .bar i{
+  background:var(--acc);
+}
+:root[data-theme] .bar i.low{
+  background:var(--danger);
+}
+.web-hint,.src-chip{
+  border-radius:10px;
+}
+.att{
+  border-radius:12px;
+}
+.aimg,.uimg{
+  border-radius:14px;
+}
+button.ufile{
+  border-radius:12px;
+}
+
+/* Тумблер светлой/тёмной темы */
+.tsw .sw{
+  background:var(--deb-bg);
+  box-shadow:var(--deb-sh);
+}
+:root:not([data-theme="light"]) .tsw .moon{color:#93c5fd}
+:root[data-theme="light"] .tsw .sun{color:#d97706}
+
+/* Заглушка загрузки */
+.sk::after{
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.06),transparent);
+}
+:root[data-theme="light"] .sk::after{
+  background:linear-gradient(90deg,transparent,rgba(15,23,42,.05),transparent);
+}
+
+/* Доступные hover-эффекты (без смещения раскладки) и focus-visible */
+@media (hover:hover){
+  .manbtn:hover,.btn:hover:not(:disabled),.sc:hover,.pkg:hover,.dr-wal:hover,
+  .ci:hover:not(.sel),.pi:hover:not(.sel),.mrow:hover:not(.on),.circle:hover,.sh > .ib:hover{
+    filter:brightness(1.04);
+  }
+  :root[data-theme="light"] .manbtn:hover,
+  :root[data-theme="light"] .sc:hover,
+  :root[data-theme="light"] .pkg:hover,
+  :root[data-theme="light"] .dr-wal:hover,
+  :root[data-theme="light"] .circle:hover,
+  :root[data-theme="light"] .sh > .ib:hover{
+    filter:none;
+    box-shadow:0 2px 8px -2px rgba(15,23,42,.08),inset 0 0 0 1px #cbd5e1;
+  }
+  :root[data-theme="light"] .btn:hover:not(.pri):not(.dan):not(:disabled){
+    filter:none;
+    background:#e2e8f0;
+  }
+  :root[data-theme="light"] .ci:hover:not(.sel),
+  :root[data-theme="light"] .pi:hover:not(.sel){
+    filter:none;
+    background:var(--v2-hover);
+  }
+}
+
+button:focus-visible,a:focus-visible{
+  outline:2px solid var(--acc);
+  outline-offset:2px;
+}
+
+@media (prefers-reduced-motion:reduce){
+  #bottom .composer,#drawer .search,.btn,.manbtn,.sc,.pkg,.dr-wal{transition:none}
+}
