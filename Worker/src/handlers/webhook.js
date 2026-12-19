@@ -1,4 +1,4 @@
-import { APP_URL, WELCOME_BONUS_TEXT } from "../config/constants.js";
+import { WELCOME_BONUS_TEXT, getAppUrl } from "../config/constants.js";
 import { logErr, readJson, safeEq } from "../core/http.js";
 import { ensureSchema } from "../db/schema.js";
 import { touchUser } from "../db/users.js";
@@ -11,6 +11,7 @@ import { handlePreCheckoutQuery, handleSuccessfulPayment } from "./payments.js";
    Включается, если задан секрет WEBHOOK_SECRET. */
 async function sendStartMessage(env, chatId, user) {
   const uid = String(user.id);
+  const appUrl = getAppUrl(env);
   const managed = await env.DB.prepare("SELECT 1 AS x FROM user_managed WHERE telegram_user_id = ?").bind(uid).first();
   const bal = await env.DB.prepare("SELECT balance, total_granted FROM user_balances WHERE telegram_user_id = ?").bind(uid).first();
   const hasAccess = !!managed || (bal && Number(bal.total_granted) > 0);
@@ -23,7 +24,7 @@ async function sendStartMessage(env, chatId, user) {
       chat_id: chatId,
       text: lines.join("\n"),
       parse_mode: "HTML",
-      reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: APP_URL } }]] }
+      reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: appUrl } }]] }
     });
     return;
   }
@@ -37,7 +38,7 @@ async function sendStartMessage(env, chatId, user) {
       chat_id: chatId,
       text: "🎁 <b>Заявка на приветственный бонус 200 000 VEYRA Credits уже отправлена!</b>\n\nКак только доступ будет готов, бот пришлёт его сюда в чат.",
       parse_mode: "HTML",
-      reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: APP_URL } }]] }
+      reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: appUrl } }]] }
     });
     return;
   }
@@ -49,7 +50,7 @@ async function sendStartMessage(env, chatId, user) {
     reply_markup: {
       inline_keyboard: [
         [{ text: "🎁 Получить", callback_data: "claim_welcome_bonus" }],
-        [{ text: "Открыть VEYRA AI", web_app: { url: APP_URL } }]
+        [{ text: "Открыть VEYRA AI", web_app: { url: appUrl } }]
       ]
     }
   });
@@ -59,6 +60,7 @@ async function handleWelcomeBonusClaim(env, cq) {
   const u = cq.from;
   if (!u || !u.id) return;
   const uid = String(u.id);
+  const appUrl = getAppUrl(env);
   await touchUser(env, u);
 
   const managed = await env.DB.prepare("SELECT 1 AS x FROM user_managed WHERE telegram_user_id = ?").bind(uid).first();
@@ -115,7 +117,7 @@ async function handleWelcomeBonusClaim(env, cq) {
       message_id: cq.message.message_id,
       text: "✅ <b>Заявка на приветственный бонус 200 000 VEYRA Credits отправлена!</b>\n\nОжидайте — скоро бот пришлёт вам персональный доступ прямо в этот чат.",
       parse_mode: "HTML",
-      reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: APP_URL } }]] }
+      reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: appUrl } }]] }
     });
   }
 }

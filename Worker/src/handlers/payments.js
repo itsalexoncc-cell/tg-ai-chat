@@ -1,4 +1,4 @@
-import { APP_URL } from "../config/constants.js";
+import { getAppUrl } from "../config/constants.js";
 import { authUser } from "../core/auth.js";
 import { escHtml } from "../core/html.js";
 import { logErr, response } from "../core/http.js";
@@ -79,7 +79,7 @@ export async function handleSuccessfulPayment(env, msg) {
     chat_id: targetUid,
     text: "✅ <b>Оплата прошла успешно!</b>\n\nНачислено: <b>+" + Number(row.credits).toLocaleString("ru-RU") + " VEYRA Credits</b>\nТекущий баланс: <b>" + Number(creditsObj.balance).toLocaleString("ru-RU") + " VEYRA Credits</b>",
     parse_mode: "HTML",
-    reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: APP_URL } }]] }
+    reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: getAppUrl(env) } }]] }
   });
 
   const adminId = env.ADMIN_ID ? String(env.ADMIN_ID).trim() : "";

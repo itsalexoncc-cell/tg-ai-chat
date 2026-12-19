@@ -17,6 +17,7 @@ database_id = "abc5f5a9-a786-4f9a-885b-625792be3a2c"
 [vars]
 # Обязательные / основные переменные окружения (можно переопределить в Cloudflare Dashboard):
 # ADMIN_ID = "<TELEGRAM_ADMIN_ID>"
+APP_URL = "https://itsalexoncc-cell.github.io/tg-ai-chat/"
 GITHUB_REPO = "itsalexoncc-cell/tg-ai-chat"
 GITHUB_BRANCH = "main"
 # Необязательные переключатели поведения:
@@ -48,5 +49,6 @@ database_id = "68865eb0-dff8-47ed-9e44-0cc19ce078d4"
 
 [env.dev.vars]
 # ADMIN_ID = "<TELEGRAM_ADMIN_ID>"
+APP_URL = "https://itsalexoncc-cell.github.io/tg-ai-chat-dev/"
 GITHUB_REPO = "itsalexoncc-cell/tg-ai-chat"
 GITHUB_BRANCH = "dev"

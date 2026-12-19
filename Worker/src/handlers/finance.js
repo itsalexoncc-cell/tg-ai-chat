@@ -1,9 +1,9 @@
 import {
-  APP_URL,
   DEFAULT_PACKAGES,
   PACKAGES_CONFIG_KEY,
   PROVIDER_WALLET_KEY,
-  STAR_USD_RATE_KEY
+  STAR_USD_RATE_KEY,
+  getAppUrl
 } from "../config/constants.js";
 import { PROVIDER_META } from "../config/providers.js";
 import { authUser } from "../core/auth.js";
@@ -343,7 +343,7 @@ export async function handleFinance(request, env, url) {
             chat_id: uid,
             text: "🤖 <b>Список моделей обновлён!</b>" + preview + "\n\nИзменения уже применены — просто откройте приложение.",
             parse_mode: "HTML",
-            reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: APP_URL } }]] }
+            reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: getAppUrl(env) } }]] }
           });
         } catch {}
       }

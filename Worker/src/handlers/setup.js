@@ -1,4 +1,4 @@
-import { APP_URL } from "../config/constants.js";
+import { getAppUrl } from "../config/constants.js";
 import { authUser } from "../core/auth.js";
 import { decryptKey, encryptKey } from "../core/crypto.js";
 import { escHtml } from "../core/html.js";
@@ -211,7 +211,7 @@ export async function handleSetup(request, env, url, ctx) {
       }
       const mode = body.mode === "button" || body.mode === "code" ? body.mode : "both";
       const comment = typeof body.message === "string" ? body.message.trim().slice(0, 500) : "";
-      const webAppUrl = APP_URL + "?startapp=" + encodeURIComponent(code);
+      const webAppUrl = getAppUrl(env) + "?startapp=" + encodeURIComponent(code);
       const lines = [];
       if (mode === "button") {
         lines.push("🔑 <b>Доступ к VEYRA AI готов!</b>");
