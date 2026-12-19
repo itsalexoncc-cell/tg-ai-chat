@@ -369,7 +369,10 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 
 .gstat{display:inline-flex;align-items:center;gap:8px;padding:6px 0;color:var(--muted);font-size:14.5px;font-weight:500}
 .gstat-ic{display:grid;place-items:center;color:#7db4ff;animation:gSpin 2.6s linear infinite}
+.gstat-ic.no-spin{animation:none}
 @keyframes gSpin{to{transform:rotate(360deg)}}
+.ftxt-meta{font-size:12.5px;color:var(--muted);margin:-4px 0 10px}
+.ftxt-pre{max-height:52vh;overflow:auto;margin:0 0 14px;padding:12px;border-radius:12px;background:var(--card2);border:1px solid var(--border);font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;color:var(--text);-webkit-overflow-scrolling:touch}
 .dots.sm{gap:4px;padding:0}
 .dots.sm i{width:5px;height:5px}
 .srcs{display:flex;gap:6px;overflow-x:auto;margin:8px 0 4px;padding:2px 0;scrollbar-width:none;-webkit-overflow-scrolling:touch}
