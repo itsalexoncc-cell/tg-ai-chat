@@ -435,19 +435,20 @@
 }
 
 /* Шапки страниц админки и закреплённые панели вкладок */
-#upd .sh > .ib,#upd .sh h2,
-#fbPage .sh > .ib,#fbPage .sh h2,
-#finPage .sh > .ib,#finPage .sh h2,
-#relPage .sh > .ib,#relPage .sh h2{
-  border-radius:12px;
+#upd .sh > .ib,#fbPage .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib{
+  border-radius:50%;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
   color:var(--base-text);
 }
 #upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2{
+  border-radius:999px;
+  background:var(--base-flt-bg);
+  box-shadow:var(--base-flt-sh-sm);
+  color:var(--base-text);
   font-size:15px;
   font-weight:600;
-  padding:0 14px;
+  padding:0 16px;
 }
 #upd .sh::before{
   -webkit-backdrop-filter:blur(14px);
@@ -459,9 +460,9 @@
   backdrop-filter:blur(14px);
 }
 
-/* Вкладки админки */
+/* Вкладки админки — полукруглые капсулы */
 #fbPage .fb-tab,#finPage .fin-tab,#relPage .fb-tab{
-  border-radius:12px;
+  border-radius:999px;
   font-weight:600;
   text-shadow:none;
 }
@@ -469,26 +470,33 @@
   text-shadow:none;
 }
 
-/* Архитектурные карточки админки (16px, чёткие 1px-рамки) */
-#upd .manbtn,#upd .pv,#upd .uc,#upd .gb,#upd .th-list.th-unified,#upd .sk,
-#fbPage .uc,#fbPage .gb,#fbPage .req-card,#fbPage .fin-u,#fbPage .sk,
-#finPage .fin-card,#finPage .fin-u,#finPage .pk-adm,#finPage .wal-prev,#finPage .pkg,#finPage .uc,#finPage .gb,#finPage .tx,#finPage .tx-grp,#finPage .sk,
+/* Округлые карточки и капсульные пункты меню админки */
+#upd .pv,#upd .uc,#upd .gb,#upd .th-list.th-unified,#upd .sk,
+#fbPage .uc,#fbPage .gb,#fbPage .sk,
+#finPage .fin-card,#finPage .wal-prev,#finPage .pkg,#finPage .uc,#finPage .gb,#finPage .sk,
 #relPage .uc,#relPage .gb,#relPage .sk{
-  border-radius:16px;
+  border-radius:26px;
 }
-#updBody .pv.th-acc .pvh{border-radius:16px}
+#upd .manbtn{
+  border-radius:999px;
+}
+#fbPage .req-card,#fbPage .fin-u,
+#finPage .fin-u,#finPage .pk-adm,#finPage .tx,#finPage .tx-grp{
+  border-radius:22px;
+}
+#updBody .pv.th-acc .pvh{border-radius:26px}
 #updBody .pv.th-acc .th-acc-cur{
-  border-radius:8px;
+  border-radius:999px;
   background:var(--base-flt-btn);
   box-shadow:var(--base-rim);
   color:var(--base-text);
   font-size:11.5px;
 }
 #updBody .pv.th-acc .th-list.th-unified{
-  border-radius:14px;
+  border-radius:22px;
 }
 #updBody .th-list.th-unified .th-item{
-  border-radius:10px;
+  border-radius:18px;
 }
 #updBody .th-list.th-unified .th-item + .th-item::before{
   background:var(--base-line);
@@ -500,16 +508,16 @@
   color:#1d4ed8;
 }
 #updBody .th-dot{
-  border-radius:10px;
+  border-radius:50%;
 }
 
-/* Кнопки админки и админских модалок */
+/* Кнопки админки и админских модалок — полукруглые капсулы */
 #upd .btn,#fbPage .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,
 :root[data-admin-open="1"] #dlg .btn,
 :root[data-admin-open="1"] #dlg2 .btn,
 :root[data-admin-open="1"] .nt-btns .btn,
 :root[data-admin-open="1"] .fb-type{
-  border-radius:12px;
+  border-radius:999px;
   font-weight:600;
   text-shadow:none;
 }
@@ -534,21 +542,29 @@
   color:#b91c1c;
 }
 #fbPage .fb-chip,#finPage .fb-chip{
-  border-radius:10px;
+  border-radius:999px;
   font-weight:600;
 }
 
-/* Поля ввода, списки, метрики и блоки патчера в админке */
-#upd .gb input,#upd .gb textarea,#upd .gb select,
-#fbPage .gb input,#fbPage .gb textarea,#fbPage .gb select,#fbPage .rc-codebar,#fbPage .mbox,
-#finPage .fin-inrow input,#finPage .fin-stat,#finPage .gb input,#finPage .gb textarea,
-#relPage .gb input,#relPage .gb textarea,#relPage .gb select,#relPage .pt-st,#relPage .pt-f,#relPage .tgp,#relPage .attach-btn,
-:root[data-admin-open="1"] .dcard input,
+/* Однострочные поля ввода — полукруглые капсулы */
+#upd .gb input,#upd .gb select,
+#fbPage .gb input,#fbPage .gb select,
+#finPage .fin-inrow input,#finPage .gb input,
+#relPage .gb input,#relPage .gb select,#relPage .attach-btn,
+:root[data-admin-open="1"] .dcard input{
+  border-radius:999px;
+  transition:box-shadow .16s ease,background-color .16s ease;
+}
+/* Многострочные поля, метрики и блоки патчера — мягкое скругление */
+#upd .gb textarea,
+#fbPage .gb textarea,#fbPage .rc-codebar,#fbPage .mbox,
+#finPage .fin-stat,#finPage .gb textarea,
+#relPage .gb textarea,#relPage .pt-st,#relPage .pt-f,#relPage .tgp,
 :root[data-admin-open="1"] .fb-ta,
 :root[data-admin-open="1"] .dcard .mbox,
 :root[data-admin-open="1"] .nt-tips,
 :root[data-admin-open="1"] .nt-det pre{
-  border-radius:12px;
+  border-radius:20px;
   transition:box-shadow .16s ease,background-color .16s ease;
 }
 #upd .gb input:focus,#upd .gb textarea:focus,#upd .gb select:focus,
@@ -561,32 +577,34 @@
 }
 #fbPage .qs-u,#fbPage .mrow,#finPage .mrow,
 :root[data-admin-open="1"] .qs-u,
-:root[data-admin-open="1"] .mrow,
-:root[data-admin-open="1"] .pi{
-  border-radius:10px;
+:root[data-admin-open="1"] .mrow{
+  border-radius:20px;
 }
-#relPage .tgb{border-radius:14px 14px 14px 4px}
-#relPage .pt-diff pre{border-radius:10px}
+:root[data-admin-open="1"] .pi{
+  border-radius:999px;
+}
+#relPage .tgb{border-radius:20px 20px 20px 6px}
+#relPage .pt-diff pre{border-radius:14px}
 
 /* Модальные окна и тосты при открытой админке */
 :root[data-admin-open="1"] #dlg .dcard,
 :root[data-admin-open="1"] #dlg .dcard.fb,
 :root[data-admin-open="1"] #dlg2 .dcard,
 :root[data-admin-open="1"] #dlg2 .dcard.nt{
-  border-radius:20px;
+  border-radius:30px;
 }
 :root[data-admin-open="1"] #dlg.context .dcard{
-  border-radius:14px;
+  border-radius:24px;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-lg);
 }
 :root[data-admin-open="1"] #toast{
-  border-radius:12px;
+  border-radius:999px;
   font-weight:500;
 }
 :root[data-admin-open="1"] .fin-dialog-content .tx,
 :root[data-admin-open="1"] .fin-dialog-content .tx-grp{
-  border-radius:14px;
+  border-radius:20px;
 }
 :root[data-theme="light"][data-admin-open="1"] .mrow.on,
 :root[data-theme="light"][data-admin-open="1"] .qs-u.sel{

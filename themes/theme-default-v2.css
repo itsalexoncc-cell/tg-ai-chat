@@ -113,14 +113,20 @@
   -webkit-backdrop-filter:blur(14px);
   backdrop-filter:blur(14px);
 }
-#top .circle,#top .pill,
-#settings .sh > .ib,#settings .sh h2,#settings .sh .tsw,
-#manual .sh > .ib,#manual .sh h2,
-#wallet .sh > .ib,#wallet .sh h2{
-  border-radius:12px;
+#top .circle,
+#settings .sh > .ib,
+#manual .sh > .ib,
+#wallet .sh > .ib{
+  border-radius:50%;
+}
+#top .pill,
+#settings .sh h2,#settings .sh .tsw,
+#manual .sh h2,
+#wallet .sh h2{
+  border-radius:999px;
 }
 #top .pill{
-  padding:0 12px 0 14px;
+  padding:0 14px 0 18px;
   font-size:14.5px;
   font-weight:600;
   text-shadow:none;
@@ -128,22 +134,27 @@
 .sh h2{
   font-size:15px;
   font-weight:600;
-  padding:0 14px;
+  padding:0 16px;
 }
 
-/* ---------- Архитектурные радиусы карточек, кнопок и полей ---------- */
-#settings .uc,#settings .pv,#settings .gb,#settings .manbtn,#setBody .pv.general-card,
+/* ---------- Округлые карточки, модалки и капсульные кнопки ---------- */
+#settings .uc,#settings .pv,#settings .gb,#setBody .pv.general-card,
 #manual .pv,#manual .gb,
-#wallet .uc,#wallet .gb,#wallet .pkg,#wallet .tx,#wallet .tx-grp,
-#drawer .dr-wal,
+#wallet .uc,#wallet .gb,#wallet .pkg,
 .code,.err,.sk{
-  border-radius:16px;
+  border-radius:26px;
 }
-#setBody .pv.general-card .general-toggle{border-radius:16px}
-#manual .pvh{border-radius:16px}
+#settings .manbtn{
+  border-radius:999px;
+}
+#wallet .tx,#wallet .tx-grp,#drawer .dr-wal{
+  border-radius:22px;
+}
+#setBody .pv.general-card .general-toggle{border-radius:26px}
+#manual .pvh{border-radius:26px}
 
 #drawer{
-  border-radius:0 20px 20px 0;
+  border-radius:0 30px 30px 0;
   background:var(--flt-bg);
   box-shadow:var(--flt-sh-lg);
 }
@@ -156,19 +167,19 @@
 :root:not([data-admin-open="1"]) .dcard.cn,
 :root:not([data-admin-open="1"]) .dcard.nt,
 :root:not([data-admin-open="1"]) .dcard.fb{
-  border-radius:20px;
+  border-radius:30px;
 }
 :root:not([data-admin-open="1"]) #dlg.context .dcard{
-  border-radius:14px;
+  border-radius:24px;
   background:var(--flt-bg);
   box-shadow:var(--flt-sh-lg);
 }
 :root:not([data-admin-open="1"]) #toast{
-  border-radius:12px;
+  border-radius:999px;
   font-weight:500;
 }
 
-/* Кнопки */
+/* Длинные кнопки — полукруглые капсулы */
 #settings .btn,#manual .btn,#wallet .btn,#wallet .pkg-st,
 #drawer .dr-wal .dr-topup,
 :root:not([data-admin-open="1"]) #dlg .btn,
@@ -177,7 +188,7 @@
 :root:not([data-admin-open="1"]) .nt-btns .btn,
 :root:not([data-admin-open="1"]) .cn-b,
 .err button{
-  border-radius:12px;
+  border-radius:999px;
   font-weight:600;
   text-shadow:none;
 }
@@ -202,17 +213,24 @@
   background:rgba(255,255,255,.28);
 }
 
-/* Поля ввода, поиск, текстовые области и фокус-кольца */
+/* Однострочные поля ввода и поиск — полукруглые капсулы */
 #drawer .search,
-#settings .gb input,#settings .gb textarea,#settings .gb select,
-#manual .pvb input,#manual .pvb textarea,#manual .mbox,
-#wallet .gb input,#wallet .gb textarea,
-:root:not([data-admin-open="1"]) .dcard input,
+#settings .gb input,#settings .gb select,
+#manual .pvb input,
+#wallet .gb input,
+:root:not([data-admin-open="1"]) .dcard input{
+  border-radius:999px;
+  transition:box-shadow .16s ease,background-color .16s ease;
+}
+/* Многострочные поля и внутренние контейнеры — мягкое скругление */
+#settings .gb textarea,
+#manual .pvb textarea,#manual .mbox,
+#wallet .gb textarea,
 :root:not([data-admin-open="1"]) .fb-ta,
 :root:not([data-admin-open="1"]) .nt-tips,
 :root:not([data-admin-open="1"]) .nt-det pre,
 :root:not([data-admin-open="1"]) .ftxt-pre{
-  border-radius:12px;
+  border-radius:22px;
   transition:box-shadow .16s ease,background-color .16s ease;
 }
 #drawer .search:focus-within,
@@ -225,9 +243,11 @@
 
 /* Список чатов, модели, строки меню */
 #drawer .ci,#drawer .newc,
-:root:not([data-admin-open="1"]) .pi,
+:root:not([data-admin-open="1"]) .pi{
+  border-radius:999px;
+}
 #manual .mrow{
-  border-radius:10px;
+  border-radius:20px;
 }
 :root[data-theme="light"] .pi.sel,
 :root[data-theme="light"] .ci.sel,
@@ -235,19 +255,19 @@
   color:#1d4ed8;
 }
 
-/* Поле ввода чата и подсказки (концентрические радиусы: 20px снаружи, 13px внутри) */
+/* Поле ввода чата (полукруглые торцы) и круглая кнопка отправки */
 #bottom .composer{
-  border-radius:20px;
-  padding:7px;
+  border-radius:32px;
+  padding:7px 9px;
   transition:box-shadow .18s ease,background-color .18s ease;
 }
 #bottom .composer:focus-within{
   box-shadow:var(--v2-focus),0 8px 24px -12px rgba(37,99,235,.28);
 }
 #bottom .send{
-  width:42px;
-  height:42px;
-  border-radius:13px;
+  width:46px;
+  height:46px;
+  border-radius:50%;
 }
 #bottom .send:disabled,
 :root[data-theme="light"] #bottom .send:disabled{
@@ -257,11 +277,11 @@
   opacity:.72;
 }
 #bottom .sc{
-  border-radius:16px;
-  padding:8px 14px 8px 8px;
+  border-radius:999px;
+  padding:7px 14px 7px 8px;
 }
 #bottom .sc .tile{
-  border-radius:10px;
+  border-radius:50%;
 }
 
 /* ---------- Сообщения и блоки кода ---------- */
@@ -269,7 +289,7 @@
   background:var(--pri-bg);
   color:#ffffff;
   border:0;
-  border-radius:18px 18px 5px 18px;
+  border-radius:22px 22px 6px 22px;
   box-shadow:var(--pri-sh);
 }
 .m.a .b a{
@@ -319,17 +339,11 @@
 :root[data-theme] .bar i.low{
   background:var(--danger);
 }
-.web-hint,.src-chip{
-  border-radius:10px;
+.web-hint,.src-chip,button.ufile{
+  border-radius:999px;
 }
-.att{
-  border-radius:12px;
-}
-.aimg,.uimg{
-  border-radius:14px;
-}
-button.ufile{
-  border-radius:12px;
+.att,.aimg,.uimg{
+  border-radius:18px;
 }
 
 /* Тумблер светлой/тёмной темы */
