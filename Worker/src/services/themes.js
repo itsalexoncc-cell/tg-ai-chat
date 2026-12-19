@@ -7,7 +7,8 @@ import {
   THEME_DIR_BASENAME_RE,
   THEME_EFFECTS,
   THEME_FILE_RE,
-  THEME_ROOT_BASENAME_RE
+  THEME_ROOT_BASENAME_RE,
+  getAppUrl
 } from "../config/constants.js";
 
 export async function getActiveSeasonalTheme(env) {
@@ -49,12 +50,12 @@ export function parseThemeMeta(file, cssText, sha) {
   return { file, name, desc, dates, order, effect, accent, sha: String(sha || "").slice(0, 10) };
 }
 
-async function fetchThemeCssText(repo, branch, file, downloadUrl) {
+async function fetchThemeCssText(repo, branch, file, downloadUrl, appUrl) {
   const urls = [];
   if (downloadUrl) urls.push(downloadUrl);
   const encFile = String(file || "").split("/").map(encodeURIComponent).join("/");
   urls.push(`https://raw.githubusercontent.com/${repo}/${encodeURIComponent(branch || "main")}/${encFile}`);
-  urls.push(APP_URL + encFile + "?t=" + Date.now());
+  urls.push((appUrl || APP_URL) + encFile + "?t=" + Date.now());
   for (const u of urls) {
     try {
       const r = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (compatible; veyra-ai-worker/1.0)" } });
@@ -164,8 +165,9 @@ export async function listGithubThemes(env, forceRefresh) {
     return { items: [], repo, branch, stale: true, source: "none", github_error: lastErr };
   }
 
+  const appUrl = getAppUrl(env);
   const items = await Promise.all(themeFiles.map(async f => {
-    const txt = await fetchThemeCssText(repo, branch, f.name, f.download_url);
+    const txt = await fetchThemeCssText(repo, branch, f.name, f.download_url, appUrl);
     return parseThemeMeta(f.name, txt, f.sha || String(Date.now()).slice(-8));
   }));
 

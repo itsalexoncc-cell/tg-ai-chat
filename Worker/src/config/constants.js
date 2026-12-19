@@ -1,6 +1,15 @@
 export const ALLOWED_ORIGIN = "https://itsalexoncc-cell.github.io";
 export const APP_URL = "https://itsalexoncc-cell.github.io/tg-ai-chat/";
+export const DEV_APP_URL = "https://itsalexoncc-cell.github.io/tg-ai-chat-dev/";
 export const CORS_METHODS = "GET, POST, PUT, DELETE, OPTIONS";
+
+/* Возвращает адрес Mini App для текущего окружения (env.APP_URL или dev/prod по GITHUB_BRANCH) с завершающим '/'. */
+export function getAppUrl(env) {
+  const raw = env && typeof env.APP_URL === "string" ? env.APP_URL.trim() : "";
+  if (raw) return raw.replace(/\/+$/, "") + "/";
+  if (env && String(env.GITHUB_BRANCH || "").trim() === "dev") return DEV_APP_URL;
+  return APP_URL;
+}
 
 /* ---------- базовый системный промпт и настройки уведомлений админа ---------- */
 export const SYSTEM_PROMPT_KEY = "system_prompt";

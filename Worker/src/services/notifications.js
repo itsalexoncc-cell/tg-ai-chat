@@ -1,4 +1,4 @@
-import { ADMIN_NOTIFY_KEY, APP_URL, DEF_CODE_REQ_TEXT } from "../config/constants.js";
+import { ADMIN_NOTIFY_KEY, DEF_CODE_REQ_TEXT, getAppUrl } from "../config/constants.js";
 import { escHtml } from "../core/html.js";
 import { tgCall } from "./telegram.js";
 
@@ -47,7 +47,7 @@ export async function notifyAdminFeedback(env, { type, text, anonymous, userId, 
     lines.push("", escHtml(cut));
   }
 
-  const webAppUrl = APP_URL + "?startapp=" + (isReq ? "admin_req" : "admin_rev");
+  const webAppUrl = getAppUrl(env) + "?startapp=" + (isReq ? "admin_req" : "admin_rev");
   const btnText = isReq ? "Открыть заявки" : "Открыть отзывы";
 
   await tgCall(env, "sendMessage", {

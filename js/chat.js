@@ -832,12 +832,13 @@ class Rej extends Error{constructor(why,x){super(why);this.why=why;if(x)Object.a
 const pending=[];            // вложения, ещё не отправленные: {id,name,state:'up'|'ok',kind,type,size,blob,w,h}
 const memFiles=new Map();    // копия в памяти, пока файл не записан в IndexedDB (или если она недоступна)
 const urlCache=new Map();    // id -> object URL для превью
+const IDB_NAME=(IS_DEV?'dev.':'')+'tgai.files';
 let dbP=null;
 function idb(){
   if(dbP)return dbP;
   dbP=new Promise((res,rej)=>{
     try{
-      const r=indexedDB.open('tgai.files',1);
+      const r=indexedDB.open(IDB_NAME,1);
       r.onupgradeneeded=()=>r.result.createObjectStore('files',{keyPath:'id'});
       r.onsuccess=()=>res(r.result);
       r.onerror=()=>rej(r.error);
