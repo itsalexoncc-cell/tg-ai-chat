@@ -1,38 +1,49 @@
 /* =====================================================================
-   LIQUID GLASS (iOS 26) — слой оформления поверх всего остального
-   Всё построено на переменных, поэтому весь интерфейс меняется целиком.
+   ОСНОВНОЕ ОФОРМЛЕНИЕ — Чёткий минимализм, контраст, акценты
+   Круглые иконочные кнопки (50%), полукруглые капсулы для кнопок/полей (999px),
+   мягкие карточки с 1px-рамками и высоким контрастом (WCAG AA/AAA).
+   Для дополнительных тем (Liquid Glass и сезонных) базовый стеклянный слой
+   автоматически включается при :root[data-season].
    ===================================================================== */
 :root{
-  --acc:#0a84ff;
-  --glass-blur:blur(11px) saturate(170%) brightness(1.04);
-  --amb:
-    radial-gradient(60% 38% at 12% 6%,rgba(94,92,230,.50),transparent 72%),
-    radial-gradient(52% 34% at 96% 26%,rgba(10,132,255,.38),transparent 72%),
-    radial-gradient(62% 40% at 8% 62%,rgba(191,90,242,.26),transparent 74%),
-    radial-gradient(55% 36% at 92% 92%,rgba(48,209,88,.20),transparent 72%),
-    radial-gradient(50% 30% at 40% 100%,rgba(255,159,10,.16),transparent 72%);
-  --fade:rgba(14,14,22,.55);
+  --bg:#0b0d12;
+  --surface:#12151d;
+  --card:#161a24;
+  --card2:#12151d;
+  --border:rgba(255,255,255,.09);
+  --line:rgba(255,255,255,.09);
+  --text:#f1f5f9;
+  --muted:#94a3b8;
+  --danger:#f87171;
+  --ok:#22c55e;
+
+  --acc:#3b82f6;
+  --glass-blur:none;
+  --amb:radial-gradient(85% 42% at 50% -6%,rgba(59,130,246,.085),transparent 72%);
+  --fade:rgba(11,13,18,.84);
   --topH:calc(var(--sat) + 62px);
   --botH:130px;
 
-  --flt-bg:linear-gradient(150deg,rgba(255,255,255,.13),rgba(255,255,255,.04) 45%,rgba(255,255,255,.08)),linear-gradient(rgba(24,26,40,.30),rgba(24,26,40,.30));
-  --flt-bg-hi:linear-gradient(150deg,rgba(255,255,255,.16),rgba(255,255,255,.05) 45%,rgba(255,255,255,.10)),linear-gradient(rgba(24,26,40,.20),rgba(24,26,40,.20));
-  --flt-btn:linear-gradient(150deg,rgba(255,255,255,.18),rgba(255,255,255,.06) 45%,rgba(255,255,255,.12)),linear-gradient(rgba(24,26,40,.16),rgba(24,26,40,.16));
-  --sel-bg:linear-gradient(150deg,rgba(64,150,240,.44),rgba(20,100,220,.24)),linear-gradient(rgba(24,26,40,.3),rgba(24,26,40,.3));
-  --pri-bg:linear-gradient(160deg,rgba(70,150,235,.92),rgba(24,108,220,.88));
-  --dan-bg:linear-gradient(150deg,rgba(255,92,92,.42),rgba(220,50,60,.28)),linear-gradient(rgba(24,26,40,.3),rgba(24,26,40,.3));
-  --deb-bg:linear-gradient(rgba(0,0,0,.34),rgba(0,0,0,.22));
+  --rim:inset 0 0 0 1px rgba(255,255,255,.085),inset 0 1px 0 rgba(255,255,255,.04);
+  --flt-bg:#131720;
+  --flt-bg-hi:#171c27;
+  --flt-btn:#1b212e;
+  --sel-bg:rgba(59,130,246,.14);
+  --pri-bg:linear-gradient(180deg,#3b82f6 0%,#2563eb 100%);
+  --dan-bg:rgba(239,68,68,.13);
+  --deb-bg:#0d1017;
 
-  --rim:inset 0 0 0 .5px rgba(255,255,255,.10),inset 1px 1px 1px -.5px rgba(255,255,255,.26),inset -1px -1px 1px -.5px rgba(255,255,255,.10),inset 0 0 14px -9px rgba(255,255,255,.08);
-  --flt-sh:0 14px 34px -12px rgba(0,0,0,.6),0 3px 10px -2px rgba(0,0,0,.32),var(--rim);
-  --flt-sh-sm:0 8px 20px -8px rgba(0,0,0,.55),0 2px 6px -1px rgba(0,0,0,.28),var(--rim);
-  --flt-sh-lg:0 28px 64px -16px rgba(0,0,0,.7),0 8px 24px -6px rgba(0,0,0,.4),var(--rim);
-  --sel-sh:0 6px 16px -10px rgba(10,132,255,.28),var(--rim);
-  --pri-sh:0 8px 20px -10px rgba(10,132,255,.32),inset 0 0 0 .5px rgba(255,255,255,.18),inset 1px 1px 1px -.5px rgba(255,255,255,.4),inset -1px -1px 1px -.5px rgba(255,255,255,.15),inset 0 -8px 14px -8px rgba(0,40,120,.4);
-  --dan-sh:0 8px 20px -8px rgba(220,50,60,.5),var(--rim);
-  --deb-sh:inset 0 1px 3px rgba(0,0,0,.5),inset 0 0 0 .5px rgba(255,255,255,.10),0 .5px 0 rgba(255,255,255,.08);
+  --flt-sh:0 1px 2px rgba(0,0,0,.45),0 8px 24px -12px rgba(0,0,0,.65),var(--rim);
+  --flt-sh-sm:0 1px 2px rgba(0,0,0,.36),0 4px 12px -6px rgba(0,0,0,.50),var(--rim);
+  --flt-sh-lg:0 20px 50px -12px rgba(0,0,0,.78),0 4px 16px -4px rgba(0,0,0,.50),inset 0 0 0 1px rgba(255,255,255,.11);
+  --sel-sh:inset 0 0 0 1px rgba(59,130,246,.46),0 2px 8px -4px rgba(37,99,235,.28);
+  --pri-sh:0 1px 2px rgba(0,0,0,.35),0 6px 16px -6px rgba(37,99,235,.55),inset 0 1px 0 rgba(255,255,255,.22);
+  --dan-sh:inset 0 0 0 1px rgba(248,113,113,.32);
+  --deb-sh:inset 0 0 0 1px rgba(255,255,255,.10),inset 0 1px 2px rgba(0,0,0,.35);
+  --v2-focus:0 0 0 3px rgba(59,130,246,.22),inset 0 0 0 1px #3b82f6;
+  --v2-hover:rgba(255,255,255,.05);
 
-  /* Базовые переменные V2 для Панели управления (админка всегда в чистом дизайне V2 по умолчанию) */
+  /* Базовые переменные основного дизайна для изоляции админки от дополнительных/сезонных тем */
   --base-bg:#0b0d12;
   --base-surface:#12151d;
   --base-card:#161a24;
@@ -66,30 +77,40 @@
   --base-hover:rgba(255,255,255,.05);
 }
 :root[data-theme="light"]{
-  --amb:
-    radial-gradient(60% 38% at 12% 6%,rgba(120,118,255,.26),transparent 72%),
-    radial-gradient(52% 34% at 96% 26%,rgba(10,132,255,.22),transparent 72%),
-    radial-gradient(62% 40% at 8% 62%,rgba(214,120,255,.20),transparent 74%),
-    radial-gradient(55% 36% at 92% 92%,rgba(60,210,120,.18),transparent 72%),
-    radial-gradient(50% 30% at 40% 100%,rgba(255,170,40,.18),transparent 72%);
-  --glass-blur:blur(11px) saturate(165%);
-  --bg:#d6d9e4;
-  --fade:rgba(214,217,228,.6);
+  --bg:#f8fafc;
+  --surface:#ffffff;
+  --card:#ffffff;
+  --card2:#ffffff;
+  --border:#e2e8f0;
+  --line:#e2e8f0;
+  --text:#0f172a;
+  --muted:#475569;
+  --danger:#dc2626;
+  --ok:#16a34a;
 
-  --flt-bg:linear-gradient(150deg,rgba(255,255,255,.55),rgba(255,255,255,.26) 45%,rgba(255,255,255,.40));
-  --flt-bg-hi:linear-gradient(150deg,rgba(255,255,255,.60),rgba(255,255,255,.30) 45%,rgba(255,255,255,.44));
-  --flt-btn:linear-gradient(150deg,rgba(255,255,255,.68),rgba(255,255,255,.36) 45%,rgba(255,255,255,.52));
-  --sel-bg:linear-gradient(150deg,rgba(64,156,255,.42),rgba(10,110,240,.22)),linear-gradient(rgba(255,255,255,.3),rgba(255,255,255,.3));
-  --dan-bg:linear-gradient(150deg,rgba(255,92,92,.28),rgba(220,50,60,.16)),linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55));
-  --deb-bg:linear-gradient(rgba(110,112,140,.18),rgba(110,112,140,.10));
+  --acc:#2563eb;
+  --glass-blur:none;
+  --amb:radial-gradient(85% 42% at 50% -6%,rgba(37,99,235,.055),transparent 72%);
+  --fade:rgba(248,250,252,.86);
 
-  --rim:inset 0 0 0 .5px rgba(255,255,255,.5),inset 1px 1px 1px -.5px rgba(255,255,255,.6),inset -1px -1px 1px -.5px rgba(255,255,255,.35),inset 0 0 12px -9px rgba(255,255,255,.4),0 0 0 .5px rgba(30,41,59,.07);
-  --flt-sh:0 14px 34px -14px rgba(30,41,59,.28),0 3px 10px -3px rgba(30,41,59,.12),var(--rim);
-  --flt-sh-sm:0 8px 20px -10px rgba(30,41,59,.28),0 2px 6px -2px rgba(30,41,59,.12),var(--rim);
-  --flt-sh-lg:0 28px 60px -18px rgba(30,41,59,.38),0 8px 22px -8px rgba(30,41,59,.18),var(--rim);
-  --sel-sh:0 6px 16px -10px rgba(10,132,255,.26),var(--rim);
-  --dan-sh:0 8px 20px -10px rgba(220,50,60,.4),var(--rim);
-  --deb-sh:inset 0 1px 2px rgba(30,41,59,.16),inset 0 0 0 .5px rgba(30,41,59,.06),0 .5px 0 rgba(255,255,255,.85);
+  --rim:inset 0 0 0 1px #e2e8f0;
+  --flt-bg:#ffffff;
+  --flt-bg-hi:#ffffff;
+  --flt-btn:#f1f5f9;
+  --sel-bg:#eff6ff;
+  --pri-bg:linear-gradient(180deg,#2563eb 0%,#1d4ed8 100%);
+  --dan-bg:#fef2f2;
+  --deb-bg:#f1f5f9;
+
+  --flt-sh:0 1px 2px rgba(15,23,42,.04),0 4px 12px -4px rgba(15,23,42,.06),var(--rim);
+  --flt-sh-sm:0 1px 2px rgba(15,23,42,.04),0 2px 6px -2px rgba(15,23,42,.05),var(--rim);
+  --flt-sh-lg:0 20px 44px -12px rgba(15,23,42,.16),0 4px 14px -4px rgba(15,23,42,.08),inset 0 0 0 1px #cbd5e1;
+  --sel-sh:inset 0 0 0 1px #93c5fd,0 1px 3px rgba(37,99,235,.08);
+  --pri-sh:0 1px 2px rgba(15,23,42,.12),0 6px 14px -6px rgba(37,99,235,.45),inset 0 1px 0 rgba(255,255,255,.18);
+  --dan-sh:inset 0 0 0 1px #fecaca;
+  --deb-sh:inset 0 0 0 1px #cbd5e1,inset 0 1px 2px rgba(15,23,42,.04);
+  --v2-focus:0 0 0 3px rgba(37,99,235,.16),inset 0 0 0 1px #2563eb;
+  --v2-hover:rgba(15,23,42,.04);
 
   --base-bg:#f8fafc;
   --base-surface:#ffffff;
@@ -124,30 +145,76 @@
   --base-hover:rgba(15,23,42,.04);
 }
 
-/* Цветной фон, за которым стекло преломляет и размывает свет */
+/* Базовый слой Liquid Glass для дополнительных и сезонных тем (:root[data-season]) */
+:root[data-season]{
+  --text:#f2f2f2;
+  --muted:#9b9b9b;
+  --line:rgba(255,255,255,.15);
+  --border:#3a3a3a;
+  --glass-blur:blur(11px) saturate(170%) brightness(1.04);
+  --dan-bg:linear-gradient(150deg,rgba(255,92,92,.42),rgba(220,50,60,.28)),linear-gradient(rgba(24,26,40,.3),rgba(24,26,40,.3));
+  --deb-bg:linear-gradient(rgba(0,0,0,.34),rgba(0,0,0,.22));
+  --rim:inset 0 0 0 .5px rgba(255,255,255,.10),inset 1px 1px 1px -.5px rgba(255,255,255,.26),inset -1px -1px 1px -.5px rgba(255,255,255,.10),inset 0 0 14px -9px rgba(255,255,255,.08);
+  --flt-sh:0 14px 34px -12px rgba(0,0,0,.6),0 3px 10px -2px rgba(0,0,0,.32),var(--rim);
+  --flt-sh-sm:0 8px 20px -8px rgba(0,0,0,.55),0 2px 6px -1px rgba(0,0,0,.28),var(--rim);
+  --flt-sh-lg:0 28px 64px -16px rgba(0,0,0,.7),0 8px 24px -6px rgba(0,0,0,.4),var(--rim);
+  --sel-sh:0 6px 16px -10px rgba(10,132,255,.28),var(--rim);
+  --pri-sh:0 8px 20px -10px rgba(10,132,255,.32),inset 0 0 0 .5px rgba(255,255,255,.18),inset 1px 1px 1px -.5px rgba(255,255,255,.4),inset -1px -1px 1px -.5px rgba(255,255,255,.15),inset 0 -8px 14px -8px rgba(0,40,120,.4);
+  --dan-sh:0 8px 20px -8px rgba(220,50,60,.5),var(--rim);
+  --deb-sh:inset 0 1px 3px rgba(0,0,0,.5),inset 0 0 0 .5px rgba(255,255,255,.10),0 .5px 0 rgba(255,255,255,.08);
+}
+:root[data-season][data-theme="light"]{
+  --text:#0d0d10;
+  --muted:#575761;
+  --line:rgba(0,0,0,.13);
+  --border:#c9c9d2;
+  --glass-blur:blur(11px) saturate(165%);
+  --dan-bg:linear-gradient(150deg,rgba(255,92,92,.28),rgba(220,50,60,.16)),linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55));
+  --deb-bg:linear-gradient(rgba(110,112,140,.18),rgba(110,112,140,.10));
+  --rim:inset 0 0 0 .5px rgba(255,255,255,.5),inset 1px 1px 1px -.5px rgba(255,255,255,.6),inset -1px -1px 1px -.5px rgba(255,255,255,.35),inset 0 0 12px -9px rgba(255,255,255,.4),0 0 0 .5px rgba(30,41,59,.07);
+  --flt-sh:0 14px 34px -14px rgba(30,41,59,.28),0 3px 10px -3px rgba(30,41,59,.12),var(--rim);
+  --flt-sh-sm:0 8px 20px -10px rgba(30,41,59,.28),0 2px 6px -2px rgba(30,41,59,.12),var(--rim);
+  --flt-sh-lg:0 28px 60px -18px rgba(30,41,59,.38),0 8px 22px -8px rgba(30,41,59,.18),var(--rim);
+  --sel-sh:0 6px 16px -10px rgba(10,132,255,.26),var(--rim);
+  --dan-sh:0 8px 20px -10px rgba(220,50,60,.4),var(--rim);
+  --deb-sh:inset 0 1px 2px rgba(30,41,59,.16),inset 0 0 0 .5px rgba(30,41,59,.06),0 .5px 0 rgba(255,255,255,.85);
+}
+
+/* Фон экранов */
 :root[data-theme] #app,
 :root #app{background:var(--amb),var(--bg)}
 :root[data-theme] #settings,:root[data-theme] #manual,:root[data-theme] #upd,
 :root[data-theme] #fbPage,:root[data-theme] #wallet,:root[data-theme] #finPage,
 :root[data-theme] #boot{background:var(--amb),var(--bg)}
 
-/* Шапка и нижняя панель парят над чатом, сообщения прокручиваются под стеклом */
+/* Типографика и табличные числа */
+#setBody h3,#walBody h3{
+  font-size:11.5px;font-weight:600;letter-spacing:.07em;color:var(--muted);
+}
+.sh h2,.empty-t,.wal-num,.pkg-cr,.dcard h4,.cn-h h4,.fb-h h4,.bk-title{
+  letter-spacing:-.015em;
+}
+.wal-num,.pkg-cr,.pkg-st,.tx-r b,.dr-wal b,.fb-badge{
+  font-variant-numeric:tabular-nums;
+}
+
+/* Шапка и нижняя панель парят над чатом */
 #msgs{position:absolute;inset:0;z-index:0;padding:calc(var(--topH) + 10px) 16px calc(var(--botH) + 12px)}
 #top{position:absolute;top:0;left:0;right:0;z-index:6;padding:max(12px,var(--sat)) 16px 12px}
 #bottom{position:absolute;bottom:0;left:0;right:0;z-index:6}
 #top::before,#bottom::before{content:"";position:absolute;left:0;right:0;z-index:-1;pointer-events:none}
 #top::before{top:0;bottom:-26px;
   background:linear-gradient(to bottom,var(--fade),transparent);
-  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
   -webkit-mask-image:linear-gradient(to bottom,#000 45%,transparent);mask-image:linear-gradient(to bottom,#000 45%,transparent)}
 #bottom::before{bottom:0;top:-34px;
   background:linear-gradient(to top,var(--fade),transparent);
-  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
   -webkit-mask-image:linear-gradient(to top,#000 50%,transparent);mask-image:linear-gradient(to top,#000 50%,transparent)}
 .empty{color:var(--muted)}
-.empty-t{color:var(--text);opacity:.82}
+.empty-t{color:var(--text);opacity:.86}
 
-/* Стеклянные поверхности */
+/* Поверхности (blur активен только в стеклянных/сезонных темах через --glass-blur) */
 #drawer,.pcard,.dcard,.dcard.cn,.dcard.nt,.dcard.fb,.uc,.pv,.gb,.manbtn,.fin-card,.fin-u,.pk-adm,.pkg,.dr-wal,
 .circle,.pill,.composer,.sc,.btn,.fb-chip,.fb-type,.fb-tab,.fin-tab,.fin-actbtn,.web-hint,.search,
 .sh > .ib,.sh h2,.sh .tsw,#toast,.send,.webbtn.on{
@@ -155,76 +222,158 @@
 }
 #scrim{-webkit-backdrop-filter:blur(8px) saturate(140%);backdrop-filter:blur(8px) saturate(140%)}
 #dlg:not(.context),#dlg2{-webkit-backdrop-filter:blur(10px) saturate(150%);backdrop-filter:blur(10px) saturate(150%)}
-/* Общий стеклянный стиль для карточек операций в модалке «История» и списке оплат */
+
+/* Карточки операций в модалке «История» и списке оплат */
 .fin-dialog-content .tx,.fin-dialog-content .tx-grp{
   border:0;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);
 }
-/* Закреплённые шапки страниц */
+
+/* Закреплённые шапки страниц: круглые кнопки и капсульный заголовок */
 .sh > .ib,.sh h2,.sh .tsw,
 :root[data-theme="light"] .sh > .ib,:root[data-theme="light"] .sh h2,:root[data-theme="light"] .sh .tsw{
   background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);color:var(--text)}
 .sh > .ib:active{background:var(--flt-btn)}
+#top .circle,.sh > .ib{border-radius:50%}
+#top .pill,.sh h2,.sh .tsw{border-radius:999px}
+#top .pill{padding:0 14px 0 18px;font-size:14.5px;font-weight:600}
+.sh h2{font-size:15px;font-weight:600;padding:0 16px}
+#settings .manbtn{border-radius:999px}
 
-/* Нижнее поле ввода — выпуклая капсула стекла */
-.composer,:root[data-theme="light"] .composer{background:var(--flt-bg);box-shadow:var(--flt-sh);border:0}
-.send:disabled,:root[data-theme="light"] .send:disabled{background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);opacity:.6}
+/* Нижнее поле ввода — полукруглая капсула с круглой кнопкой отправки */
+.composer,:root[data-theme="light"] .composer{
+  background:var(--flt-bg);box-shadow:var(--flt-sh);border:0;border-radius:32px;
+  transition:box-shadow .18s ease,background-color .18s ease;
+}
+:root:not([data-season]) .composer:focus-within{
+  box-shadow:var(--v2-focus),0 8px 24px -12px rgba(37,99,235,.28);
+}
+.send{width:46px;height:46px;border-radius:50%}
+.send:disabled,:root[data-theme="light"] .send:disabled{
+  background:var(--flt-btn);color:var(--muted);box-shadow:var(--rim);opacity:.72;
+}
 .webbtn.on{box-shadow:var(--sel-sh)}
+.sc{border-radius:999px}
+.sc .tile{border-radius:50%}
 
-/* Вдавленные поля внутри стеклянных карточек */
-.search,.pvb input,.pvb textarea,.gb input,.gb textarea,.gb select,.dcard input,.fb-ta,.fin-inrow input{background:var(--deb-bg);box-shadow:var(--deb-sh)}
+/* Вдавленные поля внутри карточек + фокус-кольца */
+.search,.pvb input,.pvb textarea,.gb input,.gb textarea,.gb select,.dcard input,.fb-ta,.fin-inrow input{
+  background:var(--deb-bg);box-shadow:var(--deb-sh);
+  transition:box-shadow .16s ease,background-color .16s ease;
+}
+.search,.pvb input,.gb input,.gb select,.dcard input,.fin-inrow input{border-radius:999px}
+.pvb textarea,.gb textarea,.fb-ta{border-radius:22px}
+:root:not([data-season]) .search:focus-within,
+:root:not([data-season]) .pvb input:focus,:root:not([data-season]) .pvb textarea:focus,
+:root:not([data-season]) .gb input:focus,:root:not([data-season]) .gb textarea:focus,:root:not([data-season]) .gb select:focus,
+:root:not([data-season]) .dcard input:focus,:root:not([data-season]) .fb-ta:focus,
+:root:not([data-season]) .fin-inrow input:focus{
+  box-shadow:var(--v2-focus);
+}
 
-/* Главные кнопки — окрашенное стекло */
+/* Главные кнопки — капсулы с контрастным акцентом */
+.btn,.fb-type,.fb-tab,.fin-tab,.fin-actbtn,.pkg-st,.dr-wal .dr-topup,.nt-btns .btn,.cn-b,.err button{
+  border-radius:999px;font-weight:600;
+}
 .pill,.send:not(:disabled),.btn.pri,.fb-type.on,.fb-chip.on,.fb-tab.on,.fin-tab.on,.pkg-st,.dr-wal .dr-topup,
 :root[data-theme="light"] .pill,:root[data-theme="light"] .send:not(:disabled),:root[data-theme="light"] .btn.pri,
 :root[data-theme="light"] .fb-type.on,:root[data-theme="light"] .fb-chip.on,:root[data-theme="light"] .fb-tab.on,
 :root[data-theme="light"] .fin-tab.on,:root[data-theme="light"] .pkg-st,:root[data-theme="light"] .dr-wal .dr-topup{
-  background:var(--pri-bg);box-shadow:var(--pri-sh);color:#fff!important;text-shadow:0 1px 1px rgba(0,40,120,.25)}
+  background:var(--pri-bg);box-shadow:var(--pri-sh);color:#fff!important;text-shadow:none}
+:root[data-season] .pill,:root[data-season] .send:not(:disabled),:root[data-season] .btn.pri,
+:root[data-season] .fb-type.on,:root[data-season] .fb-chip.on,:root[data-season] .pkg-st,:root[data-season] .dr-wal .dr-topup{
+  text-shadow:0 1px 1px rgba(0,40,120,.25)}
 .btn.dan,:root[data-theme="light"] .btn.dan{background:var(--dan-bg);box-shadow:var(--dan-sh)}
-:root[data-theme="light"] .btn.dan{color:#c4262e}
+.btn.dan{color:#fca5a5}
+:root[data-theme="light"] .btn.dan{color:#b91c1c}
+.cn-ibtn{background:rgba(255,255,255,.16);color:#fff;border-color:rgba(255,255,255,.42)}
+.cn-ibtn:active{background:rgba(255,255,255,.28)}
 
-/* Сообщения: пузырь пользователя — стеклянный акцент */
+/* Сообщения: пузырь пользователя и блоки кода */
 :root[data-theme] .m.u .b{
-  background:linear-gradient(150deg,rgba(70,150,235,.74),rgba(24,108,220,.68));color:#fff;border:0;
-  box-shadow:0 10px 22px -12px rgba(10,132,255,.28),inset 0 0 0 .5px rgba(255,255,255,.18),inset 1px 1px 1px -.5px rgba(255,255,255,.4),inset -1px -1px 1px -.5px rgba(255,255,255,.15)}
-.m.a .b code,:root[data-theme="light"] .m.a .b code{background:rgba(127,127,140,.22)}
-:root[data-theme] .code{background:rgba(10,12,22,.36);border:0;box-shadow:var(--flt-sh)}
-:root[data-theme="light"] .code{background:rgba(255,255,255,.42)}
-:root[data-theme] .code .ch{background:rgba(255,255,255,.07);color:var(--muted)}
-:root[data-theme="light"] .code .ch{background:rgba(30,41,59,.05)}
+  background:var(--pri-bg);color:#fff;border:0;
+  border-radius:22px 22px 6px 22px;
+  box-shadow:var(--pri-sh);
+}
+.m.a .b a{color:var(--acc);text-decoration:underline;text-underline-offset:3px}
+.m.a .b code{background:rgba(148,163,184,.14);border:1px solid var(--border);border-radius:6px;padding:1px 6px}
+:root[data-theme="light"] .m.a .b code{background:#f1f5f9;border-color:#e2e8f0;color:#0f172a}
+:root[data-theme] .code{background:#0d1017;border:0;box-shadow:var(--flt-sh-sm)}
+:root[data-theme="light"] .code{background:#ffffff;box-shadow:var(--flt-sh-sm)}
+:root[data-theme] .code .ch{background:rgba(255,255,255,.035);border-bottom:1px solid var(--line);color:var(--muted);font-size:12.5px;font-weight:500}
+:root[data-theme="light"] .code .ch{background:#f8fafc;border-bottom:1px solid #e2e8f0}
+/* Полупрозрачные блоки кода для стеклянных/сезонных тем */
+:root[data-season] .m.a .b code{background:rgba(127,127,140,.22);border:0}
+:root[data-season] .code{background:rgba(10,12,22,.36);box-shadow:var(--flt-sh)}
+:root[data-season][data-theme="light"] .code{background:rgba(255,255,255,.42)}
+:root[data-season] .code .ch{background:rgba(255,255,255,.07);border-bottom:0}
+:root[data-season][data-theme="light"] .code .ch{background:rgba(30,41,59,.05)}
 .ufoot,.umore{color:var(--muted)}
 
-/* Нажатия: мягкая подсветка вместо серых плашек */
+/* Нажатия и hover без смещения раскладки */
 :root[data-theme] .ib:active,:root[data-theme] .act button:active,:root[data-theme] .newc:active,:root[data-theme] .ci:active,
 :root[data-theme] .pi:active{background:rgba(127,127,140,.22)}
 .circle:active,.pill:active,.btn:active:not(:disabled),.sc:active,.fb-chip:active,.fb-tab:active,.fin-tab:active{
-  filter:brightness(1.12) saturate(1.1)}
+  filter:brightness(1.08)}
+@media (hover:hover){
+  :root:not([data-season]) .manbtn:hover,:root:not([data-season]) .btn:hover:not(:disabled),
+  :root:not([data-season]) .sc:hover,:root:not([data-season]) .pkg:hover,:root:not([data-season]) .dr-wal:hover,
+  :root:not([data-season]) .ci:hover:not(.sel),:root:not([data-season]) .pi:hover:not(.sel),
+  :root:not([data-season]) .mrow:hover:not(.on),:root:not([data-season]) .circle:hover,:root:not([data-season]) .sh > .ib:hover{
+    filter:brightness(1.04);
+  }
+  :root:not([data-season])[data-theme="light"] .manbtn:hover,
+  :root:not([data-season])[data-theme="light"] .sc:hover,
+  :root:not([data-season])[data-theme="light"] .pkg:hover,
+  :root:not([data-season])[data-theme="light"] .dr-wal:hover,
+  :root:not([data-season])[data-theme="light"] .circle:hover,
+  :root:not([data-season])[data-theme="light"] .sh > .ib:hover{
+    filter:none;
+    box-shadow:0 2px 8px -2px rgba(15,23,42,.08),inset 0 0 0 1px #cbd5e1;
+  }
+  :root:not([data-season])[data-theme="light"] .btn:hover:not(.pri):not(.dan):not(:disabled){
+    filter:none;background:#e2e8f0;
+  }
+  :root:not([data-season])[data-theme="light"] .ci:hover:not(.sel),
+  :root:not([data-season])[data-theme="light"] .pi:hover:not(.sel){
+    filter:none;background:var(--v2-hover);
+  }
+}
+button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 
 /* Выбор в списках, переключатели, шкалы */
 .pi.sel,.ci.sel,.mrow.on,.qs-u.sel,:root[data-theme="light"] .pi.sel,:root[data-theme="light"] .ci.sel{background:var(--sel-bg);box-shadow:var(--sel-sh);color:var(--text)}
-:root[data-theme] .bar i{background:linear-gradient(90deg,#64d2ff,#0a84ff)}
-:root[data-theme] .bar i.low{background:linear-gradient(90deg,#ff9f0a,#ff453a)}
-:root[data-theme] .bar{background:rgba(127,127,140,.28)}
+:root:not([data-season])[data-theme="light"] .pi.sel,
+:root:not([data-season])[data-theme="light"] .ci.sel,
+:root:not([data-season])[data-theme="light"] .mrow.on{color:#1d4ed8}
+:root[data-theme] .bar{background:var(--deb-bg);box-shadow:var(--deb-sh)}
+:root[data-theme] .bar i{background:var(--acc)}
+:root[data-theme] .bar i.low{background:var(--danger)}
+:root[data-season] .bar{background:rgba(127,127,140,.28)}
+:root[data-season] .bar i{background:linear-gradient(90deg,#64d2ff,#0a84ff)}
+:root[data-season] .bar i.low{background:linear-gradient(90deg,#ff9f0a,#ff453a)}
 :root[data-theme] .mrow.on .cb{background:var(--acc);border-color:var(--acc);color:#fff}
+:root:not([data-season]):not([data-theme="light"]) .tsw .moon{color:#93c5fd}
+:root:not([data-season])[data-theme="light"] .tsw .sun{color:#d97706}
 
 /* Контекстное меню, окна, подсказки */
 #dlg.context .dcard{
-  background:var(--card2);box-shadow:0 10px 26px rgba(0,0,0,.24);
+  background:var(--flt-bg);box-shadow:var(--flt-sh-lg);
   -webkit-backdrop-filter:none;backdrop-filter:none
 }
-#toast{background:var(--flt-bg);color:var(--text);box-shadow:var(--flt-sh-lg)}
+#toast{background:var(--flt-bg);color:var(--text);box-shadow:var(--flt-sh-lg);border-radius:999px;font-weight:500}
 :root[data-theme="light"] #toast{background:var(--flt-bg);color:var(--text)}
 #drawer,:root[data-theme="light"] #drawer{background:var(--flt-bg);box-shadow:var(--flt-sh-lg)}
 .web-hint.on,.web-hint.avail{box-shadow:var(--flt-sh-sm)}
 
 .manbtn.wal-btn .wal-ic-o,:root[data-theme="light"] .manbtn.wal-btn .wal-ic-o{color:currentColor}
-/* Без поддержки размытия или при «уменьшить прозрачность» делаем стекло плотнее */
+/* Без поддержки размытия или при «уменьшить прозрачность» уплотняем стеклянные темы */
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
-  :root{--flt-bg:linear-gradient(150deg,#2f3244,#23253a);--flt-bg-hi:linear-gradient(150deg,#363a4e,#292c40);--flt-btn:linear-gradient(150deg,#3d4158,#2f3248)}
-  :root[data-theme="light"]{--flt-bg:linear-gradient(150deg,#fbfcff,#eef1fa);--flt-bg-hi:linear-gradient(150deg,#fff,#f0f3fb);--flt-btn:linear-gradient(150deg,#fff,#f3f5fc)}
+  :root[data-season]{--flt-bg:linear-gradient(150deg,#2f3244,#23253a);--flt-bg-hi:linear-gradient(150deg,#363a4e,#292c40);--flt-btn:linear-gradient(150deg,#3d4158,#2f3248)}
+  :root[data-season][data-theme="light"]{--flt-bg:linear-gradient(150deg,#fbfcff,#eef1fa);--flt-bg-hi:linear-gradient(150deg,#fff,#f0f3fb);--flt-btn:linear-gradient(150deg,#fff,#f3f5fc)}
 }
 @media (prefers-reduced-transparency:reduce){
-  :root{--glass-blur:none;--flt-bg:linear-gradient(150deg,#2f3244,#23253a);--flt-bg-hi:linear-gradient(150deg,#363a4e,#292c40);--flt-btn:linear-gradient(150deg,#3d4158,#2f3248)}
-  :root[data-theme="light"]{--flt-bg:linear-gradient(150deg,#fbfcff,#eef1fa);--flt-bg-hi:linear-gradient(150deg,#fff,#f0f3fb);--flt-btn:linear-gradient(150deg,#fff,#f3f5fc)}
+  :root[data-season]{--glass-blur:none;--flt-bg:linear-gradient(150deg,#2f3244,#23253a);--flt-bg-hi:linear-gradient(150deg,#363a4e,#292c40);--flt-btn:linear-gradient(150deg,#3d4158,#2f3248)}
+  :root[data-season][data-theme="light"]{--glass-blur:none;--flt-bg:linear-gradient(150deg,#fbfcff,#eef1fa);--flt-bg-hi:linear-gradient(150deg,#fff,#f0f3fb);--flt-btn:linear-gradient(150deg,#fff,#f3f5fc)}
 }
 
 /* ===== Затемнение: экран и боковое меню больше не «потухают» ===== */

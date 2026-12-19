@@ -918,6 +918,7 @@ function themeIconKey(t){
   const eff=String((t&&t.effect)||'').toLowerCase();
   if(TH_ICON_BY_EFF[eff])return TH_ICON_BY_EFF[eff];
   const f=String((t&&t.file)||'').toLowerCase();
+  if(/liquid|glass/.test(f))return 'th_glass';
   if(/default-v2|v2/.test(f))return 'th_v2';
   if(/winter|snow/.test(f))return 'th_snow';
   if(/sakura|petal/.test(f))return 'th_petals';
@@ -947,8 +948,8 @@ function renderThemesAdmin(){
   const activeFile=activeSeason?activeSeason.file:'';
   const defCard=
     '<button class="th-item'+(!activeFile?' on':'')+'" data-u="thset" data-file="">'+
-      '<span class="th-dot">'+ic('sun',16)+'</span>'+
-      '<span class="th-info"><b><span>Обычное оформление</span><span class="th-date">Всегда</span></b><small>Стандартная тема Liquid Glass</small></span>'+
+      '<span class="th-dot">'+ic('th_v2',16)+'</span>'+
+      '<span class="th-info"><b><span>Обычное оформление</span><span class="th-date">Всегда</span></b><small>Чёткий минимализм, контраст, акценты</small></span>'+
       (!activeFile?'<span class="th-badge">Активна</span>':'')+
     '</button>';
   const itemsHtml=sortThemesList(TH.items).map(t=>{

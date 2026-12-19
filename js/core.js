@@ -79,7 +79,8 @@ const I={
  th_halloween:'<path d="M12 6.5c0-1.8.8-2.8 2.2-3.3M12 6.5c-4.7 0-8 2.7-8 6.7S7.3 20 12 20s8-2.8 8-6.8-3.3-6.7-8-6.7Z"/><circle cx="9.2" cy="12" r=".95" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12" r=".95" fill="currentColor" stroke="none"/><path d="M8.5 15.5l1.7 1.2 1.8-1 1.8 1 1.7-1.2"/>',
  th_stars:'<path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2Z"/>',
  th_rain:'<path d="M7 15a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.2 8.5 3.5 3.5 0 0 1 17 15H7Z"/><path d="M9 18.5l-1 2M15 18.5l-1 2"/>',
- th_v2:'<path d="M12 3 3 7.5 12 12l9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>'
+ th_v2:'<path d="M12 3 3 7.5 12 12l9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
+ th_glass:'<path d="M12 2.8S5.5 9.6 5.5 14.2a6.5 6.5 0 0 0 13 0C18.5 9.6 12 2.8 12 2.8Z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5"/>'
 };
 const ic=(n,s)=>{s=s||22;return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+I[n]+'</svg>'};
 
@@ -209,7 +210,7 @@ function hexToRgb(h){
   return [parseInt(x.slice(0,2),16),parseInt(x.slice(2,4),16),parseInt(x.slice(4,6),16)];
 }
 function syncTgChrome(){
-  const defRgb=currentTheme==='light'?[214,217,228]:[18,18,18];
+  const defRgb=currentTheme==='light'?[248,250,252]:[11,13,18];
   const bgVar=document.documentElement.dataset.adminOpen==='1'?'--base-bg':'--bg';
   const cssBg=(getComputedStyle(document.documentElement).getPropertyValue(bgVar)||'').trim();
   const parsedBg=hexToRgb(cssBg)||parseRgba(cssBg)||defRgb;
@@ -1547,7 +1548,8 @@ function startSeasonFx(effect){
   SFX.raf=requestAnimationFrame(tick);
 }
 function applySeasonalTheme(theme,persist){
-  const valid=theme&&typeof theme==='object'&&SEASON_FILE_RE.test(String(theme.file||''));
+  const rawFile=theme&&typeof theme==='object'?String(theme.file||''):'';
+  const valid=Boolean(rawFile)&&SEASON_FILE_RE.test(rawFile)&&!/^(?:themes\/)?theme-default-v2\.css$/i.test(rawFile);
   activeSeason=valid?{
     file:String(theme.file),
     name:String(theme.name||theme.file),
