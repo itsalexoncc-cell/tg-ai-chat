@@ -794,3 +794,27 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   visibility:hidden!important;
 }
 
+/* Контекстные меню («три точки» у чата, действия под сообщением) в стеклянных и сезонных темах:
+   эффект Liquid Glass (сильное размытие + полупрозрачная подложка в цвет темы + блик),
+   чтобы сохранялось стекло, но текст под меню не просвечивал и не накладывался */
+:root[data-season]:not([data-admin-open="1"]) #dlg.context .dcard{
+  background-color:rgba(20,22,34,.55);
+  background-color:color-mix(in srgb,var(--bg) 52%,transparent);
+  background-image:var(--flt-bg);
+  -webkit-backdrop-filter:blur(28px) saturate(190%) brightness(1.06);
+  backdrop-filter:blur(28px) saturate(190%) brightness(1.06);
+  box-shadow:var(--flt-sh-lg);
+}
+:root[data-season][data-theme="light"]:not([data-admin-open="1"]) #dlg.context .dcard{
+  background-color:rgba(248,250,255,.48);
+  background-color:color-mix(in srgb,var(--bg) 38%,transparent);
+  background-image:var(--flt-bg);
+  -webkit-backdrop-filter:blur(28px) saturate(185%) brightness(1.03);
+  backdrop-filter:blur(28px) saturate(185%) brightness(1.03);
+}
+@media (prefers-reduced-transparency:reduce){
+  :root[data-season]:not([data-admin-open="1"]) #dlg.context .dcard{
+    background:var(--flt-bg);
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+  }
+}
