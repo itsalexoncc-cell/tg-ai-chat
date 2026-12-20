@@ -381,7 +381,7 @@ function openAdjustDialog(uid,name,dir,isInf){
       (isAdd
         ?'<div class="fin-adj-row">'+
           '<button class="btn pri cn-b" data-fa="go" style="flex:1">Начислить</button>'+
-          '<button class="btn inf-btn'+(inf?' on':'')+'" data-fa="inf" title="Выдать безлимит (∞)" aria-label="Бесконечный баланс (∞)">∞</button>'+
+          '<button class="btn inf-btn'+(inf?' on':'')+'" data-fa="inf" title="Выдать безлимит (∞)" aria-label="Бесконечный баланс (∞)">'+(typeof INF_SVG==='string'?INF_SVG:'∞')+'</button>'+
          '</div>'
         :'<button class="btn dan cn-b" data-fa="go">Списать</button>')+
       (inf?'<button class="btn dan cn-b" data-fa="uninf" style="margin-top:8px">Снять безлимит (∞)</button>':'')+

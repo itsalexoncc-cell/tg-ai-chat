@@ -65,13 +65,12 @@ function tierBadgeHtml(tier,cls){
     '<span class="tw-sp sp4" aria-hidden="true">✦</span>'+
   '</span>';
 }
+const INF_SVG='<svg class="inf-svg" viewBox="0 0 36 18" fill="none" aria-hidden="true"><path d="M9.5 14.2C6.4 14.2 4 11.9 4 9s2.4-5.2 5.5-5.2c3.2 0 5.7 2.5 8.5 5.2 2.8 2.7 5.3 5.2 8.5 5.2 3.1 0 5.5-2.3 5.5-5.2S29.6 3.8 26.5 3.8c-3.2 0-5.7 2.5-8.5 5.2-2.8 2.7-5.3 5.2-8.5 5.2Z" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function infinityBadgeHtml(cls){
   const extra=cls?(' '+cls):'';
   return '<span class="tier-word tier-bh'+extra+'" aria-label="Безлимит">'+
-    '<span class="bh-halo" aria-hidden="true"></span>'+
-    '<span class="bh-ring" aria-hidden="true"></span>'+
-    '<span class="bh-extrude" aria-hidden="true">∞</span>'+
-    '<span class="bh-face">∞</span>'+
+    '<span class="bh-shape-glow" aria-hidden="true">'+INF_SVG+'</span>'+
+    '<span class="bh-core">'+INF_SVG+'</span>'+
   '</span>';
 }
 /* Записывает разметку, только если она изменилась: фоновое обновление данных не перерисовывает экран и не мигает */

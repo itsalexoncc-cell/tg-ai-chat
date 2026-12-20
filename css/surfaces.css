@@ -357,10 +357,10 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 :root[data-theme="light"] #walBody h3,:root[data-theme="light"] #finBody h3{color:var(--muted)}
 :root.has-tg-back #walBack,:root.has-tg-back #finBack{display:none}
 .top-l{display:inline-flex;align-items:center;gap:10px;min-width:0;flex:none}
-.top-tier{display:inline-flex;align-items:center;flex:none;pointer-events:none;line-height:1}
+.top-tier{display:inline-flex;align-items:center;justify-content:center;height:38px;flex:none;pointer-events:none;line-height:1}
 .dr-wal{position:relative;overflow:visible;display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 12px 2px;padding:10px 14px;border-radius:20px;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);width:calc(100% - 24px);text-align:left;transition:transform .14s ease}
 .dr-wal:active{transform:scale(.98)}
-.dr-wal-sticker{position:absolute;top:-9px;right:8px;z-index:3;pointer-events:none;transform:rotate(10deg);transform-origin:center;line-height:1}
+.dr-wal-sticker{position:absolute;top:-8px;right:10px;z-index:3;pointer-events:none;transform:rotate(4deg);transform-origin:center;line-height:1}
 .dr-wal b{display:block;font-size:14.5px;font-weight:600}
 .dr-wal b.inf{font-size:22px;line-height:1;color:var(--acc)}
 .dr-wal small{display:block;font-size:12px;color:var(--muted)}
@@ -384,76 +384,56 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .tier-word.sz-sm{font-size:14px}
 .tier-word.sz-xs{font-size:12.5px}
 
-/* Безлимит — чёрный знак бесконечности с чёрным свечением, пульсирующий в ритме чёрной дыры */
-@keyframes bhCorePulse{
-  0%,100%{transform:scale(1)}
-  42%{transform:scale(1.09)}
-  68%{transform:scale(.96)}
+/* Безлимит — плоский чёрный знак ∞ с маленьким свечением по форме знака и резкой неровной вибрацией */
+@keyframes bhTwitch{
+  0%,11%,19%,43%,51%,69%,77%,100%{transform:translate3d(0,0,0) scale(1)}
+  13%{transform:translate3d(-.7px,.4px,0) scale(1.03)}
+  15%{transform:translate3d(.8px,-.5px,0) scale(.985)}
+  17%{transform:translate3d(-.5px,-.3px,0) scale(1.02)}
+  45%{transform:translate3d(.9px,.3px,0) scale(1.045)}
+  47%{transform:translate3d(-.9px,-.4px,0) scale(.98)}
+  49%{transform:translate3d(.5px,.5px,0) scale(1.025)}
+  71%{transform:translate3d(-.6px,.5px,0) scale(1.035)}
+  73%{transform:translate3d(.7px,-.4px,0) scale(.99)}
+  75%{transform:translate3d(-.4px,.2px,0) scale(1.015)}
 }
-@keyframes bhAuraPulse{
-  0%,100%{opacity:.62;transform:scale(.88)}
-  42%{opacity:1;transform:scale(1.22)}
-  68%{opacity:.78;transform:scale(.98)}
-}
-@keyframes bhRingPulse{
-  0%{opacity:.55;transform:scale(.82)}
-  55%{opacity:.16;transform:scale(1.36)}
-  100%{opacity:0;transform:scale(1.52)}
+@keyframes bhGlowTwitch{
+  0%,11%,19%,43%,51%,69%,77%,100%{opacity:.72;transform:translate3d(0,0,0) scale(1)}
+  13%{opacity:1;transform:translate3d(-.7px,.4px,0) scale(1.06)}
+  15%{opacity:.82;transform:translate3d(.8px,-.5px,0) scale(1.01)}
+  17%{opacity:.95;transform:translate3d(-.5px,-.3px,0) scale(1.04)}
+  45%{opacity:1;transform:translate3d(.9px,.3px,0) scale(1.09)}
+  47%{opacity:.78;transform:translate3d(-.9px,-.4px,0) scale(1)}
+  49%{opacity:.96;transform:translate3d(.5px,.5px,0) scale(1.05)}
+  71%{opacity:1;transform:translate3d(-.6px,.5px,0) scale(1.07)}
+  73%{opacity:.8;transform:translate3d(.7px,-.4px,0) scale(1.01)}
+  75%{opacity:.92;transform:translate3d(-.4px,.2px,0) scale(1.03)}
 }
 .tier-bh{
-  font-size:28px;font-weight:900;line-height:.88;letter-spacing:0;
-  padding:0 3px;
+  display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:16px;
 }
-.tier-bh .bh-halo{
-  position:absolute;inset:-8px -11px;border-radius:999px;z-index:0;pointer-events:none;
-  background:radial-gradient(ellipse at center,rgba(0,0,0,.78) 0%,rgba(0,0,0,.42) 48%,transparent 74%);
-  animation:bhAuraPulse 3.2s cubic-bezier(.4,0,.2,1) infinite;
+.tier-bh .inf-svg{width:30px;height:15px;display:block;overflow:visible}
+.tier-bh .bh-shape-glow{
+  position:absolute;inset:0;display:grid;place-items:center;z-index:0;pointer-events:none;
+  color:#000000;
+  filter:blur(2.6px);
+  animation:bhGlowTwitch 2.9s linear infinite;
   will-change:transform,opacity;
 }
-:root[data-theme="light"] .tier-bh .bh-halo{
-  background:radial-gradient(ellipse at center,rgba(0,0,0,.48) 0%,rgba(0,0,0,.22) 50%,transparent 76%);
-}
-.tier-bh .bh-ring{
-  position:absolute;inset:-4px -6px;border-radius:999px;z-index:1;pointer-events:none;
-  border:1.5px solid rgba(0,0,0,.55);
-  box-shadow:0 0 10px rgba(0,0,0,.75),inset 0 0 6px rgba(0,0,0,.55);
-  animation:bhRingPulse 3.2s cubic-bezier(.25,.6,.35,1) infinite;
-  will-change:transform,opacity;
-}
-:root:not([data-theme="light"]) .tier-bh .bh-ring{
-  border-color:rgba(255,255,255,.16);
-  box-shadow:0 0 12px rgba(0,0,0,.95),inset 0 0 8px rgba(0,0,0,.9);
-}
-.tier-bh .bh-extrude{
-  position:absolute;inset:0;padding:0 3px;z-index:2;color:transparent;pointer-events:none;
-  text-shadow:
-    0 0 2px rgba(255,255,255,.26),
-    0 1px 0 #000,
-    0 2px 0 #000,
-    0 0 10px rgba(0,0,0,.98),
-    0 0 20px rgba(0,0,0,.9),
-    0 0 32px rgba(0,0,0,.76);
-  animation:bhCorePulse 3.2s cubic-bezier(.4,0,.2,1) infinite;
+.tier-bh .bh-core{
+  position:relative;z-index:1;display:grid;place-items:center;
+  color:#050507;
+  filter:drop-shadow(0 0 2px rgba(0,0,0,.95)) drop-shadow(0 0 4.5px rgba(0,0,0,.62));
+  animation:bhTwitch 2.9s linear infinite;
   will-change:transform;
 }
-:root[data-theme="light"] .tier-bh .bh-extrude{
-  text-shadow:
-    0 1px 0 #18181b,
-    0 2px 0 #000,
-    0 0 8px rgba(0,0,0,.82),
-    0 0 18px rgba(0,0,0,.58),
-    0 0 28px rgba(0,0,0,.34);
-}
-.tier-bh .bh-face{
-  position:relative;z-index:3;display:inline-block;
-  background:linear-gradient(180deg,#2c2c32 0%,#09090b 46%,#000000 100%);
-  -webkit-background-clip:text;background-clip:text;color:transparent;
-  animation:bhCorePulse 3.2s cubic-bezier(.4,0,.2,1) infinite;
-  will-change:transform;
+:root:not([data-theme="light"]) .tier-bh .bh-core{
+  color:#000000;
+  filter:drop-shadow(0 0 1px rgba(255,255,255,.22)) drop-shadow(0 0 3px rgba(0,0,0,.98)) drop-shadow(0 0 6px rgba(0,0,0,.85));
 }
 @media (prefers-reduced-motion:reduce){
-  .tier-bh .bh-halo,.tier-bh .bh-ring,.tier-bh .bh-extrude,.tier-bh .bh-face{animation:none}
-  .tier-bh .bh-ring{opacity:.25}
+  .tier-bh .bh-shape-glow,.tier-bh .bh-core{animation:none}
 }
 
 /* Basic — спокойный сдержанный серый, без объёма и свечения */
@@ -778,9 +758,10 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .fin-u-who small{display:block;font-size:12px;color:var(--muted);margin-top:1px}
 .fin-u-bal{flex:none;text-align:right;font-size:14.5px;font-weight:700}
 .fin-u-bal small{display:block;font-size:11px;font-weight:500;color:var(--muted)}
-.inf-sym{display:inline-block;font-size:22px;font-weight:800;line-height:1;color:var(--acc)}
+.inf-sym{display:inline-flex;align-items:center;justify-content:center;font-size:22px;font-weight:800;line-height:1;color:var(--acc)}
 .fin-adj-row{display:flex;align-items:center;gap:8px}
-.btn.inf-btn{flex:none;width:50px;height:50px;padding:0;border-radius:50%;display:grid;place-items:center;font-size:26px;font-weight:700;line-height:1;background:var(--sel-bg);color:var(--acc);box-shadow:var(--sel-sh)}
+.btn.inf-btn{flex:none;width:50px;height:50px;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:700;line-height:0;background:var(--sel-bg);color:var(--acc);box-shadow:var(--sel-sh)}
+.btn.inf-btn .inf-svg{width:26px;height:13px;display:block}
 .btn.inf-btn.on{background:var(--pri-bg);color:#fff;box-shadow:var(--pri-sh)}
 .fin-chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px}
 .fin-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
