@@ -795,16 +795,36 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 }
 
 /* Контекстные меню («три точки» у чата, действия под сообщением) в стеклянных/сезонных темах:
-   плотный фон, чтобы текст под меню не просвечивал и не накладывался на пункты */
+   плотный (непрозрачный) фон в палитре каждой темы, чтобы текст под меню не просвечивал */
+:root[data-season]{
+  --ctx-bg:linear-gradient(160deg,#2b2e44,#1d2031);
+  --ctx-acc:var(--acc,#8b93ff);
+}
+:root[data-season="autumn"]{--ctx-bg:linear-gradient(160deg,#35291f,#241b18)}
+:root[data-season="easter"]{--ctx-bg:linear-gradient(160deg,#2c2a4a,#1c1a2e)}
+:root[data-season="halloween"]{--ctx-bg:linear-gradient(160deg,#291b3c,#150f22)}
+:root[data-season="liquid-glass"]{--ctx-bg:linear-gradient(160deg,#2a2d44,#181a28)}
+:root[data-season="sakura"]{--ctx-bg:linear-gradient(160deg,#42223b,#2a1426)}
+:root[data-season="solstice"]{--ctx-bg:linear-gradient(160deg,#1d3248,#142030)}
+:root[data-season="winter"]{--ctx-bg:linear-gradient(160deg,#17304f,#0f1c32)}
+:root[data-season][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#fbfcff,#eef1fa)}
+:root[data-season="autumn"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#fffaf2,#f8ebdb)}
+:root[data-season="easter"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#faf8ff,#ebf1fb)}
+:root[data-season="halloween"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#f8f2fd,#fdeee2)}
+:root[data-season="liquid-glass"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#ffffff,#e9ecf5)}
+:root[data-season="sakura"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#fff6fa,#fbeaf2)}
+:root[data-season="solstice"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#f4fdfa,#fdf0e3)}
+:root[data-season="winter"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#f4faff,#dfecfa)}
+
 :root[data-season]:not([data-admin-open="1"]) #dlg.context .dcard{
-  background:#1d2031!important;
+  background:var(--ctx-bg)!important;
   -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
-  box-shadow:0 18px 44px -10px rgba(0,0,0,.70),0 2px 8px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.12)!important;
+  box-shadow:0 18px 44px -10px rgba(0,0,0,.70),0 2px 8px rgba(0,0,0,.35),
+    inset 0 0 0 1px color-mix(in srgb,var(--ctx-acc) 32%,rgba(255,255,255,.08))!important;
 }
 :root[data-season][data-theme="light"]:not([data-admin-open="1"]) #dlg.context .dcard{
-  background:#fbfcff!important;
-  box-shadow:0 18px 44px -12px rgba(30,41,59,.34),0 2px 8px rgba(30,41,59,.14),inset 0 0 0 1px rgba(30,41,59,.10)!important;
+  box-shadow:0 18px 44px -12px rgba(30,41,59,.34),0 2px 8px rgba(30,41,59,.14),
+    inset 0 0 0 1px color-mix(in srgb,var(--ctx-acc) 30%,rgba(30,41,59,.08))!important;
 }
 :root[data-season]:not([data-admin-open="1"]) #dlg.context .dcard::before,
 :root[data-season]:not([data-admin-open="1"]) #dlg.context .dcard::after{display:none!important}
-
