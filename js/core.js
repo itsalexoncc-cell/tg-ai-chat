@@ -65,6 +65,15 @@ function tierBadgeHtml(tier,cls){
     '<span class="tw-sp sp4" aria-hidden="true">✦</span>'+
   '</span>';
 }
+function infinityBadgeHtml(cls){
+  const extra=cls?(' '+cls):'';
+  return '<span class="tier-word tier-bh'+extra+'" aria-label="Безлимит">'+
+    '<span class="bh-halo" aria-hidden="true"></span>'+
+    '<span class="bh-ring" aria-hidden="true"></span>'+
+    '<span class="bh-extrude" aria-hidden="true">∞</span>'+
+    '<span class="bh-face">∞</span>'+
+  '</span>';
+}
 /* Записывает разметку, только если она изменилась: фоновое обновление данных не перерисовывает экран и не мигает */
 function setHtml(el,html,fade){
   if(!el)return false;

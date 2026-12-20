@@ -356,9 +356,11 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 #walBody h3,#finBody h3{margin:20px 0 8px 6px;font-size:13px;color:#8a8a8a;font-weight:600;text-transform:uppercase;letter-spacing:.05em}
 :root[data-theme="light"] #walBody h3,:root[data-theme="light"] #finBody h3{color:var(--muted)}
 :root.has-tg-back #walBack,:root.has-tg-back #finBack{display:none}
-.dr-wal{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 12px 2px;padding:10px 14px;border-radius:20px;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);width:calc(100% - 24px);text-align:left;transition:transform .14s ease}
+.top-l{display:inline-flex;align-items:center;gap:10px;min-width:0;flex:none}
+.top-tier{display:inline-flex;align-items:center;flex:none;pointer-events:none;line-height:1}
+.dr-wal{position:relative;overflow:visible;display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 12px 2px;padding:10px 14px;border-radius:20px;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);width:calc(100% - 24px);text-align:left;transition:transform .14s ease}
 .dr-wal:active{transform:scale(.98)}
-.dr-wal-row{display:inline-flex;align-items:center;gap:7px;line-height:1.15}
+.dr-wal-sticker{position:absolute;top:-9px;right:8px;z-index:3;pointer-events:none;transform:rotate(10deg);transform-origin:center;line-height:1}
 .dr-wal b{display:block;font-size:14.5px;font-weight:600}
 .dr-wal b.inf{font-size:22px;line-height:1;color:var(--acc)}
 .dr-wal small{display:block;font-size:12px;color:var(--muted)}
@@ -374,12 +376,85 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .wal-unit{font-size:13px;color:var(--muted);font-weight:600}
 .wal-sub{display:flex;justify-content:center;gap:16px;margin-top:10px;font-size:12.5px;color:var(--muted)}
 
-/* ---------- Типографические значки тарифов (Basic / Pro / Ultra) ---------- */
+/* ---------- Типографические значки тарифов (Basic / Pro / Ultra / Безлимит ∞) ---------- */
 .tier-word{position:relative;display:inline-flex;align-items:center;line-height:1.05;vertical-align:middle;user-select:none;white-space:nowrap;flex:none}
 .tier-word.sz-hero{font-size:21px}
 .tier-word.sz-card{font-size:23px}
+.tier-word.sz-top{font-size:16.5px}
 .tier-word.sz-sm{font-size:14px}
 .tier-word.sz-xs{font-size:12.5px}
+
+/* Безлимит — чёрный знак бесконечности с чёрным свечением, пульсирующий в ритме чёрной дыры */
+@keyframes bhCorePulse{
+  0%,100%{transform:scale(1)}
+  42%{transform:scale(1.09)}
+  68%{transform:scale(.96)}
+}
+@keyframes bhAuraPulse{
+  0%,100%{opacity:.62;transform:scale(.88)}
+  42%{opacity:1;transform:scale(1.22)}
+  68%{opacity:.78;transform:scale(.98)}
+}
+@keyframes bhRingPulse{
+  0%{opacity:.55;transform:scale(.82)}
+  55%{opacity:.16;transform:scale(1.36)}
+  100%{opacity:0;transform:scale(1.52)}
+}
+.tier-bh{
+  font-size:28px;font-weight:900;line-height:.88;letter-spacing:0;
+  padding:0 3px;
+}
+.tier-bh .bh-halo{
+  position:absolute;inset:-8px -11px;border-radius:999px;z-index:0;pointer-events:none;
+  background:radial-gradient(ellipse at center,rgba(0,0,0,.78) 0%,rgba(0,0,0,.42) 48%,transparent 74%);
+  animation:bhAuraPulse 3.2s cubic-bezier(.4,0,.2,1) infinite;
+  will-change:transform,opacity;
+}
+:root[data-theme="light"] .tier-bh .bh-halo{
+  background:radial-gradient(ellipse at center,rgba(0,0,0,.48) 0%,rgba(0,0,0,.22) 50%,transparent 76%);
+}
+.tier-bh .bh-ring{
+  position:absolute;inset:-4px -6px;border-radius:999px;z-index:1;pointer-events:none;
+  border:1.5px solid rgba(0,0,0,.55);
+  box-shadow:0 0 10px rgba(0,0,0,.75),inset 0 0 6px rgba(0,0,0,.55);
+  animation:bhRingPulse 3.2s cubic-bezier(.25,.6,.35,1) infinite;
+  will-change:transform,opacity;
+}
+:root:not([data-theme="light"]) .tier-bh .bh-ring{
+  border-color:rgba(255,255,255,.16);
+  box-shadow:0 0 12px rgba(0,0,0,.95),inset 0 0 8px rgba(0,0,0,.9);
+}
+.tier-bh .bh-extrude{
+  position:absolute;inset:0;padding:0 3px;z-index:2;color:transparent;pointer-events:none;
+  text-shadow:
+    0 0 2px rgba(255,255,255,.26),
+    0 1px 0 #000,
+    0 2px 0 #000,
+    0 0 10px rgba(0,0,0,.98),
+    0 0 20px rgba(0,0,0,.9),
+    0 0 32px rgba(0,0,0,.76);
+  animation:bhCorePulse 3.2s cubic-bezier(.4,0,.2,1) infinite;
+  will-change:transform;
+}
+:root[data-theme="light"] .tier-bh .bh-extrude{
+  text-shadow:
+    0 1px 0 #18181b,
+    0 2px 0 #000,
+    0 0 8px rgba(0,0,0,.82),
+    0 0 18px rgba(0,0,0,.58),
+    0 0 28px rgba(0,0,0,.34);
+}
+.tier-bh .bh-face{
+  position:relative;z-index:3;display:inline-block;
+  background:linear-gradient(180deg,#2c2c32 0%,#09090b 46%,#000000 100%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+  animation:bhCorePulse 3.2s cubic-bezier(.4,0,.2,1) infinite;
+  will-change:transform;
+}
+@media (prefers-reduced-motion:reduce){
+  .tier-bh .bh-halo,.tier-bh .bh-ring,.tier-bh .bh-extrude,.tier-bh .bh-face{animation:none}
+  .tier-bh .bh-ring{opacity:.25}
+}
 
 /* Basic — спокойный сдержанный серый, без объёма и свечения */
 .tier-basic{font-weight:600;letter-spacing:.015em;color:#9BA3AF}

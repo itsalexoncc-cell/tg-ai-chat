@@ -742,9 +742,22 @@ function updateComposer(){
   s.disabled=!has&&!busy;
   $('#sugg').classList.toggle('hide',cur.messages.length>0||has||busy);
 }
+function syncTopTier(){
+  const el=$('#topTier');if(!el)return;
+  const c=S.providers&&S.providers.managed,cr=c&&c.credits;
+  const isInf=!!(cr&&cr.unlimited);
+  const show=isInf||isAvail('managed')||!!(cr&&cr.enabled);
+  el.hidden=!show;
+  if(!show){el.innerHTML='';return}
+  const html=isInf
+    ?(typeof infinityBadgeHtml==='function'?infinityBadgeHtml():'')
+    :(typeof tierBadgeHtml==='function'?tierBadgeHtml(getActiveTier(),'sz-top'):'');
+  if(el.__h!==html){el.__h=html;el.innerHTML=html}
+}
 function renderTop(){
   $('#modelName').textContent=modelLabel(cur.model);
   syncWebBtn();
+  syncTopTier();
 }
 function renderAll(){renderTop();renderMsgs();updateComposer()}
 
@@ -1980,6 +1993,7 @@ function openConn(view){
 /* ---------- drawer ---------- */
 let dOpen=false;
 function syncDrawerWal(){
+  syncTopTier();
   const b=$('#btnDrawerWal');if(!b)return;
   const c=S.providers.managed,cr=c.credits,show=!isAdmin&&(isAvail('managed')||(cr&&cr.enabled));
   b.hidden=!show;
@@ -1988,7 +2002,10 @@ function syncDrawerWal(){
   const balEl=$('#drWalBal');
   if(balEl){balEl.textContent=isInf?'∞':fmtCr((cr&&cr.balance)||0);balEl.classList.toggle('inf',isInf)}
   const tierEl=$('#drWalTier');
-  if(tierEl&&typeof tierBadgeHtml==='function')tierEl.innerHTML=tierBadgeHtml(getActiveTier(),'sz-xs');
+  if(tierEl&&typeof tierBadgeHtml==='function'){
+    tierEl.innerHTML=isInf?'':tierBadgeHtml(getActiveTier(),'sz-sm');
+    tierEl.hidden=isInf;
+  }
   const topEl=b.querySelector('.dr-topup');
   if(topEl)topEl.textContent=isInf?'Безлимит':'Пополнить';
 }
