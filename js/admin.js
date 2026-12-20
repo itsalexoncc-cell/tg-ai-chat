@@ -375,7 +375,7 @@ function qModelsRender(){
     '<span class="cb">'+ic('check',14)+'</span><span class="mt">'+esc(m)+'</span>'+
     '<button class="mx" data-u="qmdel" data-m="'+esc(m)+'" aria-label="Убрать из списка">'+ic('x',14)+'</button></div>').join('');
   el.innerHTML='<div class="mbox">'+
-    '<div class="mtop"><button class="btn" data-u="qload" aria-label="Загрузить список моделей">'+ic('download',18)+'<span>Модели</span></button>'+
+    '<div class="mtop"><button class="btn mload" data-u="qload" aria-label="Загрузить список моделей">'+ic('download',18)+'</button>'+
       '<input id="qNew" placeholder="Своя модель" autocapitalize="off" autocomplete="off" spellcheck="false">'+
       '<button class="btn plus" data-u="qmadd" aria-label="Добавить модель">'+ic('plus',20)+'</button></div>'+
     (QM.all.length
@@ -717,7 +717,7 @@ $('#fbPage').addEventListener('click',async e=>{
   const ub=e.target.closest('[data-u]');
   if(ub){
     const ua=ub.dataset.u;
-    if(ua==='qload'){ub.disabled=true;const sp=ub.querySelector('span');if(sp)sp.textContent='Загрузка…';await qLoadModels();qModelsRender()}
+    if(ua==='qload'){ub.disabled=true;ub.innerHTML=ic('refresh',18);ub.classList.add('spin');await qLoadModels();qModelsRender()}
     else if(ua==='qmtog'){const m=ub.dataset.m;if(QM.on.has(m))QM.on.delete(m);else QM.on.add(m);ub.classList.toggle('on',QM.on.has(m));ub.setAttribute('aria-checked',String(QM.on.has(m)));hap()}
     else if(ua==='qmdel'){const m=ub.dataset.m;QM.all=QM.all.filter(x=>x!==m);QM.on.delete(m);const row=ub.closest('.mrow');if(row)row.remove()}
     else if(ua==='qmadd')qModelAdd();

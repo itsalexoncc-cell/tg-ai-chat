@@ -99,10 +99,10 @@ const PROVIDERS=[
  {id:'xai',name:'xAI (Grok)',type:'oai',base:'https://api.x.ai/v1',models:['grok-4']},
  {id:'mistral',name:'Mistral',type:'oai',base:'https://api.mistral.ai/v1',models:['mistral-large-latest','mistral-small-latest']},
  {id:'groq',name:'Groq',type:'oai',base:'https://api.groq.com/openai/v1',models:['llama-3.3-70b-versatile']},
- {id:'custom',name:'Свой endpoint 1',type:'oai',base:'',models:[],custom:true},
- {id:'custom2',name:'Свой endpoint 2',type:'oai',base:'',models:[],custom:true},
- {id:'custom3',name:'Свой endpoint 3',type:'oai',base:'',models:[],custom:true},
- {id:'custom4',name:'Свой endpoint 4',type:'oai',base:'',models:[],custom:true},
+ {id:'custom',name:'Endpoint 1',type:'oai',base:'',models:[],custom:true},
+ {id:'custom2',name:'Endpoint 2',type:'oai',base:'',models:[],custom:true},
+ {id:'custom3',name:'Endpoint 3',type:'oai',base:'',models:[],custom:true},
+ {id:'custom4',name:'Endpoint 4',type:'oai',base:'',models:[],custom:true},
  /* скрытый системный слот: заполняется только кодом быстрой настройки, ключ хранится на сервере и в браузер не попадает */
  {id:'managed',name:'Системный',type:'oai',base:'',models:[],hidden:true,managed:true}
 ];

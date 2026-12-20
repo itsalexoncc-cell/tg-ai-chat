@@ -313,7 +313,7 @@ export async function handleFinance(request, env, url) {
       const rawBase = (m === "POST" && typeof body.base === "string") ? body.base.trim().slice(0, 300) : "";
       const base = String(rawBase || (sameProv ? (d.base || "") : "") || meta.base || "").replace(/\/+$/, "");
       if (!/^https:\/\//i.test(base)) return response({ error: "Укажите корректный Base URL (https://…)" }, 400);
-      if (!useKey && prov !== "custom") return response({ error: "Введите API-ключ для загрузки моделей" }, 400);
+      if (!useKey && !/^custom\d*$/.test(prov)) return response({ error: "Введите API-ключ для загрузки моделей" }, 400);
 
       let target, init;
       if (meta.type === "anthropic") {
@@ -360,7 +360,7 @@ export async function handleFinance(request, env, url) {
       const rawKey = typeof body.key === "string" ? body.key.trim() : "";
       if (rawKey.length > 10000) return response({ error: "Ключ слишком длинный" }, 400);
       const key = rawKey || (sameProv ? (d.key || "") : "");
-      if (!key && provider !== "custom") {
+      if (!key && !/^custom\d*$/.test(provider)) {
         return response({ error: "Введите API-ключ для выбранного провайдера" }, 400);
       }
 

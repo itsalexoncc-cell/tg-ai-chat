@@ -109,9 +109,9 @@
 :root[data-theme="light"] .btn.pri{background:var(--pri-bg);color:#fff;border:0;box-shadow:var(--pri-sh)}
 :root[data-theme="light"] .btn.dan{background:var(--dan-bg);color:#b4232b;border:0;box-shadow:var(--dan-sh)}
 :root[data-theme="light"] .btn.ghost{background:var(--flt-btn);color:var(--text);border:0;box-shadow:var(--flt-sh-sm)}
-.act button,.umore,.eye,.mrow .mx,.mtop .btn.plus{border-radius:50%}
+.act button,.umore,.eye,.mrow .mx,.mtop .btn.plus,.mtop .btn.mload{border-radius:50%}
 .mtop .btn{border-radius:999px;padding:0 15px}
-.mtop .btn.plus{width:40px;height:40px;padding:0}
+.mtop .btn.plus,.mtop .btn.mload{width:40px;height:40px;padding:0}
 .fb-type{border:0;background:var(--flt-btn);box-shadow:var(--flt-sh-sm)}
 .fb-type.on,.fb-chip.on{background:var(--pri-bg);color:#121212;border:0;box-shadow:var(--pri-sh)}
 .fb-chip{border:0;height:36px;padding:0 15px;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);transition:transform .14s ease}

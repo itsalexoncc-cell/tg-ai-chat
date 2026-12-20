@@ -366,7 +366,7 @@ function modelsHtml(p){
     '<span class="cb">'+ic('check',14)+'</span><span class="mt">'+esc(m)+'</span>'+
     '<button class="mx" data-act="mdel" data-m="'+esc(m)+'" aria-label="Убрать из списка">'+ic('x',14)+'</button></div>').join('');
   return '<div class="mbox">'+
-    '<div class="mtop"><button class="btn" data-act="load" aria-label="Загрузить список моделей">'+ic('download',18)+'<span>Модели</span></button>'+
+    '<div class="mtop"><button class="btn mload" data-act="load" aria-label="Загрузить список моделей">'+ic('download',18)+'</button>'+
       '<input data-f="newmodel" placeholder="Своя модель" autocapitalize="off" autocomplete="off" spellcheck="false">'+
       '<button class="btn plus" data-act="madd" aria-label="Добавить модель">'+ic('plus',20)+'</button></div>'+
     (all.length
@@ -495,7 +495,7 @@ onSet('click',async e=>{
   if(a==='general'){toggleSettingsGeneral(b)}
   else if(a==='tog'){if(pv)pvToggle(pv,pid)}
   else if(a==='eye'){const i=b.parentElement.querySelector('input');i.type=i.type==='password'?'text':'password'}
-  else if(a==='load'){b.disabled=true;const sp=b.querySelector('span');if(sp)sp.textContent='Загрузка…';await loadModels(pid);pvRefresh(pid)}
+  else if(a==='load'){b.disabled=true;b.innerHTML=ic('refresh',18);b.classList.add('spin');await loadModels(pid);pvRefresh(pid)}
   else if(a==='mtog'){
     const m=b.dataset.m,all=allModels(pid),set=new Set(getModels(pid)),c=S.providers[pid];
     if(set.has(m))set.delete(m);else set.add(m);
