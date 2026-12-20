@@ -1,13 +1,14 @@
 'use strict';
 /* ==========================================================================
-   Live Voice Assistant (VAD + WAV STT + Streaming LLM + Chunked TTS)
+   Live Voice Assistant (Analyser VAD + MediaRecorder/WAV STT + LLM + TTS)
    - STT: OpenRouter fish-audio/transcribe-2-pro:free (или Groq/OpenAI Whisper / Web Speech)
-   - LLM: любая активная модель чата через существующий generate() и биллинг
+   - LLM: любая активная текстовая модель чата через существующий generate() и биллинг
    - TTS: OpenRouter fish-audio/s3-pro:free (или OpenAI TTS / системный speechSynthesis fallback)
    ========================================================================== */
 (function(){
   const STT_FREE='fish-audio/transcribe-2-pro:free';
   const TTS_FREE='fish-audio/s3-pro:free';
+  const SILENT_WAV='data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
   const V={
     open:false,
@@ -18,21 +19,21 @@
     micSrc:null,
     inAnalyser:null,
     outAnalyser:null,
-    proc:null,
-    silentGain:null,
+    audioEl:null,
     raf:0,
     wakeLock:null,
 
-    // VAD & PCM запись (16 kHz mono)
-    sr:16000,
-    preRoll:[],
-    preRollSamples:0,
-    recChunks:[],
-    recSamples:0,
-    speechActive:false,
+    // Запись через MediaRecorder + VAD через AnalyserNode (надёжно в Telegram iOS/Android)
+    recorder:null,
+    recMime:'',
+    recFmt:'webm',
+    recBlobs:[],
+    recording:false,
+    manualRec:false,
     speechMs:0,
     silenceMs:0,
-    noiseFloor:0.008,
+    lastFrameTs:0,
+    noiseFloor:0.006,
     calibMs:0,
     calibSum:0,
     calibN:0,
@@ -44,7 +45,7 @@
     // Очередь TTS и текущий ход
     turnId:0,
     ttsAbort:null,
-    ttsQueue:[],       // { text, promise, played }
+    ttsQueue:[],
     playing:false,
     curSource:null,
     genDone:false,
@@ -54,7 +55,7 @@
     userText:'',
     sttCfg:null,
     ttsCfg:null,
-    ttsFallbackNotice:false,
+    ttsErrShown:false,
 
     // DOM
     el:null,
@@ -74,16 +75,26 @@
     const m=S.providers.managed&&S.providers.managed.meta;
     return isAvail('managed')&&m?m.provider:'';
   }
+  function findCustomByHost(re){
+    const ids=['custom','custom2','custom3','custom4'];
+    for(let i=0;i<ids.length;i++){
+      const c=S.providers[ids[i]];
+      if(c&&c.key&&c.base&&re.test(c.base))return c;
+    }
+    return null;
+  }
   function pickStt(){
     const mp=managedProv();
     if(mp==='openrouter')return {kind:'managed-or',model:STT_FREE,label:'Transcribe 2 Pro'};
     const or=S.providers.openrouter;
     if(or&&or.key)return {kind:'direct-or',key:or.key,base:(or.base||PROV.openrouter.base).replace(/\/+$/,''),model:STT_FREE,label:'Transcribe 2 Pro'};
+    const cor=findCustomByHost(/openrouter\.ai/i);
+    if(cor)return {kind:'direct-or',key:cor.key,base:cor.base.replace(/\/+$/,''),model:STT_FREE,label:'Transcribe 2 Pro'};
     if(mp==='groq')return {kind:'managed-oai',model:'whisper-large-v3-turbo',label:'Groq Whisper'};
     if(mp==='openai')return {kind:'managed-oai',model:'whisper-1',label:'OpenAI Whisper'};
-    const gq=S.providers.groq;
+    const gq=S.providers.groq||findCustomByHost(/api\.groq\.com/i);
     if(gq&&gq.key)return {kind:'direct-oai',key:gq.key,base:(gq.base||PROV.groq.base).replace(/\/+$/,''),model:'whisper-large-v3-turbo',label:'Groq Whisper'};
-    const oa=S.providers.openai;
+    const oa=S.providers.openai||findCustomByHost(/api\.openai\.com/i);
     if(oa&&oa.key)return {kind:'direct-oai',key:oa.key,base:(oa.base||PROV.openai.base).replace(/\/+$/,''),model:'whisper-1',label:'OpenAI Whisper'};
     const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
     if(SR)return {kind:'browser',label:'Диктовка'};
@@ -91,13 +102,30 @@
   }
   function pickTts(){
     const mp=managedProv();
-    if(mp==='openrouter')return {kind:'managed-or',model:TTS_FREE,label:'S3 Pro · Free'};
+    if(mp==='openrouter')return {kind:'managed-or',model:TTS_FREE,label:'S3 Pro'};
     const or=S.providers.openrouter;
-    if(or&&or.key)return {kind:'direct-or',key:or.key,base:(or.base||PROV.openrouter.base).replace(/\/+$/,''),model:TTS_FREE,label:'S3 Pro · Free'};
+    if(or&&or.key)return {kind:'direct-or',key:or.key,base:(or.base||PROV.openrouter.base).replace(/\/+$/,''),model:TTS_FREE,label:'S3 Pro'};
+    const cor=findCustomByHost(/openrouter\.ai/i);
+    if(cor)return {kind:'direct-or',key:cor.key,base:cor.base.replace(/\/+$/,''),model:TTS_FREE,label:'S3 Pro'};
     if(mp==='openai')return {kind:'managed-oai',model:'gpt-4o-mini-tts',label:'OpenAI Voice'};
-    const oa=S.providers.openai;
+    const oa=S.providers.openai||findCustomByHost(/api\.openai\.com/i);
     if(oa&&oa.key)return {kind:'direct-oai',key:oa.key,base:(oa.base||PROV.openai.base).replace(/\/+$/,''),model:'gpt-4o-mini-tts',label:'OpenAI Voice'};
-    return {kind:'browser',label:'Голос системы'};
+    return {kind:'browser',label:'Голос устройства'};
+  }
+
+  function pickRecorderMime(){
+    if(typeof MediaRecorder==='undefined')return null;
+    const list=[
+      ['audio/webm;codecs=opus','webm'],
+      ['audio/webm','webm'],
+      ['audio/mp4','m4a'],
+      ['audio/ogg;codecs=opus','ogg'],
+      ['audio/ogg','ogg']
+    ];
+    for(let i=0;i<list.length;i++){
+      try{if(MediaRecorder.isTypeSupported(list[i][0]))return {mime:list[i][0],fmt:list[i][1]}}catch(e){}
+    }
+    return {mime:'',fmt:'webm'};
   }
 
   /* ---------- UI оверлея ---------- */
@@ -150,13 +178,23 @@
     V.orb.addEventListener('click',()=>{hap();onCenterAction()});
   }
 
+  function ensureAudioEl(){
+    if(V.audioEl)return V.audioEl;
+    const a=document.createElement('audio');
+    a.setAttribute('playsinline','');
+    a.setAttribute('webkit-playsinline','');
+    a.preload='auto';
+    V.audioEl=a;
+    return a;
+  }
+
   function setState(st,customStatus){
     V.state=st;
     if(!V.el)return;
     V.el.dataset.state=st;
     const labels={
       idle:'Готов',
-      listening:V.speechActive?'Слышу вас…':'Слушаю…',
+      listening:V.recording?'Слышу вас…':'Слушаю…',
       transcribing:'Распознаю…',
       thinking:'Думаю…',
       speaking:'Говорю…',
@@ -173,7 +211,7 @@
         V.btnAction.innerHTML=ic('stop',22)+'<span>Перебить</span>';
         V.btnAction.classList.add('on');
         V.btnAction.disabled=false;
-      }else if(st==='listening'&&V.speechActive){
+      }else if(st==='listening'&&V.recording){
         V.btnAction.innerHTML=ic('up',22)+'<span>Отправить</span>';
         V.btnAction.classList.add('on');
         V.btnAction.disabled=false;
@@ -181,10 +219,14 @@
         V.btnAction.innerHTML=ic('mic',22)+'<span>Вкл. микрофон</span>';
         V.btnAction.classList.remove('on');
         V.btnAction.disabled=false;
-      }else{
-        V.btnAction.innerHTML=ic('wave',22)+'<span>Говорите…</span>';
+      }else if(st==='listening'){
+        V.btnAction.innerHTML=ic('mic',22)+'<span>Говорить</span>';
         V.btnAction.classList.remove('on');
-        V.btnAction.disabled=st==='transcribing';
+        V.btnAction.disabled=false;
+      }else{
+        V.btnAction.innerHTML=ic('wave',22)+'<span>Подождите…</span>';
+        V.btnAction.classList.remove('on');
+        V.btnAction.disabled=true;
       }
     }
   }
@@ -209,53 +251,6 @@
     try{if(V.wakeLock){V.wakeLock.release();V.wakeLock=null}}catch(e){}
   }
 
-  /* ---------- Downsample + WAV encoding ---------- */
-  function downsample(input,inRate,outRate){
-    if(inRate===outRate)return input;
-    const ratio=inRate/outRate;
-    const newLen=Math.round(input.length/ratio);
-    const out=new Float32Array(newLen);
-    let offsetResult=0,offsetBuffer=0;
-    while(offsetResult<newLen){
-      const nextOffsetBuffer=Math.round((offsetResult+1)*ratio);
-      let accum=0,count=0;
-      for(let i=offsetBuffer;i<nextOffsetBuffer&&i<input.length;i++){accum+=input[i];count++}
-      out[offsetResult]=count?accum/count:0;
-      offsetResult++;
-      offsetBuffer=nextOffsetBuffer;
-    }
-    return out;
-  }
-
-  function encodeWav(chunks,totalSamples,sampleRate){
-    const buf=new ArrayBuffer(44+totalSamples*2);
-    const view=new DataView(buf);
-    const writeStr=(off,s)=>{for(let i=0;i<s.length;i++)view.setUint8(off+i,s.charCodeAt(i))};
-    writeStr(0,'RIFF');
-    view.setUint32(4,36+totalSamples*2,true);
-    writeStr(8,'WAVE');
-    writeStr(12,'fmt ');
-    view.setUint32(16,16,true);
-    view.setUint16(20,1,true);
-    view.setUint16(22,1,true);
-    view.setUint32(24,sampleRate,true);
-    view.setUint32(28,sampleRate*2,true);
-    view.setUint16(32,2,true);
-    view.setUint16(34,16,true);
-    writeStr(36,'data');
-    view.setUint32(40,totalSamples*2,true);
-    let offset=44;
-    for(let c=0;c<chunks.length;c++){
-      const ch=chunks[c];
-      for(let i=0;i<ch.length;i++){
-        let s=Math.max(-1,Math.min(1,ch[i]));
-        view.setInt16(offset,s<0?s*0x8000:s*0x7FFF,true);
-        offset+=2;
-      }
-    }
-    return buf;
-  }
-
   function abToBase64(ab){
     const bytes=new Uint8Array(ab);
     let bin='';
@@ -266,109 +261,144 @@
     return btoa(bin);
   }
 
-  /* ---------- аудио-захват и VAD ---------- */
-  function resetCapture(){
-    V.preRoll=[];V.preRollSamples=0;
-    V.recChunks=[];V.recSamples=0;
-    V.speechActive=false;
-    V.speechMs=0;V.silenceMs=0;
-    V.calibMs=0;V.calibSum=0;V.calibN=0;
-  }
-
+  /* ---------- инициализация микрофона и AudioContext ---------- */
   async function initAudioGraph(){
-    const AC=window.AudioContext||window.webkitAudioContext;
-    if(!V.ctx)V.ctx=new AC();
-    if(V.ctx.state==='suspended')await V.ctx.resume();
-
-    V.outAnalyser=V.ctx.createAnalyser();
-    V.outAnalyser.fftSize=256;
-    V.outAnalyser.smoothingTimeConstant=0.75;
-    V.outAnalyser.connect(V.ctx.destination);
-
     if(V.sttCfg&&V.sttCfg.kind==='browser'){
-      // для Web Speech не захватываем getUserMedia, чтобы не конфликтовать на мобильных
+      const AC=window.AudioContext||window.webkitAudioContext;
+      if(!V.ctx)V.ctx=new AC();
+      if(V.ctx.state==='suspended')await V.ctx.resume();
+      V.outAnalyser=V.ctx.createAnalyser();
+      V.outAnalyser.fftSize=256;
+      V.outAnalyser.connect(V.ctx.destination);
       return;
+    }
+
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+      throw new Error('Браузер не поддерживает запись с микрофона');
     }
 
     V.stream=await navigator.mediaDevices.getUserMedia({
       audio:{
         echoCancellation:true,
         noiseSuppression:true,
-        autoGainControl:true,
-        channelCount:1
+        autoGainControl:true
       }
     });
+
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!V.ctx)V.ctx=new AC();
+    if(V.ctx.state!=='running'){
+      try{await V.ctx.resume()}catch(e){}
+    }
+
     V.micSrc=V.ctx.createMediaStreamSource(V.stream);
     V.inAnalyser=V.ctx.createAnalyser();
-    V.inAnalyser.fftSize=256;
-    V.inAnalyser.smoothingTimeConstant=0.72;
+    V.inAnalyser.fftSize=512;
+    V.inAnalyser.smoothingTimeConstant=0.7;
     V.micSrc.connect(V.inAnalyser);
 
-    const bufSize=2048;
-    V.proc=V.ctx.createScriptProcessor(bufSize,1,1);
-    V.silentGain=V.ctx.createGain();
-    V.silentGain.gain.value=0;
-    V.micSrc.connect(V.proc);
-    V.proc.connect(V.silentGain);
-    V.silentGain.connect(V.ctx.destination);
+    V.outAnalyser=V.ctx.createAnalyser();
+    V.outAnalyser.fftSize=256;
+    V.outAnalyser.smoothingTimeConstant=0.75;
+    V.outAnalyser.connect(V.ctx.destination);
 
-    const inRate=V.ctx.sampleRate||48000;
-    const maxPreRoll=Math.round(V.sr*0.35);
-    const maxUtterance=V.sr*28;
+    const recCfg=pickRecorderMime();
+    if(!recCfg)throw new Error('Запись аудио (MediaRecorder) не поддерживается в этом клиенте');
+    V.recMime=recCfg.mime;
+    V.recFmt=recCfg.fmt;
+  }
 
-    V.proc.onaudioprocess=e=>{
-      if(!V.open||V.state!=='listening'||V.muted)return;
-      const raw=e.inputBuffer.getChannelData(0);
-      const pcm=downsample(raw,inRate,V.sr);
-      const chunkMs=(pcm.length/V.sr)*1000;
+  /* ---------- управление записью MediaRecorder ---------- */
+  function resetVad(){
+    V.recording=false;
+    V.manualRec=false;
+    V.speechMs=0;
+    V.silenceMs=0;
+    V.calibMs=0;
+    V.calibSum=0;
+    V.calibN=0;
+    V.lastFrameTs=performance.now();
+  }
 
-      // считаем RMS
-      let sum=0;
-      for(let i=0;i<pcm.length;i++)sum+=pcm[i]*pcm[i];
-      const rms=Math.sqrt(sum/pcm.length);
+  function startRecording(isManual){
+    if(!V.open||V.recording||!V.stream||V.muted)return;
+    V.recBlobs=[];
+    V.recording=true;
+    V.manualRec=!!isManual;
+    V.speechMs=0;
+    V.silenceMs=0;
+    try{
+      const opts=V.recMime?{mimeType:V.recMime}:undefined;
+      const rec=new MediaRecorder(V.stream,opts);
+      V.recorder=rec;
+      rec.ondataavailable=e=>{if(e.data&&e.data.size>0)V.recBlobs.push(e.data)};
+      rec.start(200);
+      setState('listening',isManual?'Говорите… (нажмите чтобы отправить)':'Слышу вас…');
+    }catch(e){
+      V.recording=false;
+      V.recorder=null;
+      setState('error','Не удалось начать запись');
+    }
+  }
 
-      // быстрая калибровка фонового шума (первые 300мс)
-      if(!V.speechActive&&V.calibMs<300){
-        V.calibMs+=chunkMs;V.calibSum+=rms;V.calibN++;
-        V.noiseFloor=Math.min(0.035,Math.max(0.005,(V.calibSum/V.calibN)*1.1));
+  function cancelRecording(){
+    const rec=V.recorder;
+    V.recorder=null;
+    V.recording=false;
+    V.manualRec=false;
+    V.recBlobs=[];
+    if(rec&&rec.state!=='inactive'){
+      rec.onstop=null;
+      try{rec.stop()}catch(e){}
+    }
+  }
+
+  function stopAndTranscribe(){
+    if(!V.open||!V.recording||!V.recorder)return;
+    const rec=V.recorder;
+    V.recorder=null;
+    V.recording=false;
+    V.manualRec=false;
+    const myTurn=++V.turnId;
+    setState('transcribing');
+
+    const finalize=async()=>{
+      if(!V.open||myTurn!==V.turnId)return;
+      const mime=rec.mimeType||V.recMime||'audio/webm';
+      const blob=new Blob(V.recBlobs,{type:mime});
+      V.recBlobs=[];
+      if(blob.size<900){
+        startListening();
+        return;
       }
-
-      const startThr=Math.max(0.017,V.noiseFloor*2.6);
-      const keepThr=Math.max(0.011,V.noiseFloor*1.8);
-
-      if(!V.speechActive){
-        V.preRoll.push(pcm);
-        V.preRollSamples+=pcm.length;
-        while(V.preRollSamples>maxPreRoll&&V.preRoll.length>1){
-          const drop=V.preRoll.shift();
-          V.preRollSamples-=drop.length;
+      const fmt=/mp4|m4a/i.test(mime)?'m4a':(/ogg/i.test(mime)?'ogg':(/wav/i.test(mime)?'wav':'webm'));
+      try{
+        const ab=await blob.arrayBuffer();
+        const text=await transcribeAudio(ab,fmt,mime);
+        if(!V.open||myTurn!==V.turnId)return;
+        const clean=String(text||'').trim();
+        if(!clean||clean.length<2){
+          setState('listening','Не расслышал, повторите…');
+          setTimeout(()=>{if(V.open&&V.state==='listening'&&!V.recording)setState('listening')},1400);
+          return;
         }
-        if(rms>=startThr){
-          V.speechActive=true;
-          V.speechMs=chunkMs;
-          V.silenceMs=0;
-          V.recChunks=V.preRoll.slice();
-          V.recSamples=V.preRollSamples;
-          V.preRoll=[];V.preRollSamples=0;
-          setState('listening','Слышу вас…');
-        }else if(V.calibMs>=300){
-          // плавная адаптация шумового порога
-          V.noiseFloor=V.noiseFloor*0.97+Math.min(rms,0.03)*0.03;
-        }
-      }else{
-        V.recChunks.push(pcm);
-        V.recSamples+=pcm.length;
-        if(rms>=keepThr){
-          V.speechMs+=chunkMs;
-          V.silenceMs=0;
-        }else{
-          V.silenceMs+=chunkMs;
-        }
-        if((V.silenceMs>=1050&&V.speechMs>=320)||V.recSamples>=maxUtterance){
-          commitUtterance();
-        }
+        await handleUserText(clean);
+      }catch(e){
+        if(!V.open||myTurn!==V.turnId)return;
+        const em=(e&&e.message)?e.message:'ошибка распознавания';
+        V.replyText='Ошибка STT: '+em;
+        updateTranscripts();
+        setState('error','Ошибка распознавания');
+        setTimeout(()=>{if(V.open&&myTurn===V.turnId)startListening()},2400);
       }
     };
+
+    if(rec.state==='inactive'){
+      finalize();
+    }else{
+      rec.onstop=finalize;
+      try{rec.stop()}catch(e){finalize()}
+    }
   }
 
   /* ---------- Web Speech fallback (если нет STT API-ключа) ---------- */
@@ -390,7 +420,7 @@
       if(V.srText){
         V.userText=V.srText;
         updateTranscripts();
-        if(!V.speechActive){V.speechActive=true;setState('listening','Слышу вас…')}
+        if(!V.recording){V.recording=true;setState('listening','Слышу вас…')}
       }
     };
     r.onend=()=>{
@@ -399,15 +429,20 @@
       if(!V.open||V.state!=='listening')return;
       const said=V.srText.trim();
       V.srText='';
-      V.speechActive=false;
+      V.recording=false;
       if(said)handleUserText(said);
-      else if(!V.muted)setTimeout(()=>{if(V.open&&V.state==='listening'&&!V.muted)startBrowserStt()},220);
+      else if(!V.muted)setTimeout(()=>{if(V.open&&V.state==='listening'&&!V.muted)startBrowserStt()},250);
     };
-    r.onerror=()=>{
+    r.onerror=ev=>{
       if(V.srRec!==r)return;
       V.srRec=null;
+      const err=ev&&ev.error;
+      if(err==='not-allowed'||err==='service-not-allowed'){
+        setState('error','Диктовка недоступна в этом клиенте — подключите OpenRouter, Groq или OpenAI');
+        return;
+      }
       if(V.open&&V.state==='listening'&&!V.muted){
-        setTimeout(()=>{if(V.open&&V.state==='listening'&&!V.muted)startBrowserStt()},500);
+        setTimeout(()=>{if(V.open&&V.state==='listening'&&!V.muted)startBrowserStt()},600);
       }
     };
     try{r.start()}catch(e){}
@@ -417,51 +452,23 @@
   }
 
   /* ---------- отправка аудио в STT ---------- */
-  async function commitUtterance(){
-    if(!V.open||V.state!=='listening')return;
-    const chunks=V.recChunks.slice();
-    const total=V.recSamples;
-    resetCapture();
-    if(total<V.sr*0.28){
-      setState('listening');
-      return;
-    }
-    const myTurn=++V.turnId;
-    setState('transcribing');
-    try{
-      const wavAb=encodeWav(chunks,total,V.sr);
-      const text=await transcribeWav(wavAb);
-      if(!V.open||myTurn!==V.turnId)return;
-      const clean=String(text||'').trim();
-      if(!clean||clean.length<2){
-        startListening();
-        return;
-      }
-      await handleUserText(clean);
-    }catch(e){
-      if(!V.open||myTurn!==V.turnId)return;
-      toast('Не удалось распознать речь: '+(e&&e.message?e.message.slice(0,80):'ошибка'));
-      startListening();
-    }
-  }
-
-  async function transcribeWav(wavAb){
+  async function transcribeAudio(ab,fmt,mime){
     const cfg=V.sttCfg;
     if(!cfg)throw new Error('STT не настроен');
-    const b64=abToBase64(wavAb);
+    const b64=abToBase64(ab);
     let res;
     if(cfg.kind==='managed-or'||cfg.kind==='managed-oai'){
-      const body=JSON.stringify({model:cfg.model,input_audio:{data:b64,format:'wav'},language:'ru'});
+      const body=JSON.stringify({model:cfg.model,input_audio:{data:b64,format:fmt},language:'ru'});
       res=await managedFetch('stt',cfg.model,body);
     }else if(cfg.kind==='direct-or'){
       res=await fetch(cfg.base+'/audio/transcriptions',{
         method:'POST',
         headers:{'Content-Type':'application/json',Authorization:'Bearer '+cfg.key},
-        body:JSON.stringify({model:cfg.model,input_audio:{data:b64,format:'wav'}})
+        body:JSON.stringify({model:cfg.model,input_audio:{data:b64,format:fmt}})
       });
     }else{
       const fd=new FormData();
-      fd.append('file',new Blob([wavAb],{type:'audio/wav'}),'audio.wav');
+      fd.append('file',new Blob([ab],{type:mime||'audio/webm'}),'audio.'+fmt);
       fd.append('model',cfg.model);
       fd.append('language','ru');
       res=await fetch(cfg.base+'/audio/transcriptions',{
@@ -500,7 +507,6 @@
     updateTranscripts();
     V.textBuf+=delta;
 
-    // не режем внутри открытого блока кода ```
     const ticks=(V.textBuf.match(/```/g)||[]).length;
     if(ticks%2===1)return;
 
@@ -569,19 +575,25 @@
         });
       }
       if(!res.ok){
-        if(res.status===429&&!V.ttsFallbackNotice){
-          V.ttsFallbackNotice=true;
-          if(V.badgeEl)V.badgeEl.textContent='Голос системы (лимит)';
+        let errTxt='HTTP '+res.status;
+        try{const j=await res.json();errTxt=(j.error&&(j.error.message||j.error))||j.message||errTxt}catch(e){}
+        if(!V.ttsErrShown){
+          V.ttsErrShown=true;
+          if(V.badgeEl)V.badgeEl.textContent=res.status===429?'Голос системы (лимит S3 Pro)':'TTS ошибка ('+res.status+')';
+          toast('Озвучка ('+cfg.label+'): '+errTxt.slice(0,90));
         }
         return {browser:true,text:text};
       }
+      const ct=res.headers.get('Content-Type')||'audio/mpeg';
       const ab=await res.arrayBuffer();
       if(!V.open||turnId!==V.turnId||!ab.byteLength)return null;
-      if(V.ctx.state==='suspended')await V.ctx.resume();
-      const audioBuf=await V.ctx.decodeAudioData(ab.slice(0));
-      return {buffer:audioBuf};
+      return {ab:ab,mime:ct};
     }catch(e){
       if(signal&&signal.aborted)return null;
+      if(!V.ttsErrShown){
+        V.ttsErrShown=true;
+        toast('Озвучка недоступна: '+(e&&e.message?e.message.slice(0,70):'сеть'));
+      }
       return {browser:true,text:text};
     }
   }
@@ -596,8 +608,8 @@
       if(!V.open||turnId!==V.turnId)break;
       if(!res)continue;
       if(V.state!=='speaking')setState('speaking');
-      if(res.buffer){
-        await playAudioBuffer(res.buffer,turnId);
+      if(res.ab){
+        await playAudioBytes(res.ab,res.mime,turnId);
       }else if(res.browser&&res.text){
         await playBrowserSpeech(res.text,turnId);
       }
@@ -606,18 +618,39 @@
     checkTurnFinished(turnId);
   }
 
-  function playAudioBuffer(audioBuf,turnId){
-    return new Promise(resolve=>{
-      if(!V.open||turnId!==V.turnId||!V.ctx){resolve();return}
-      const src=V.ctx.createBufferSource();
-      src.buffer=audioBuf;
-      src.connect(V.outAnalyser||V.ctx.destination);
-      V.curSource=src;
-      src.onended=()=>{
-        if(V.curSource===src)V.curSource=null;
+  async function playAudioBytes(ab,mime,turnId){
+    if(!V.open||turnId!==V.turnId)return;
+    // 1) Пробуем через AudioContext (даёт анимацию сферы и плавный стык чанков)
+    if(V.ctx){
+      try{
+        if(V.ctx.state!=='running')await V.ctx.resume();
+        const audioBuf=await V.ctx.decodeAudioData(ab.slice(0));
+        if(!V.open||turnId!==V.turnId)return;
+        await new Promise(resolve=>{
+          const src=V.ctx.createBufferSource();
+          src.buffer=audioBuf;
+          src.connect(V.outAnalyser||V.ctx.destination);
+          V.curSource=src;
+          src.onended=()=>{if(V.curSource===src)V.curSource=null;resolve()};
+          try{src.start(0)}catch(e){V.curSource=null;resolve()}
+        });
+        return;
+      }catch(e){}
+    }
+    // 2) Fallback: нативный <audio> элемент (надёжен на iOS WKWebView)
+    await new Promise(resolve=>{
+      if(!V.open||turnId!==V.turnId){resolve();return}
+      const a=ensureAudioEl();
+      const url=URL.createObjectURL(new Blob([ab],{type:mime||'audio/mpeg'}));
+      const done=()=>{
+        a.onended=null;a.onerror=null;
+        try{URL.revokeObjectURL(url)}catch(e){}
         resolve();
       };
-      try{src.start(0)}catch(e){V.curSource=null;resolve()}
+      a.onended=done;
+      a.onerror=done;
+      a.src=url;
+      a.play().catch(done);
     });
   }
 
@@ -641,6 +674,9 @@
     if(V.curSource){
       const s=V.curSource;V.curSource=null;
       try{s.onended=null;s.stop()}catch(e){}
+    }
+    if(V.audioEl){
+      try{V.audioEl.pause();V.audioEl.currentTime=0;V.audioEl.onended=null;V.audioEl.onerror=null}catch(e){}
     }
     try{window.speechSynthesis&&window.speechSynthesis.cancel()}catch(e){}
     V.playing=false;
@@ -666,7 +702,6 @@
     updateTranscripts();
     setState('thinking');
 
-    // записываем сообщение пользователя в текущий чат точно так же, как в send()
     const um={role:'user',content:text,timestamp:Date.now()};
     cur.messages.push(um);
     if(cur.messages.length===1)cur.title=text.replace(/\s+/g,' ').slice(0,42);
@@ -676,7 +711,6 @@
     save();
     if(typeof syncPushChat==='function')syncPushChat(cur);
 
-    // вызываем стандартный generate() — работают все провайдеры, биллинг, веб-поиск и история
     generate({
       checked:true,
       voice:true,
@@ -688,7 +722,7 @@
           V.replyText='Ошибка: '+em;
           updateTranscripts();
           setState('error','Не удалось получить ответ');
-          setTimeout(()=>{if(V.open&&myTurn===V.turnId)startListening()},2200);
+          setTimeout(()=>{if(V.open&&myTurn===V.turnId)startListening()},2600);
           return;
         }
         flushTtsStream(myTurn);
@@ -700,7 +734,8 @@
   function startListening(){
     if(!V.open)return;
     stopPlayback();
-    resetCapture();
+    cancelRecording();
+    resetVad();
     if(V.muted){
       setState('muted');
       return;
@@ -714,6 +749,7 @@
     V.turnId++;
     stopPlayback();
     stopBrowserStt();
+    cancelRecording();
     if(busy)stopGen();
     V.textBuf='';
     V.genDone=true;
@@ -725,7 +761,7 @@
     V.muted=!V.muted;
     if(V.muted){
       stopBrowserStt();
-      resetCapture();
+      cancelRecording();
       if(V.state==='listening')setState('muted');
       else setState(V.state);
     }else{
@@ -738,45 +774,100 @@
     if(!V.open)return;
     if(V.state==='speaking'||V.state==='thinking'){
       interrupt();
-    }else if(V.state==='listening'&&V.speechActive){
+    }else if(V.state==='listening'){
       if(V.sttCfg&&V.sttCfg.kind==='browser'){
-        if(V.srRec){try{V.srRec.stop()}catch(e){}}
+        if(V.recording&&V.srRec){try{V.srRec.stop()}catch(e){}}
+        else startBrowserStt();
+      }else if(V.recording){
+        stopAndTranscribe();
       }else{
-        commitUtterance();
+        startRecording(true);
       }
     }else if(V.state==='muted'){
       toggleMute();
+    }else if(V.state==='error'){
+      startListening();
     }
   }
 
-  /* ---------- анимация сферы от уровня звука ---------- */
-  function startAnim(){
-    const buf=new Uint8Array(64);
-    const loop=()=>{
+  /* ---------- цикл анимации + VAD через AnalyserNode ---------- */
+  function startLoop(){
+    const inBuf=new Uint8Array(256);
+    const outBuf=new Uint8Array(128);
+    V.lastFrameTs=performance.now();
+
+    const step=(now)=>{
       if(!V.open)return;
+      const dt=Math.min(100,Math.max(8,now-V.lastFrameTs));
+      V.lastFrameTs=now;
+
       let level=0;
-      const an=V.state==='speaking'?V.outAnalyser:(V.state==='listening'&&!V.muted?V.inAnalyser:null);
-      if(an){
-        an.getByteTimeDomainData(buf);
+      if(V.state==='speaking'&&V.outAnalyser){
+        V.outAnalyser.getByteTimeDomainData(outBuf);
         let sum=0;
-        for(let i=0;i<buf.length;i++){
-          const v=(buf[i]-128)/128;
-          sum+=v*v;
+        for(let i=0;i<outBuf.length;i++){const v=(outBuf[i]-128)/128;sum+=v*v}
+        level=Math.min(1,Math.sqrt(sum/outBuf.length)*4.5);
+      }else if(V.state==='speaking'){
+        level=0.32+0.18*Math.sin(now/140);
+      }else if(V.state==='listening'&&!V.muted&&V.inAnalyser){
+        V.inAnalyser.getByteTimeDomainData(inBuf);
+        let sum=0;
+        for(let i=0;i<inBuf.length;i++){const v=(inBuf[i]-128)/128;sum+=v*v}
+        const rms=Math.sqrt(sum/inBuf.length);
+        level=Math.min(1,rms*6.5);
+
+        if(V.sttCfg&&V.sttCfg.kind!=='browser'){
+          if(!V.recording&&V.calibMs<320){
+            V.calibMs+=dt;V.calibSum+=rms;V.calibN++;
+            V.noiseFloor=Math.min(0.025,Math.max(0.003,(V.calibSum/V.calibN)*1.05));
+          }
+          const startThr=Math.max(0.009,V.noiseFloor*2.1);
+          const keepThr=Math.max(0.006,V.noiseFloor*1.5);
+
+          if(!V.recording){
+            if(V.calibMs>=320){
+              if(rms>=startThr){
+                startRecording(false);
+              }else{
+                V.noiseFloor=V.noiseFloor*0.97+Math.min(rms,0.02)*0.03;
+              }
+            }
+          }else{
+            if(rms>=keepThr){
+              V.speechMs+=dt;
+              V.silenceMs=0;
+            }else{
+              V.silenceMs+=dt;
+            }
+            const silLimit=V.manualRec?2400:1150;
+            if((V.silenceMs>=silLimit&&V.speechMs>=280)||V.speechMs+V.silenceMs>=28000){
+              stopAndTranscribe();
+            }
+          }
         }
-        level=Math.min(1,Math.sqrt(sum/buf.length)*4.2);
       }else if(V.state==='thinking'||V.state==='transcribing'){
-        level=0.22+0.14*Math.sin(performance.now()/260);
+        level=0.22+0.14*Math.sin(now/260);
       }
+
       if(V.orb)V.orb.style.setProperty('--lvl',level.toFixed(3));
-      V.raf=requestAnimationFrame(loop);
+      V.raf=requestAnimationFrame(step);
     };
-    V.raf=requestAnimationFrame(loop);
+    V.raf=requestAnimationFrame(step);
   }
 
   /* ---------- открытие и закрытие Live-режима ---------- */
   async function openVoice(){
     if(V.open)return;
     if(!cur.model||!avail().includes(cur.model)){await needModel();return}
+
+    // если пользователь выбрал аудио-модель (например, fish-audio/s3-pro:free) вместо текстовой LLM
+    const pm=splitM(cur.model),mid=(pm[1]||'').toLowerCase();
+    if(/fish-audio\/(s[123]|drama|transcribe)|(^|\/)(whisper|tts-1|gpt-4o-mini-tts)/i.test(mid)){
+      infoBox('Выберите текстовую модель для диалога',
+        'Модель «'+modelLabel(cur.model)+'» отвечает только за звук. Выберите вверху обычную чат-модель (например Gemini, GPT или DeepSeek) — а Fish Audio S3 Pro подключится для озвучки автоматически!');
+      return;
+    }
+
     const sttCfg=pickStt();
     if(!sttCfg){
       infoBox('Голосовой режим недоступен','Подключите OpenRouter, OpenAI или Groq (или откройте приложение в браузере с поддержкой микрофона).');
@@ -784,11 +875,16 @@
     }
     const ttsCfg=pickTts();
 
-    // синхронно разблокируем AudioContext внутри клика (обязательно для iOS WKWebView)
+    // синхронно разблокируем AudioContext и <audio> внутри клика (обязательно для iOS WKWebView)
     try{
       const AC=window.AudioContext||window.webkitAudioContext;
       if(!V.ctx)V.ctx=new AC();
       if(V.ctx.state==='suspended')V.ctx.resume();
+    }catch(e){}
+    try{
+      const a=ensureAudioEl();
+      a.src=SILENT_WAV;
+      a.play().then(()=>a.pause()).catch(()=>{});
     }catch(e){}
 
     if(busy)stopGen();
@@ -800,12 +896,12 @@
     V.muted=false;
     V.sttCfg=sttCfg;
     V.ttsCfg=ttsCfg;
-    V.ttsFallbackNotice=false;
+    V.ttsErrShown=false;
     V.userText='';
     V.replyText='';
     V.turnId++;
     V.modelEl.textContent=modelLabel(cur.model);
-    V.badgeEl.textContent=ttsCfg.label;
+    V.badgeEl.textContent=sttCfg.label+' · '+ttsCfg.label;
     updateTranscripts();
     V.el.classList.add('on');
     pushLayer(closeVoice);
@@ -816,11 +912,11 @@
       await initAudioGraph();
       if(!V.open)return;
       acquireWakeLock();
-      startAnim();
+      startLoop();
       startListening();
     }catch(e){
       closeVoice();
-      warnBox('Нет доступа к микрофону','Разрешите доступ к микрофону в настройках Telegram или телефона, чтобы общаться голосом.');
+      warnBox('Нет доступа к микрофону',(e&&e.message?e.message+'\n\n':'')+'Разрешите доступ к микрофону в настройках Telegram или телефона.');
     }
   }
 
@@ -832,11 +928,10 @@
     cancelAnimationFrame(V.raf);V.raf=0;
     stopPlayback();
     stopBrowserStt();
+    cancelRecording();
     if(busy)stopGen();
     releaseWakeLock();
 
-    if(V.proc){try{V.proc.disconnect();V.proc.onaudioprocess=null}catch(e){}V.proc=null}
-    if(V.silentGain){try{V.silentGain.disconnect()}catch(e){}V.silentGain=null}
     if(V.micSrc){try{V.micSrc.disconnect()}catch(e){}V.micSrc=null}
     if(V.inAnalyser){try{V.inAnalyser.disconnect()}catch(e){}V.inAnalyser=null}
     if(V.outAnalyser){try{V.outAnalyser.disconnect()}catch(e){}V.outAnalyser=null}
@@ -847,7 +942,6 @@
     renderAll();
   }
 
-  // глобальная точка входа и кнопка в композере
   window.openVoice=openVoice;
   window.closeVoice=closeVoice;
 
