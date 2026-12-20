@@ -8,18 +8,23 @@ import { loadManaged } from "../services/managed.js";
 const VOICE_CFG_KEY = "voice_billing";
 const TTS_MAX_BODY = 65536;
 const STT_MAX_BODY = 10 * 1024 * 1024;
-const DEFAULT_FISH_VOICE = "6d23d3209d6849e0b24ddae6f734afe9"; // Екатерина (официальный русский голос-ассистент Fish Audio)
+const DEFAULT_FISH_VOICE = "6d23d3209d6849e0b24ddae6f734afe9"; // Екатерина (официальный русский голос Fish Audio)
+const DEFAULT_DG_VOICE = "flux-olga-ru";                       // Ольга (русский голос Deepgram Flux TTS)
+
 const DEFAULT_CFG = {
   enabled: true,
   stt_base: 50,
   tts_per_100: 50,
   multiplier: 1,
-  tts_model: "fish-audio/s3-pro:free",
+  tts_model: "auto",
   stt_model: "auto",
-  voice_id: DEFAULT_FISH_VOICE
+  voice_id: DEFAULT_FISH_VOICE,
+  dg_voice: DEFAULT_DG_VOICE
 };
 
 const ALLOWED_TTS = new Set([
+  "auto",
+  "deepgram:flux",
   "fish-audio/s3-pro:free",
   "fish-audio/s3-pro",
   "fish-audio/s2.1-pro-free:free",
@@ -27,6 +32,7 @@ const ALLOWED_TTS = new Set([
 ]);
 const ALLOWED_STT = new Set([
   "auto",
+  "deepgram:nova-3",
   "whisper-large-v3-turbo",
   "whisper-large-v3",
   "fish-audio/transcribe-2-pro:free",
@@ -44,6 +50,8 @@ function normVoiceCfg(raw) {
   const ttsM = typeof o.tts_model === "string" && ALLOWED_TTS.has(o.tts_model.trim()) ? o.tts_model.trim() : DEFAULT_CFG.tts_model;
   const sttM = typeof o.stt_model === "string" && ALLOWED_STT.has(o.stt_model.trim()) ? o.stt_model.trim() : DEFAULT_CFG.stt_model;
   const rawVid = typeof o.voice_id === "string" ? o.voice_id.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) : DEFAULT_FISH_VOICE;
+  const rawDgV = typeof o.dg_voice === "string" ? o.dg_voice.trim() : DEFAULT_DG_VOICE;
+  const dgVoice = /^flux-[a-z0-9-]{2,48}$/i.test(rawDgV) ? rawDgV.toLowerCase() : DEFAULT_DG_VOICE;
   return {
     enabled: o.enabled !== false,
     stt_base: Math.round(num(o.stt_base, DEFAULT_CFG.stt_base, 0, 100000)),
@@ -51,7 +59,8 @@ function normVoiceCfg(raw) {
     multiplier: Math.round(num(o.multiplier, DEFAULT_CFG.multiplier, 0, 100) * 100) / 100,
     tts_model: ttsM,
     stt_model: sttM,
-    voice_id: rawVid
+    voice_id: rawVid,
+    dg_voice: dgVoice
   };
 }
 
@@ -69,14 +78,21 @@ export async function getVoiceConfig(env, force) {
 
 export async function getVoicePublicStatus(env) {
   const cfg = await getVoiceConfig(env);
+  const hasDg = !!(env.VOICE_DEEPGRAM_KEY && String(env.VOICE_DEEPGRAM_KEY).trim());
   const hasGroq = !!(env.VOICE_GROQ_KEY && String(env.VOICE_GROQ_KEY).trim());
   const hasOr = !!(env.VOICE_OPENROUTER_KEY && String(env.VOICE_OPENROUTER_KEY).trim());
+  const sttLabel = (cfg.stt_model === "deepgram:nova-3" || (cfg.stt_model === "auto" && hasDg))
+    ? "Deepgram Nova-3"
+    : (hasGroq ? "Groq Whisper" : (hasOr ? "Transcribe 2 Pro" : ""));
+  const ttsLabel = (cfg.tts_model === "deepgram:flux" || (cfg.tts_model === "auto" && hasDg))
+    ? "Deepgram Flux"
+    : (hasOr ? "S3 Pro" : "");
   return {
     enabled: cfg.enabled,
-    stt: cfg.enabled && (hasGroq || hasOr),
-    tts: cfg.enabled && hasOr,
-    stt_label: hasGroq ? "Groq Whisper" : (hasOr ? "Transcribe 2 Pro" : ""),
-    tts_label: hasOr ? (cfg.tts_model.indexOf(":free") >= 0 ? "S3 Pro" : "S3 Pro") : "",
+    stt: cfg.enabled && (hasDg || hasGroq || hasOr),
+    tts: cfg.enabled && (hasDg || hasOr),
+    stt_label: sttLabel,
+    tts_label: ttsLabel,
     stt_credits: calcSttCredits(cfg),
     tts_per_100_credits: calcTtsCredits(cfg, 100)
   };
@@ -161,10 +177,11 @@ export async function handleVoice(request, env, url, ctx) {
     if (a.error) return a.error;
     await ensureSchema(env);
 
-    // Админ-эндпоинт: просмотр и настройка тарифов голосового ассистента
+    // Админ-эндпоинт: просмотр и настройка голосового ассистента
     if (url.pathname === "/admin/voice-config") {
       if (!a.isAdmin) return response({ error: "Forbidden" }, 403);
       const keys = {
+        deepgram: !!(env.VOICE_DEEPGRAM_KEY && String(env.VOICE_DEEPGRAM_KEY).trim()),
         groq: !!(env.VOICE_GROQ_KEY && String(env.VOICE_GROQ_KEY).trim()),
         openrouter: !!(env.VOICE_OPENROUTER_KEY && String(env.VOICE_OPENROUTER_KEY).trim())
       };
@@ -198,12 +215,14 @@ export async function handleVoice(request, env, url, ctx) {
       return response({ error: "Слишком много голосовых запросов. Подождите немного.", code: "rate" }, 429);
     }
 
+    const dgKey = String(env.VOICE_DEEPGRAM_KEY || "").trim();
     const groqKey = String(env.VOICE_GROQ_KEY || "").trim();
     const orKey = String(env.VOICE_OPENROUTER_KEY || "").trim();
+    const mimeMap = { wav: "audio/wav", mp3: "audio/mpeg", webm: "audio/webm", ogg: "audio/ogg", m4a: "audio/mp4" };
 
     /* ---------- POST /voice/stt ---------- */
     if (url.pathname === "/voice/stt") {
-      if (!groqKey && !orKey) {
+      if (!dgKey && !groqKey && !orKey) {
         return response({ error: "Серверный ключ для распознавания речи не настроен", code: "not_configured" }, 503);
       }
       const bodyBuf = await readLimited(request, STT_MAX_BODY);
@@ -225,15 +244,61 @@ export async function handleVoice(request, env, url, ctx) {
         }, 402);
       }
 
-      const useGroq = groqKey && (cfg.stt_model === "auto" || /^whisper/i.test(cfg.stt_model));
-      let target, init, providerName, modelName;
+      const wantDg = cfg.stt_model === "deepgram:nova-3" || (cfg.stt_model === "auto" && !!dgKey);
+      const wantGroq = !wantDg && (cfg.stt_model === "auto" || /^whisper/i.test(cfg.stt_model)) && !!groqKey;
 
-      if (useGroq) {
+      /* --- Deepgram Nova-3 STT --- */
+      if (wantDg) {
+        if (!dgKey) return response({ error: "Ключ VOICE_DEEPGRAM_KEY не задан", code: "not_configured" }, 503);
         let bytes;
         try { bytes = b64ToUint8(audioData); } catch {
           return response({ error: "Некорректные аудиоданные", code: "bad_request" }, 400);
         }
-        const mimeMap = { wav: "audio/wav", mp3: "audio/mpeg", webm: "audio/webm", ogg: "audio/ogg", m4a: "audio/mp4" };
+        let up;
+        try {
+          up = await fetch("https://api.deepgram.com/v1/listen?model=nova-3&language=ru&smart_format=true", {
+            method: "POST",
+            headers: {
+              Authorization: "Token " + dgKey,
+              "Content-Type": mimeMap[audioFmt] || "audio/webm"
+            },
+            body: bytes
+          });
+        } catch {
+          return response({ error: "Deepgram STT недоступен", code: "upstream" }, 502);
+        }
+        if (!up.ok) {
+          let errMsg = "Deepgram STT HTTP " + up.status;
+          try { const j = await up.json(); errMsg = j.err_msg || j.message || errMsg; } catch {}
+          return response({ error: errMsg, code: "upstream" }, up.status);
+        }
+        let transcript = "";
+        try {
+          const j = await up.json();
+          transcript = (j && j.results && j.results.channels && j.results.channels[0] && j.results.channels[0].alternatives && j.results.channels[0].alternatives[0] && j.results.channels[0].alternatives[0].transcript) || "";
+        } catch {}
+        if (cost > 0) {
+          const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
+            kind: "stt",
+            provider: "voice-deepgram",
+            model: "nova-3",
+            inUnits: Math.ceil(audioData.length / 1024),
+            outUnits: 0,
+            meta: { multiplier: cfg.multiplier }
+          });
+          if (ctx && ctx.waitUntil) ctx.waitUntil(p);
+          else await p;
+        }
+        return response({ text: transcript });
+      }
+
+      /* --- Groq Whisper или OpenRouter STT --- */
+      let target, init, providerName, modelName;
+      if (wantGroq) {
+        let bytes;
+        try { bytes = b64ToUint8(audioData); } catch {
+          return response({ error: "Некорректные аудиоданные", code: "bad_request" }, 400);
+        }
         modelName = cfg.stt_model === "auto" ? "whisper-large-v3-turbo" : cfg.stt_model;
         providerName = "voice-groq";
         const form = new FormData();
@@ -243,8 +308,8 @@ export async function handleVoice(request, env, url, ctx) {
         target = "https://api.groq.com/openai/v1/audio/transcriptions";
         init = { method: "POST", headers: { Authorization: "Bearer " + groqKey }, body: form };
       } else {
-        if (!orKey) return response({ error: "Ключ OpenRouter для STT не настроен", code: "not_configured" }, 503);
-        modelName = cfg.stt_model === "auto" || /^whisper/i.test(cfg.stt_model) ? "fish-audio/transcribe-2-pro:free" : cfg.stt_model;
+        if (!orKey) return response({ error: "Ключ VOICE_OPENROUTER_KEY не задан", code: "not_configured" }, 503);
+        modelName = (cfg.stt_model === "auto" || /^whisper|^deepgram:/i.test(cfg.stt_model)) ? "fish-audio/transcribe-2-pro:free" : cfg.stt_model;
         providerName = "voice-openrouter";
         const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
         if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
@@ -285,7 +350,7 @@ export async function handleVoice(request, env, url, ctx) {
 
     /* ---------- POST /voice/tts ---------- */
     if (url.pathname === "/voice/tts") {
-      if (!orKey) {
+      if (!dgKey && !orKey) {
         return response({ error: "Серверный ключ для озвучки не настроен", code: "not_configured" }, 503);
       }
       const bodyBuf = await readLimited(request, TTS_MAX_BODY);
@@ -305,7 +370,57 @@ export async function handleVoice(request, env, url, ctx) {
         }, 402);
       }
 
-      const modelName = cfg.tts_model || "fish-audio/s3-pro:free";
+      const wantDgTts = cfg.tts_model === "deepgram:flux" || (cfg.tts_model === "auto" && !!dgKey);
+
+      /* --- Deepgram Flux TTS (/v2/speak) --- */
+      if (wantDgTts) {
+        if (!dgKey) return response({ error: "Ключ VOICE_DEEPGRAM_KEY не задан", code: "not_configured" }, 503);
+        const dgModel = cfg.dg_voice || DEFAULT_DG_VOICE;
+        let up;
+        try {
+          up = await fetch("https://api.deepgram.com/v2/speak?model=" + encodeURIComponent(dgModel) + "&encoding=mp3", {
+            method: "POST",
+            headers: {
+              Authorization: "Token " + dgKey,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ text: input })
+          });
+        } catch {
+          return response({ error: "Deepgram TTS недоступен", code: "upstream" }, 502);
+        }
+
+        if (up.ok && cost > 0) {
+          const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
+            kind: "tts",
+            provider: "voice-deepgram",
+            model: dgModel,
+            inUnits: input.length,
+            outUnits: 0,
+            meta: { chars: input.length, multiplier: cfg.multiplier }
+          });
+          if (ctx && ctx.waitUntil) ctx.waitUntil(p);
+          else await p;
+        }
+
+        return new Response(up.body, {
+          status: up.status,
+          headers: {
+            "Content-Type": up.headers.get("Content-Type") || "audio/mpeg",
+            "Cache-Control": "no-store",
+            "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+            "Access-Control-Allow-Methods": CORS_METHODS,
+            "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+            "Vary": "Origin"
+          }
+        });
+      }
+
+      /* --- OpenRouter Fish Audio TTS --- */
+      if (!orKey) return response({ error: "Ключ VOICE_OPENROUTER_KEY не задан", code: "not_configured" }, 503);
+      const modelName = (!cfg.tts_model || cfg.tts_model === "auto" || cfg.tts_model === "deepgram:flux")
+        ? "fish-audio/s3-pro:free"
+        : cfg.tts_model;
       const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
       if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
       const payload = {

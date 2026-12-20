@@ -514,16 +514,15 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 :root[data-theme="light"] .vo-btn.off{background:rgba(239,68,68,.15);color:#dc2626}
 :root[data-theme="light"] .vo-end{background:#ef4444;color:#fff}
 
-/* ---------- Панель управления: Голосовой ассистент ---------- */
-.va-box{
-  padding:12px 14px 16px;
-  border-top:1px solid var(--line);
+/* ---------- Страница «Голосовой ассистент» (#voicePage) ---------- */
+.va-card{
+  padding:14px 14px 16px!important;
   display:flex;flex-direction:column;gap:12px;
 }
-.va-keys{display:flex;flex-wrap:wrap;gap:8px}
+.va-keys{display:flex;flex-wrap:wrap;gap:7px}
 .va-kchip{
-  display:inline-flex;align-items:center;gap:7px;
-  padding:6px 12px;border-radius:999px;
+  display:inline-flex;align-items:center;gap:6px;
+  padding:6px 11px;border-radius:999px;
   background:var(--deb-bg);box-shadow:var(--deb-sh);
   font-size:12px;font-weight:500;color:var(--muted);
 }
@@ -532,7 +531,7 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .va-kchip.on i{background:#4ade80;box-shadow:0 0 8px rgba(74,222,128,.65)}
 
 .va-tog{margin:0;padding:2px 2px}
-.va-lbl{font-size:12px;font-weight:600;color:var(--muted);margin:2px 0 -4px 4px;letter-spacing:.01em}
+.va-lbl{font-size:12px;font-weight:600;color:var(--muted);margin:4px 0 -4px 4px;letter-spacing:.01em}
 
 .va-chips{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
 .va-chip{
@@ -547,13 +546,14 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 
 .va-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .va-field{
-  padding:8px 10px 9px;border-radius:18px;
+  padding:9px 11px 10px;border-radius:18px;
   background:var(--deb-bg);box-shadow:var(--deb-sh);
   display:flex;flex-direction:column;gap:4px;
 }
 .va-field span{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .va-field input{
-  width:100%;min-width:0;border:0;background:none;padding:0;
+  width:100%!important;min-width:0;border:0!important;background:none!important;
+  box-shadow:none!important;border-radius:0!important;padding:0!important;margin:0!important;
   font-size:16px;font-weight:700;color:var(--text);
 }
 
@@ -582,12 +582,13 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 
 .va-inrow{display:flex;gap:8px;align-items:center}
 .va-inrow input{
-  flex:1;min-width:0;height:42px;border:0;border-radius:999px;
-  background:var(--deb-bg);box-shadow:var(--deb-sh);
-  padding:0 14px;font-size:13.5px;color:var(--text);
+  flex:1;min-width:0;height:42px;border:0!important;border-radius:999px!important;
+  background:var(--deb-bg)!important;box-shadow:var(--deb-sh)!important;
+  padding:0 14px!important;font-size:13.5px;color:var(--text);
 }
 .va-inrow .btn{flex:none;height:42px;padding:0 14px}
-.va-save{width:100%;height:46px;margin-top:2px;font-weight:600}
+.va-save{width:100%;height:48px;margin-top:16px;font-weight:600}
+#vaUpdCur:empty{display:none}
 
 
 

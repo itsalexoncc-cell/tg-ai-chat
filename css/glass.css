@@ -525,7 +525,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
    Панель управления (#upd, #fbPage, #finPage, #relPage) и её модальные окна
    всегда используют дизайн V2 вне зависимости от выбранной темы пользователей.
    ===================================================================== */
-#app #upd,#app #fbPage,#app #finPage,#app #relPage,
+#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,
 :root[data-admin-open="1"] #dlg,
 :root[data-admin-open="1"] #dlg2,
 :root[data-admin-open="1"] #toast{
@@ -560,37 +560,37 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   --deb-sh:var(--base-deb-sh);
   color:var(--base-text);
 }
-#app #upd,#app #fbPage,#app #finPage,#app #relPage{
+#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage{
   background:var(--base-amb),var(--base-bg);
 }
 
 /* Заголовки секций и табличные цифры в админке */
-#updBody h3,#fbPageBody h3,#finBody h3,#relPageBody h3{
+#updBody h3,#fbPageBody h3,#finBody h3,#relPageBody h3,#voicePageBody h3{
   font-size:11.5px;
   font-weight:600;
   letter-spacing:.07em;
   color:var(--base-muted);
 }
-#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,
+#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,
 #finPage .fin-big,#finPage .fin-stat b,#finPage .pk-adm-cr,#finPage .wal-num,
 :root[data-admin-open="1"] .dcard h4{
   letter-spacing:-.015em;
 }
 #finPage .fin-big,#finPage .fin-stat b,#finPage .fin-row-r,#finPage .fin-u-bal,
 #finPage .pk-adm-cr,#finPage .wal-num,#finPage .pkg-cr,#finPage .pkg-st,#finPage .tx-r b,
-#fbPage .fb-tbadge,#fbPage .fb-badge,#upd .fb-badge,#upd .th-acc-cnt,
+#fbPage .fb-tbadge,#fbPage .fb-badge,#upd .fb-badge,#upd .th-acc-cnt,#voicePage .va-summary b,
 :root[data-admin-open="1"] .tx-r b{
   font-variant-numeric:tabular-nums;
 }
 
 /* Шапки страниц админки и закреплённые панели вкладок */
-#upd .sh > .ib,#fbPage .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib{
+#upd .sh > .ib,#fbPage .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib,#voicePage .sh > .ib{
   border-radius:50%;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
   color:var(--base-text);
 }
-#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2{
+#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2{
   border-radius:999px;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
@@ -599,7 +599,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   font-weight:600;
   padding:0 16px;
 }
-#upd .sh::before{
+#upd .sh::before,#voicePage .sh::before{
   -webkit-backdrop-filter:blur(14px);
   backdrop-filter:blur(14px);
 }
@@ -623,7 +623,8 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #upd .pv,#upd .uc,#upd .gb,#upd .th-list.th-unified,#upd .sk,
 #fbPage .uc,#fbPage .gb,#fbPage .sk,
 #finPage .fin-card,#finPage .wal-prev,#finPage .pkg,#finPage .uc,#finPage .gb,#finPage .sk,
-#relPage .uc,#relPage .gb,#relPage .sk{
+#relPage .uc,#relPage .gb,#relPage .sk,
+#voicePage .gb{
   border-radius:26px;
 }
 #upd .manbtn{
@@ -661,7 +662,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 }
 
 /* Кнопки админки и админских модалок — полукруглые капсулы */
-#upd .btn,#fbPage .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,
+#upd .btn,#fbPage .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,#voicePage .btn,
 :root[data-admin-open="1"] #dlg .btn,
 :root[data-admin-open="1"] #dlg2 .btn,
 :root[data-admin-open="1"] .nt-btns .btn,
@@ -670,7 +671,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   font-weight:600;
   text-shadow:none;
 }
-#upd .btn.pri,#fbPage .btn.pri,#finPage .btn.pri,#finPage .pkg-st,#relPage .btn.pri,
+#upd .btn.pri,#fbPage .btn.pri,#finPage .btn.pri,#finPage .pkg-st,#relPage .btn.pri,#voicePage .btn.pri,
 :root[data-admin-open="1"] #dlg .btn.pri,
 :root[data-admin-open="1"] #dlg2 .btn.pri,
 :root[data-admin-open="1"] .fb-type.on,

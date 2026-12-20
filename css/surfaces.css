@@ -747,6 +747,68 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 #relPageBody .atts:empty{display:none}
 :root.has-tg-back #relBack{display:none}
 
+/* Отдельная страница «Голосовой ассистент» (#voicePage) */
+#app #voicePage{
+  position:absolute;
+  inset:0;
+  background:var(--base-amb,var(--amb)),var(--base-bg,var(--bg));
+  z-index:38;
+  transform:translateX(102%);
+  visibility:hidden;
+  transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear .28s;
+  display:block;
+  --bg:var(--base-bg);
+  --fade:var(--base-fade);
+  --acc:var(--base-acc);
+  --amb:var(--base-amb);
+  --flt-bg:var(--base-flt-bg);
+  --flt-bg-hi:var(--base-flt-bg-hi);
+  --flt-btn:var(--base-flt-btn);
+  --sel-bg:var(--base-sel-bg);
+  --pri-bg:var(--base-pri-bg);
+  --dan-bg:var(--base-dan-bg);
+  --deb-bg:var(--base-deb-bg);
+  --rim:var(--base-rim);
+  --flt-sh:var(--base-flt-sh);
+  --flt-sh-sm:var(--base-flt-sh-sm);
+  --flt-sh-lg:var(--base-flt-sh-lg);
+  --sel-sh:var(--base-sel-sh);
+  --pri-sh:var(--base-pri-sh);
+  --dan-sh:var(--base-dan-sh);
+  --deb-sh:var(--base-deb-sh);
+}
+#app #voicePage.open{
+  transform:none;
+  visibility:visible;
+  transition-delay:0s,0s;
+}
+#voicePage .sh{
+  position:absolute;top:0;left:0;right:0;z-index:8;
+  display:flex;align-items:center;gap:8px;
+  padding:max(12px,var(--sat)) 16px 10px;
+  pointer-events:none;background:transparent;
+}
+#voicePage .sh::before{
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(to bottom,var(--fade) 78%,transparent);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 76%,transparent);mask-image:linear-gradient(to bottom,#000 76%,transparent);
+}
+#voicePage .sh > *{pointer-events:auto}
+#voicePageBody{
+  position:absolute;inset:0;overflow-y:auto;
+  padding:calc(max(12px,var(--sat)) + 64px) 16px max(34px,var(--sab));
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+}
+#voicePageBody h3{
+  margin:20px 0 8px 6px;
+  font-size:13px;color:#8a8a8a;font-weight:600;
+  text-transform:uppercase;letter-spacing:.05em;
+}
+#voicePageBody > h3:first-child{margin-top:4px}
+:root[data-theme="light"] #voicePageBody h3{color:var(--muted)}
+:root.has-tg-back #voiceBack{display:none}
+
 /* Патчер GitHub во вкладке «Патчи» */
 .pt-st{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
