@@ -1,0 +1,355 @@
+import { ALLOWED_ORIGIN, CORS_METHODS } from "../config/constants.js";
+import { authUser } from "../core/auth.js";
+import { decoder, logErr, readJson, readLimited, response } from "../core/http.js";
+import { rateLimited } from "../core/rateLimit.js";
+import { ensureSchema } from "../db/schema.js";
+import { loadManaged } from "../services/managed.js";
+
+const VOICE_CFG_KEY = "voice_billing";
+const TTS_MAX_BODY = 65536;
+const STT_MAX_BODY = 10 * 1024 * 1024;
+const DEFAULT_CFG = {
+  enabled: true,
+  stt_base: 50,
+  tts_per_100: 50,
+  multiplier: 1,
+  tts_model: "fish-audio/s3-pro:free",
+  stt_model: "auto"
+};
+
+const ALLOWED_TTS = new Set([
+  "fish-audio/s3-pro:free",
+  "fish-audio/s3-pro",
+  "fish-audio/s2.1-pro-free:free",
+  "fish-audio/s2.1-pro"
+]);
+const ALLOWED_STT = new Set([
+  "auto",
+  "whisper-large-v3-turbo",
+  "whisper-large-v3",
+  "fish-audio/transcribe-2-pro:free",
+  "fish-audio/transcribe-2-pro"
+]);
+
+let _vCfgCache = { ts: 0, val: null };
+
+function normVoiceCfg(raw) {
+  const o = raw && typeof raw === "object" ? raw : {};
+  const num = (v, def, min, max) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+  };
+  const ttsM = typeof o.tts_model === "string" && ALLOWED_TTS.has(o.tts_model.trim()) ? o.tts_model.trim() : DEFAULT_CFG.tts_model;
+  const sttM = typeof o.stt_model === "string" && ALLOWED_STT.has(o.stt_model.trim()) ? o.stt_model.trim() : DEFAULT_CFG.stt_model;
+  return {
+    enabled: o.enabled !== false,
+    stt_base: Math.round(num(o.stt_base, DEFAULT_CFG.stt_base, 0, 100000)),
+    tts_per_100: Math.round(num(o.tts_per_100, DEFAULT_CFG.tts_per_100, 0, 100000)),
+    multiplier: Math.round(num(o.multiplier, DEFAULT_CFG.multiplier, 0, 100) * 100) / 100,
+    tts_model: ttsM,
+    stt_model: sttM
+  };
+}
+
+export async function getVoiceConfig(env, force) {
+  const now = Date.now();
+  if (!force && _vCfgCache.val && now - _vCfgCache.ts < 30000) return _vCfgCache.val;
+  let cfg = Object.assign({}, DEFAULT_CFG);
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(VOICE_CFG_KEY).first();
+    if (row && row.value) cfg = normVoiceCfg(JSON.parse(row.value));
+  } catch {}
+  _vCfgCache = { ts: now, val: cfg };
+  return cfg;
+}
+
+export async function getVoicePublicStatus(env) {
+  const cfg = await getVoiceConfig(env);
+  const hasGroq = !!(env.VOICE_GROQ_KEY && String(env.VOICE_GROQ_KEY).trim());
+  const hasOr = !!(env.VOICE_OPENROUTER_KEY && String(env.VOICE_OPENROUTER_KEY).trim());
+  return {
+    enabled: cfg.enabled,
+    stt: cfg.enabled && (hasGroq || hasOr),
+    tts: cfg.enabled && hasOr,
+    stt_label: hasGroq ? "Groq Whisper" : (hasOr ? "Transcribe 2 Pro" : ""),
+    tts_label: hasOr ? (cfg.tts_model.indexOf(":free") >= 0 ? "S3 Pro" : "S3 Pro") : "",
+    stt_credits: calcSttCredits(cfg),
+    tts_per_100_credits: calcTtsCredits(cfg, 100)
+  };
+}
+
+function calcSttCredits(cfg) {
+  if (!cfg.multiplier || !cfg.stt_base) return 0;
+  return Math.max(1, Math.round(cfg.stt_base * cfg.multiplier));
+}
+
+function calcTtsCredits(cfg, chars) {
+  if (!cfg.multiplier || !cfg.tts_per_100) return 0;
+  const units = Math.max(1, Math.ceil((chars || 1) / 100));
+  return Math.max(1, Math.round(units * cfg.tts_per_100 * cfg.multiplier));
+}
+
+function b64ToUint8(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function checkCreditsForVoice(env, userId, need) {
+  if (need <= 0) return { ok: true, unlimited: false, balance: 0 };
+  let row = await env.DB.prepare(
+    "SELECT balance, reserved, COALESCE(unlimited, 0) AS unlimited FROM user_balances WHERE telegram_user_id = ?"
+  ).bind(userId).first();
+  if (!row) {
+    const md = await loadManaged(env, userId);
+    if (md) {
+      const initCr = Math.max(0, Number(md.initial_credits != null ? md.initial_credits : md.limit) || 0);
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at) VALUES (?, ?, 0, ?, 0, 0, ?)"
+      ).bind(userId, initCr, initCr, Date.now()).run();
+      row = await env.DB.prepare(
+        "SELECT balance, reserved, COALESCE(unlimited, 0) AS unlimited FROM user_balances WHERE telegram_user_id = ?"
+      ).bind(userId).first();
+    }
+  }
+  if (!row) return { ok: false, unlimited: false, balance: 0 };
+  if (Number(row.unlimited) === 1) return { ok: true, unlimited: true, balance: 0 };
+  const bal = Math.max(0, Number(row.balance) || 0);
+  const avail = bal - Math.max(0, Number(row.reserved) || 0);
+  return { ok: avail >= need, unlimited: false, balance: bal };
+}
+
+async function chargeVoiceCredits(env, userId, credits, unlimited, info) {
+  if (credits <= 0) return;
+  const now = Date.now();
+  try {
+    let balAfter = -1;
+    if (unlimited) {
+      await env.DB.prepare(
+        "UPDATE user_balances SET total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
+      ).bind(credits, now, userId).run();
+    } else {
+      await env.DB.prepare(
+        "UPDATE user_balances SET balance = MAX(0, balance - ?), total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
+      ).bind(credits, credits, now, userId).run();
+      const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
+      balAfter = row ? Math.max(0, Number(row.balance) || 0) : 0;
+    }
+    const meta = Object.assign({ voice: info.kind, provider: info.provider, model: info.model }, info.meta || {});
+    if (unlimited) meta.unlimited = true;
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO usage_logs (id, user_id, provider, model, prompt_tokens, completion_tokens, credits_charged, cost_usd, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'ok', ?)"
+      ).bind(crypto.randomUUID(), userId, info.provider, info.model, info.inUnits || 0, info.outUnits || 0, credits, now),
+      env.DB.prepare(
+        "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, ?, ?, ?)"
+      ).bind(crypto.randomUUID(), userId, -credits, balAfter, JSON.stringify(meta), now)
+    ]);
+  } catch (e) {
+    logErr("voice_charge", e);
+  }
+}
+
+export async function handleVoice(request, env, url, ctx) {
+  try {
+    const a = await authUser(request, env);
+    if (a.error) return a.error;
+    await ensureSchema(env);
+
+    // Админ-эндпоинт: просмотр и настройка тарифов голосового ассистента
+    if (url.pathname === "/admin/voice-config") {
+      if (!a.isAdmin) return response({ error: "Forbidden" }, 403);
+      const keys = {
+        groq: !!(env.VOICE_GROQ_KEY && String(env.VOICE_GROQ_KEY).trim()),
+        openrouter: !!(env.VOICE_OPENROUTER_KEY && String(env.VOICE_OPENROUTER_KEY).trim())
+      };
+      if (request.method === "GET") {
+        const cfg = await getVoiceConfig(env, true);
+        return response({ config: cfg, keys });
+      }
+      if (request.method === "PUT") {
+        const body = await readJson(request);
+        if (!body) return response({ error: "Некорректный формат запроса" }, 400);
+        const cfg = normVoiceCfg(body);
+        await env.DB.prepare(`
+          INSERT INTO app_config (key, value, updated_at)
+          VALUES (?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(key)
+          DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+        `).bind(VOICE_CFG_KEY, JSON.stringify(cfg)).run();
+        _vCfgCache = { ts: Date.now(), val: cfg };
+        return response({ ok: true, config: cfg, keys });
+      }
+      return response({ error: "Method not allowed" }, 405);
+    }
+
+    if (request.method !== "POST") return response({ error: "Method not allowed" }, 405);
+
+    const cfg = await getVoiceConfig(env);
+    if (!cfg.enabled) {
+      return response({ error: "Серверный голосовой режим отключён администратором", code: "disabled" }, 403);
+    }
+    if (await rateLimited(env, "voice:" + a.userId)) {
+      return response({ error: "Слишком много голосовых запросов. Подождите немного.", code: "rate" }, 429);
+    }
+
+    const groqKey = String(env.VOICE_GROQ_KEY || "").trim();
+    const orKey = String(env.VOICE_OPENROUTER_KEY || "").trim();
+
+    /* ---------- POST /voice/stt ---------- */
+    if (url.pathname === "/voice/stt") {
+      if (!groqKey && !orKey) {
+        return response({ error: "Серверный ключ для распознавания речи не настроен", code: "not_configured" }, 503);
+      }
+      const bodyBuf = await readLimited(request, STT_MAX_BODY);
+      if (!bodyBuf) return response({ error: "Аудиозапись слишком большая", code: "too_large" }, 413);
+      let parsed = null;
+      try { parsed = JSON.parse(decoder.decode(bodyBuf)); } catch {}
+      const audioObj = parsed && parsed.input_audio && typeof parsed.input_audio === "object" ? parsed.input_audio : null;
+      const audioData = audioObj && typeof audioObj.data === "string" ? audioObj.data.trim() : "";
+      const audioFmt = audioObj && typeof audioObj.format === "string" ? audioObj.format.toLowerCase().replace(/[^a-z0-9]/g, "") : "webm";
+      if (!audioData) return response({ error: "Пустая аудиозапись", code: "bad_request" }, 400);
+
+      const cost = calcSttCredits(cfg);
+      const chk = await checkCreditsForVoice(env, a.userId, cost);
+      if (!chk.ok) {
+        return response({
+          error: "Недостаточно VEYRA Credits для голосового режима. Пополните баланс или добавьте свой API-ключ Groq / OpenRouter.",
+          code: "no_credits",
+          balance: chk.balance
+        }, 402);
+      }
+
+      const useGroq = groqKey && (cfg.stt_model === "auto" || /^whisper/i.test(cfg.stt_model));
+      let target, init, providerName, modelName;
+
+      if (useGroq) {
+        let bytes;
+        try { bytes = b64ToUint8(audioData); } catch {
+          return response({ error: "Некорректные аудиоданные", code: "bad_request" }, 400);
+        }
+        const mimeMap = { wav: "audio/wav", mp3: "audio/mpeg", webm: "audio/webm", ogg: "audio/ogg", m4a: "audio/mp4" };
+        modelName = cfg.stt_model === "auto" ? "whisper-large-v3-turbo" : cfg.stt_model;
+        providerName = "voice-groq";
+        const form = new FormData();
+        form.append("file", new Blob([bytes], { type: mimeMap[audioFmt] || "audio/webm" }), "audio." + (audioFmt || "webm"));
+        form.append("model", modelName);
+        form.append("language", "ru");
+        target = "https://api.groq.com/openai/v1/audio/transcriptions";
+        init = { method: "POST", headers: { Authorization: "Bearer " + groqKey }, body: form };
+      } else {
+        if (!orKey) return response({ error: "Ключ OpenRouter для STT не настроен", code: "not_configured" }, 503);
+        modelName = cfg.stt_model === "auto" || /^whisper/i.test(cfg.stt_model) ? "fish-audio/transcribe-2-pro:free" : cfg.stt_model;
+        providerName = "voice-openrouter";
+        const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
+        if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
+        target = "https://openrouter.ai/api/v1/audio/transcriptions";
+        init = { method: "POST", headers, body: JSON.stringify({ model: modelName, input_audio: { data: audioData, format: audioFmt || "webm" } }) };
+      }
+
+      let up;
+      try { up = await fetch(target, init); } catch {
+        return response({ error: "Сервис распознавания речи недоступен", code: "upstream" }, 502);
+      }
+
+      if (up.ok && cost > 0) {
+        const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
+          kind: "stt",
+          provider: providerName,
+          model: modelName,
+          inUnits: Math.ceil(audioData.length / 1024),
+          outUnits: 0,
+          meta: { multiplier: cfg.multiplier }
+        });
+        if (ctx && ctx.waitUntil) ctx.waitUntil(p);
+        else await p;
+      }
+
+      return new Response(up.body, {
+        status: up.status,
+        headers: {
+          "Content-Type": up.headers.get("Content-Type") || "application/json",
+          "Cache-Control": "no-store",
+          "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+          "Access-Control-Allow-Methods": CORS_METHODS,
+          "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+          "Vary": "Origin"
+        }
+      });
+    }
+
+    /* ---------- POST /voice/tts ---------- */
+    if (url.pathname === "/voice/tts") {
+      if (!orKey) {
+        return response({ error: "Серверный ключ для озвучки не настроен", code: "not_configured" }, 503);
+      }
+      const bodyBuf = await readLimited(request, TTS_MAX_BODY);
+      if (!bodyBuf) return response({ error: "Текст для озвучки слишком длинный", code: "too_large" }, 413);
+      let parsed = null;
+      try { parsed = JSON.parse(decoder.decode(bodyBuf)); } catch {}
+      const input = parsed && typeof parsed.input === "string" ? parsed.input.trim().slice(0, 1500) : "";
+      if (!input) return response({ error: "Пустой текст для озвучки", code: "bad_request" }, 400);
+
+      const cost = calcTtsCredits(cfg, input.length);
+      const chk = await checkCreditsForVoice(env, a.userId, cost);
+      if (!chk.ok) {
+        return response({
+          error: "Недостаточно VEYRA Credits для озвучки. Пополните баланс или добавьте свой ключ OpenRouter.",
+          code: "no_credits",
+          balance: chk.balance
+        }, 402);
+      }
+
+      const modelName = cfg.tts_model || "fish-audio/s3-pro:free";
+      const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
+      if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
+      const payload = {
+        model: modelName,
+        input,
+        response_format: parsed && (parsed.response_format === "wav" || parsed.response_format === "pcm") ? parsed.response_format : "mp3"
+      };
+
+      let up;
+      try {
+        up = await fetch("https://openrouter.ai/api/v1/audio/speech", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload)
+        });
+      } catch {
+        return response({ error: "Сервис озвучки недоступен", code: "upstream" }, 502);
+      }
+
+      if (up.ok && cost > 0) {
+        const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
+          kind: "tts",
+          provider: "voice-openrouter",
+          model: modelName,
+          inUnits: input.length,
+          outUnits: 0,
+          meta: { chars: input.length, multiplier: cfg.multiplier }
+        });
+        if (ctx && ctx.waitUntil) ctx.waitUntil(p);
+        else await p;
+      }
+
+      return new Response(up.body, {
+        status: up.status,
+        headers: {
+          "Content-Type": up.headers.get("Content-Type") || "audio/mpeg",
+          "Cache-Control": "no-store",
+          "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+          "Access-Control-Allow-Methods": CORS_METHODS,
+          "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+          "Vary": "Origin"
+        }
+      });
+    }
+
+    return response({ error: "Not found" }, 404);
+  } catch (e) {
+    logErr("voice", e);
+    return response({ error: "Server error", code: "server" }, 500);
+  }
+}

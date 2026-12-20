@@ -22,6 +22,7 @@ import { handlePayments } from "./handlers/payments.js";
 import { handleSetup } from "./handlers/setup.js";
 import { handleSync } from "./handlers/sync.js";
 import { handleThemes } from "./handlers/themes.js";
+import { handleVoice } from "./handlers/voice.js";
 import { handleWebhook } from "./handlers/webhook.js";
 
 export default {
@@ -59,6 +60,10 @@ export default {
     if (url.pathname === "/webhook") return handleWebhook(request, env);
 
     if (url.pathname === "/files/send") return handleFiles(request, env);
+
+    if (url.pathname === "/voice/stt" || url.pathname === "/voice/tts" || url.pathname === "/admin/voice-config") {
+      return handleVoice(request, env, url, ctx);
+    }
 
     if (url.pathname === "/config" || url.pathname === "/admin/system-prompt" || url.pathname === "/admin/notify") {
       return handleConfig(request, env, url);

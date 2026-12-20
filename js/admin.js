@@ -1098,10 +1098,131 @@ function toggleThemesAcc(){
   hap();
 }
 
+const VA={open:false,loaded:false,loading:false,cfg:null,keys:{groq:false,openrouter:false}};
+
+function renderVoiceAdmin(){
+  const box=$('#uVoiceBody'),curEl=$('#vaAccCur');
+  if(!box)return;
+  if(!VA.cfg){
+    box.innerHTML='<p class="hint">'+(VA.loading?'Загрузка настроек…':'Нажмите, чтобы загрузить настройки')+'</p>';
+    return;
+  }
+  const c=VA.cfg,k=VA.keys||{};
+  if(curEl)curEl.textContent=c.enabled?('×'+c.multiplier):'Выкл';
+  const sttFin=c.multiplier&&c.stt_base?Math.max(1,Math.round(c.stt_base*c.multiplier)):0;
+  const ttsFin=c.multiplier&&c.tts_per_100?Math.max(1,Math.round(c.tts_per_100*c.multiplier)):0;
+  box.innerHTML=
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 10px;font-size:12.5px">'+
+      '<span class="cn-chip" style="'+(k.groq?'color:#4ade80;border-color:rgba(74,222,128,.35)':'opacity:.6')+'">VOICE_GROQ_KEY: '+(k.groq?'активен':'не задан')+'</span>'+
+      '<span class="cn-chip" style="'+(k.openrouter?'color:#4ade80;border-color:rgba(74,222,128,.35)':'opacity:.6')+'">VOICE_OPENROUTER_KEY: '+(k.openrouter?'активен':'не задан')+'</span>'+
+    '</div>'+
+    '<div class="ntf-row" style="margin:0 0 12px"><div class="ntf-lbl"><b>Серверный голос для всех</b><small>Работает у тех, кто не указал свои ключи Groq / OpenRouter</small></div>'+
+      '<button class="ntf-sw'+(c.enabled?' on':'')+'" id="vaEnabled" data-u="vatog" role="switch" aria-checked="'+c.enabled+'"><i></i></button></div>'+
+    '<label>База STT (кредитов за 1 фразу)</label>'+
+    '<input type="number" min="0" max="100000" step="1" id="vaSttBase" value="'+c.stt_base+'">'+
+    '<label>База TTS (кредитов за 100 символов)</label>'+
+    '<input type="number" min="0" max="100000" step="1" id="vaTtsBase" value="'+c.tts_per_100+'">'+
+    '<label>Коэффициент списания (0 = бесплатно, 1 = 1×, 2 = 2×)</label>'+
+    '<input type="number" min="0" max="100" step="0.1" id="vaMult" value="'+c.multiplier+'">'+
+    '<p class="hint" id="vaPreview" style="margin:6px 2px 10px">Итого спишется: <b>'+sttFin+'</b> кр. за фразу + <b>'+ttsFin+'</b> кр. за 100 симв. озвучки</p>'+
+    '<label>Модель распознавания (STT)</label>'+
+    '<select id="vaSttModel">'+
+      '<option value="auto"'+(c.stt_model==='auto'?' selected':'')+'>Авто (Groq Whisper → OpenRouter)</option>'+
+      '<option value="whisper-large-v3-turbo"'+(c.stt_model==='whisper-large-v3-turbo'?' selected':'')+'>Groq whisper-large-v3-turbo</option>'+
+      '<option value="whisper-large-v3"'+(c.stt_model==='whisper-large-v3'?' selected':'')+'>Groq whisper-large-v3</option>'+
+      '<option value="fish-audio/transcribe-2-pro:free"'+(c.stt_model==='fish-audio/transcribe-2-pro:free'?' selected':'')+'>OpenRouter Transcribe 2 Pro (free)</option>'+
+      '<option value="fish-audio/transcribe-2-pro"'+(c.stt_model==='fish-audio/transcribe-2-pro'?' selected':'')+'>OpenRouter Transcribe 2 Pro (paid)</option>'+
+    '</select>'+
+    '<label>Модель озвучки (TTS)</label>'+
+    '<select id="vaTtsModel">'+
+      '<option value="fish-audio/s3-pro:free"'+(c.tts_model==='fish-audio/s3-pro:free'?' selected':'')+'>OpenRouter Fish Audio S3 Pro (free)</option>'+
+      '<option value="fish-audio/s3-pro"'+(c.tts_model==='fish-audio/s3-pro'?' selected':'')+'>OpenRouter Fish Audio S3 Pro (paid)</option>'+
+      '<option value="fish-audio/s2.1-pro-free:free"'+(c.tts_model==='fish-audio/s2.1-pro-free:free'?' selected':'')+'>OpenRouter Fish Audio S2.1 Pro (free)</option>'+
+      '<option value="fish-audio/s2.1-pro"'+(c.tts_model==='fish-audio/s2.1-pro'?' selected':'')+'>OpenRouter Fish Audio S2.1 Pro (paid)</option>'+
+    '</select>'+
+    '<button class="btn pri" id="vaSaveBtn" data-u="vasave" style="width:100%;margin-top:12px">Сохранить тарифы</button>';
+
+  const updPrev=()=>{
+    const sb=Math.max(0,Number($('#vaSttBase').value)||0);
+    const tb=Math.max(0,Number($('#vaTtsBase').value)||0);
+    const m=Math.max(0,Number($('#vaMult').value)||0);
+    const sF=m&&sb?Math.max(1,Math.round(sb*m)):0;
+    const tF=m&&tb?Math.max(1,Math.round(tb*m)):0;
+    const p=$('#vaPreview');
+    if(p)p.innerHTML='Итого спишется: <b>'+sF+'</b> кр. за фразу + <b>'+tF+'</b> кр. за 100 симв. озвучки';
+  };
+  ['#vaSttBase','#vaTtsBase','#vaMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',updPrev)});
+}
+
+async function loadVoiceAdmin(silent){
+  if(!isAdmin||VA.loading)return;
+  VA.loading=true;
+  if(!VA.cfg)renderVoiceAdmin();
+  try{
+    const j=await upApi('GET','/admin/voice-config');
+    VA.cfg=j.config||null;
+    VA.keys=j.keys||{groq:false,openrouter:false};
+    VA.loaded=true;
+  }catch(e){
+    if(!silent)toast('Не удалось загрузить настройки голоса');
+  }finally{
+    VA.loading=false;
+    renderVoiceAdmin();
+  }
+}
+
+async function saveVoiceAdmin(btn){
+  if(!VA.cfg)return;
+  const payload={
+    enabled:VA.cfg.enabled!==false,
+    stt_base:Math.max(0,Math.round(Number($('#vaSttBase').value)||0)),
+    tts_per_100:Math.max(0,Math.round(Number($('#vaTtsBase').value)||0)),
+    multiplier:Math.max(0,Number($('#vaMult').value)||0),
+    stt_model:$('#vaSttModel').value||'auto',
+    tts_model:$('#vaTtsModel').value||'fish-audio/s3-pro:free'
+  };
+  if(btn){btn.disabled=true;btn.textContent='Сохранение…'}
+  try{
+    const j=await upApi('PUT','/admin/voice-config',payload);
+    VA.cfg=j.config||payload;
+    VA.keys=j.keys||VA.keys;
+    if(typeof serverVoice==='object'&&serverVoice){
+      serverVoice.enabled=VA.cfg.enabled;
+      serverVoice.stt=VA.cfg.enabled&&(VA.keys.groq||VA.keys.openrouter);
+      serverVoice.tts=VA.cfg.enabled&&VA.keys.openrouter;
+      serverVoice.stt_credits=VA.cfg.multiplier&&VA.cfg.stt_base?Math.max(1,Math.round(VA.cfg.stt_base*VA.cfg.multiplier)):0;
+      serverVoice.tts_per_100_credits=VA.cfg.multiplier&&VA.cfg.tts_per_100?Math.max(1,Math.round(VA.cfg.tts_per_100*VA.cfg.multiplier)):0;
+    }
+    toast('Тарифы голоса сохранены');
+    renderVoiceAdmin();
+  }catch(e){
+    toast('Ошибка сохранения: '+(e&&e.message?e.message:'сбой'));
+    if(btn){btn.disabled=false;btn.textContent='Сохранить тарифы'}
+  }
+}
+
+function toggleVoiceAcc(){
+  VA.open=!VA.open;
+  const acc=$('#vaAcc'),p=$('#vaPanel'),h=acc&&acc.querySelector('.pvh');
+  if(acc)acc.classList.toggle('open',VA.open);
+  if(h)h.setAttribute('aria-expanded',String(VA.open));
+  if(p){p.classList.toggle('on',VA.open);p.inert=!VA.open;p.setAttribute('aria-hidden',String(!VA.open))}
+  if(VA.open&&!VA.loaded)loadVoiceAdmin(false);
+}
+
 function buildUpd(){
   if(UP.built)return;UP.built=true;
   $('#updBody').innerHTML=
    '<h3>Монетизация</h3><button class="manbtn" data-u="openfinpage"><span>Финансы</span><span class="chev" id="finUpdChev"></span></button>'+
+   '<h3>Голосовой ассистент</h3>'+
+   '<div class="pv th-acc'+(VA.open?' open':'')+'" id="vaAcc">'+
+     '<button class="pvh" data-u="vaacc" aria-expanded="'+VA.open+'" aria-controls="vaPanel">'+
+       '<span class="th-acc-t">Тарифы и списание Credits</span>'+
+       '<span class="th-acc-cur" id="vaAccCur">…</span>'+
+       '<span class="chev">'+ic('chev',18)+'</span>'+
+     '</button>'+
+     '<div class="pvw'+(VA.open?' on':'')+'" id="vaPanel"'+(VA.open?'':' inert aria-hidden="true"')+'><div class="pvx" id="uVoiceBody"></div></div>'+
+   '</div>'+
    '<h3>Пользователи</h3><button class="manbtn" data-u="openfbpage"><span>Пользователи</span><span class="mright"><span class="fb-badge" id="fbBadge" hidden></span><span class="chev" id="fbUpdChev"></span></span></button>'+
    '<h3>Обновления</h3><button class="manbtn" data-u="openrelpage"><span>Обновления</span><span class="chev" id="relUpdChev"></span></button>'+
    '<h3>Оформление</h3>'+
@@ -1119,7 +1240,7 @@ function buildUpd(){
   const fc=$('#fbUpdChev');if(fc)fc.innerHTML=ic('next',18);
   const fnc=$('#finUpdChev');if(fnc)fnc.innerHTML=ic('next',18);
   const rlc=$('#relUpdChev');if(rlc)rlc.innerHTML=ic('next',18);
-  syncFbBadges();renderThemesAdmin();
+  syncFbBadges();renderThemesAdmin();renderVoiceAdmin();
 }
 function openUpd(){
   if(!isAdmin||$('#upd').classList.contains('open'))return;
@@ -1127,6 +1248,7 @@ function openUpd(){
   syncNotifySw();$('#upd').classList.add('open');pushLayer(closeUpd);
   if(!FB.loaded||Date.now()-(FB.ts||0)>30000)fbLoad(true);
   if(!TH.loaded||Date.now()-TH.ts>60000)loadThemesAdmin(false,true);
+  if(!VA.loaded)loadVoiceAdmin(true);
 }
 function closeUpd(){
   if(!$('#upd').classList.contains('open'))return;
@@ -1140,6 +1262,9 @@ $('#updBody').addEventListener('click',async e=>{
   if(a==='openfbpage')openFbPage();
   else if(a==='openfinpage')openFinPage();
   else if(a==='openrelpage')openRelPage('cast');
+  else if(a==='vaacc'){hap();toggleVoiceAcc()}
+  else if(a==='vatog'){if(VA.cfg){VA.cfg.enabled=!VA.cfg.enabled;hap();renderVoiceAdmin()}}
+  else if(a==='vasave'){hap();saveVoiceAdmin(b)}
   else if(a==='thtog')toggleThemesAcc();
   else if(a==='thref'){hap();loadThemesAdmin(true,false)}
   else if(a==='thset'){setSeasonalThemeAdmin(b.dataset.file||'',b)}

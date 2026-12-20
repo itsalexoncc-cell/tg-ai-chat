@@ -116,6 +116,7 @@ const APP_LINK='https://t.me/Ghataimodel_bot';   // если у Mini App ест�
 const DEFAULT_SYSTEM='';   // по умолчанию базового промпта нет; его задаёт администратор на сервере
 let remoteSystem=null,isAdmin=false,unreadFeedback=0;   // базовый промпт с сервера, признак администратора и число новых отзывов
 let adminNotify={req:true,rev:true};
+let serverVoice={enabled:false,stt:false,tts:false,stt_label:'',tts_label:'',stt_credits:0,tts_per_100_credits:0};
 let voiceMode=false;
 const VOICE_SYSTEM_ADDON='Ты сейчас в живом голосовом диалоге. Отвечай кратко, естественно и разговорно, без markdown-разметки, звёздочек, списков, таблиц и лишних символов — твой ответ будет сразу озвучен вслух.';
 const sysPrompt=()=>{
@@ -139,6 +140,7 @@ function loadConfig(){
       isAdmin=!!j.admin;
       if(typeof j.unread_feedback==='number')unreadFeedback=Math.max(0,j.unread_feedback);
       if(j.admin_notify&&typeof j.admin_notify==='object')adminNotify={req:j.admin_notify.req!==false,rev:j.admin_notify.rev!==false};
+      if(j.voice&&typeof j.voice==='object')serverVoice=Object.assign({},serverVoice,j.voice);
       if('seasonal_theme' in j&&typeof applySeasonalTheme==='function')applySeasonalTheme(j.seasonal_theme||null,true);
       syncFbBadges();
       if(typeof syncNotifySw==='function')syncNotifySw();
@@ -650,6 +652,15 @@ function managedFetch(op,model,body,signal){
   if(hasBody)h['Content-Type']='application/json';
   return fetch(CLOUD_API+'/managed/proxy?op='+op+(model?'&model='+encodeURIComponent(model):''),
     {method:'POST',signal:signal,headers:h,body:hasBody?body:undefined});
+}
+function voiceApiFetch(path,body,signal){
+  if(!tg||!tg.initData)return Promise.reject(needTg());
+  return fetch(CLOUD_API+path,{
+    method:'POST',
+    signal:signal,
+    headers:{'X-Telegram-Init-Data':tg.initData,'Content-Type':'application/json'},
+    body:body
+  });
 }
 /* ---------- экран синхронизации ключей при запуске ---------- */
 let bootT=Date.now(),bootHideT=0;
