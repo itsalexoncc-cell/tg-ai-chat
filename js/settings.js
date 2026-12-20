@@ -330,8 +330,10 @@ function fmtCr(n){return Math.max(0,Math.round(Number(n)||0)).toLocaleString('ru
 function renderUsage(){
   const el=$('#usage');if(!el)return;
   const own=VISIBLE.filter(p=>{const c=S.providers[p.id];return isAvail(p.id)||c.used.in+c.used.out>0});
+  const mCr=(typeof WAL==='object'&&WAL&&WAL.data)||S.providers.managed.credits;
+  const isInf=!!(mCr&&mCr.unlimited);
   const activeTier=typeof getActiveTier==='function'?getActiveTier():'basic';
-  const tierHtml=typeof tierBadgeHtml==='function'?tierBadgeHtml(activeTier,'sz-sm'):'';
+  const tierHtml=!isInf&&typeof tierBadgeHtml==='function'?tierBadgeHtml(activeTier,'sz-sm'):'';
   const walBtn=isAdmin?'':'<button class="manbtn wal-btn" data-act="openwal"><span class="wal-mid"><span class="wal-ic-o">'+ic('wallet',20)+'</span><span>Кошелёк</span>'+tierHtml+'</span><span class="chev">'+ic('next',18)+'</span></button>';
   const ownHtml=own.map(p=>{
     const c=S.providers[p.id],tot=c.used.in+c.used.out;
@@ -786,7 +788,7 @@ function renderWallet(){
 
   el.innerHTML=
     '<div class="uc wal-hero">'+
-      '<div class="wal-hero-tier">'+tierBadgeHtml(activeTier,'sz-hero')+'</div>'+
+      (!isInf?'<div class="wal-hero-tier">'+tierBadgeHtml(activeTier,'sz-hero')+'</div>':'')+
       '<div class="wal-lbl">Текущий баланс</div>'+
       '<div class="wal-num'+(isInf?' inf':'')+'">'+(isInf?'∞':fmtCr(bal))+'</div>'+
       '<div class="wal-unit">'+(isInf?'VEYRA Credits · Безлимит':'VEYRA Credits')+'</div>'+
