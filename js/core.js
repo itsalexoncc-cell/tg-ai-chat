@@ -118,7 +118,7 @@ let remoteSystem=null,isAdmin=false,unreadFeedback=0;   // базовый про
 let adminNotify={req:true,rev:true};
 let serverVoice={enabled:false,stt:false,tts:false,stt_label:'',tts_label:'',stt_credits:0,tts_per_100_credits:0};
 let voiceMode=false;
-const VOICE_SYSTEM_ADDON='Ты сейчас в живом голосовом диалоге. Отвечай кратко, естественно и разговорно, без markdown-разметки, звёздочек, списков, таблиц и лишних символов — твой ответ будет сразу озвучен вслух.';
+const VOICE_SYSTEM_ADDON='Ты сейчас в живом голосовом звонке. Отвечай ОЧЕНЬ кратко: максимум 1–3 коротких разговорных предложения (до 45 слов), сразу по сути, без длинных вступлений, без списков, таблиц, markdown и звёздочек — текст сразу озвучивается вслух. Если вопрос объёмный, дай краткую суть и спроси, рассказать ли подробнее.';
 const sysPrompt=()=>{
   const base=remoteSystem!==null?remoteSystem:DEFAULT_SYSTEM;
   const u=(S.system||'').trim();

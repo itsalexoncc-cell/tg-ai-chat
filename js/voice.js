@@ -62,10 +62,6 @@
     el:null,
     orb:null,
     statusEl:null,
-    subUser:null,
-    subAi:null,
-    modelEl:null,
-    badgeEl:null,
     btnMute:null,
     btnAction:null,
     btnEnd:null
@@ -150,13 +146,6 @@
     d.id='voiceOverlay';
     d.setAttribute('aria-label','Голосовой ассистент Live');
     d.innerHTML=
-      '<div class="vo-top">'+
-        '<div class="vo-meta">'+
-          '<span class="vo-model" id="voModel"></span>'+
-          '<span class="vo-badge" id="voBadge"></span>'+
-        '</div>'+
-        '<button class="ib vo-close" id="voClose" aria-label="Закрыть">'+ic('x',22)+'</button>'+
-      '</div>'+
       '<div class="vo-center">'+
         '<button class="vo-orb-wrap" id="voOrb" type="button" aria-label="Голосовой ассистент">'+
           '<span class="vo-ring vo-r1"></span>'+
@@ -164,10 +153,6 @@
           '<span class="vo-core"></span>'+
         '</button>'+
         '<div class="vo-status" id="voStatus">Подключение…</div>'+
-        '<div class="vo-sub" id="voSub">'+
-          '<div class="vo-sub-u" id="voSubU"></div>'+
-          '<div class="vo-sub-a" id="voSubA"></div>'+
-        '</div>'+
       '</div>'+
       '<div class="vo-controls">'+
         '<button class="vo-btn" id="voMute" type="button" aria-label="Микрофон">'+ic('mic',24)+'</button>'+
@@ -178,15 +163,10 @@
     V.el=d;
     V.orb=$('#voOrb');
     V.statusEl=$('#voStatus');
-    V.subUser=$('#voSubU');
-    V.subAi=$('#voSubA');
-    V.modelEl=$('#voModel');
-    V.badgeEl=$('#voBadge');
     V.btnMute=$('#voMute');
     V.btnAction=$('#voAct');
     V.btnEnd=$('#voEnd');
 
-    $('#voClose').addEventListener('click',()=>closeVoice());
     V.btnEnd.addEventListener('click',()=>{hap('medium');closeVoice()});
     V.btnMute.addEventListener('click',()=>{hap();toggleMute()});
     V.btnAction.addEventListener('click',()=>{hap();onCenterAction()});
@@ -244,14 +224,6 @@
         V.btnAction.disabled=true;
       }
     }
-  }
-
-  function updateTranscripts(){
-    if(!V.el)return;
-    V.subUser.textContent=V.userText||'';
-    V.subAi.textContent=V.replyText||'';
-    const box=$('#voSub');
-    if(box)box.scrollTop=box.scrollHeight;
   }
 
   /* ---------- Wake Lock ---------- */
@@ -401,10 +373,9 @@
       }catch(e){
         if(!V.open||myTurn!==V.turnId)return;
         const em=(e&&e.message)?e.message:'ошибка распознавания';
-        V.replyText='Ошибка STT: '+em;
-        updateTranscripts();
+        toast('Не удалось распознать речь: '+em.slice(0,95));
         setState('error','Ошибка распознавания');
-        setTimeout(()=>{if(V.open&&myTurn===V.turnId)startListening()},2400);
+        setTimeout(()=>{if(V.open&&myTurn===V.turnId)startListening()},2200);
       }
     };
 
@@ -434,7 +405,6 @@
       V.srText=t.trim();
       if(V.srText){
         V.userText=V.srText;
-        updateTranscripts();
         if(!V.recording){V.recording=true;setState('listening','Слышу вас…')}
       }
     };
@@ -518,16 +488,12 @@
       if(cfg.kind==='browser'){
         V.sttCfg=cfg;
         V.sttChain=[cfg];
-        if(V.badgeEl&&V.ttsCfg)V.badgeEl.textContent=cfg.label+' · '+V.ttsCfg.label;
         toast('Переключено на встроенную диктовку');
         return '';
       }
       try{
         const text=await callSttBackend(cfg,ab,fmt,mime);
-        if(cfg!==V.sttCfg){
-          V.sttCfg=cfg;
-          if(V.badgeEl&&V.ttsCfg)V.badgeEl.textContent=cfg.label+' · '+V.ttsCfg.label;
-        }
+        if(cfg!==V.sttCfg)V.sttCfg=cfg;
         return text;
       }catch(e){
         lastErr=e;
@@ -564,13 +530,12 @@
   function feedTtsStream(delta,turnId){
     if(!V.open||turnId!==V.turnId)return;
     V.replyText+=delta;
-    updateTranscripts();
     V.textBuf+=delta;
 
     const ticks=(V.textBuf.match(/```/g)||[]).length;
     if(ticks%2===1)return;
 
-    const minFirst=260,minNext=260,maxLen=420;
+    const minFirst=45,minNext=120,maxLen=220;
     const minNeed=V.firstChunkSent?minNext:minFirst;
 
     while(V.textBuf.length>=minNeed){
@@ -653,7 +618,6 @@
         try{const j=await res.json();errTxt=(j.error&&(j.error.message||j.error))||j.message||errTxt;code=j.code||''}catch(e){}
         if(!V.ttsErrShown){
           V.ttsErrShown=true;
-          if(V.badgeEl)V.badgeEl.textContent=code==='no_credits'?'Нет VEYRA Credits':(res.status===429?'Голос системы (лимит)':'TTS ошибка ('+res.status+')');
           toast('Озвучка ('+cfg.label+'): '+errTxt.slice(0,95));
         }
         return {browser:true,text:text};
@@ -776,7 +740,6 @@
     V.firstChunkSent=false;
     V.genDone=false;
     V.ttsAbort=new AbortController();
-    updateTranscripts();
     setState('thinking');
 
     const um={role:'user',content:text,timestamp:Date.now()};
@@ -796,10 +759,9 @@
         if(!V.open||myTurn!==V.turnId)return;
         if(g&&g.err&&!g.stopped){
           const em=(g.err&&(g.err.message||g.err.raw))||'Ошибка модели';
-          V.replyText='Ошибка: '+em;
-          updateTranscripts();
+          toast(em.slice(0,95));
           setState('error','Не удалось получить ответ');
-          setTimeout(()=>{if(V.open&&myTurn===V.turnId)startListening()},2600);
+          setTimeout(()=>{if(V.open&&myTurn===V.turnId)startListening()},2400);
           return;
         }
         flushTtsStream(myTurn);
@@ -979,9 +941,6 @@
     V.userText='';
     V.replyText='';
     V.turnId++;
-    V.modelEl.textContent=modelLabel(cur.model);
-    V.badgeEl.textContent=sttCfg.label+' · '+ttsCfg.label;
-    updateTranscripts();
     V.el.classList.add('on');
     pushLayer(closeVoice);
     setState('idle','Включаю микрофон…');
