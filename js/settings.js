@@ -349,9 +349,20 @@ function renderUsage(){
   setHtml(el,walBtn+ownHtml+(own.length?'<p class="hint">Баланс OpenRouter и DeepSeek приходит с сервиса, у остальных считается по лимиту.</p>':''));
 }
 function renderUsageSafe(){try{renderUsage()}catch(e){}}
+function sortModels(all,on){
+  return all.filter(m=>on.has(m)).concat(all.filter(m=>!on.has(m)));
+}
+function reorderModelRows(list,all,on){
+  const st=list.scrollTop,byM=new Map();
+  list.querySelectorAll('.mrow').forEach(r=>byM.set(r.dataset.m,r));
+  const frag=document.createDocumentFragment();
+  sortModels(all,on).forEach(m=>{const r=byM.get(m);if(r)frag.appendChild(r)});
+  list.appendChild(frag);
+  list.scrollTop=st;
+}
 function modelsHtml(p){
-  const all=allModels(p.id),on=new Set(getModels(p.id));
-  const rows=all.map(m=>'<div class="mrow'+(on.has(m)?' on':'')+'" data-act="mtog" data-m="'+esc(m)+'" role="checkbox" aria-checked="'+on.has(m)+'">'+
+  const all=allModels(p.id),on=new Set(getModels(p.id)),ordered=sortModels(all,on);
+  const rows=ordered.map(m=>'<div class="mrow'+(on.has(m)?' on':'')+'" data-act="mtog" data-m="'+esc(m)+'" role="checkbox" aria-checked="'+on.has(m)+'">'+
     '<span class="cb">'+ic('check',14)+'</span><span class="mt">'+esc(m)+'</span>'+
     '<button class="mx" data-act="mdel" data-m="'+esc(m)+'" aria-label="Убрать из списка">'+ic('x',14)+'</button></div>').join('');
   return '<div class="mbox">'+
@@ -486,10 +497,12 @@ onSet('click',async e=>{
   else if(a==='eye'){const i=b.parentElement.querySelector('input');i.type=i.type==='password'?'text':'password'}
   else if(a==='load'){b.disabled=true;const sp=b.querySelector('span');if(sp)sp.textContent='Загрузка…';await loadModels(pid);pvRefresh(pid)}
   else if(a==='mtog'){
-    const m=b.dataset.m,set=new Set(getModels(pid)),c=S.providers[pid];
+    const m=b.dataset.m,all=allModels(pid),set=new Set(getModels(pid)),c=S.providers[pid];
     if(set.has(m))set.delete(m);else set.add(m);
-    c.enabled=allModels(pid).filter(x=>set.has(x));save();
+    c.enabled=all.filter(x=>set.has(x));save();
     b.classList.toggle('on',set.has(m));b.setAttribute('aria-checked',String(set.has(m)));
+    const list=pv&&pv.querySelector('.mlist');
+    if(list)reorderModelRows(list,all,set);
     updModelCount(pv,pid);hap();
   }
   else if(a==='mdel'){
