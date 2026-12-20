@@ -1987,6 +1987,8 @@ function syncDrawerWal(){
   const isInf=!!(cr&&cr.unlimited);
   const balEl=$('#drWalBal');
   if(balEl){balEl.textContent=isInf?'∞':fmtCr((cr&&cr.balance)||0);balEl.classList.toggle('inf',isInf)}
+  const tierEl=$('#drWalTier');
+  if(tierEl&&typeof tierBadgeHtml==='function')tierEl.innerHTML=tierBadgeHtml(getActiveTier(),'sz-xs');
   const topEl=b.querySelector('.dr-topup');
   if(topEl)topEl.textContent=isInf?'Безлимит':'Пополнить';
 }

@@ -4,16 +4,19 @@ import { getProviderWallet } from "./billingConfig.js";
 
 export async function getUserCredits(env, userId, managedData) {
   const row = await env.DB.prepare(
-    "SELECT balance, reserved, total_granted, total_spent, COALESCE(unlimited, 0) AS unlimited, updated_at FROM user_balances WHERE telegram_user_id = ?"
+    "SELECT balance, reserved, total_granted, total_spent, COALESCE(unlimited, 0) AS unlimited, COALESCE(NULLIF(tier, ''), 'basic') AS tier, updated_at FROM user_balances WHERE telegram_user_id = ?"
   ).bind(userId).first();
   if (row) {
     const unlimited = Number(row.unlimited) === 1;
     const stale = Number(row.reserved) > 0 && Date.now() - Number(row.updated_at || 0) > STALE_HOLD_MS;
     const reserved = unlimited || stale ? 0 : Math.max(0, Number(row.reserved) || 0);
     const balance = Math.max(0, Number(row.balance) || 0);
+    const rawTier = String(row.tier || "basic").toLowerCase();
+    const tier = (rawTier === "pro" || rawTier === "ultra") ? rawTier : "basic";
     return {
       enabled: true,
       unlimited,
+      tier,
       balance,
       reserved,
       available: unlimited ? 0 : Math.max(0, balance - reserved),
@@ -23,9 +26,9 @@ export async function getUserCredits(env, userId, managedData) {
   }
   const initCr = managedData ? Math.max(0, Number(managedData.initial_credits != null ? managedData.initial_credits : managedData.limit) || 0) : 0;
   if (managedData) {
-    return { enabled: true, unlimited: false, balance: initCr, reserved: 0, available: initCr, total_granted: initCr, total_spent: 0 };
+    return { enabled: true, unlimited: false, tier: "basic", balance: initCr, reserved: 0, available: initCr, total_granted: initCr, total_spent: 0 };
   }
-  return { enabled: false, unlimited: false, balance: 0, reserved: 0, available: 0, total_granted: 0, total_spent: 0 };
+  return { enabled: false, unlimited: false, tier: "basic", balance: 0, reserved: 0, available: 0, total_granted: 0, total_spent: 0 };
 }
 
 export async function grantUserCredits(env, userId, amount, type, metaObj) {

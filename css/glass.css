@@ -215,7 +215,7 @@
 .empty-t{color:var(--text);opacity:.86}
 
 /* Поверхности (blur активен только в стеклянных/сезонных темах через --glass-blur) */
-#drawer,.pcard,.dcard,.dcard.cn,.dcard.nt,.dcard.fb,.uc,.pv,.gb,.manbtn,.fin-card,.fin-u,.pk-adm,.pkg,.dr-wal,
+#drawer,.pcard,.dcard,.dcard.cn,.dcard.nt,.dcard.fb,.uc,.pv,.gb,.manbtn,.fin-card,.fin-u,.pk-adm,.pkg,.tier-card,.dr-wal,
 .circle,.pill,.composer,.sc,.btn,.fb-chip,.fb-type,.fb-tab,.fin-tab,.fin-actbtn,.web-hint,.search,
 .sh > .ib,.sh h2,.sh .tsw,#toast,.send,.webbtn.on{
   -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);

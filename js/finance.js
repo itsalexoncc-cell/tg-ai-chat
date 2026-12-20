@@ -187,6 +187,7 @@ function renderFin(){
       '<h3>Превью кошелька пользователя</h3>'+
       '<div class="wal-prev">'+
         '<div class="uc wal-hero">'+
+          '<div class="wal-hero-tier">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml('pro','sz-hero'):'')+'</div>'+
           '<div class="wal-lbl">Текущий баланс</div>'+
           '<div class="wal-num">200 000</div>'+
           '<div class="wal-unit">VEYRA Credits</div>'+
@@ -194,7 +195,7 @@ function renderFin(){
           '<div class="bar" style="margin-top:10px"><i style="width:100%"></i></div>'+
         '</div>'+
         '<div class="wp-h">Пополнить через Telegram Stars</div>'+
-        prevCards+
+        (typeof renderTierAccordion==='function'?renderTierAccordion(true):prevCards)+
       '</div>');
   }
 }

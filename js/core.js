@@ -4,6 +4,67 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>(window.crypto&&crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
 const hap=t=>{try{tg&&tg.HapticFeedback&&tg.HapticFeedback.impactOccurred(t||'light')}catch(e){}};
+const hapSel=()=>{try{if(window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.HapticFeedback&&window.Telegram.WebApp.HapticFeedback.selectionChanged)window.Telegram.WebApp.HapticFeedback.selectionChanged()}catch(e){}};
+
+/* ---------- Тарифы VEYRA Credits и типографические бейджи ---------- */
+const TIER_MIN_TOKENS=200000;
+const TIER_MAX_TOKENS=5000000;
+const TIER_STEP_TOKENS=50000;
+const TIER_DEFAULT_TOKENS=1000000;
+const TIER_MAX_DISCOUNT=0.10;
+const TIERS=[
+  {id:'basic',title:'Basic',desc:'Базовые модели',baseRate:6,minStars:24},
+  {id:'pro',title:'Pro',desc:'Быстрые и стабильные модели',baseRate:15,minStars:60,badge:'Популярный'},
+  {id:'ultra',title:'Ultra',desc:'Флагманские модели',baseRate:60,minStars:240}
+];
+const STAR_SVG='<svg class="tg-star" viewBox="0 0 24 24" aria-hidden="true"><path fill="#F5A800" d="M12 2.4c.55 0 1.05.31 1.29.81l2.33 4.86 5.34.72c.55.07 1.01.45 1.18.98.17.53.02 1.11-.39 1.49l-3.9 3.72.97 5.31c.1.55-.13 1.11-.58 1.43-.45.33-1.05.37-1.54.1L12 19.25l-4.7 2.57c-.49.27-1.09.23-1.54-.1-.45-.32-.68-.88-.58-1.43l.97-5.31-3.9-3.72c-.41-.38-.56-.96-.39-1.49.17-.53.63-.91 1.18-.98l5.34-.72 2.33-4.86c.24-.5.74-.81 1.29-.81Z"/><path fill="#FFE15A" d="M12 2.4c.55 0 1.05.31 1.29.81l2.33 4.86 5.34.72c.55.07 1.01.45 1.18.98.06.2.08.4.05.6-.44-.12-1.85-.28-4.55.34-4.18.96-6.95 3.12-8.88 5.29l-.97 5.31c-.07.37.02.74.22 1.04-.44-.08-.84-.36-1.02-.81-.09-.23-.12-.48-.07-.74l.97-5.31-3.9-3.72c-.41-.38-.56-.96-.39-1.49.17-.53.63-.91 1.18-.98l5.34-.72 2.33-4.86c.24-.5.74-.81 1.29-.81Z" opacity=".62"/></svg>';
+function normTier(t){
+  const k=String(t||'basic').trim().toLowerCase();
+  return k==='pro'||k==='ultra'?k:'basic';
+}
+function calcTierOffer(tierId,rawTokens){
+  const t=TIERS.find(x=>x.id===normTier(tierId))||TIERS[1];
+  const n=Number(rawTokens);
+  const clamped=Math.max(TIER_MIN_TOKENS,Math.min(TIER_MAX_TOKENS,Math.round((Number.isFinite(n)?n:TIER_DEFAULT_TOKENS)/TIER_STEP_TOKENS)*TIER_STEP_TOKENS));
+  const steps=clamped/TIER_STEP_TOKENS;
+  const discount=TIER_MAX_DISCOUNT*(clamped-TIER_MIN_TOKENS)/(TIER_MAX_TOKENS-TIER_MIN_TOKENS);
+  const stars=Math.ceil(steps*t.baseRate*(1-discount));
+  const pct=discount*100;
+  const discLabel=pct>0.01?('-'+(Math.abs(pct-Math.round(pct))<0.05?Math.round(pct):pct.toFixed(1))+'%'):'';
+  return {tier:t.id,title:t.title,tokens:clamped,stars:stars,discount:discount,discLabel:discLabel};
+}
+function getActiveTier(){
+  try{
+    if(typeof WAL==='object'&&WAL&&WAL.data&&WAL.data.tier)return normTier(WAL.data.tier);
+    if(typeof S==='object'&&S&&S.providers&&S.providers.managed&&S.providers.managed.credits&&S.providers.managed.credits.tier){
+      return normTier(S.providers.managed.credits.tier);
+    }
+  }catch(e){}
+  return 'basic';
+}
+function tierBadgeHtml(tier,cls){
+  const k=normTier(tier);
+  const label=k==='ultra'?'Ultra':(k==='pro'?'Pro':'Basic');
+  const extra=cls?(' '+cls):'';
+  if(k==='basic'){
+    return '<span class="tier-word tier-basic'+extra+'">'+label+'</span>';
+  }
+  if(k==='pro'){
+    return '<span class="tier-word tier-pro'+extra+'">'+
+      '<span class="tw-extrude" aria-hidden="true">'+label+'</span>'+
+      '<span class="tw-face">'+label+'</span>'+
+    '</span>';
+  }
+  return '<span class="tier-word tier-ultra'+extra+'">'+
+    '<span class="tw-glow" aria-hidden="true"></span>'+
+    '<span class="tw-extrude" aria-hidden="true">'+label+'</span>'+
+    '<span class="tw-face">'+label+'</span>'+
+    '<span class="tw-sp sp1" aria-hidden="true">✦</span>'+
+    '<span class="tw-sp sp2" aria-hidden="true">✦</span>'+
+    '<span class="tw-sp sp3" aria-hidden="true">✦</span>'+
+    '<span class="tw-sp sp4" aria-hidden="true">✦</span>'+
+  '</span>';
+}
 /* Записывает разметку, только если она изменилась: фоновое обновление данных не перерисовывает экран и не мигает */
 function setHtml(el,html,fade){
   if(!el)return false;
