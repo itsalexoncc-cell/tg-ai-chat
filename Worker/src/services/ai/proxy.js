@@ -20,6 +20,20 @@ import {
   requestedMaxOut
 } from "./usage.js";
 
+const FREE_TTS_MODELS = new Set(["fish-audio/s3-pro:free", "fish-audio/s2.1-pro-free:free"]);
+const FREE_STT_MODELS = new Set(["fish-audio/transcribe-2-pro:free"]);
+const ALLOWED_TTS_MODELS = new Set(["fish-audio/s3-pro:free", "fish-audio/s2.1-pro-free:free", "fish-audio/s3-pro", "gpt-4o-mini-tts", "tts-1", "tts-1-hd"]);
+const ALLOWED_STT_MODELS = new Set(["fish-audio/transcribe-2-pro:free", "fish-audio/transcribe-2-pro", "whisper-large-v3-turbo", "whisper-large-v3", "whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"]);
+const VOICE_TTS_MAX_BODY = 65536;
+const VOICE_STT_MAX_BODY = 10 * 1024 * 1024;
+
+function b64ToUint8(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 export async function managedProxy(request, env, userId, url, ctx) {
   const d = await loadManaged(env, userId);
   if (!d) return response({ error: "Системное подключение не настроено", code: "no_managed" }, 404);
@@ -31,6 +45,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
   const op = url.searchParams.get("op");
   const isGenOp = op === "chat" || op === "responses" || op === "conversations";
   let model = url.searchParams.get("model") || "";
+  const voiceTurn = url.searchParams.get("vturn") || "";
   let target, init;
   let billing = { enabled: false, hold: 0 };
   let reqChars = 0;
@@ -139,6 +154,98 @@ export async function managedProxy(request, env, userId, url, ctx) {
       if (d.key) headers.Authorization = "Bearer " + d.key;
     }
     init = { method: "POST", headers, body: bodyBuf };
+  } else if (op === "tts") {
+    if (meta.type !== "oai") {
+      return response({ error: "Озвучка не поддерживается этим провайдером", code: "bad_request" }, 400);
+    }
+    if (await rateLimited(env, "voice:" + userId)) {
+      return response({ error: "Слишком много голосовых запросов. Подождите немного.", code: "rate" }, 429);
+    }
+    const bodyBuf = await readLimited(request, VOICE_TTS_MAX_BODY);
+    if (!bodyBuf) return response({ error: "Текст для озвучки слишком длинный", code: "too_large" }, 413);
+    let parsed = null;
+    try { parsed = JSON.parse(decoder.decode(bodyBuf)); } catch {}
+    if (!parsed || typeof parsed !== "object") return response({ error: "Некорректный запрос TTS", code: "bad_request" }, 400);
+    const ttsModel = String(parsed.model || model || (d.provider === "openrouter" ? "fish-audio/s3-pro:free" : "gpt-4o-mini-tts")).trim();
+    const input = String(parsed.input || "").trim().slice(0, 1500);
+    if (!input) return response({ error: "Пустой текст для озвучки", code: "bad_request" }, 400);
+    const whitelist = (env.ENFORCE_MODELS !== "0" && Array.isArray(d.models) && d.models.length) ? d.models : null;
+    if (!ALLOWED_TTS_MODELS.has(ttsModel) && (!whitelist || whitelist.indexOf(ttsModel) < 0)) {
+      return response({ error: "Эта модель озвучки недоступна", code: "bad_request" }, 400);
+    }
+    if (!FREE_TTS_MODELS.has(ttsModel)) {
+      const check = await reserveCredits(env, userId, d, 0, 1);
+      if (check.enabled && check.insufficient) {
+        return response({ error: "Недостаточно VEYRA Credits на балансе.", code: "no_credits", balance: check.balance }, 402);
+      }
+    }
+    const payload = {
+      model: ttsModel,
+      input,
+      response_format: parsed.response_format === "wav" || parsed.response_format === "pcm" ? parsed.response_format : "mp3"
+    };
+    if (typeof parsed.voice === "string" && parsed.voice.trim()) payload.voice = parsed.voice.trim();
+    const headers = { "Content-Type": "application/json" };
+    if (d.key) headers.Authorization = "Bearer " + d.key;
+    if (d.provider === "openrouter" && env.APP_URL) {
+      headers["HTTP-Referer"] = env.APP_URL;
+      headers["X-Title"] = "AI Chat";
+    }
+    target = base + "/audio/speech";
+    init = { method: "POST", headers, body: JSON.stringify(payload) };
+  } else if (op === "stt") {
+    if (meta.type !== "oai") {
+      return response({ error: "Распознавание речи не поддерживается этим провайдером", code: "bad_request" }, 400);
+    }
+    if (await rateLimited(env, "voice:" + userId)) {
+      return response({ error: "Слишком много голосовых запросов. Подождите немного.", code: "rate" }, 429);
+    }
+    const bodyBuf = await readLimited(request, VOICE_STT_MAX_BODY);
+    if (!bodyBuf) return response({ error: "Аудиозапись слишком большая", code: "too_large" }, 413);
+    let parsed = null;
+    try { parsed = JSON.parse(decoder.decode(bodyBuf)); } catch {}
+    const audioObj = parsed && parsed.input_audio && typeof parsed.input_audio === "object" ? parsed.input_audio : null;
+    const audioData = audioObj && typeof audioObj.data === "string" ? audioObj.data.trim() : "";
+    const audioFmt = audioObj && typeof audioObj.format === "string" ? audioObj.format.toLowerCase().replace(/[^a-z0-9]/g, "") : "wav";
+    if (!audioData) return response({ error: "Пустая аудиозапись", code: "bad_request" }, 400);
+    const defaultStt = d.provider === "openrouter" ? "fish-audio/transcribe-2-pro:free" : (d.provider === "groq" ? "whisper-large-v3-turbo" : "whisper-1");
+    const sttModel = String((parsed && parsed.model) || model || defaultStt).trim();
+    const whitelist = (env.ENFORCE_MODELS !== "0" && Array.isArray(d.models) && d.models.length) ? d.models : null;
+    if (!ALLOWED_STT_MODELS.has(sttModel) && (!whitelist || whitelist.indexOf(sttModel) < 0)) {
+      return response({ error: "Эта модель распознавания недоступна", code: "bad_request" }, 400);
+    }
+    if (!FREE_STT_MODELS.has(sttModel)) {
+      const check = await reserveCredits(env, userId, d, 0, 1);
+      if (check.enabled && check.insufficient) {
+        return response({ error: "Недостаточно VEYRA Credits на балансе.", code: "no_credits", balance: check.balance }, 402);
+      }
+    }
+    target = base + "/audio/transcriptions";
+    if (d.provider === "openrouter") {
+      const headers = { "Content-Type": "application/json" };
+      if (d.key) headers.Authorization = "Bearer " + d.key;
+      if (env.APP_URL) {
+        headers["HTTP-Referer"] = env.APP_URL;
+        headers["X-Title"] = "AI Chat";
+      }
+      const payload = { model: sttModel, input_audio: { data: audioData, format: audioFmt || "wav" } };
+      init = { method: "POST", headers, body: JSON.stringify(payload) };
+    } else {
+      let bytes;
+      try { bytes = b64ToUint8(audioData); } catch {
+        return response({ error: "Некорректные аудиоданные", code: "bad_request" }, 400);
+      }
+      const mimeMap = { wav: "audio/wav", mp3: "audio/mpeg", webm: "audio/webm", ogg: "audio/ogg", m4a: "audio/mp4" };
+      const form = new FormData();
+      form.append("file", new Blob([bytes], { type: mimeMap[audioFmt] || "audio/wav" }), "audio." + (audioFmt || "wav"));
+      form.append("model", sttModel);
+      if (parsed && typeof parsed.language === "string" && parsed.language.trim()) {
+        form.append("language", parsed.language.trim().slice(0, 8));
+      }
+      const headers = {};
+      if (d.key) headers.Authorization = "Bearer " + d.key;
+      init = { method: "POST", headers, body: form };
+    }
   } else {
     return response({ error: "Неизвестная операция", code: "bad_request" }, 400);
   }
@@ -178,7 +285,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     const settleP = settleUsage(env, {
       userId, hold: billing.hold, unlimited: !!billing.unlimited, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
-      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok"
+      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok", voiceTurn
     });
     if (ctx && ctx.waitUntil) ctx.waitUntil(settleP);
     else await settleP;
@@ -210,7 +317,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     const p = settleUsage(env, {
       userId, hold: billing.hold, unlimited: !!billing.unlimited, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
-      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok"
+      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok", voiceTurn
     });
     if (ctx && ctx.waitUntil) ctx.waitUntil(p);
   };

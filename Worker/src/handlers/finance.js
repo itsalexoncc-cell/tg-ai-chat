@@ -9,7 +9,7 @@ import { PROVIDER_META } from "../config/providers.js";
 import { authUser } from "../core/auth.js";
 import { encryptKey } from "../core/crypto.js";
 import { escHtml } from "../core/html.js";
-import { logErr, response } from "../core/http.js";
+import { logErr, response, validProvider } from "../core/http.js";
 import { ensureSchema } from "../db/schema.js";
 import {
   getPackages,
@@ -280,35 +280,51 @@ export async function handleFinance(request, env, url) {
       return response({ ok: true });
     }
 
-    // Текущие настройки системного подключения пользователя (без выдачи ключа)
+    const maskKey = (k) => {
+      const s = String(k || "");
+      if (!s) return "";
+      return s.length > 10 ? s.slice(0, 4) + "…" + s.slice(-4) : "••••";
+    };
+
+    // Текущие настройки системного подключения пользователя (без выдачи самого ключа)
     const mman = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/managed$/);
     if (mman && m === "GET") {
       const uid = mman[1];
       const d = await loadManaged(env, uid);
       if (!d) return response({ active: false });
-      return response(Object.assign({ active: true }, managedMeta(d)));
+      return response(Object.assign({ active: true, base: d.base || "", has_key: !!d.key, key_hint: maskKey(d.key) }, managedMeta(d)));
     }
 
-    // Загрузка списка моделей напрямую от провайдера по сохранённому ключу пользователя
+    // Загрузка списка моделей напрямую от провайдера (GET — по сохранённому, POST — с учётом выбранного провайдера/ключа/Base URL)
     const mmod = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/managed\/models$/);
-    if (mmod && m === "GET") {
+    if (mmod && (m === "GET" || m === "POST")) {
       const uid = mmod[1];
       const d = await loadManaged(env, uid);
-      if (!d) return response({ error: "У пользователя нет системного подключения" }, 404);
-      const meta = PROVIDER_META[d.provider] || { type: "oai", base: "" };
-      const base = String(d.base || meta.base || "").replace(/\/+$/, "");
-      if (!/^https:\/\//i.test(base)) return response({ error: "Некорректный адрес провайдера" }, 500);
+      let body = {};
+      if (m === "POST") {
+        try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      }
+      const prov = (m === "POST" && validProvider(body.provider)) ? body.provider : (d ? d.provider : "");
+      if (!prov) return response({ error: "Выберите провайдера" }, 400);
+      const sameProv = !!(d && d.provider === prov);
+      const meta = PROVIDER_META[prov] || { type: "oai", base: "" };
+      const rawKey = (m === "POST" && typeof body.key === "string") ? body.key.trim() : "";
+      const useKey = rawKey || (sameProv ? (d.key || "") : "");
+      const rawBase = (m === "POST" && typeof body.base === "string") ? body.base.trim().slice(0, 300) : "";
+      const base = String(rawBase || (sameProv ? (d.base || "") : "") || meta.base || "").replace(/\/+$/, "");
+      if (!/^https:\/\//i.test(base)) return response({ error: "Укажите корректный Base URL (https://…)" }, 400);
+      if (!useKey && !/^custom\d*$/.test(prov)) return response({ error: "Введите API-ключ для загрузки моделей" }, 400);
 
       let target, init;
       if (meta.type === "anthropic") {
         target = base + "/v1/models?limit=100";
-        init = { method: "GET", headers: { "x-api-key": d.key, "anthropic-version": "2023-06-01" } };
+        init = { method: "GET", headers: { "x-api-key": useKey, "anthropic-version": "2023-06-01" } };
       } else if (meta.type === "gemini") {
         target = base + "/models?pageSize=200";
-        init = { method: "GET", headers: { "x-goog-api-key": d.key } };
+        init = { method: "GET", headers: { "x-goog-api-key": useKey } };
       } else {
         target = base + "/models";
-        init = { method: "GET", headers: d.key ? { Authorization: "Bearer " + d.key } : {} };
+        init = { method: "GET", headers: useKey ? { Authorization: "Bearer " + useKey } : {} };
       }
 
       let up;
@@ -329,13 +345,36 @@ export async function handleFinance(request, env, url) {
       return response({ models: list });
     }
 
-    // Обновление списка моделей пользователя (ключ, провайдер и баланс сохраняются)
+    // Полное удалённое обновление системного подключения пользователя (провайдер, API-ключ, Base URL, название, модели)
     if (mman && m === "PUT") {
       const uid = mman[1];
       let body = {};
       try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
       const d = await loadManaged(env, uid);
-      if (!d) return response({ error: "У пользователя нет системного подключения" }, 404);
+
+      const provider = body.provider !== undefined ? String(body.provider || "").trim() : (d ? d.provider : "");
+      if (!validProvider(provider)) {
+        return response({ error: "Неверный провайдер" }, 400);
+      }
+      const sameProv = !!(d && d.provider === provider);
+      const rawKey = typeof body.key === "string" ? body.key.trim() : "";
+      if (rawKey.length > 10000) return response({ error: "Ключ слишком длинный" }, 400);
+      const key = rawKey || (sameProv ? (d.key || "") : "");
+      if (!key && !/^custom\d*$/.test(provider)) {
+        return response({ error: "Введите API-ключ для выбранного провайдера" }, 400);
+      }
+
+      const meta = PROVIDER_META[provider] || { type: "oai", base: "" };
+      const rawBase = typeof body.base === "string"
+        ? body.base.trim().slice(0, 300)
+        : (sameProv && body.base === undefined ? (d.base || "") : "");
+      const effBase = String(rawBase || meta.base || "").replace(/\/+$/, "");
+      if (!/^https:\/\//i.test(effBase)) {
+        return response({ error: "Укажите корректный Base URL (https://…)" }, 400);
+      }
+      const name = typeof body.name === "string"
+        ? body.name.trim().slice(0, 40)
+        : (sameProv && body.name === undefined ? (d.name || "") : "");
 
       const models = Array.from(new Set(
         (Array.isArray(body.models) ? body.models : [])
@@ -347,11 +386,25 @@ export async function handleFinance(request, env, url) {
         return response({ error: "Выберите хотя бы одну модель" }, 400);
       }
 
-      const next = Object.assign({}, d, { models });
+      const next = Object.assign({}, d || {}, {
+        provider,
+        key,
+        base: rawBase,
+        name,
+        billing: true,
+        models
+      });
       const enc = await encryptKey(JSON.stringify(next), env.ENCRYPTION_SECRET);
-      await env.DB.prepare(
-        "UPDATE user_managed SET payload = ?, iv = ?, updated_at = ? WHERE telegram_user_id = ?"
-      ).bind(enc.encrypted_key, enc.iv, Date.now(), uid).run();
+      const now = Date.now();
+      await env.DB.batch([
+        env.DB.prepare("INSERT OR IGNORE INTO users (telegram_user_id) VALUES (?)").bind(uid),
+        env.DB.prepare("INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at) VALUES (?, 0, 0, 0, 0, 0, ?)").bind(uid, now),
+        env.DB.prepare(`
+          INSERT INTO user_managed (telegram_user_id, code, payload, iv, updated_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(telegram_user_id) DO UPDATE SET payload = excluded.payload, iv = excluded.iv, updated_at = excluded.updated_at
+        `).bind(uid, "ADMIN", enc.encrypted_key, enc.iv, now)
+      ]);
 
       if (body.notify === true) {
         try {
@@ -359,14 +412,14 @@ export async function handleFinance(request, env, url) {
             (models.length > 10 ? "\n…и ещё " + (models.length - 10) : "");
           await tgCall(env, "sendMessage", {
             chat_id: uid,
-            text: "🤖 <b>Список моделей обновлён!</b>" + preview + "\n\nИзменения уже применены — просто откройте приложение.",
+            text: "⚙️ <b>Настройки подключения обновлены!</b>" + preview + "\n\nИзменения уже применены — просто откройте приложение.",
             parse_mode: "HTML",
             reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: getAppUrl(env) } }]] }
           });
         } catch {}
       }
 
-      return response(Object.assign({ ok: true }, managedMeta(next)));
+      return response(Object.assign({ ok: true, active: true, base: next.base || "", has_key: !!next.key, key_hint: maskKey(next.key) }, managedMeta(next)));
     }
 
     // Пакеты пополнения

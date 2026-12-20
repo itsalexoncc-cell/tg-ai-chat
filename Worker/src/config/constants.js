@@ -69,6 +69,36 @@ export const DEFAULT_PACKAGES = [
   { id: "pack_5000k", title: "Максимум", credits: 5000000, stars: 750, badge: "Выгода 40%", active: true }
 ];
 
+export const TIER_MIN_TOKENS = 200000;
+export const TIER_MAX_TOKENS = 5000000;
+export const TIER_STEP_TOKENS = 50000;
+export const TIER_MAX_DISCOUNT = 0.10;
+
+export const CREDIT_TIERS = {
+  basic: { id: "basic", title: "Basic", baseRate: 6 },
+  pro: { id: "pro", title: "Pro", baseRate: 15 },
+  ultra: { id: "ultra", title: "Ultra", baseRate: 60 }
+};
+
+export function calcTierPrice(tierId, rawTokens) {
+  const key = String(tierId || "").trim().toLowerCase();
+  const tier = CREDIT_TIERS[key];
+  if (!tier) return null;
+  const tokens = Number(rawTokens);
+  if (
+    !Number.isInteger(tokens) ||
+    tokens < TIER_MIN_TOKENS ||
+    tokens > TIER_MAX_TOKENS ||
+    (tokens - TIER_MIN_TOKENS) % TIER_STEP_TOKENS !== 0
+  ) {
+    return null;
+  }
+  const steps = tokens / TIER_STEP_TOKENS;
+  const discount = TIER_MAX_DISCOUNT * (tokens - TIER_MIN_TOKENS) / (TIER_MAX_TOKENS - TIER_MIN_TOKENS);
+  const stars = Math.ceil(steps * tier.baseRate * (1 - discount));
+  return { tier: tier.id, title: tier.title, tokens, stars, discount };
+}
+
 /* ---------- отзывы и предложения ---------- */
 export const FEEDBACK_TYPES = new Set(["review", "idea", "bug", "code"]);
 export const FEEDBACK_MAX_LEN = 2000;

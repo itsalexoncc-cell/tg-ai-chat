@@ -375,7 +375,7 @@ function qModelsRender(){
     '<span class="cb">'+ic('check',14)+'</span><span class="mt">'+esc(m)+'</span>'+
     '<button class="mx" data-u="qmdel" data-m="'+esc(m)+'" aria-label="Убрать из списка">'+ic('x',14)+'</button></div>').join('');
   el.innerHTML='<div class="mbox">'+
-    '<div class="mtop"><button class="btn" data-u="qload" aria-label="Загрузить список моделей">'+ic('download',18)+'<span>Модели</span></button>'+
+    '<div class="mtop"><button class="btn mload" data-u="qload" aria-label="Загрузить список моделей">'+ic('download',18)+'</button>'+
       '<input id="qNew" placeholder="Своя модель" autocapitalize="off" autocomplete="off" spellcheck="false">'+
       '<button class="btn plus" data-u="qmadd" aria-label="Добавить модель">'+ic('plus',20)+'</button></div>'+
     (QM.all.length
@@ -717,7 +717,7 @@ $('#fbPage').addEventListener('click',async e=>{
   const ub=e.target.closest('[data-u]');
   if(ub){
     const ua=ub.dataset.u;
-    if(ua==='qload'){ub.disabled=true;const sp=ub.querySelector('span');if(sp)sp.textContent='Загрузка…';await qLoadModels();qModelsRender()}
+    if(ua==='qload'){ub.disabled=true;ub.innerHTML=ic('refresh',18);ub.classList.add('spin');await qLoadModels();qModelsRender()}
     else if(ua==='qmtog'){const m=ub.dataset.m;if(QM.on.has(m))QM.on.delete(m);else QM.on.add(m);ub.classList.toggle('on',QM.on.has(m));ub.setAttribute('aria-checked',String(QM.on.has(m)));hap()}
     else if(ua==='qmdel'){const m=ub.dataset.m;QM.all=QM.all.filter(x=>x!==m);QM.on.delete(m);const row=ub.closest('.mrow');if(row)row.remove()}
     else if(ua==='qmadd')qModelAdd();
@@ -1098,10 +1098,279 @@ function toggleThemesAcc(){
   hap();
 }
 
+const VA={loaded:false,loading:false,cfg:null,keys:{deepgram:false,groq:false,openrouter:false},lastStt:'',lastTts:''};
+const VA_DEF_VOICE='6d23d3209d6849e0b24ddae6f734afe9';
+const VA_DEF_DG_VOICE='flux-olga-ru';
+const VA_MULTS=[0,0.5,1,1.5,2,3];
+const VA_STT_OPTS=[
+  {id:'deepgram:nova-3',name:'Deepgram Nova-3',sub:'Точный · русский'},
+  {id:'whisper-large-v3-turbo',name:'Groq Whisper',sub:'Очень быстрый'},
+  {id:'fish-audio/transcribe-2-pro:free',name:'Transcribe 2 Free',sub:'OpenRouter · бесплатно'},
+  {id:'fish-audio/transcribe-2-pro',name:'Transcribe 2 Paid',sub:'OpenRouter · без лимитов'}
+];
+const VA_TTS_OPTS=[
+  {id:'deepgram:flux',name:'Deepgram Flux',sub:'~150 мс · русский'},
+  {id:'fish-audio/s3-pro:free',name:'S3 Pro Free',sub:'Fish Audio · бесплатно'},
+  {id:'fish-audio/s3-pro',name:'S3 Pro Paid',sub:'Fish Audio · без лимитов'},
+  {id:'fish-audio/s2.1-pro-free:free',name:'S2.1 Pro Free',sub:'Fish Audio · резерв'}
+];
+const VA_DG_VOICES=[
+  {id:'flux-olga-ru',name:'Ольга',sub:'Женский · тёплый'},
+  {id:'flux-natalia-ru',name:'Наталья',sub:'Женский · мягкий'},
+  {id:'flux-andrei-ru',name:'Андрей',sub:'Мужской · чёткий'},
+  {id:'flux-maxim-ru',name:'Максим',sub:'Мужской · живой'},
+  {id:'flux-kirill-ru',name:'Кирилл',sub:'Мужской · спокойный'},
+  {id:'flux-mikhail-ru',name:'Михаил',sub:'Мужской · глубокий'}
+];
+const VA_FISH_VOICES=[
+  {id:'6d23d3209d6849e0b24ddae6f734afe9',name:'Екатерина',sub:'Женский · чёткий'},
+  {id:'cde09f575c314ecaa801614c94a738af',name:'Алина',sub:'Женский · энергичный'},
+  {id:'106d277b9bbd4fcda0f833d1033e5297',name:'Полина',sub:'Женский · мягкий'},
+  {id:'de9a2c99fcee4dfbbaec90327eab36d8',name:'Егор',sub:'Мужской · спокойный'},
+  {id:'e2e94a830c6143f3a2ab60e1b0d16aec',name:'Максим',sub:'Мужской · дружелюбный'},
+  {id:'3e18ecf10d624b01a936dcc3308e8dfa',name:'Алексей',sub:'Мужской · живой'}
+];
+
+function syncVoiceUpdBadge(){
+  const curEl=$('#vaUpdCur');
+  if(!curEl)return;
+  if(!VA.cfg){curEl.textContent='';return}
+  curEl.textContent=!VA.cfg.enabled?'Выкл':('×'+VA.cfg.multiplier);
+}
+
+function renderVoiceAdmin(){
+  syncVoiceUpdBadge();
+  const box=$('#voicePageBody');
+  if(!box)return;
+  if(!VA.cfg){
+    box.innerHTML='<div class="gb"><p class="hint" style="margin:6px 2px">'+(VA.loading?'Загрузка настроек…':'Не удалось загрузить настройки. Нажмите «Обновить» сверху.')+'</p></div>';
+    return;
+  }
+  const c=VA.cfg,k=VA.keys||{};
+  const sttFin=c.multiplier&&c.stt_base?Math.max(1,Math.round(c.stt_base*c.multiplier)):0;
+  const ttsFin=c.multiplier&&c.tts_per_100?Math.max(1,Math.round(c.tts_per_100*c.multiplier)):0;
+  const vid=typeof c.voice_id==='string'?c.voice_id:VA_DEF_VOICE;
+  const dgV=c.dg_voice||VA_DEF_DG_VOICE;
+  const sttAuto=c.stt_model==='auto';
+  const ttsAuto=c.tts_model==='auto';
+  const sttNow=k.deepgram?'Deepgram Nova-3':(k.groq?'Groq Whisper':(k.openrouter?'Transcribe 2 Free':'нет активного ключа'));
+  const ttsNow=k.deepgram?'Deepgram Flux':(k.openrouter?'Fish Audio S3 Pro':'нет активного ключа');
+  const showDgVoice=c.tts_model==='deepgram:flux'||(ttsAuto&&k.deepgram);
+  const showFishVoice=!showDgVoice;
+
+  box.innerHTML=
+    '<h3>Серверный шлюз</h3>'+
+    '<div class="gb va-card">'+
+      '<div class="va-keys">'+
+        '<span class="va-kchip'+(k.deepgram?' on':'')+'"><i></i>Deepgram: '+(k.deepgram?'активен':'нет ключа')+'</span>'+
+        '<span class="va-kchip'+(k.groq?' on':'')+'"><i></i>Groq: '+(k.groq?'активен':'нет ключа')+'</span>'+
+        '<span class="va-kchip'+(k.openrouter?' on':'')+'"><i></i>OpenRouter: '+(k.openrouter?'активен':'нет ключа')+'</span>'+
+      '</div>'+
+      '<div class="ntf-row va-tog">'+
+        '<div class="ntf-lbl"><b>Серверный голос</b><small>Для пользователей без своих API-ключей</small></div>'+
+        '<button class="ntf-sw'+(c.enabled?' on':'')+'" id="vaEnabled" data-va="tog" role="switch" aria-checked="'+c.enabled+'"><i></i></button>'+
+      '</div>'+
+    '</div>'+
+
+    '<h3>Коэффициент списаний</h3>'+
+    '<div class="gb va-card">'+
+      '<div class="va-chips">'+
+        VA_MULTS.map(m=>'<button type="button" class="va-chip'+(Number(c.multiplier)===m?' on':'')+'" data-va="mult" data-v="'+m+'">×'+m+'</button>').join('')+
+      '</div>'+
+      '<div class="va-grid">'+
+        '<div class="va-field"><span>STT / фраза</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaSttBase" value="'+c.stt_base+'"></div>'+
+        '<div class="va-field"><span>TTS / 100 симв.</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaTtsBase" value="'+c.tts_per_100+'"></div>'+
+        '<div class="va-field"><span>Коэффициент</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="vaMult" value="'+c.multiplier+'"></div>'+
+      '</div>'+
+      '<div class="va-summary" id="vaPreview">'+
+        '<div><small>Распознавание (1 фраза)</small><b>'+sttFin+' кр.</b></div>'+
+        '<div><small>Озвучка (100 симв.)</small><b>'+ttsFin+' кр.</b></div>'+
+      '</div>'+
+    '</div>'+
+
+    '<div class="va-head">'+
+      '<h3>Распознавание речи (STT)</h3>'+
+      '<button type="button" class="va-auto" data-va="sttauto" role="switch" aria-checked="'+sttAuto+'"><span>Авто</span><span class="ntf-sw'+(sttAuto?' on':'')+'"><i></i></span></button>'+
+    '</div>'+
+    '<div class="gb va-card">'+
+      (sttAuto
+        ?'<div class="va-auto-note"><b>Сейчас: '+sttNow+'</b><small>Автовыбор по ключам: Deepgram → Groq → OpenRouter</small></div>'
+        :'<div class="va-opts">'+
+           VA_STT_OPTS.map(o=>'<button type="button" class="va-opt'+(c.stt_model===o.id?' on':'')+'" data-va="stt" data-v="'+esc(o.id)+'"><b>'+o.name+'</b><small>'+o.sub+'</small></button>').join('')+
+         '</div>')+
+    '</div>'+
+
+    '<div class="va-head">'+
+      '<h3>Озвучка (TTS)</h3>'+
+      '<button type="button" class="va-auto" data-va="ttsauto" role="switch" aria-checked="'+ttsAuto+'"><span>Авто</span><span class="ntf-sw'+(ttsAuto?' on':'')+'"><i></i></span></button>'+
+    '</div>'+
+    '<div class="gb va-card">'+
+      (ttsAuto
+        ?'<div class="va-auto-note"><b>Сейчас: '+ttsNow+'</b><small>Автовыбор по ключам: Deepgram Flux → Fish Audio S3 Pro</small></div>'
+        :'<div class="va-opts">'+
+           VA_TTS_OPTS.map(o=>'<button type="button" class="va-opt'+(c.tts_model===o.id?' on':'')+'" data-va="tts" data-v="'+esc(o.id)+'"><b>'+o.name+'</b><small>'+o.sub+'</small></button>').join('')+
+         '</div>')+
+      (showDgVoice
+        ?'<div class="va-lbl">Русский голос Deepgram Flux</div>'+
+         '<div class="va-opts">'+
+           VA_DG_VOICES.map(v=>'<button type="button" class="va-opt'+(dgV===v.id?' on':'')+'" data-va="dgv" data-v="'+esc(v.id)+'"><b>'+v.name+'</b><small>'+v.sub+'</small></button>').join('')+
+         '</div>'
+        :'')+
+      (showFishVoice
+        ?'<div class="va-lbl">Русский голос Fish Audio</div>'+
+         '<div class="va-opts">'+
+           VA_FISH_VOICES.map(v=>'<button type="button" class="va-opt'+(vid===v.id?' on':'')+'" data-va="fishv" data-v="'+esc(v.id)+'"><b>'+v.name+'</b><small>'+v.sub+'</small></button>').join('')+
+         '</div>'+
+         '<div class="va-lbl">Свой ID с fish.audio <span style="opacity:.65;font-weight:400">(необязательно)</span></div>'+
+         '<div class="va-inrow">'+
+           '<input type="text" id="vaVoiceId" value="'+esc(vid)+'" placeholder="ID голоса с fish.audio" autocomplete="off" autocapitalize="off" spellcheck="false">'+
+           '<button type="button" class="btn sm" data-va="defvoice">Сброс</button>'+
+         '</div>'
+        :'')+
+    '</div>'+
+
+    '<button type="button" class="btn pri va-save" id="vaSaveBtn" data-va="save">Сохранить настройки</button>';
+
+  const syncFields=()=>{
+    if(!VA.cfg)return;
+    const sb=Math.max(0,Math.round(Number($('#vaSttBase').value)||0));
+    const tb=Math.max(0,Math.round(Number($('#vaTtsBase').value)||0));
+    const m=Math.max(0,Number($('#vaMult').value)||0);
+    VA.cfg.stt_base=sb;VA.cfg.tts_per_100=tb;VA.cfg.multiplier=m;
+    const sF=m&&sb?Math.max(1,Math.round(sb*m)):0;
+    const tF=m&&tb?Math.max(1,Math.round(tb*m)):0;
+    const p=$('#vaPreview');
+    if(p)p.innerHTML='<div><small>Распознавание (1 фраза)</small><b>'+sF+' кр.</b></div><div><small>Озвучка (100 симв.)</small><b>'+tF+' кр.</b></div>';
+    box.querySelectorAll('.va-chip').forEach(ch=>ch.classList.toggle('on',Number(ch.dataset.v)===m));
+    syncVoiceUpdBadge();
+  };
+  ['#vaSttBase','#vaTtsBase','#vaMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncFields)});
+  const vEl=$('#vaVoiceId');
+  if(vEl)vEl.addEventListener('input',()=>{
+    if(!VA.cfg)return;
+    const v=vEl.value.trim();
+    VA.cfg.voice_id=v;
+    box.querySelectorAll('[data-va="fishv"]').forEach(el=>el.classList.toggle('on',el.dataset.v===v));
+  });
+}
+
+async function loadVoiceAdmin(silent){
+  if(!isAdmin||VA.loading)return;
+  VA.loading=true;
+  const rf=$('#voiceRefresh');if(rf)rf.classList.add('spin');
+  if(!VA.cfg)renderVoiceAdmin();
+  try{
+    const j=await upApi('GET','/admin/voice-config');
+    VA.cfg=j.config||null;
+    VA.keys=j.keys||{deepgram:false,groq:false,openrouter:false};
+    if(VA.cfg){
+      if(VA.cfg.stt_model&&VA.cfg.stt_model!=='auto')VA.lastStt=VA.cfg.stt_model;
+      if(VA.cfg.tts_model&&VA.cfg.tts_model!=='auto')VA.lastTts=VA.cfg.tts_model;
+    }
+    VA.loaded=true;
+  }catch(e){
+    if(!silent)toast('Не удалось загрузить настройки голоса');
+  }finally{
+    VA.loading=false;
+    if(rf)rf.classList.remove('spin');
+    renderVoiceAdmin();
+  }
+}
+
+async function saveVoiceAdmin(btn){
+  if(!VA.cfg)return;
+  const payload={
+    enabled:VA.cfg.enabled!==false,
+    stt_base:Math.max(0,Math.round(Number(($('#vaSttBase')&&$('#vaSttBase').value)||VA.cfg.stt_base)||0)),
+    tts_per_100:Math.max(0,Math.round(Number(($('#vaTtsBase')&&$('#vaTtsBase').value)||VA.cfg.tts_per_100)||0)),
+    multiplier:Math.max(0,Number(($('#vaMult')&&$('#vaMult').value)||VA.cfg.multiplier)||0),
+    stt_model:VA.cfg.stt_model||'auto',
+    tts_model:VA.cfg.tts_model||'auto',
+    voice_id:($('#vaVoiceId')?$('#vaVoiceId').value:(VA.cfg.voice_id||'')).trim(),
+    dg_voice:VA.cfg.dg_voice||VA_DEF_DG_VOICE
+  };
+  if(btn){btn.disabled=true;btn.textContent='Сохранение…'}
+  try{
+    const j=await upApi('PUT','/admin/voice-config',payload);
+    VA.cfg=j.config||payload;
+    VA.keys=j.keys||VA.keys;
+    if(typeof serverVoice==='object'&&serverVoice){
+      serverVoice.enabled=VA.cfg.enabled;
+      serverVoice.stt=VA.cfg.enabled&&(VA.keys.deepgram||VA.keys.groq||VA.keys.openrouter);
+      serverVoice.tts=VA.cfg.enabled&&(VA.keys.deepgram||VA.keys.openrouter);
+      serverVoice.stt_credits=VA.cfg.multiplier&&VA.cfg.stt_base?Math.max(1,Math.round(VA.cfg.stt_base*VA.cfg.multiplier)):0;
+      serverVoice.tts_per_100_credits=VA.cfg.multiplier&&VA.cfg.tts_per_100?Math.max(1,Math.round(VA.cfg.tts_per_100*VA.cfg.multiplier)):0;
+    }
+    toast('Настройки голоса сохранены');
+    renderVoiceAdmin();
+  }catch(e){
+    toast('Ошибка сохранения: '+(e&&e.message?e.message:'сбой'));
+    if(btn){btn.disabled=false;btn.textContent='Сохранить настройки'}
+  }
+}
+
+function openVoicePage(){
+  if(!isAdmin)return;
+  const pg=$('#voicePage');if(!pg)return;
+  renderVoiceAdmin();
+  if(!pg.classList.contains('open')){
+    pg.classList.add('open');
+    pushLayer(closeVoicePage);
+  }
+  loadVoiceAdmin(false);
+}
+function closeVoicePage(){
+  const pg=$('#voicePage');if(!pg||!pg.classList.contains('open'))return;
+  pg.classList.remove('open');
+  popLayer(closeVoicePage);
+}
+const _vBack=$('#voiceBack');
+if(_vBack){_vBack.innerHTML=ic('back',24);_vBack.addEventListener('click',closeVoicePage)}
+const _vRef=$('#voiceRefresh');
+if(_vRef){_vRef.innerHTML=ic('refresh',20);_vRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false)})}
+const _vBody=$('#voicePageBody');
+if(_vBody){
+  _vBody.addEventListener('click',e=>{
+    const b=e.target.closest('[data-va]');if(!b)return;
+    const a=b.dataset.va;
+    if(a==='tog'){if(VA.cfg){VA.cfg.enabled=!VA.cfg.enabled;hap();renderVoiceAdmin()}}
+    else if(a==='mult'){if(VA.cfg){VA.cfg.multiplier=Number(b.dataset.v)||0;hap();renderVoiceAdmin()}}
+    else if(a==='sttauto'){
+      if(!VA.cfg)return;
+      if(VA.cfg.stt_model==='auto'){
+        const def=VA.keys.deepgram?'deepgram:nova-3':(VA.keys.groq?'whisper-large-v3-turbo':'fish-audio/transcribe-2-pro:free');
+        VA.cfg.stt_model=VA_STT_OPTS.some(o=>o.id===VA.lastStt)?VA.lastStt:def;
+      }else{
+        VA.lastStt=VA.cfg.stt_model;
+        VA.cfg.stt_model='auto';
+      }
+      hap();renderVoiceAdmin();
+    }
+    else if(a==='ttsauto'){
+      if(!VA.cfg)return;
+      if(VA.cfg.tts_model==='auto'){
+        const def=VA.keys.deepgram?'deepgram:flux':'fish-audio/s3-pro:free';
+        VA.cfg.tts_model=VA_TTS_OPTS.some(o=>o.id===VA.lastTts)?VA.lastTts:def;
+      }else{
+        VA.lastTts=VA.cfg.tts_model;
+        VA.cfg.tts_model='auto';
+      }
+      hap();renderVoiceAdmin();
+    }
+    else if(a==='stt'){if(VA.cfg){VA.cfg.stt_model=b.dataset.v||'auto';if(VA.cfg.stt_model!=='auto')VA.lastStt=VA.cfg.stt_model;hap();renderVoiceAdmin()}}
+    else if(a==='tts'){if(VA.cfg){VA.cfg.tts_model=b.dataset.v||'auto';if(VA.cfg.tts_model!=='auto')VA.lastTts=VA.cfg.tts_model;hap();renderVoiceAdmin()}}
+    else if(a==='dgv'){if(VA.cfg){VA.cfg.dg_voice=b.dataset.v||VA_DEF_DG_VOICE;hap();renderVoiceAdmin()}}
+    else if(a==='fishv'){if(VA.cfg){VA.cfg.voice_id=b.dataset.v||VA_DEF_VOICE;hap();renderVoiceAdmin()}}
+    else if(a==='defvoice'){if(VA.cfg){VA.cfg.voice_id=VA_DEF_VOICE;hap();renderVoiceAdmin()}}
+    else if(a==='save'){hap();saveVoiceAdmin(b)}
+  });
+}
+
 function buildUpd(){
   if(UP.built)return;UP.built=true;
   $('#updBody').innerHTML=
    '<h3>Монетизация</h3><button class="manbtn" data-u="openfinpage"><span>Финансы</span><span class="chev" id="finUpdChev"></span></button>'+
+   '<h3>Голосовой ассистент</h3><button class="manbtn" data-u="openvoicepage"><span>Коэффициент списаний</span><span class="mright"><span class="th-acc-cur" id="vaUpdCur"></span><span class="chev" id="vaUpdChev"></span></span></button>'+
    '<h3>Пользователи</h3><button class="manbtn" data-u="openfbpage"><span>Пользователи</span><span class="mright"><span class="fb-badge" id="fbBadge" hidden></span><span class="chev" id="fbUpdChev"></span></span></button>'+
    '<h3>Обновления</h3><button class="manbtn" data-u="openrelpage"><span>Обновления</span><span class="chev" id="relUpdChev"></span></button>'+
    '<h3>Оформление</h3>'+
@@ -1118,8 +1387,9 @@ function buildUpd(){
    '</div>';
   const fc=$('#fbUpdChev');if(fc)fc.innerHTML=ic('next',18);
   const fnc=$('#finUpdChev');if(fnc)fnc.innerHTML=ic('next',18);
+  const vac=$('#vaUpdChev');if(vac)vac.innerHTML=ic('next',18);
   const rlc=$('#relUpdChev');if(rlc)rlc.innerHTML=ic('next',18);
-  syncFbBadges();renderThemesAdmin();
+  syncFbBadges();renderThemesAdmin();syncVoiceUpdBadge();
 }
 function openUpd(){
   if(!isAdmin||$('#upd').classList.contains('open'))return;
@@ -1127,6 +1397,7 @@ function openUpd(){
   syncNotifySw();$('#upd').classList.add('open');pushLayer(closeUpd);
   if(!FB.loaded||Date.now()-(FB.ts||0)>30000)fbLoad(true);
   if(!TH.loaded||Date.now()-TH.ts>60000)loadThemesAdmin(false,true);
+  if(!VA.loaded)loadVoiceAdmin(true);
 }
 function closeUpd(){
   if(!$('#upd').classList.contains('open'))return;
@@ -1139,6 +1410,7 @@ $('#updBody').addEventListener('click',async e=>{
   const a=b.dataset.u;
   if(a==='openfbpage')openFbPage();
   else if(a==='openfinpage')openFinPage();
+  else if(a==='openvoicepage')openVoicePage();
   else if(a==='openrelpage')openRelPage('cast');
   else if(a==='thtog')toggleThemesAcc();
   else if(a==='thref'){hap();loadThemesAdmin(true,false)}

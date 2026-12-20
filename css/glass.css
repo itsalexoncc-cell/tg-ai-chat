@@ -215,7 +215,7 @@
 .empty-t{color:var(--text);opacity:.86}
 
 /* Поверхности (blur активен только в стеклянных/сезонных темах через --glass-blur) */
-#drawer,.pcard,.dcard,.dcard.cn,.dcard.nt,.dcard.fb,.uc,.pv,.gb,.manbtn,.fin-card,.fin-u,.pk-adm,.pkg,.dr-wal,
+#drawer,.pcard,.dcard,.dcard.cn,.dcard.nt,.dcard.fb,.uc,.pv,.gb,.manbtn,.fin-card,.fin-u,.pk-adm,.pkg,.tier-card,.dr-wal,
 .circle,.pill,.composer,.sc,.btn,.fb-chip,.fb-type,.fb-tab,.fin-tab,.fin-actbtn,.web-hint,.search,
 .sh > .ib,.sh h2,.sh .tsw,#toast,.send,.webbtn.on{
   -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);
@@ -256,16 +256,16 @@
 .sc .tile{border-radius:50%}
 
 /* Вдавленные поля внутри карточек + фокус-кольца */
-.search,.pvb input,.pvb textarea,.gb input,.gb textarea,.gb select,.dcard input,.fb-ta,.fin-inrow input{
+.search,.pvb input,.pvb textarea,.gb input,.gb textarea,.gb select,.dcard input,.dcard select,.fb-ta,.fin-inrow input{
   background:var(--deb-bg);box-shadow:var(--deb-sh);
   transition:box-shadow .16s ease,background-color .16s ease;
 }
-.search,.pvb input,.gb input,.gb select,.dcard input,.fin-inrow input{border-radius:999px}
+.search,.pvb input,.gb input,.gb select,.dcard input,.dcard select,.fin-inrow input{border-radius:999px}
 .pvb textarea,.gb textarea,.fb-ta{border-radius:22px}
 :root:not([data-season]) .search:focus-within,
 :root:not([data-season]) .pvb input:focus,:root:not([data-season]) .pvb textarea:focus,
 :root:not([data-season]) .gb input:focus,:root:not([data-season]) .gb textarea:focus,:root:not([data-season]) .gb select:focus,
-:root:not([data-season]) .dcard input:focus,:root:not([data-season]) .fb-ta:focus,
+:root:not([data-season]) .dcard input:focus,:root:not([data-season]) .dcard select:focus,:root:not([data-season]) .fb-ta:focus,
 :root:not([data-season]) .fin-inrow input:focus{
   box-shadow:var(--v2-focus);
 }
@@ -398,9 +398,9 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   animation:finDialogIn .24s cubic-bezier(.2,.8,.2,1) both;will-change:transform,opacity}
 #pop.on .pcard{transform-origin:top right;animation:popIn .28s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity}
 
-/* ===== Кнопки-иконки с корзиной: ровно по центру ===== */
-.btn.sm.pk-dl,.btn.sm.rc-del,.btn.sm.rc-tr{padding:0!important;display:grid;place-items:center;line-height:0;min-width:0}
-.btn.sm.pk-dl,.btn.sm.rc-del{width:30px;height:30px}
+/* ===== Кнопки-иконки: ровно по центру ===== */
+.btn.sm.pk-dl,.btn.sm.rc-del,.btn.sm.rc-ico,.btn.sm.rc-tr{padding:0!important;display:grid;place-items:center;line-height:0;min-width:0}
+.btn.sm.pk-dl,.btn.sm.rc-del,.btn.sm.rc-ico{width:30px;height:30px}
 .btn.sm.rc-tr{width:28px;height:28px}
 
 /* ===== Вкладки закреплены вместе с заголовком страницы ===== */
@@ -525,7 +525,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
    Панель управления (#upd, #fbPage, #finPage, #relPage) и её модальные окна
    всегда используют дизайн V2 вне зависимости от выбранной темы пользователей.
    ===================================================================== */
-#app #upd,#app #fbPage,#app #finPage,#app #relPage,
+#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,
 :root[data-admin-open="1"] #dlg,
 :root[data-admin-open="1"] #dlg2,
 :root[data-admin-open="1"] #toast{
@@ -560,37 +560,37 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   --deb-sh:var(--base-deb-sh);
   color:var(--base-text);
 }
-#app #upd,#app #fbPage,#app #finPage,#app #relPage{
+#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage{
   background:var(--base-amb),var(--base-bg);
 }
 
 /* Заголовки секций и табличные цифры в админке */
-#updBody h3,#fbPageBody h3,#finBody h3,#relPageBody h3{
+#updBody h3,#fbPageBody h3,#finBody h3,#relPageBody h3,#voicePageBody h3{
   font-size:11.5px;
   font-weight:600;
   letter-spacing:.07em;
   color:var(--base-muted);
 }
-#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,
+#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,
 #finPage .fin-big,#finPage .fin-stat b,#finPage .pk-adm-cr,#finPage .wal-num,
 :root[data-admin-open="1"] .dcard h4{
   letter-spacing:-.015em;
 }
 #finPage .fin-big,#finPage .fin-stat b,#finPage .fin-row-r,#finPage .fin-u-bal,
 #finPage .pk-adm-cr,#finPage .wal-num,#finPage .pkg-cr,#finPage .pkg-st,#finPage .tx-r b,
-#fbPage .fb-tbadge,#fbPage .fb-badge,#upd .fb-badge,#upd .th-acc-cnt,
+#fbPage .fb-tbadge,#fbPage .fb-badge,#upd .fb-badge,#upd .th-acc-cnt,#voicePage .va-summary b,
 :root[data-admin-open="1"] .tx-r b{
   font-variant-numeric:tabular-nums;
 }
 
 /* Шапки страниц админки и закреплённые панели вкладок */
-#upd .sh > .ib,#fbPage .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib{
+#upd .sh > .ib,#fbPage .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib,#voicePage .sh > .ib{
   border-radius:50%;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
   color:var(--base-text);
 }
-#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2{
+#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2{
   border-radius:999px;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
@@ -599,7 +599,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   font-weight:600;
   padding:0 16px;
 }
-#upd .sh::before{
+#upd .sh::before,#voicePage .sh::before{
   -webkit-backdrop-filter:blur(14px);
   backdrop-filter:blur(14px);
 }
@@ -623,7 +623,8 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #upd .pv,#upd .uc,#upd .gb,#upd .th-list.th-unified,#upd .sk,
 #fbPage .uc,#fbPage .gb,#fbPage .sk,
 #finPage .fin-card,#finPage .wal-prev,#finPage .pkg,#finPage .uc,#finPage .gb,#finPage .sk,
-#relPage .uc,#relPage .gb,#relPage .sk{
+#relPage .uc,#relPage .gb,#relPage .sk,
+#voicePage .gb{
   border-radius:26px;
 }
 #upd .manbtn{
@@ -661,7 +662,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 }
 
 /* Кнопки админки и админских модалок — полукруглые капсулы */
-#upd .btn,#fbPage .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,
+#upd .btn,#fbPage .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,#voicePage .btn,
 :root[data-admin-open="1"] #dlg .btn,
 :root[data-admin-open="1"] #dlg2 .btn,
 :root[data-admin-open="1"] .nt-btns .btn,
@@ -670,7 +671,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   font-weight:600;
   text-shadow:none;
 }
-#upd .btn.pri,#fbPage .btn.pri,#finPage .btn.pri,#finPage .pkg-st,#relPage .btn.pri,
+#upd .btn.pri,#fbPage .btn.pri,#finPage .btn.pri,#finPage .pkg-st,#relPage .btn.pri,#voicePage .btn.pri,
 :root[data-admin-open="1"] #dlg .btn.pri,
 :root[data-admin-open="1"] #dlg2 .btn.pri,
 :root[data-admin-open="1"] .fb-type.on,
@@ -700,7 +701,8 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #fbPage .gb input,#fbPage .gb select,
 #finPage .fin-inrow input,#finPage .gb input,
 #relPage .gb input,#relPage .gb select,#relPage .attach-btn,
-:root[data-admin-open="1"] .dcard input{
+:root[data-admin-open="1"] .dcard input,
+:root[data-admin-open="1"] .dcard select{
   border-radius:999px;
   transition:box-shadow .16s ease,background-color .16s ease;
 }
@@ -721,6 +723,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #finPage .fin-inrow input:focus,#finPage .gb input:focus,#finPage .gb textarea:focus,
 #relPage .gb input:focus,#relPage .gb textarea:focus,#relPage .gb select:focus,
 :root[data-admin-open="1"] .dcard input:focus,
+:root[data-admin-open="1"] .dcard select:focus,
 :root[data-admin-open="1"] .fb-ta:focus{
   box-shadow:var(--base-focus);
 }

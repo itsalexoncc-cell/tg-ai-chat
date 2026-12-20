@@ -9,6 +9,7 @@ import { ensureSchema } from "../db/schema.js";
 import { touchUser } from "../db/users.js";
 import { getAdminNotify } from "../services/notifications.js";
 import { getActiveSeasonalTheme } from "../services/themes.js";
+import { getVoicePublicStatus } from "./voice.js";
 
 export async function handleConfig(request, env, url) {
   try {
@@ -21,11 +22,12 @@ export async function handleConfig(request, env, url) {
     if (url.pathname === "/config") {
       if (request.method !== "GET") return response({ error: "Method not allowed" }, 405);
       try { await touchUser(env, a.user); } catch {}
-      const [row, seasonalTheme] = await Promise.all([
+      const [row, seasonalTheme, voice] = await Promise.all([
         env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(SYSTEM_PROMPT_KEY).first(),
-        getActiveSeasonalTheme(env)
+        getActiveSeasonalTheme(env),
+        getVoicePublicStatus(env)
       ]);
-      const out = { system_prompt: row ? row.value : null, seasonal_theme: seasonalTheme, admin: a.isAdmin };
+      const out = { system_prompt: row ? row.value : null, seasonal_theme: seasonalTheme, voice, admin: a.isAdmin };
       if (a.isAdmin) {
         const fb = await env.DB.prepare(
           "SELECT COUNT(*) AS n FROM feedback WHERE status != 'read'"

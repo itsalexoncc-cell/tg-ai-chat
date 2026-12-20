@@ -4,6 +4,75 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>(window.crypto&&crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
 const hap=t=>{try{tg&&tg.HapticFeedback&&tg.HapticFeedback.impactOccurred(t||'light')}catch(e){}};
+const hapSel=()=>{try{if(window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.HapticFeedback&&window.Telegram.WebApp.HapticFeedback.selectionChanged)window.Telegram.WebApp.HapticFeedback.selectionChanged()}catch(e){}};
+
+/* ---------- Тарифы VEYRA Credits и типографические бейджи ---------- */
+const TIER_MIN_TOKENS=200000;
+const TIER_MAX_TOKENS=5000000;
+const TIER_STEP_TOKENS=50000;
+const TIER_DEFAULT_TOKENS=1000000;
+const TIER_MAX_DISCOUNT=0.10;
+const TIERS=[
+  {id:'basic',title:'Basic',desc:'Базовые модели',baseRate:6,minStars:24},
+  {id:'pro',title:'Pro',desc:'Быстрые и стабильные модели',baseRate:15,minStars:60,badge:'Популярный'},
+  {id:'ultra',title:'Ultra',desc:'Флагманские модели',baseRate:60,minStars:240}
+];
+const STAR_SVG='<svg class="tg-star" viewBox="0 0 24 24" aria-hidden="true"><path fill="#F5A800" d="M12 2.4c.55 0 1.05.31 1.29.81l2.33 4.86 5.34.72c.55.07 1.01.45 1.18.98.17.53.02 1.11-.39 1.49l-3.9 3.72.97 5.31c.1.55-.13 1.11-.58 1.43-.45.33-1.05.37-1.54.1L12 19.25l-4.7 2.57c-.49.27-1.09.23-1.54-.1-.45-.32-.68-.88-.58-1.43l.97-5.31-3.9-3.72c-.41-.38-.56-.96-.39-1.49.17-.53.63-.91 1.18-.98l5.34-.72 2.33-4.86c.24-.5.74-.81 1.29-.81Z"/><path fill="#FFE15A" d="M12 2.4c.55 0 1.05.31 1.29.81l2.33 4.86 5.34.72c.55.07 1.01.45 1.18.98.06.2.08.4.05.6-.44-.12-1.85-.28-4.55.34-4.18.96-6.95 3.12-8.88 5.29l-.97 5.31c-.07.37.02.74.22 1.04-.44-.08-.84-.36-1.02-.81-.09-.23-.12-.48-.07-.74l.97-5.31-3.9-3.72c-.41-.38-.56-.96-.39-1.49.17-.53.63-.91 1.18-.98l5.34-.72 2.33-4.86c.24-.5.74-.81 1.29-.81Z" opacity=".62"/></svg>';
+function normTier(t){
+  const k=String(t||'basic').trim().toLowerCase();
+  return k==='pro'||k==='ultra'?k:'basic';
+}
+function calcTierOffer(tierId,rawTokens){
+  const t=TIERS.find(x=>x.id===normTier(tierId))||TIERS[1];
+  const n=Number(rawTokens);
+  const clamped=Math.max(TIER_MIN_TOKENS,Math.min(TIER_MAX_TOKENS,Math.round((Number.isFinite(n)?n:TIER_DEFAULT_TOKENS)/TIER_STEP_TOKENS)*TIER_STEP_TOKENS));
+  const steps=clamped/TIER_STEP_TOKENS;
+  const discount=TIER_MAX_DISCOUNT*(clamped-TIER_MIN_TOKENS)/(TIER_MAX_TOKENS-TIER_MIN_TOKENS);
+  const stars=Math.ceil(steps*t.baseRate*(1-discount));
+  const pct=discount*100;
+  const discLabel=pct>0.01?('-'+(Math.abs(pct-Math.round(pct))<0.05?Math.round(pct):pct.toFixed(1))+'%'):'';
+  return {tier:t.id,title:t.title,tokens:clamped,stars:stars,discount:discount,discLabel:discLabel};
+}
+function getActiveTier(){
+  try{
+    if(typeof WAL==='object'&&WAL&&WAL.data&&WAL.data.tier)return normTier(WAL.data.tier);
+    if(typeof S==='object'&&S&&S.providers&&S.providers.managed&&S.providers.managed.credits&&S.providers.managed.credits.tier){
+      return normTier(S.providers.managed.credits.tier);
+    }
+  }catch(e){}
+  return 'basic';
+}
+function tierBadgeHtml(tier,cls){
+  const k=normTier(tier);
+  const label=k==='ultra'?'Ultra':(k==='pro'?'Pro':'Basic');
+  const extra=cls?(' '+cls):'';
+  if(k==='basic'){
+    return '<span class="tier-word tier-basic'+extra+'">'+label+'</span>';
+  }
+  if(k==='pro'){
+    return '<span class="tier-word tier-pro'+extra+'">'+
+      '<span class="tw-extrude" aria-hidden="true">'+label+'</span>'+
+      '<span class="tw-face">'+label+'</span>'+
+    '</span>';
+  }
+  return '<span class="tier-word tier-ultra'+extra+'">'+
+    '<span class="tw-glow" aria-hidden="true"></span>'+
+    '<span class="tw-extrude" aria-hidden="true">'+label+'</span>'+
+    '<span class="tw-face">'+label+'</span>'+
+    '<span class="tw-sp sp1" aria-hidden="true">✦</span>'+
+    '<span class="tw-sp sp2" aria-hidden="true">✦</span>'+
+    '<span class="tw-sp sp3" aria-hidden="true">✦</span>'+
+    '<span class="tw-sp sp4" aria-hidden="true">✦</span>'+
+  '</span>';
+}
+const INF_SVG='<svg class="inf-svg" viewBox="0 0 36 18" fill="none" aria-hidden="true"><path d="M9.5 14.2C6.4 14.2 4 11.9 4 9s2.4-5.2 5.5-5.2c3.2 0 5.7 2.5 8.5 5.2 2.8 2.7 5.3 5.2 8.5 5.2 3.1 0 5.5-2.3 5.5-5.2S29.6 3.8 26.5 3.8c-3.2 0-5.7 2.5-8.5 5.2-2.8 2.7-5.3 5.2-8.5 5.2Z" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function infinityBadgeHtml(cls){
+  const extra=cls?(' '+cls):'';
+  return '<span class="tier-word tier-bh'+extra+'" aria-label="Безлимит">'+
+    '<span class="bh-shape-glow" aria-hidden="true">'+INF_SVG+'</span>'+
+    '<span class="bh-core">'+INF_SVG+'</span>'+
+  '</span>';
+}
 /* Записывает разметку, только если она изменилась: фоновое обновление данных не перерисовывает экран и не мигает */
 function setHtml(el,html,fade){
   if(!el)return false;
@@ -34,6 +103,7 @@ const I={
  menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
  chev:'<path d="M6 9l6 6 6-6"/>',
  plus:'<path d="M12 5v14M5 12h14"/>',
+ minus:'<path d="M5 12h14"/>',
  mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
  wave:'<path d="M5 10v4M8.5 7v10M12 4v16M15.5 8v8M19 10.5v3"/>',
  up:'<path d="M12 19V5M5 12l7-7 7 7"/>',
@@ -80,7 +150,11 @@ const I={
  th_stars:'<path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2Z"/>',
  th_rain:'<path d="M7 15a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.2 8.5 3.5 3.5 0 0 1 17 15H7Z"/><path d="M9 18.5l-1 2M15 18.5l-1 2"/>',
  th_v2:'<path d="M12 3 3 7.5 12 12l9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
- th_glass:'<path d="M12 2.8S5.5 9.6 5.5 14.2a6.5 6.5 0 0 0 13 0C18.5 9.6 12 2.8 12 2.8Z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5"/>'
+ th_glass:'<path d="M12 2.8S5.5 9.6 5.5 14.2a6.5 6.5 0 0 0 13 0C18.5 9.6 12 2.8 12 2.8Z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5"/>',
+ wave:'<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>',
+ micOff:'<path d="M9 5a3 3 0 0 1 6 0v5a3 3 0 0 1-.4 1.5M19 10v1a7 7 0 0 1-1.6 4.5M5 10v1a7 7 0 0 0 11 5.7M12 18v4M8 22h8M3 3l18 18"/>',
+ vol:'<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/>',
+ phoneOff:'<path d="M10.7 13.3a16 16 0 0 0 4 4l1.8-1.8a1.5 1.5 0 0 1 1.6-.3c1 .4 2 .6 3.1.7a1.5 1.5 0 0 1 1.3 1.5v2.8a1.5 1.5 0 0 1-1.6 1.5A19.5 19.5 0 0 1 3 4.1 1.5 1.5 0 0 1 4.5 2.5h2.8a1.5 1.5 0 0 1 1.5 1.3c.1 1.1.3 2.1.7 3.1a1.5 1.5 0 0 1-.3 1.6L7.4 10.3"/><path d="M15 3l6 6M21 3l-6 6"/>'
 };
 const ic=(n,s)=>{s=s||22;return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+I[n]+'</svg>'};
 
@@ -94,10 +168,10 @@ const PROVIDERS=[
  {id:'xai',name:'xAI (Grok)',type:'oai',base:'https://api.x.ai/v1',models:['grok-4']},
  {id:'mistral',name:'Mistral',type:'oai',base:'https://api.mistral.ai/v1',models:['mistral-large-latest','mistral-small-latest']},
  {id:'groq',name:'Groq',type:'oai',base:'https://api.groq.com/openai/v1',models:['llama-3.3-70b-versatile']},
- {id:'custom',name:'Свой endpoint 1',type:'oai',base:'',models:[],custom:true},
- {id:'custom2',name:'Свой endpoint 2',type:'oai',base:'',models:[],custom:true},
- {id:'custom3',name:'Свой endpoint 3',type:'oai',base:'',models:[],custom:true},
- {id:'custom4',name:'Свой endpoint 4',type:'oai',base:'',models:[],custom:true},
+ {id:'custom',name:'Endpoint 1',type:'oai',base:'',models:[],custom:true},
+ {id:'custom2',name:'Endpoint 2',type:'oai',base:'',models:[],custom:true},
+ {id:'custom3',name:'Endpoint 3',type:'oai',base:'',models:[],custom:true},
+ {id:'custom4',name:'Endpoint 4',type:'oai',base:'',models:[],custom:true},
  /* скрытый системный слот: заполняется только кодом быстрой настройки, ключ хранится на сервере и в браузер не попадает */
  {id:'managed',name:'Системный',type:'oai',base:'',models:[],hidden:true,managed:true}
 ];
@@ -112,10 +186,14 @@ const APP_LINK='https://t.me/Ghataimodel_bot';   // если у Mini App ест�
 const DEFAULT_SYSTEM='';   // по умолчанию базового промпта нет; его задаёт администратор на сервере
 let remoteSystem=null,isAdmin=false,unreadFeedback=0;   // базовый промпт с сервера, признак администратора и число новых отзывов
 let adminNotify={req:true,rev:true};
+let serverVoice={enabled:false,stt:false,tts:false,stt_label:'',tts_label:'',stt_credits:0,tts_per_100_credits:0};
+let voiceMode=false;
+const VOICE_SYSTEM_ADDON='Ты сейчас в живом голосовом звонке. Отвечай ОЧЕНЬ кратко: максимум 1–3 коротких разговорных предложения (до 45 слов), сразу по сути, без длинных вступлений, без списков, таблиц, markdown и звёздочек — текст сразу озвучивается вслух. Если вопрос объёмный, дай краткую суть и спроси, рассказать ли подробнее.';
 const sysPrompt=()=>{
   const base=remoteSystem!==null?remoteSystem:DEFAULT_SYSTEM;
   const u=(S.system||'').trim();
-  return (base+(u?'\n\n'+u:'')).trim();
+  const v=voiceMode?VOICE_SYSTEM_ADDON:'';
+  return [base,u,v].filter(Boolean).join('\n\n').trim();
 };
 let configLoaded=false,configInFlight=null;
 function loadConfig(){
@@ -132,6 +210,7 @@ function loadConfig(){
       isAdmin=!!j.admin;
       if(typeof j.unread_feedback==='number')unreadFeedback=Math.max(0,j.unread_feedback);
       if(j.admin_notify&&typeof j.admin_notify==='object')adminNotify={req:j.admin_notify.req!==false,rev:j.admin_notify.rev!==false};
+      if(j.voice&&typeof j.voice==='object')serverVoice=Object.assign({},serverVoice,j.voice);
       if('seasonal_theme' in j&&typeof applySeasonalTheme==='function')applySeasonalTheme(j.seasonal_theme||null,true);
       syncFbBadges();
       if(typeof syncNotifySw==='function')syncNotifySw();
@@ -637,12 +716,22 @@ async function cloudJson(method,path,body){
   return j;
 }
 /* запрос к провайдеру через воркер: ключ подставляется на сервере */
-function managedFetch(op,model,body,signal){
+function managedFetch(op,model,body,signal,vturn){
   if(!tg||!tg.initData)return Promise.reject(needTg());
   const h={'X-Telegram-Init-Data':tg.initData},hasBody=body!==undefined;
   if(hasBody)h['Content-Type']='application/json';
-  return fetch(CLOUD_API+'/managed/proxy?op='+op+(model?'&model='+encodeURIComponent(model):''),
+  const q='?op='+op+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'');
+  return fetch(CLOUD_API+'/managed/proxy'+q,
     {method:'POST',signal:signal,headers:h,body:hasBody?body:undefined});
+}
+function voiceApiFetch(path,body,signal){
+  if(!tg||!tg.initData)return Promise.reject(needTg());
+  return fetch(CLOUD_API+path,{
+    method:'POST',
+    signal:signal,
+    headers:{'X-Telegram-Init-Data':tg.initData,'Content-Type':'application/json'},
+    body:body
+  });
 }
 /* ---------- экран синхронизации ключей при запуске ---------- */
 let bootT=Date.now(),bootHideT=0;
