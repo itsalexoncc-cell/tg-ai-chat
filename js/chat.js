@@ -1487,7 +1487,7 @@ async function generate(opts){
         const body={model:model,input:input,tools:[{type:'web_search'}],stream:true};
         if(sysPrompt())body.instructions=sysPrompt();
         if(opts.voice&&!g.noVoiceFast&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning={effort:'low'};
-        const res=mg?await managedFetch('responses',model,JSON.stringify(body),signal)
+        const res=mg?await managedFetch('responses',model,JSON.stringify(body),signal,opts.voiceTurn)
           :await fetch(base+'/responses',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
@@ -1525,7 +1525,7 @@ async function generate(opts){
         });
         const body={model:model,inputs:inputs,tools:[{type:'web_search'}],store:false,stream:true};
         if(sysPrompt())body.instructions=sysPrompt();
-        const res=mg?await managedFetch('conversations',model,JSON.stringify(body),signal)
+        const res=mg?await managedFetch('conversations',model,JSON.stringify(body),signal,opts.voiceTurn)
           :await fetch(base+'/conversations',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json','Accept':'text/event-stream'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
@@ -1587,7 +1587,7 @@ async function generate(opts){
           if(p.id==='openrouter'||/openrouter\.ai/i.test(base))body.reasoning={effort:g.voiceReasoningLow?'low':'none',exclude:true};
           else if(p.id==='openai'&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning_effort='low';
         }
-        const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal)
+        const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn)
           :await fetch(base+'/chat/completions',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
@@ -1631,7 +1631,7 @@ async function generate(opts){
         const body={model:model,max_tokens:Math.max(256,+S.maxTokens||4096),messages:wh,stream:true};
         if(sysPrompt())body.system=sysPrompt();
         if(activeWm==='anthropic')body.tools=[{type:'web_search_20250305',name:'web_search',max_uses:5}];
-        const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
+        const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
           headers:{'Content-Type':'application/json','x-api-key':c.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
         await sse(res,j=>{
@@ -1664,7 +1664,7 @@ async function generate(opts){
           body.generationConfig.thinkingConfig={thinkingBudget:/pro/i.test(model)?128:0};
         }
         if(sysPrompt())body.systemInstruction={parts:[{text:sysPrompt()}]};
-        const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
+        const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
           {method:'POST',signal:signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
         await sse(res,j=>{

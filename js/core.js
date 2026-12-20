@@ -34,6 +34,7 @@ const I={
  menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
  chev:'<path d="M6 9l6 6 6-6"/>',
  plus:'<path d="M12 5v14M5 12h14"/>',
+ minus:'<path d="M5 12h14"/>',
  mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
  wave:'<path d="M5 10v4M8.5 7v10M12 4v16M15.5 8v8M19 10.5v3"/>',
  up:'<path d="M12 19V5M5 12l7-7 7 7"/>',
@@ -646,11 +647,12 @@ async function cloudJson(method,path,body){
   return j;
 }
 /* запрос к провайдеру через воркер: ключ подставляется на сервере */
-function managedFetch(op,model,body,signal){
+function managedFetch(op,model,body,signal,vturn){
   if(!tg||!tg.initData)return Promise.reject(needTg());
   const h={'X-Telegram-Init-Data':tg.initData},hasBody=body!==undefined;
   if(hasBody)h['Content-Type']='application/json';
-  return fetch(CLOUD_API+'/managed/proxy?op='+op+(model?'&model='+encodeURIComponent(model):''),
+  const q='?op='+op+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'');
+  return fetch(CLOUD_API+'/managed/proxy'+q,
     {method:'POST',signal:signal,headers:h,body:hasBody?body:undefined});
 }
 function voiceApiFetch(path,body,signal){

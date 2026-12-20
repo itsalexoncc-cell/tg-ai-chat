@@ -256,16 +256,16 @@
 .sc .tile{border-radius:50%}
 
 /* Вдавленные поля внутри карточек + фокус-кольца */
-.search,.pvb input,.pvb textarea,.gb input,.gb textarea,.gb select,.dcard input,.fb-ta,.fin-inrow input{
+.search,.pvb input,.pvb textarea,.gb input,.gb textarea,.gb select,.dcard input,.dcard select,.fb-ta,.fin-inrow input{
   background:var(--deb-bg);box-shadow:var(--deb-sh);
   transition:box-shadow .16s ease,background-color .16s ease;
 }
-.search,.pvb input,.gb input,.gb select,.dcard input,.fin-inrow input{border-radius:999px}
+.search,.pvb input,.gb input,.gb select,.dcard input,.dcard select,.fin-inrow input{border-radius:999px}
 .pvb textarea,.gb textarea,.fb-ta{border-radius:22px}
 :root:not([data-season]) .search:focus-within,
 :root:not([data-season]) .pvb input:focus,:root:not([data-season]) .pvb textarea:focus,
 :root:not([data-season]) .gb input:focus,:root:not([data-season]) .gb textarea:focus,:root:not([data-season]) .gb select:focus,
-:root:not([data-season]) .dcard input:focus,:root:not([data-season]) .fb-ta:focus,
+:root:not([data-season]) .dcard input:focus,:root:not([data-season]) .dcard select:focus,:root:not([data-season]) .fb-ta:focus,
 :root:not([data-season]) .fin-inrow input:focus{
   box-shadow:var(--v2-focus);
 }
@@ -398,9 +398,9 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   animation:finDialogIn .24s cubic-bezier(.2,.8,.2,1) both;will-change:transform,opacity}
 #pop.on .pcard{transform-origin:top right;animation:popIn .28s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity}
 
-/* ===== Кнопки-иконки с корзиной: ровно по центру ===== */
-.btn.sm.pk-dl,.btn.sm.rc-del,.btn.sm.rc-tr{padding:0!important;display:grid;place-items:center;line-height:0;min-width:0}
-.btn.sm.pk-dl,.btn.sm.rc-del{width:30px;height:30px}
+/* ===== Кнопки-иконки: ровно по центру ===== */
+.btn.sm.pk-dl,.btn.sm.rc-del,.btn.sm.rc-ico,.btn.sm.rc-tr{padding:0!important;display:grid;place-items:center;line-height:0;min-width:0}
+.btn.sm.pk-dl,.btn.sm.rc-del,.btn.sm.rc-ico{width:30px;height:30px}
 .btn.sm.rc-tr{width:28px;height:28px}
 
 /* ===== Вкладки закреплены вместе с заголовком страницы ===== */
@@ -701,7 +701,8 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #fbPage .gb input,#fbPage .gb select,
 #finPage .fin-inrow input,#finPage .gb input,
 #relPage .gb input,#relPage .gb select,#relPage .attach-btn,
-:root[data-admin-open="1"] .dcard input{
+:root[data-admin-open="1"] .dcard input,
+:root[data-admin-open="1"] .dcard select{
   border-radius:999px;
   transition:box-shadow .16s ease,background-color .16s ease;
 }
@@ -722,6 +723,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #finPage .fin-inrow input:focus,#finPage .gb input:focus,#finPage .gb textarea:focus,
 #relPage .gb input:focus,#relPage .gb textarea:focus,#relPage .gb select:focus,
 :root[data-admin-open="1"] .dcard input:focus,
+:root[data-admin-open="1"] .dcard select:focus,
 :root[data-admin-open="1"] .fb-ta:focus{
   box-shadow:var(--base-focus);
 }

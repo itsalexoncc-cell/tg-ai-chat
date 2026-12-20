@@ -654,9 +654,10 @@ function renderTxList(list){
       }
       const amt=Math.abs(Number(tx.amount)||0);
       const inT=Number(meta.in)||0,outT=Number(meta.out)||0;
+      const vCr=(Number(meta.voice_stt)||0)+(Number(meta.voice_tts)||0);
       g.credits+=amt;g.inTok+=inT;g.outTok+=outT;g.count++;
       if((Number(tx.created_at)||0)>g.ts)g.ts=Number(tx.created_at)||0;
-      g.items.push({amt:amt,inTok:inT,outTok:outT,bal:tx.balance_after,ts:tx.created_at});
+      g.items.push({amt:amt,inTok:inT,outTok:outT,vCr:vCr,bal:tx.balance_after,ts:tx.created_at});
     }else{
       rows.push({kind:'tx',tx:tx,ts:Number(tx.created_at)||0});
     }
@@ -667,7 +668,10 @@ function renderTxList(list){
       const totTok=r.inTok+r.outTok;
       const sub=[r.count+' запр.',totTok?(fmt(totTok)+' ток.'):''].filter(Boolean).join(' · ');
       const det=r.items.map(it=>{
-        const io=(it.inTok||it.outTok)?(fmt(it.inTok)+' / '+fmt(it.outTok)+' ток.'):'';
+        const ioParts=[];
+        if(it.inTok||it.outTok)ioParts.push(fmt(it.inTok)+' / '+fmt(it.outTok)+' ток.');
+        if(it.vCr>0)ioParts.push('голос +'+fmtCr(it.vCr));
+        const io=ioParts.join(' · ');
         const balTxt=Number(it.bal)<0?'∞':fmtCr(it.bal);
         return '<div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+(io?'<small>'+esc(io)+'</small>':'')+'</div>'+
           '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></div></div>';

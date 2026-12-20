@@ -4,6 +4,11 @@ import { decoder, logErr, readJson, readLimited, response } from "../core/http.j
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
 import { loadManaged } from "../services/managed.js";
+import { normVoiceTurn, recordTurnSpendTx } from "../services/credits.js";
+
+function cleanSttText(raw) {
+  return String(raw || "").replace(/<\|[^|<>]{1,64}\|>/g, " ").replace(/\s+/g, " ").trim();
+}
 
 const VOICE_CFG_KEY = "voice_billing";
 const TTS_MAX_BODY = 65536;
@@ -156,16 +161,19 @@ async function chargeVoiceCredits(env, userId, credits, unlimited, info) {
       const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
       balAfter = row ? Math.max(0, Number(row.balance) || 0) : 0;
     }
-    const meta = Object.assign({ voice: info.kind, provider: info.provider, model: info.model }, info.meta || {});
-    if (unlimited) meta.unlimited = true;
-    await env.DB.batch([
-      env.DB.prepare(
-        "INSERT INTO usage_logs (id, user_id, provider, model, prompt_tokens, completion_tokens, credits_charged, cost_usd, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'ok', ?)"
-      ).bind(crypto.randomUUID(), userId, info.provider, info.model, info.inUnits || 0, info.outUnits || 0, credits, now),
-      env.DB.prepare(
-        "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, ?, ?, ?)"
-      ).bind(crypto.randomUUID(), userId, -credits, balAfter, JSON.stringify(meta), now)
-    ]);
+    await env.DB.prepare(
+      "INSERT INTO usage_logs (id, user_id, provider, model, prompt_tokens, completion_tokens, credits_charged, cost_usd, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'ok', ?)"
+    ).bind(crypto.randomUUID(), userId, info.provider, info.model, info.inUnits || 0, info.outUnits || 0, credits, now).run();
+
+    await recordTurnSpendTx(env, {
+      userId,
+      turnId: info.turnId || "",
+      credits,
+      balAfter,
+      unlimited,
+      now,
+      part: Object.assign({ kind: info.kind, voice: info.kind, provider: info.provider, model: info.model }, info.meta || {})
+    });
   } catch (e) {
     logErr("voice_charge", e);
   }
@@ -232,6 +240,7 @@ export async function handleVoice(request, env, url, ctx) {
       const audioObj = parsed && parsed.input_audio && typeof parsed.input_audio === "object" ? parsed.input_audio : null;
       const audioData = audioObj && typeof audioObj.data === "string" ? audioObj.data.trim() : "";
       const audioFmt = audioObj && typeof audioObj.format === "string" ? audioObj.format.toLowerCase().replace(/[^a-z0-9]/g, "") : "webm";
+      const turnId = normVoiceTurn(parsed && parsed.turn_id);
       if (!audioData) return response({ error: "Пустая аудиозапись", code: "bad_request" }, 400);
 
       const cost = calcSttCredits(cfg);
@@ -275,11 +284,12 @@ export async function handleVoice(request, env, url, ctx) {
         let transcript = "";
         try {
           const j = await up.json();
-          transcript = (j && j.results && j.results.channels && j.results.channels[0] && j.results.channels[0].alternatives && j.results.channels[0].alternatives[0] && j.results.channels[0].alternatives[0].transcript) || "";
+          transcript = cleanSttText((j && j.results && j.results.channels && j.results.channels[0] && j.results.channels[0].alternatives && j.results.channels[0].alternatives[0] && j.results.channels[0].alternatives[0].transcript) || "");
         } catch {}
         if (cost > 0) {
           const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
             kind: "stt",
+            turnId,
             provider: "voice-deepgram",
             model: "nova-3",
             inUnits: Math.ceil(audioData.length / 1024),
@@ -325,6 +335,7 @@ export async function handleVoice(request, env, url, ctx) {
       if (up.ok && cost > 0) {
         const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
           kind: "stt",
+          turnId,
           provider: providerName,
           model: modelName,
           inUnits: Math.ceil(audioData.length / 1024),
@@ -333,6 +344,28 @@ export async function handleVoice(request, env, url, ctx) {
         });
         if (ctx && ctx.waitUntil) ctx.waitUntil(p);
         else await p;
+      }
+
+      if (up.ok) {
+        const rawText = await up.text();
+        try {
+          const j = JSON.parse(rawText);
+          if (j && typeof j.text === "string") {
+            j.text = cleanSttText(j.text);
+            return response(j, up.status);
+          }
+        } catch {}
+        return new Response(rawText, {
+          status: up.status,
+          headers: {
+            "Content-Type": up.headers.get("Content-Type") || "application/json",
+            "Cache-Control": "no-store",
+            "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+            "Access-Control-Allow-Methods": CORS_METHODS,
+            "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+            "Vary": "Origin"
+          }
+        });
       }
 
       return new Response(up.body, {
@@ -358,6 +391,7 @@ export async function handleVoice(request, env, url, ctx) {
       let parsed = null;
       try { parsed = JSON.parse(decoder.decode(bodyBuf)); } catch {}
       const input = parsed && typeof parsed.input === "string" ? parsed.input.trim().slice(0, 1500) : "";
+      const turnId = normVoiceTurn(parsed && parsed.turn_id);
       if (!input) return response({ error: "Пустой текст для озвучки", code: "bad_request" }, 400);
 
       const cost = calcTtsCredits(cfg, input.length);
@@ -393,6 +427,7 @@ export async function handleVoice(request, env, url, ctx) {
         if (up.ok && cost > 0) {
           const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
             kind: "tts",
+            turnId,
             provider: "voice-deepgram",
             model: dgModel,
             inUnits: input.length,
@@ -453,6 +488,7 @@ export async function handleVoice(request, env, url, ctx) {
       if (up.ok && cost > 0) {
         const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
           kind: "tts",
+          turnId,
           provider: "voice-openrouter",
           model: modelName,
           inUnits: input.length,

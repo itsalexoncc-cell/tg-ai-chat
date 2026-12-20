@@ -45,6 +45,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
   const op = url.searchParams.get("op");
   const isGenOp = op === "chat" || op === "responses" || op === "conversations";
   let model = url.searchParams.get("model") || "";
+  const voiceTurn = url.searchParams.get("vturn") || "";
   let target, init;
   let billing = { enabled: false, hold: 0 };
   let reqChars = 0;
@@ -284,7 +285,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     const settleP = settleUsage(env, {
       userId, hold: billing.hold, unlimited: !!billing.unlimited, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
-      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok"
+      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok", voiceTurn
     });
     if (ctx && ctx.waitUntil) ctx.waitUntil(settleP);
     else await settleP;
@@ -316,7 +317,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     const p = settleUsage(env, {
       userId, hold: billing.hold, unlimited: !!billing.unlimited, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
-      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok"
+      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok", voiceTurn
     });
     if (ctx && ctx.waitUntil) ctx.waitUntil(p);
   };

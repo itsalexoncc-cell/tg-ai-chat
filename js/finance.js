@@ -28,11 +28,13 @@ function renderFinUsers(forceFade){
         return '<div class="fin-u"><div class="fin-u-top"><div class="fin-u-who"><b>'+esc(nm)+'</b><small>'+esc(sub)+'</small></div>'+
           '<div class="fin-u-bal">'+(isInf?'<span class="inf-sym" aria-label="Безлимит">∞</span>':fmtCr(u.balance))+'<small>потр. '+fmt(u.total_spent)+'</small></div></div>'+
           '<div class="rc-acts">'+
-            '<button class="btn pri sm" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="1" data-inf="'+(isInf?'1':'0')+'">+ Начислить</button>'+
-            '<button class="btn sm" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="-1" data-inf="'+(isInf?'1':'0')+'">− Списать</button>'+
-            (u.has_managed?'<button class="btn sm" data-fin="umodels" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'">Модели</button>':'')+
             '<button class="btn sm" data-fin="utx" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'">История</button>'+
-            '<button class="btn dan sm rc-del" data-fin="udel" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" aria-label="Удалить пользователя">'+ic('trash',15)+'</button>'+
+            '<button class="btn pri sm rc-ico" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="1" data-inf="'+(isInf?'1':'0')+'" aria-label="Начислить">'+ic('plus',15)+'</button>'+
+            '<button class="btn sm rc-ico" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="-1" data-inf="'+(isInf?'1':'0')+'" aria-label="Списать">'+ic('minus',15)+'</button>'+
+            '<span class="rc-right">'+
+              '<button class="btn sm rc-ico rc-set" data-fin="umodels" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" aria-label="Настройки подключения">'+ic('set',15)+'</button>'+
+              '<button class="btn dan sm rc-del" data-fin="udel" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" aria-label="Удалить пользователя">'+ic('trash',15)+'</button>'+
+            '</span>'+
           '</div></div>';
       }).join(''));
   setHtml(el,html,forceFade?'force':true);
@@ -445,32 +447,63 @@ async function openUserTxModal(uid,name){
 async function openUserModelsModal(uid,name){
   const d=$('#dlg');if(d.classList.contains('on'))return;
   d.classList.remove('context');
-  d.innerHTML='<div class="dcard fb fin-user-dialog fin-dialog" role="dialog" aria-modal="true"><div class="fb-h"><h4>Модели: '+esc(name)+'</h4><button class="ib" data-um="close">'+ic('x',20)+'</button></div><div id="umBody" class="fin-dialog-content"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
+  d.innerHTML='<div class="dcard fb fin-user-dialog fin-dialog" role="dialog" aria-modal="true"><div class="fb-h"><h4>Настройки: '+esc(name)+'</h4><button class="ib" data-um="close">'+ic('x',20)+'</button></div><div id="umBody" class="fin-dialog-content"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
   d.classList.add('finance-dialog','on');
-  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.oninput=null;d.onkeydown=null;d.style.paddingBottom='';popLayer(close)};
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.oninput=null;d.onchange=null;d.onkeydown=null;d.style.paddingBottom='';popLayer(close)};
   pushLayer(close);
 
-  const st={provider:'',all:[],on:new Set(),filter:''};
+  const st={
+    active:false,
+    provider:'openrouter',origProvider:'',
+    key:'',hasKey:false,keyHint:'',
+    base:'',origBase:'',
+    name:'',origName:'',
+    all:[],origAll:[],on:new Set(),origOn:new Set(),
+    filter:''
+  };
+  const ordered=()=>st.all.filter(m=>st.on.has(m)).concat(st.all.filter(m=>!st.on.has(m)));
   const updHint=()=>{
-    const h=$('#umBody .hint');
+    const h=$('#umCnt');
     if(!h)return;
-    const pObj=PROV[st.provider];
-    h.innerHTML='Провайдер: <b>'+esc((pObj&&pObj.name)||st.provider||'Системный')+'</b> · выбрано <b>'+st.on.size+'</b>';
+    h.textContent='выбрано '+st.on.size+' из '+st.all.length;
+  };
+  const reorderRows=()=>{
+    const list=$('#umBody .mlist');if(!list)return;
+    const scroll=list.scrollTop,byM=new Map();
+    list.querySelectorAll('.mrow').forEach(r=>byM.set(r.dataset.m,r));
+    const frag=document.createDocumentFragment();
+    ordered().forEach(m=>{const r=byM.get(m);if(r)frag.appendChild(r)});
+    list.appendChild(frag);
+    list.scrollTop=scroll;
   };
   const render=()=>{
     const host=$('#umBody');if(!host)return;
-    const pObj=PROV[st.provider];
-    const pTitle=(pObj&&pObj.name)||st.provider||'Системный';
+    const pObj=PROV[st.provider]||PROV.openrouter;
+    const isCustom=!!(pObj&&pObj.custom);
+    const sameProv=st.active&&st.provider===st.origProvider;
+    const keyPh=sameProv&&st.hasKey
+      ?('Сохранён ('+(st.keyHint||'••••')+') — пусто, чтобы не менять')
+      :(isCustom?'API-ключ (если требуется)':'Введите API-ключ');
     const q=st.filter.trim().toLowerCase();
-    const rows=st.all.map(m=>
+    const rows=ordered().map(m=>
       '<div class="mrow'+(st.on.has(m)?' on':'')+'" data-um="tog" data-m="'+esc(m)+'" role="checkbox" aria-checked="'+st.on.has(m)+'"'+(q&&m.toLowerCase().indexOf(q)<0?' hidden':'')+'>'+
         '<span class="cb">'+ic('check',14)+'</span><span class="mt">'+esc(m)+'</span>'+
         '<button class="mx" data-um="del" data-m="'+esc(m)+'" aria-label="Убрать">'+ic('x',14)+'</button>'+
       '</div>'
     ).join('');
     host.innerHTML=
-      '<p class="hint" style="margin:0 2px 8px">Провайдер: <b>'+esc(pTitle)+'</b> · выбрано <b>'+st.on.size+'</b></p>'+
-      '<div class="mbox" style="margin-top:4px">'+
+      '<label style="display:block;margin:2px 0 5px;color:var(--muted);font-size:13px">Провайдер</label>'+
+      '<select id="umProv">'+VISIBLE.map(p=>'<option value="'+p.id+'"'+(p.id===st.provider?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select>'+
+      (isCustom
+        ?'<label style="display:block;margin:0 0 5px;color:var(--muted);font-size:13px">Название (необязательно)</label>'+
+         '<input id="umName" maxlength="40" value="'+esc(st.name)+'" placeholder="Например: Together AI" autocomplete="off">'
+        :'')+
+      '<label style="display:block;margin:0 0 5px;color:var(--muted);font-size:13px">API-ключ</label>'+
+      '<div class="inw"><input type="password" id="umKey" value="'+esc(st.key)+'" placeholder="'+esc(keyPh)+'" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="eye" data-um="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div>'+
+      '<label style="display:block;margin:0 0 5px;color:var(--muted);font-size:13px">Base URL'+(isCustom?' (обязательно)':' (необязательно)')+'</label>'+
+      '<input id="umBase" value="'+esc(st.base)+'" placeholder="'+esc((pObj&&pObj.base)||'https://example.com/v1')+'" autocomplete="off" autocapitalize="off" spellcheck="false">'+
+      '<div style="display:flex;align-items:center;justify-content:space-between;margin:2px 2px 6px"><span style="color:var(--muted);font-size:13px">Модели</span><small id="umCnt" style="color:var(--muted);font-size:12px">выбрано '+st.on.size+' из '+st.all.length+'</small></div>'+
+      '<div class="mbox" style="margin-top:0">'+
         '<div class="mtop">'+
           '<button class="btn" data-um="load" aria-label="Загрузить список моделей">'+ic('download',18)+'<span>Загрузить</span></button>'+
           '<input id="umNew" placeholder="Своя модель" autocapitalize="off" autocomplete="off" spellcheck="false">'+
@@ -481,7 +514,7 @@ async function openUserModelsModal(uid,name){
           :'<div class="mempty">Список пуст. Нажмите «Загрузить», чтобы получить модели провайдера, или добавьте модель вручную.</div>')+
       '</div>'+
       '<label class="fb-anon" style="margin:12px 2px 12px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="umNotify"><span>Уведомить пользователя в боте</span></label>'+
-      '<button class="btn pri cn-b" data-um="save">Сохранить</button>';
+      '<button class="btn pri cn-b" data-um="save">Сохранить настройки</button>';
   };
 
   const addCustom=()=>{
@@ -490,8 +523,30 @@ async function openUserModelsModal(uid,name){
     st.on.add(v);render();hap();
   };
 
+  d.onchange=e=>{
+    if(e.target.id!=='umProv')return;
+    st.provider=e.target.value||'openrouter';
+    st.filter='';
+    if(st.active&&st.provider===st.origProvider){
+      st.base=st.origBase;
+      st.name=st.origName;
+      st.all=st.origAll.slice();
+      st.on=new Set(st.origOn);
+    }else{
+      st.base='';
+      st.name='';
+      const defM=(PROV[st.provider]&&PROV[st.provider].models)||[];
+      st.all=defM.slice();
+      st.on=new Set();
+    }
+    render();hap();
+  };
   d.oninput=e=>{
-    if(e.target.id!=='umFilter')return;
+    const id=e.target.id;
+    if(id==='umKey'){st.key=e.target.value;return}
+    if(id==='umBase'){st.base=e.target.value;return}
+    if(id==='umName'){st.name=e.target.value;return}
+    if(id!=='umFilter')return;
     st.filter=e.target.value;
     e.target.size=Math.max(6,st.filter.length+1);
     const q=st.filter.trim().toLowerCase();
@@ -503,12 +558,16 @@ async function openUserModelsModal(uid,name){
     const b=e.target.closest('[data-um]');if(!b)return;
     const a=b.dataset.um;
     if(a==='close'){close();return}
+    if(a==='eye'){
+      const i=$('#umKey');if(i)i.type=i.type==='password'?'text':'password';
+      return;
+    }
     if(a==='tog'){
       const m=b.dataset.m;
       if(st.on.has(m))st.on.delete(m);else st.on.add(m);
       b.classList.toggle('on',st.on.has(m));
       b.setAttribute('aria-checked',String(st.on.has(m)));
-      updHint();hap();
+      reorderRows();updHint();hap();
     }else if(a==='del'){
       const m=b.dataset.m;
       st.all=st.all.filter(x=>x!==m);st.on.delete(m);
@@ -516,35 +575,69 @@ async function openUserModelsModal(uid,name){
       updHint();hap();
     }else if(a==='add'){addCustom()}
     else if(a==='load'){
+      const pObj=PROV[st.provider];
+      const sameProv=st.active&&st.provider===st.origProvider;
+      const keyVal=st.key.trim(),baseVal=st.base.trim();
+      if(pObj&&pObj.custom&&!/^https:\/\//i.test(baseVal)){infoBox('Укажите Base URL','Для своего endpoint укажите адрес сервиса, начинающийся с https://');return}
+      if(!keyVal&&!(sameProv&&st.hasKey)&&!(pObj&&pObj.custom)){infoBox('Введите API-ключ','Укажите API-ключ выбранного провайдера, чтобы загрузить список моделей.');return}
       b.disabled=true;const sp=b.querySelector('span');if(sp)sp.textContent='Загрузка…';
       try{
-        const j=await upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/managed/models');
+        const j=await upApi('POST','/admin/finance/users/'+encodeURIComponent(uid)+'/managed/models',{provider:st.provider,key:keyVal,base:baseVal});
         const loaded=Array.isArray(j.models)?j.models:[];
         const extra=st.all.filter(m=>loaded.indexOf(m)<0);
         st.all=Array.from(st.on).concat(loaded.filter(m=>!st.on.has(m)),extra.filter(m=>!st.on.has(m)));
         render();toast('Загружено моделей: '+loaded.length);
       }catch(err){b.disabled=false;if(sp)sp.textContent='Загрузить';showError(err,{where:'cloud',title:'Не удалось загрузить модели',noNav:true})}
     }else if(a==='save'){
-      const models=st.all.filter(m=>st.on.has(m));
+      const pObj=PROV[st.provider];
+      const sameProv=st.active&&st.provider===st.origProvider;
+      const keyVal=st.key.trim(),baseVal=st.base.trim(),nameVal=st.name.trim();
+      if(pObj&&pObj.custom&&!/^https:\/\//i.test(baseVal)){infoBox('Укажите Base URL','Для своего endpoint укажите адрес сервиса, начинающийся с https://');return}
+      if(!keyVal&&!(sameProv&&st.hasKey)&&!(pObj&&pObj.custom)){infoBox('Введите API-ключ','Чтобы сменить провайдера или подключить его впервые, вставьте API-ключ.');return}
+      const models=ordered().filter(m=>st.on.has(m));
       if(!models.length){infoBox('Выберите модели','Отметьте галочкой хотя бы одну модель, чтобы пользователь мог продолжать общение.');return}
       const notify=!!($('#umNotify')&&$('#umNotify').checked);
       b.disabled=true;b.textContent='Сохранение…';
       try{
-        await upApi('PUT','/admin/finance/users/'+encodeURIComponent(uid)+'/managed',{models:models,notify:notify});
-        close();hap('medium');toast('Модели обновлены ('+models.length+')');
+        await upApi('PUT','/admin/finance/users/'+encodeURIComponent(uid)+'/managed',{
+          provider:st.provider,
+          key:keyVal,
+          base:baseVal,
+          name:nameVal,
+          models:models,
+          notify:notify
+        });
+        const uItem=(FIN.users||[]).find(x=>String(x.user_id)===String(uid));
+        if(uItem){uItem.has_managed=1;renderFinUsers()}
+        close();hap('medium');toast('Настройки обновлены ('+models.length+' мод.)');
         if(user&&String(user.id)===String(uid)){syncManaged().then(()=>{save();renderTop()}).catch(()=>{})}
-      }catch(err){b.disabled=false;b.textContent='Сохранить';showError(err,{where:'cloud',title:'Не удалось сохранить модели',noNav:true})}
+      }catch(err){b.disabled=false;b.textContent='Сохранить настройки';showError(err,{where:'cloud',title:'Не удалось сохранить настройки',noNav:true})}
     }
   };
 
   try{
     const j=await upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/managed');
-    if(!j.active){close();infoBox('Нет системного подключения','У этого пользователя не активирован промокод — он пользуется своими ключами.');return}
-    st.provider=j.provider||'';
-    const curM=Array.isArray(j.models)?j.models:[];
-    const defM=(PROV[st.provider]&&PROV[st.provider].models)||[];
-    st.all=Array.from(new Set(curM.concat(defM)));
-    st.on=new Set(curM);
+    st.active=!!j.active;
+    if(j.active){
+      st.provider=j.provider||'openrouter';
+      st.origProvider=st.provider;
+      st.hasKey=!!j.has_key;
+      st.keyHint=j.key_hint||'';
+      st.base=j.base||'';
+      st.origBase=st.base;
+      st.name=j.name||'';
+      st.origName=st.name;
+      const curM=Array.isArray(j.models)?j.models:[];
+      const defM=(PROV[st.provider]&&PROV[st.provider].models)||[];
+      st.all=Array.from(new Set(curM.concat(defM)));
+      st.origAll=st.all.slice();
+      st.on=new Set(curM);
+      st.origOn=new Set(curM);
+    }else{
+      st.provider='openrouter';
+      st.all=((PROV.openrouter&&PROV.openrouter.models)||[]).slice();
+      st.on=new Set();
+    }
     render();
   }catch(err){close();showError(err,{where:'cloud',title:'Не удалось загрузить подключение',noNav:true})}
 }

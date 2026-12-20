@@ -186,7 +186,64 @@ export async function getModelPrice(env, model) {
   return { in: 1, out: 1 };
 }
 
-export async function settleUsage(env, { userId, hold, unlimited, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status }) {
+export function normVoiceTurn(raw) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  return /^[a-zA-Z0-9_-]{8,48}$/.test(s) ? s : "";
+}
+
+/* Объединяет списания одного голосового хода (STT + LLM + TTS) в одну строку credit_transactions.
+   Если turnId пустой — создаёт обычную отдельную запись. */
+export async function recordTurnSpendTx(env, { userId, turnId, credits, balAfter, unlimited, now, part }) {
+  const tid = normVoiceTurn(turnId);
+  if (!tid) {
+    const meta = Object.assign({}, part || {});
+    delete meta.kind;
+    if (unlimited) meta.unlimited = true;
+    await env.DB.prepare(
+      "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), userId, -credits, balAfter, JSON.stringify(meta), now).run();
+    return;
+  }
+
+  const txId = "vt:" + userId + ":" + tid;
+  const initMeta = { voice: true };
+  if (unlimited) initMeta.unlimited = true;
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', 0, ?, ?, ?)"
+  ).bind(txId, userId, balAfter, JSON.stringify(initMeta), now).run();
+
+  let curMeta = {};
+  try {
+    const row = await env.DB.prepare("SELECT meta FROM credit_transactions WHERE id = ?").bind(txId).first();
+    if (row && row.meta) curMeta = JSON.parse(row.meta) || {};
+  } catch {}
+
+  const nextMeta = Object.assign({}, curMeta, { voice: true });
+  if (unlimited) nextMeta.unlimited = true;
+
+  if (part && part.kind === "llm") {
+    nextMeta.has_llm = true;
+    nextMeta.provider = part.provider || nextMeta.provider || "";
+    nextMeta.model = part.model || nextMeta.model || "";
+    nextMeta.in = (Number(nextMeta.in) || 0) + (Number(part.in) || 0);
+    nextMeta.out = (Number(nextMeta.out) || 0) + (Number(part.out) || 0);
+    nextMeta.llm_credits = (Number(nextMeta.llm_credits) || 0) + credits;
+  } else if (part && part.kind === "stt") {
+    nextMeta.voice_stt = (Number(nextMeta.voice_stt) || 0) + credits;
+    nextMeta.stt_model = part.model || nextMeta.stt_model || "";
+    if (!nextMeta.has_llm && !nextMeta.model) nextMeta.model = "Голосовой ассистент";
+  } else if (part && part.kind === "tts") {
+    nextMeta.voice_tts = (Number(nextMeta.voice_tts) || 0) + credits;
+    nextMeta.tts_model = part.model || nextMeta.tts_model || "";
+    if (!nextMeta.has_llm && !nextMeta.model) nextMeta.model = "Голосовой ассистент";
+  }
+
+  await env.DB.prepare(
+    "UPDATE credit_transactions SET amount = amount - ?, balance_after = ?, meta = ?, created_at = CASE WHEN created_at > ? THEN created_at ELSE ? END WHERE id = ?"
+  ).bind(credits, balAfter, JSON.stringify(nextMeta), now, now, txId).run();
+}
+
+export async function settleUsage(env, { userId, hold, unlimited, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status, voiceTurn }) {
   try {
     let inTok = Math.max(0, Math.round(Number(promptTokens) || 0));
     let outTok = Math.max(0, Math.round(Number(completionTokens) || 0));
@@ -219,14 +276,19 @@ export async function settleUsage(env, { userId, hold, unlimited, provider, mode
       balAfter = row ? Math.max(0, Number(row.balance) || 0) : 0;
     }
 
-    await env.DB.batch([
-      env.DB.prepare(
-        "INSERT INTO usage_logs (id, user_id, provider, model, prompt_tokens, completion_tokens, credits_charged, cost_usd, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      ).bind(crypto.randomUUID(), userId, String(provider || ""), String(model || ""), inTok, outTok, credits, costUsd, status || "ok", now),
-      env.DB.prepare(
-        "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, ?, ?, ?)"
-      ).bind(crypto.randomUUID(), userId, -credits, balAfter, JSON.stringify(unlimited ? { provider, model, in: inTok, out: outTok, unlimited: true } : { provider, model, in: inTok, out: outTok }), now)
-    ]);
+    await env.DB.prepare(
+      "INSERT INTO usage_logs (id, user_id, provider, model, prompt_tokens, completion_tokens, credits_charged, cost_usd, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), userId, String(provider || ""), String(model || ""), inTok, outTok, credits, costUsd, status || "ok", now).run();
+
+    await recordTurnSpendTx(env, {
+      userId,
+      turnId: voiceTurn,
+      credits,
+      balAfter,
+      unlimited,
+      now,
+      part: { kind: "llm", provider, model, in: inTok, out: outTok }
+    });
   } catch (e) {
     logErr("settleUsage", e);
     await releaseHold(env, userId, hold);

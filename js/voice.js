@@ -45,6 +45,7 @@
 
     // Очередь TTS и текущий ход
     turnId:0,
+    billingTurn:'',
     ttsAbort:null,
     ttsQueue:[],
     playing:false,
@@ -359,17 +360,19 @@
         return;
       }
       const fmt=/mp4|m4a/i.test(mime)?'m4a':(/ogg/i.test(mime)?'ogg':(/wav/i.test(mime)?'wav':'webm'));
+      const turnKey='v'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+      V.billingTurn=turnKey;
       try{
         const ab=await blob.arrayBuffer();
-        const text=await transcribeAudio(ab,fmt,mime);
+        const text=await transcribeAudio(ab,fmt,mime,turnKey);
         if(!V.open||myTurn!==V.turnId)return;
-        const clean=String(text||'').trim();
+        const clean=cleanSttText(text);
         if(!clean||clean.length<2){
           setState('listening','Не расслышал, повторите…');
           setTimeout(()=>{if(V.open&&V.state==='listening'&&!V.recording)setState('listening')},1400);
           return;
         }
-        await handleUserText(clean);
+        await handleUserText(clean,turnKey);
       }catch(e){
         if(!V.open||myTurn!==V.turnId)return;
         const em=(e&&e.message)?e.message:'ошибка распознавания';
@@ -385,6 +388,13 @@
       rec.onstop=finalize;
       try{rec.stop()}catch(e){finalize()}
     }
+  }
+
+  function cleanSttText(raw){
+    return String(raw||'')
+      .replace(/<\|[^|<>]{1,64}\|>/g,' ')
+      .replace(/\s+/g,' ')
+      .trim();
   }
 
   /* ---------- Web Speech fallback (если нет STT API-ключа) ---------- */
@@ -412,7 +422,7 @@
       if(V.srRec!==r)return;
       V.srRec=null;
       if(!V.open||V.state!=='listening')return;
-      const said=V.srText.trim();
+      const said=cleanSttText(V.srText);
       V.srText='';
       V.recording=false;
       if(said)handleUserText(said);
@@ -437,11 +447,11 @@
   }
 
   /* ---------- отправка аудио в STT с авто-переключением при 402/401/403 ---------- */
-  async function callSttBackend(cfg,ab,fmt,mime){
+  async function callSttBackend(cfg,ab,fmt,mime,turnKey){
     let res;
     if(cfg.kind==='server-voice'){
       const b64=abToBase64(ab);
-      res=await voiceApiFetch('/voice/stt',JSON.stringify({input_audio:{data:b64,format:fmt}}));
+      res=await voiceApiFetch('/voice/stt',JSON.stringify({input_audio:{data:b64,format:fmt},turn_id:turnKey||''}));
     }else if(cfg.kind==='managed-or'||cfg.kind==='managed-oai'){
       const b64=abToBase64(ab);
       const body=JSON.stringify({model:cfg.model,input_audio:{data:b64,format:fmt},language:'ru'});
@@ -479,7 +489,7 @@
     return (j&&typeof j.text==='string')?j.text:'';
   }
 
-  async function transcribeAudio(ab,fmt,mime){
+  async function transcribeAudio(ab,fmt,mime,turnKey){
     const chain=V.sttChain&&V.sttChain.length?V.sttChain:(V.sttCfg?[V.sttCfg]:[]);
     if(!chain.length)throw new Error('STT не настроен');
     let lastErr=null;
@@ -492,7 +502,7 @@
         return '';
       }
       try{
-        const text=await callSttBackend(cfg,ab,fmt,mime);
+        const text=await callSttBackend(cfg,ab,fmt,mime,turnKey);
         if(cfg!==V.sttCfg)V.sttCfg=cfg;
         return text;
       }catch(e){
@@ -600,7 +610,7 @@
     try{
       let res;
       if(cfg.kind==='server-voice'){
-        res=await voiceApiFetch('/voice/tts',JSON.stringify({input:text,response_format:'mp3'}),signal);
+        res=await voiceApiFetch('/voice/tts',JSON.stringify({input:text,response_format:'mp3',turn_id:V.billingTurn||''}),signal);
       }else if(cfg.kind==='managed-or'||cfg.kind==='managed-oai'){
         const p={model:cfg.model,input:text,response_format:'mp3'};
         if(isFish)p.voice=DEFAULT_FISH_VOICE;
@@ -731,9 +741,11 @@
   }
 
   /* ---------- отправка распознанного текста в текущий чат + LLM ---------- */
-  async function handleUserText(text){
+  async function handleUserText(text,turnKey){
     if(!V.open)return;
     const myTurn=V.turnId;
+    const bTurn=turnKey||('v'+Date.now().toString(36)+Math.random().toString(36).slice(2,7));
+    V.billingTurn=bTurn;
     V.userText=text;
     V.replyText='';
     V.textBuf='';
@@ -754,6 +766,7 @@
     generate({
       checked:true,
       voice:true,
+      voiceTurn:bTurn,
       onDelta:d=>feedTtsStream(d,myTurn),
       onDone:g=>{
         if(!V.open||myTurn!==V.turnId)return;
