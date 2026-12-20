@@ -83,22 +83,28 @@
     }
     return null;
   }
-  function pickStt(){
+  function buildSttChain(){
+    const list=[],seen=new Set();
+    const add=x=>{const k=x.kind+':'+(x.model||'');if(!seen.has(k)){seen.add(k);list.push(x)}};
     const mp=managedProv();
-    if(mp==='openrouter')return {kind:'managed-or',model:STT_FREE,label:'Transcribe 2 Pro'};
-    const or=S.providers.openrouter;
-    if(or&&or.key)return {kind:'direct-or',key:or.key,base:(or.base||PROV.openrouter.base).replace(/\/+$/,''),model:STT_FREE,label:'Transcribe 2 Pro'};
-    const cor=findCustomByHost(/openrouter\.ai/i);
-    if(cor)return {kind:'direct-or',key:cor.key,base:cor.base.replace(/\/+$/,''),model:STT_FREE,label:'Transcribe 2 Pro'};
-    if(mp==='groq')return {kind:'managed-oai',model:'whisper-large-v3-turbo',label:'Groq Whisper'};
-    if(mp==='openai')return {kind:'managed-oai',model:'whisper-1',label:'OpenAI Whisper'};
+    // Groq Whisper — самый быстрый и бесплатный даже при балансе $0
+    if(mp==='groq')add({kind:'managed-oai',model:'whisper-large-v3-turbo',label:'Groq Whisper'});
     const gq=S.providers.groq||findCustomByHost(/api\.groq\.com/i);
-    if(gq&&gq.key)return {kind:'direct-oai',key:gq.key,base:(gq.base||PROV.groq.base).replace(/\/+$/,''),model:'whisper-large-v3-turbo',label:'Groq Whisper'};
+    if(gq&&gq.key)add({kind:'direct-oai',key:gq.key,base:(gq.base||PROV.groq.base).replace(/\/+$/,''),model:'whisper-large-v3-turbo',label:'Groq Whisper'});
+    // OpenRouter Fish Audio Transcribe 2 Pro (бесплатная модель, но OpenRouter требует >= $0.50 на балансе)
+    if(mp==='openrouter')add({kind:'managed-or',model:STT_FREE,label:'Transcribe 2 Pro'});
+    const or=S.providers.openrouter;
+    if(or&&or.key)add({kind:'direct-or',key:or.key,base:(or.base||PROV.openrouter.base).replace(/\/+$/,''),model:STT_FREE,label:'Transcribe 2 Pro'});
+    const cor=findCustomByHost(/openrouter\.ai/i);
+    if(cor)add({kind:'direct-or',key:cor.key,base:cor.base.replace(/\/+$/,''),model:STT_FREE,label:'Transcribe 2 Pro'});
+    // OpenAI Whisper
+    if(mp==='openai')add({kind:'managed-oai',model:'whisper-1',label:'OpenAI Whisper'});
     const oa=S.providers.openai||findCustomByHost(/api\.openai\.com/i);
-    if(oa&&oa.key)return {kind:'direct-oai',key:oa.key,base:(oa.base||PROV.openai.base).replace(/\/+$/,''),model:'whisper-1',label:'OpenAI Whisper'};
+    if(oa&&oa.key)add({kind:'direct-oai',key:oa.key,base:(oa.base||PROV.openai.base).replace(/\/+$/,''),model:'whisper-1',label:'OpenAI Whisper'});
+    // Встроенная диктовка браузера как последний резерв
     const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-    if(SR)return {kind:'browser',label:'Диктовка'};
-    return null;
+    if(SR)add({kind:'browser',label:'Диктовка'});
+    return list;
   }
   function pickTts(){
     const mp=managedProv();
@@ -451,16 +457,15 @@
     if(V.srRec){const r=V.srRec;V.srRec=null;try{r.abort()}catch(e){}}
   }
 
-  /* ---------- отправка аудио в STT ---------- */
-  async function transcribeAudio(ab,fmt,mime){
-    const cfg=V.sttCfg;
-    if(!cfg)throw new Error('STT не настроен');
-    const b64=abToBase64(ab);
+  /* ---------- отправка аудио в STT с авто-переключением при 402/401/403 ---------- */
+  async function callSttBackend(cfg,ab,fmt,mime){
     let res;
     if(cfg.kind==='managed-or'||cfg.kind==='managed-oai'){
+      const b64=abToBase64(ab);
       const body=JSON.stringify({model:cfg.model,input_audio:{data:b64,format:fmt},language:'ru'});
       res=await managedFetch('stt',cfg.model,body);
     }else if(cfg.kind==='direct-or'){
+      const b64=abToBase64(ab);
       res=await fetch(cfg.base+'/audio/transcriptions',{
         method:'POST',
         headers:{'Content-Type':'application/json',Authorization:'Bearer '+cfg.key},
@@ -480,10 +485,49 @@
     if(!res.ok){
       let msg='HTTP '+res.status;
       try{const j=await res.json();msg=(j.error&&(j.error.message||j.error))||j.message||msg}catch(e){}
-      throw new Error(msg);
+      const err=new Error(msg);
+      err.status=res.status;
+      throw err;
     }
     const j=await res.json();
     return (j&&typeof j.text==='string')?j.text:'';
+  }
+
+  async function transcribeAudio(ab,fmt,mime){
+    const chain=V.sttChain&&V.sttChain.length?V.sttChain:(V.sttCfg?[V.sttCfg]:[]);
+    if(!chain.length)throw new Error('STT не настроен');
+    let lastErr=null;
+    for(let i=0;i<chain.length;i++){
+      const cfg=chain[i];
+      if(cfg.kind==='browser'){
+        // переключаемся на браузерную диктовку со следующего хода
+        V.sttCfg=cfg;
+        V.sttChain=[cfg];
+        if(V.badgeEl&&V.ttsCfg)V.badgeEl.textContent=cfg.label+' · '+V.ttsCfg.label;
+        toast('Переключено на встроенную диктовку');
+        return '';
+      }
+      try{
+        const text=await callSttBackend(cfg,ab,fmt,mime);
+        if(cfg!==V.sttCfg){
+          V.sttCfg=cfg;
+          if(V.badgeEl&&V.ttsCfg)V.badgeEl.textContent=cfg.label+' · '+V.ttsCfg.label;
+        }
+        return text;
+      }catch(e){
+        lastErr=e;
+        if(e&&(e.status===402||e.status===401||e.status===403)){
+          // убираем неработающий провайдер из цепочки и пробуем следующий
+          chain.splice(i,1);i--;
+          continue;
+        }
+        throw e;
+      }
+    }
+    if(lastErr&&/0\.50|balance.*audio/i.test(lastErr.message||'')){
+      throw new Error('OpenRouter требует минимум $0.50 на балансе для аудио (сами free-модели бесплатны). Пополните OpenRouter от $0.50 или добавьте бесплатный ключ Groq в настройках.');
+    }
+    throw lastErr||new Error('Не удалось распознать речь');
   }
 
   /* ---------- очистка markdown и нарезка предложений для TTS ---------- */
@@ -868,7 +912,8 @@
       return;
     }
 
-    const sttCfg=pickStt();
+    const sttChain=buildSttChain();
+    const sttCfg=sttChain[0]||null;
     if(!sttCfg){
       infoBox('Голосовой режим недоступен','Подключите OpenRouter, OpenAI или Groq (или откройте приложение в браузере с поддержкой микрофона).');
       return;
@@ -894,6 +939,7 @@
     V.open=true;
     voiceMode=true;
     V.muted=false;
+    V.sttChain=sttChain;
     V.sttCfg=sttCfg;
     V.ttsCfg=ttsCfg;
     V.ttsErrShown=false;
