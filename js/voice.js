@@ -107,22 +107,27 @@
     if(SR)add({kind:'browser',label:'Диктовка'});
     return list;
   }
-  function pickTts(){
+  function buildTtsChain(){
+    const list=[],seen=new Set();
+    const add=x=>{const k=x.kind+':'+(x.model||'');if(!seen.has(k)){seen.add(k);list.push(x)}};
     // 1. Свои API-ключи пользователя (личный аккаунт)
     const or=S.providers.openrouter;
-    if(or&&or.key)return {kind:'direct-or',key:or.key,base:(or.base||PROV.openrouter.base).replace(/\/+$/,''),model:TTS_FREE,label:'S3 Pro'};
+    if(or&&or.key)add({kind:'direct-or',key:or.key,base:(or.base||PROV.openrouter.base).replace(/\/+$/,''),model:TTS_FREE,label:'S3 Pro'});
     const cor=findCustomByHost(/openrouter\.ai/i);
-    if(cor)return {kind:'direct-or',key:cor.key,base:cor.base.replace(/\/+$/,''),model:TTS_FREE,label:'S3 Pro'};
+    if(cor)add({kind:'direct-or',key:cor.key,base:cor.base.replace(/\/+$/,''),model:TTS_FREE,label:'S3 Pro'});
     const oa=S.providers.openai||findCustomByHost(/api\.openai\.com/i);
-    if(oa&&oa.key)return {kind:'direct-oai',key:oa.key,base:(oa.base||PROV.openai.base).replace(/\/+$/,''),model:'gpt-4o-mini-tts',label:'OpenAI Voice'};
+    if(oa&&oa.key)add({kind:'direct-oai',key:oa.key,base:(oa.base||PROV.openai.base).replace(/\/+$/,''),model:'gpt-4o-mini-tts',label:'OpenAI Voice'});
     // 2. Серверный ключ воркера со списанием VEYRA Credits
     if(typeof serverVoice==='object'&&serverVoice&&serverVoice.tts){
-      return {kind:'server-voice',model:'server-tts',label:(serverVoice.tts_label||'S3 Pro')+' · Credits'};
+      add({kind:'server-voice',model:'server-tts',label:(serverVoice.tts_label||'S3 Pro')+' · Credits'});
+    }else{
+      const mp=managedProv();
+      if(mp==='openrouter')add({kind:'managed-or',model:TTS_FREE,label:'S3 Pro'});
+      else if(mp==='openai')add({kind:'managed-oai',model:'gpt-4o-mini-tts',label:'OpenAI Voice'});
     }
-    const mp=managedProv();
-    if(mp==='openrouter')return {kind:'managed-or',model:TTS_FREE,label:'S3 Pro'};
-    if(mp==='openai')return {kind:'managed-oai',model:'gpt-4o-mini-tts',label:'OpenAI Voice'};
-    return {kind:'browser',label:'Голос устройства'};
+    // 3. Встроенный голос устройства как последний резерв
+    add({kind:'browser',label:'Голос устройства'});
+    return list;
   }
 
   function pickRecorderMime(){
@@ -509,7 +514,8 @@
         lastErr=e;
         // если закончились VEYRA Credits на серверном голосе — сразу сообщаем, не скрываем ошибку
         if(cfg.kind==='server-voice'&&e&&e.code==='no_credits')throw e;
-        if(e&&(e.status===402||e.status===401||e.status===403)){
+        const msg=String((e&&e.message)||'');
+        if(e&&(e.status===402||e.status===401||e.status===403||e.status===429||/no credits|insufficient|quota|billing|balance/i.test(msg))){
           chain.splice(i,1);i--;
           continue;
         }
@@ -593,60 +599,82 @@
   }
 
   async function fetchTtsAudio(text,turnId){
-    const cfg=V.ttsCfg;
-    if(!cfg||cfg.kind==='browser')return {browser:true,text:text};
+    const chain=V.ttsChain&&V.ttsChain.length?V.ttsChain:(V.ttsCfg?[V.ttsCfg]:[{kind:'browser',label:'Голос устройства'}]);
     const signal=V.ttsAbort?V.ttsAbort.signal:undefined;
-    const isFish=/fish-audio/i.test(cfg.model||'');
-    const sendDirectOr=async(withVoice)=>{
-      const p={model:cfg.model,input:text,response_format:'mp3'};
-      if(withVoice&&isFish)p.voice=DEFAULT_FISH_VOICE;
-      return fetch(cfg.base+'/audio/speech',{
-        method:'POST',
-        signal:signal,
-        headers:{'Content-Type':'application/json',Authorization:'Bearer '+cfg.key},
-        body:JSON.stringify(p)
-      });
-    };
-    try{
-      let res;
-      if(cfg.kind==='server-voice'){
-        res=await voiceApiFetch('/voice/tts',JSON.stringify({input:text,response_format:'mp3',turn_id:V.billingTurn||''}),signal);
-      }else if(cfg.kind==='managed-or'||cfg.kind==='managed-oai'){
-        const p={model:cfg.model,input:text,response_format:'mp3'};
-        if(isFish)p.voice=DEFAULT_FISH_VOICE;
-        res=await managedFetch('tts',cfg.model,JSON.stringify(p),signal);
-        if(res.status===400&&p.voice){
-          delete p.voice;
-          res=await managedFetch('tts',cfg.model,JSON.stringify(p),signal);
-        }
-      }else{
-        res=await sendDirectOr(true);
-        if(res.status===400&&isFish)res=await sendDirectOr(false);
-      }
-      if(!res.ok){
-        let errTxt='HTTP '+res.status,code='';
-        try{const j=await res.json();errTxt=(j.error&&(j.error.message||j.error))||j.message||errTxt;code=j.code||''}catch(e){}
-        if(!V.ttsErrShown){
+    let lastErr='',lastLbl='';
+    for(let i=0;i<chain.length;i++){
+      const cfg=chain[i];
+      if(!cfg||cfg.kind==='browser'){
+        V.ttsCfg=cfg||{kind:'browser',label:'Голос устройства'};
+        if(lastErr&&!V.ttsErrShown){
           V.ttsErrShown=true;
-          toast('Озвучка ('+cfg.label+'): '+errTxt.slice(0,95));
+          toast('Озвучка ('+lastLbl+'): '+lastErr.slice(0,95));
         }
         return {browser:true,text:text};
       }
-      if(cfg.kind==='server-voice'&&typeof loadWallet==='function'){
-        try{if(typeof WAL==='object'&&WAL)WAL.ts=0;setTimeout(()=>loadWallet(true).catch(()=>{}),450)}catch(e){}
+      const isFish=/fish-audio/i.test(cfg.model||'');
+      const sendDirectOr=async(withVoice)=>{
+        const p={model:cfg.model,input:text,response_format:'mp3'};
+        if(withVoice&&isFish)p.voice=DEFAULT_FISH_VOICE;
+        return fetch(cfg.base+'/audio/speech',{
+          method:'POST',
+          signal:signal,
+          headers:{'Content-Type':'application/json',Authorization:'Bearer '+cfg.key},
+          body:JSON.stringify(p)
+        });
+      };
+      try{
+        let res;
+        if(cfg.kind==='server-voice'){
+          res=await voiceApiFetch('/voice/tts',JSON.stringify({input:text,response_format:'mp3',turn_id:V.billingTurn||''}),signal);
+        }else if(cfg.kind==='managed-or'||cfg.kind==='managed-oai'){
+          const p={model:cfg.model,input:text,response_format:'mp3'};
+          if(isFish)p.voice=DEFAULT_FISH_VOICE;
+          res=await managedFetch('tts',cfg.model,JSON.stringify(p),signal);
+          if(res.status===400&&p.voice){
+            delete p.voice;
+            res=await managedFetch('tts',cfg.model,JSON.stringify(p),signal);
+          }
+        }else{
+          res=await sendDirectOr(true);
+          if(res.status===400&&isFish)res=await sendDirectOr(false);
+        }
+        if(!res.ok){
+          let errTxt='HTTP '+res.status,code='';
+          try{const j=await res.json();errTxt=(j.error&&(j.error.message||j.error))||j.message||errTxt;code=j.code||''}catch(e){}
+          lastErr=errTxt;lastLbl=cfg.label||'TTS';
+          if(cfg.kind!=='server-voice'&&(res.status===401||res.status===402||res.status===403||res.status===429||/no credits|insufficient|quota|billing|balance/i.test(errTxt))){
+            chain.splice(i,1);i--;
+            continue;
+          }
+          if(!V.ttsErrShown){
+            V.ttsErrShown=true;
+            toast('Озвучка ('+lastLbl+'): '+errTxt.slice(0,95));
+          }
+          return {browser:true,text:text};
+        }
+        if(cfg!==V.ttsCfg)V.ttsCfg=cfg;
+        if(cfg.kind==='server-voice'&&typeof loadWallet==='function'){
+          try{if(typeof WAL==='object'&&WAL)WAL.ts=0;setTimeout(()=>loadWallet(true).catch(()=>{}),450)}catch(e){}
+        }
+        const ct=res.headers.get('Content-Type')||'audio/mpeg';
+        const ab=await res.arrayBuffer();
+        if(!V.open||turnId!==V.turnId||!ab.byteLength)return null;
+        return {ab:ab,mime:ct};
+      }catch(e){
+        if(signal&&signal.aborted)return null;
+        lastErr=(e&&e.message)?e.message:'сеть';lastLbl=cfg.label||'TTS';
+        if(cfg.kind!=='server-voice'&&i+1<chain.length){
+          continue;
+        }
+        if(!V.ttsErrShown){
+          V.ttsErrShown=true;
+          toast('Озвучка недоступна: '+lastErr.slice(0,70));
+        }
+        return {browser:true,text:text};
       }
-      const ct=res.headers.get('Content-Type')||'audio/mpeg';
-      const ab=await res.arrayBuffer();
-      if(!V.open||turnId!==V.turnId||!ab.byteLength)return null;
-      return {ab:ab,mime:ct};
-    }catch(e){
-      if(signal&&signal.aborted)return null;
-      if(!V.ttsErrShown){
-        V.ttsErrShown=true;
-        toast('Озвучка недоступна: '+(e&&e.message?e.message.slice(0,70):'сеть'));
-      }
-      return {browser:true,text:text};
     }
+    return {browser:true,text:text};
   }
 
   async function drainTtsQueue(turnId){
@@ -926,7 +954,8 @@
       infoBox('Голосовой режим недоступен','Подключите OpenRouter, OpenAI или Groq (или откройте приложение в браузере с поддержкой микрофона).');
       return;
     }
-    const ttsCfg=pickTts();
+    const ttsChain=buildTtsChain();
+    const ttsCfg=ttsChain[0]||null;
 
     // синхронно разблокируем AudioContext и <audio> внутри клика (обязательно для iOS WKWebView)
     try{
@@ -949,6 +978,7 @@
     V.muted=false;
     V.sttChain=sttChain;
     V.sttCfg=sttCfg;
+    V.ttsChain=ttsChain;
     V.ttsCfg=ttsCfg;
     V.ttsErrShown=false;
     V.userText='';
