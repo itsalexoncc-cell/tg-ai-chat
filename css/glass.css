@@ -794,37 +794,27 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   visibility:hidden!important;
 }
 
-/* Контекстные меню («три точки» у чата, действия под сообщением) в стеклянных/сезонных темах:
-   плотный (непрозрачный) фон в палитре каждой темы, чтобы текст под меню не просвечивал */
-:root[data-season]{
-  --ctx-bg:linear-gradient(160deg,#2b2e44,#1d2031);
-  --ctx-acc:var(--acc,#8b93ff);
-}
-:root[data-season="autumn"]{--ctx-bg:linear-gradient(160deg,#35291f,#241b18)}
-:root[data-season="easter"]{--ctx-bg:linear-gradient(160deg,#2c2a4a,#1c1a2e)}
-:root[data-season="halloween"]{--ctx-bg:linear-gradient(160deg,#291b3c,#150f22)}
-:root[data-season="liquid-glass"]{--ctx-bg:linear-gradient(160deg,#2a2d44,#181a28)}
-:root[data-season="sakura"]{--ctx-bg:linear-gradient(160deg,#42223b,#2a1426)}
-:root[data-season="solstice"]{--ctx-bg:linear-gradient(160deg,#1d3248,#142030)}
-:root[data-season="winter"]{--ctx-bg:linear-gradient(160deg,#17304f,#0f1c32)}
-:root[data-season][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#fbfcff,#eef1fa)}
-:root[data-season="autumn"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#fffaf2,#f8ebdb)}
-:root[data-season="easter"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#faf8ff,#ebf1fb)}
-:root[data-season="halloween"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#f8f2fd,#fdeee2)}
-:root[data-season="liquid-glass"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#ffffff,#e9ecf5)}
-:root[data-season="sakura"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#fff6fa,#fbeaf2)}
-:root[data-season="solstice"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#f4fdfa,#fdf0e3)}
-:root[data-season="winter"][data-theme="light"]{--ctx-bg:linear-gradient(160deg,#f4faff,#dfecfa)}
-
+/* Контекстные меню («три точки» у чата, действия под сообщением) в стеклянных и сезонных темах:
+   эффект Liquid Glass (сильное размытие + полупрозрачная подложка в цвет темы + блик),
+   чтобы сохранялось стекло, но текст под меню не просвечивал и не накладывался */
 :root[data-season]:not([data-admin-open="1"]) #dlg.context .dcard{
-  background:var(--ctx-bg)!important;
-  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
-  box-shadow:0 18px 44px -10px rgba(0,0,0,.70),0 2px 8px rgba(0,0,0,.35),
-    inset 0 0 0 1px color-mix(in srgb,var(--ctx-acc) 32%,rgba(255,255,255,.08))!important;
+  background-color:rgba(20,22,34,.55);
+  background-color:color-mix(in srgb,var(--bg) 52%,transparent);
+  background-image:var(--flt-bg);
+  -webkit-backdrop-filter:blur(28px) saturate(190%) brightness(1.06);
+  backdrop-filter:blur(28px) saturate(190%) brightness(1.06);
+  box-shadow:var(--flt-sh-lg);
 }
 :root[data-season][data-theme="light"]:not([data-admin-open="1"]) #dlg.context .dcard{
-  box-shadow:0 18px 44px -12px rgba(30,41,59,.34),0 2px 8px rgba(30,41,59,.14),
-    inset 0 0 0 1px color-mix(in srgb,var(--ctx-acc) 30%,rgba(30,41,59,.08))!important;
+  background-color:rgba(248,250,255,.48);
+  background-color:color-mix(in srgb,var(--bg) 38%,transparent);
+  background-image:var(--flt-bg);
+  -webkit-backdrop-filter:blur(28px) saturate(185%) brightness(1.03);
+  backdrop-filter:blur(28px) saturate(185%) brightness(1.03);
 }
-:root[data-season]:not([data-admin-open="1"]) #dlg.context .dcard::before,
-:root[data-season]:not([data-admin-open="1"]) #dlg.context .dcard::after{display:none!important}
+@media (prefers-reduced-transparency:reduce){
+  :root[data-season]:not([data-admin-open="1"]) #dlg.context .dcard{
+    background:var(--flt-bg);
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+  }
+}
