@@ -121,7 +121,8 @@ function b64ToUint8(b64) {
   return out;
 }
 
-async function checkCreditsForVoice(env, userId, need) {
+async function checkCreditsForVoice(env, userId, need, isAdmin) {
+  if (isAdmin) return { ok: true, unlimited: true, balance: 0, freeAdmin: true };
   if (need <= 0) return { ok: true, unlimited: false, balance: 0 };
   let row = await env.DB.prepare(
     "SELECT balance, reserved, COALESCE(unlimited, 0) AS unlimited FROM user_balances WHERE telegram_user_id = ?"
@@ -244,7 +245,7 @@ export async function handleVoice(request, env, url, ctx) {
       if (!audioData) return response({ error: "Пустая аудиозапись", code: "bad_request" }, 400);
 
       const cost = calcSttCredits(cfg);
-      const chk = await checkCreditsForVoice(env, a.userId, cost);
+      const chk = await checkCreditsForVoice(env, a.userId, cost, a.isAdmin);
       if (!chk.ok) {
         return response({
           error: "Недостаточно VEYRA Credits для голосового режима. Пополните баланс или добавьте свой API-ключ Groq / OpenRouter.",
@@ -286,7 +287,7 @@ export async function handleVoice(request, env, url, ctx) {
           const j = await up.json();
           transcript = cleanSttText((j && j.results && j.results.channels && j.results.channels[0] && j.results.channels[0].alternatives && j.results.channels[0].alternatives[0] && j.results.channels[0].alternatives[0].transcript) || "");
         } catch {}
-        if (cost > 0) {
+        if (cost > 0 && !chk.freeAdmin) {
           const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
             kind: "stt",
             turnId,
@@ -332,7 +333,7 @@ export async function handleVoice(request, env, url, ctx) {
         return response({ error: "Сервис распознавания речи недоступен", code: "upstream" }, 502);
       }
 
-      if (up.ok && cost > 0) {
+      if (up.ok && cost > 0 && !chk.freeAdmin) {
         const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
           kind: "stt",
           turnId,
@@ -395,7 +396,7 @@ export async function handleVoice(request, env, url, ctx) {
       if (!input) return response({ error: "Пустой текст для озвучки", code: "bad_request" }, 400);
 
       const cost = calcTtsCredits(cfg, input.length);
-      const chk = await checkCreditsForVoice(env, a.userId, cost);
+      const chk = await checkCreditsForVoice(env, a.userId, cost, a.isAdmin);
       if (!chk.ok) {
         return response({
           error: "Недостаточно VEYRA Credits для озвучки. Пополните баланс или добавьте свой ключ OpenRouter.",
@@ -424,7 +425,7 @@ export async function handleVoice(request, env, url, ctx) {
           return response({ error: "Deepgram TTS недоступен", code: "upstream" }, 502);
         }
 
-        if (up.ok && cost > 0) {
+        if (up.ok && cost > 0 && !chk.freeAdmin) {
           const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
             kind: "tts",
             turnId,
@@ -485,7 +486,7 @@ export async function handleVoice(request, env, url, ctx) {
         return response({ error: "Сервис озвучки недоступен", code: "upstream" }, 502);
       }
 
-      if (up.ok && cost > 0) {
+      if (up.ok && cost > 0 && !chk.freeAdmin) {
         const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
           kind: "tts",
           turnId,
