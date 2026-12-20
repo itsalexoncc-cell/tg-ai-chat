@@ -1397,7 +1397,7 @@ async function generate(opts){
   const wm=(ws&&isWebOn(pid,model))?ws.mode:null;
   const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:activeHist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
     status:(wm&&wm!=='native')?'searching':'',webMode:wm,webTier:(wm&&ws&&ws.tier!=='native')?'paid':'',opts:opts,kinds:[],saves:[],err:null,
-    pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,foldSystem:false,
+    pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,foldSystem:false,voiceReasoningLow:false,noVoiceFast:false,
     got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
   G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
   const signal=abort.signal;
@@ -1486,6 +1486,7 @@ async function generate(opts){
           :{role:m.role,content:m.text});
         const body={model:model,input:input,tools:[{type:'web_search'}],stream:true};
         if(sysPrompt())body.instructions=sysPrompt();
+        if(opts.voice&&!g.noVoiceFast&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning={effort:'low'};
         const res=mg?await managedFetch('responses',model,JSON.stringify(body),signal)
           :await fetch(base+'/responses',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
@@ -1582,6 +1583,10 @@ async function generate(opts){
         else if(activeWm==='oai-search')body.web_search_options={};
         else if(activeWm==='deepseek')body.tools=[{type:'deepseek_web_search',name:'deepseek_web_search'},{type:'deepseek_read_url',name:'deepseek_read_url'}];
         else if(activeWm==='groq-browser')body.tools=[{type:'browser_search'}];
+        if(opts.voice&&!g.noVoiceFast){
+          if(p.id==='openrouter'||/openrouter\.ai/i.test(base))body.reasoning={effort:g.voiceReasoningLow?'low':'none',exclude:true};
+          else if(p.id==='openai'&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning_effort='low';
+        }
         const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal)
           :await fetch(base+'/chat/completions',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
@@ -1655,6 +1660,9 @@ async function generate(opts){
           generationConfig:{maxOutputTokens:Math.max(256,+S.maxTokens||4096)}};
         if(/image/i.test(model))body.generationConfig.responseModalities=['TEXT','IMAGE'];   // модели, которые умеют рисовать
         if(activeWm==='gemini')body.tools=[{googleSearch:{}}];
+        if(opts.voice&&!g.noVoiceFast&&/gemini-2\.5|gemini-3/i.test(model)){
+          body.generationConfig.thinkingConfig={thinkingBudget:/pro/i.test(model)?128:0};
+        }
         if(sysPrompt())body.systemInstruction={parts:[{text:sysPrompt()}]};
         const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
           {method:'POST',signal:signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -1753,6 +1761,15 @@ async function generate(opts){
             if(cur===chat)toast('Часть старой переписки сжата под память модели');
             continue;
           }
+        }
+        /* 3.5) Голосовой режим: если модель не позволяет отключить размышление — понижаем до low или убираем параметр */
+        if(opts.voice&&!g.noVoiceFast&&(errKind==='badreq'||/reason|think|budget|effort|mandatory|unsupported|unknown|extra_forbidden/i.test(rawMsg))){
+          if((p.id==='openrouter'||/openrouter\.ai/i.test(base))&&!g.voiceReasoningLow){
+            g.voiceReasoningLow=true;
+            continue;
+          }
+          g.noVoiceFast=true;
+          continue;
         }
         /* 4) Совместимость OpenAI-прокси: отклонение stream_options или роли system */
         if(!g.compatTried&&p.type==='oai'&&errKind==='badreq'){

@@ -8,6 +8,7 @@
 (function(){
   const STT_FREE='fish-audio/transcribe-2-pro:free';
   const TTS_FREE='fish-audio/s3-pro:free';
+  const DEFAULT_FISH_VOICE='6d23d3209d6849e0b24ddae6f734afe9'; // Екатерина (постоянный русский голос Fish Audio)
   const SILENT_WAV='data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
   const V={
@@ -569,7 +570,7 @@
     const ticks=(V.textBuf.match(/```/g)||[]).length;
     if(ticks%2===1)return;
 
-    const minFirst=26,minNext=110,maxLen=240;
+    const minFirst=260,minNext=260,maxLen=420;
     const minNeed=V.firstChunkSent?minNext:minFirst;
 
     while(V.textBuf.length>=minNeed){
@@ -620,20 +621,32 @@
     const cfg=V.ttsCfg;
     if(!cfg||cfg.kind==='browser')return {browser:true,text:text};
     const signal=V.ttsAbort?V.ttsAbort.signal:undefined;
+    const isFish=/fish-audio/i.test(cfg.model||'');
+    const sendDirectOr=async(withVoice)=>{
+      const p={model:cfg.model,input:text,response_format:'mp3'};
+      if(withVoice&&isFish)p.voice=DEFAULT_FISH_VOICE;
+      return fetch(cfg.base+'/audio/speech',{
+        method:'POST',
+        signal:signal,
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+cfg.key},
+        body:JSON.stringify(p)
+      });
+    };
     try{
       let res;
       if(cfg.kind==='server-voice'){
         res=await voiceApiFetch('/voice/tts',JSON.stringify({input:text,response_format:'mp3'}),signal);
       }else if(cfg.kind==='managed-or'||cfg.kind==='managed-oai'){
-        const body=JSON.stringify({model:cfg.model,input:text,response_format:'mp3'});
-        res=await managedFetch('tts',cfg.model,body,signal);
+        const p={model:cfg.model,input:text,response_format:'mp3'};
+        if(isFish)p.voice=DEFAULT_FISH_VOICE;
+        res=await managedFetch('tts',cfg.model,JSON.stringify(p),signal);
+        if(res.status===400&&p.voice){
+          delete p.voice;
+          res=await managedFetch('tts',cfg.model,JSON.stringify(p),signal);
+        }
       }else{
-        res=await fetch(cfg.base+'/audio/speech',{
-          method:'POST',
-          signal:signal,
-          headers:{'Content-Type':'application/json',Authorization:'Bearer '+cfg.key},
-          body:JSON.stringify({model:cfg.model,input:text,response_format:'mp3'})
-        });
+        res=await sendDirectOr(true);
+        if(res.status===400&&isFish)res=await sendDirectOr(false);
       }
       if(!res.ok){
         let errTxt='HTTP '+res.status,code='';

@@ -8,13 +8,15 @@ import { loadManaged } from "../services/managed.js";
 const VOICE_CFG_KEY = "voice_billing";
 const TTS_MAX_BODY = 65536;
 const STT_MAX_BODY = 10 * 1024 * 1024;
+const DEFAULT_FISH_VOICE = "6d23d3209d6849e0b24ddae6f734afe9"; // Екатерина (официальный русский голос-ассистент Fish Audio)
 const DEFAULT_CFG = {
   enabled: true,
   stt_base: 50,
   tts_per_100: 50,
   multiplier: 1,
   tts_model: "fish-audio/s3-pro:free",
-  stt_model: "auto"
+  stt_model: "auto",
+  voice_id: DEFAULT_FISH_VOICE
 };
 
 const ALLOWED_TTS = new Set([
@@ -41,13 +43,15 @@ function normVoiceCfg(raw) {
   };
   const ttsM = typeof o.tts_model === "string" && ALLOWED_TTS.has(o.tts_model.trim()) ? o.tts_model.trim() : DEFAULT_CFG.tts_model;
   const sttM = typeof o.stt_model === "string" && ALLOWED_STT.has(o.stt_model.trim()) ? o.stt_model.trim() : DEFAULT_CFG.stt_model;
+  const rawVid = typeof o.voice_id === "string" ? o.voice_id.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) : DEFAULT_FISH_VOICE;
   return {
     enabled: o.enabled !== false,
     stt_base: Math.round(num(o.stt_base, DEFAULT_CFG.stt_base, 0, 100000)),
     tts_per_100: Math.round(num(o.tts_per_100, DEFAULT_CFG.tts_per_100, 0, 100000)),
     multiplier: Math.round(num(o.multiplier, DEFAULT_CFG.multiplier, 0, 100) * 100) / 100,
     tts_model: ttsM,
-    stt_model: sttM
+    stt_model: sttM,
+    voice_id: rawVid
   };
 }
 
@@ -309,6 +313,8 @@ export async function handleVoice(request, env, url, ctx) {
         input,
         response_format: parsed && (parsed.response_format === "wav" || parsed.response_format === "pcm") ? parsed.response_format : "mp3"
       };
+      const vid = (parsed && typeof parsed.voice === "string" && parsed.voice.trim()) || cfg.voice_id || "";
+      if (vid) payload.voice = vid;
 
       let up;
       try {
@@ -317,6 +323,14 @@ export async function handleVoice(request, env, url, ctx) {
           headers,
           body: JSON.stringify(payload)
         });
+        if (up.status === 400 && payload.voice) {
+          delete payload.voice;
+          up = await fetch("https://openrouter.ai/api/v1/audio/speech", {
+            method: "POST",
+            headers,
+            body: JSON.stringify(payload)
+          });
+        }
       } catch {
         return response({ error: "Сервис озвучки недоступен", code: "upstream" }, 502);
       }

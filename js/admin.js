@@ -1099,59 +1099,89 @@ function toggleThemesAcc(){
 }
 
 const VA={open:false,loaded:false,loading:false,cfg:null,keys:{groq:false,openrouter:false}};
+const VA_DEF_VOICE='6d23d3209d6849e0b24ddae6f734afe9';
+const VA_MULTS=[0,0.5,1,1.5,2,3];
+const VA_STT_OPTS=[
+  {id:'auto',name:'Авто',sub:'Groq Whisper → OpenRouter'},
+  {id:'whisper-large-v3-turbo',name:'Groq Whisper Turbo',sub:'Очень быстрый'},
+  {id:'fish-audio/transcribe-2-pro:free',name:'Transcribe 2 Pro',sub:'OpenRouter · Free'},
+  {id:'fish-audio/transcribe-2-pro',name:'Transcribe 2 Pro',sub:'OpenRouter · Paid'}
+];
+const VA_TTS_OPTS=[
+  {id:'fish-audio/s3-pro:free',name:'Fish Audio S3 Pro',sub:'Free'},
+  {id:'fish-audio/s3-pro',name:'Fish Audio S3 Pro',sub:'Paid · без лимитов'},
+  {id:'fish-audio/s2.1-pro-free:free',name:'Fish Audio S2.1 Pro',sub:'Free'},
+  {id:'fish-audio/s2.1-pro',name:'Fish Audio S2.1 Pro',sub:'Paid'}
+];
 
 function renderVoiceAdmin(){
   const box=$('#uVoiceBody'),curEl=$('#vaAccCur');
   if(!box)return;
   if(!VA.cfg){
-    box.innerHTML='<p class="hint">'+(VA.loading?'Загрузка настроек…':'Нажмите, чтобы загрузить настройки')+'</p>';
+    box.innerHTML='<div class="va-box"><p class="hint" style="margin:2px 0">'+(VA.loading?'Загрузка настроек…':'Нажмите, чтобы загрузить настройки')+'</p></div>';
     return;
   }
   const c=VA.cfg,k=VA.keys||{};
-  if(curEl)curEl.textContent=c.enabled?('×'+c.multiplier):'Выкл';
+  if(curEl)curEl.textContent=!c.enabled?'Выкл':(c.multiplier===0?'×0':'×'+c.multiplier);
   const sttFin=c.multiplier&&c.stt_base?Math.max(1,Math.round(c.stt_base*c.multiplier)):0;
   const ttsFin=c.multiplier&&c.tts_per_100?Math.max(1,Math.round(c.tts_per_100*c.multiplier)):0;
-  box.innerHTML=
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 10px;font-size:12.5px">'+
-      '<span class="cn-chip" style="'+(k.groq?'color:#4ade80;border-color:rgba(74,222,128,.35)':'opacity:.6')+'">VOICE_GROQ_KEY: '+(k.groq?'активен':'не задан')+'</span>'+
-      '<span class="cn-chip" style="'+(k.openrouter?'color:#4ade80;border-color:rgba(74,222,128,.35)':'opacity:.6')+'">VOICE_OPENROUTER_KEY: '+(k.openrouter?'активен':'не задан')+'</span>'+
-    '</div>'+
-    '<div class="ntf-row" style="margin:0 0 12px"><div class="ntf-lbl"><b>Серверный голос для всех</b><small>Работает у тех, кто не указал свои ключи Groq / OpenRouter</small></div>'+
-      '<button class="ntf-sw'+(c.enabled?' on':'')+'" id="vaEnabled" data-u="vatog" role="switch" aria-checked="'+c.enabled+'"><i></i></button></div>'+
-    '<label>База STT (кредитов за 1 фразу)</label>'+
-    '<input type="number" min="0" max="100000" step="1" id="vaSttBase" value="'+c.stt_base+'">'+
-    '<label>База TTS (кредитов за 100 символов)</label>'+
-    '<input type="number" min="0" max="100000" step="1" id="vaTtsBase" value="'+c.tts_per_100+'">'+
-    '<label>Коэффициент списания (0 = бесплатно, 1 = 1×, 2 = 2×)</label>'+
-    '<input type="number" min="0" max="100" step="0.1" id="vaMult" value="'+c.multiplier+'">'+
-    '<p class="hint" id="vaPreview" style="margin:6px 2px 10px">Итого спишется: <b>'+sttFin+'</b> кр. за фразу + <b>'+ttsFin+'</b> кр. за 100 симв. озвучки</p>'+
-    '<label>Модель распознавания (STT)</label>'+
-    '<select id="vaSttModel">'+
-      '<option value="auto"'+(c.stt_model==='auto'?' selected':'')+'>Авто (Groq Whisper → OpenRouter)</option>'+
-      '<option value="whisper-large-v3-turbo"'+(c.stt_model==='whisper-large-v3-turbo'?' selected':'')+'>Groq whisper-large-v3-turbo</option>'+
-      '<option value="whisper-large-v3"'+(c.stt_model==='whisper-large-v3'?' selected':'')+'>Groq whisper-large-v3</option>'+
-      '<option value="fish-audio/transcribe-2-pro:free"'+(c.stt_model==='fish-audio/transcribe-2-pro:free'?' selected':'')+'>OpenRouter Transcribe 2 Pro (free)</option>'+
-      '<option value="fish-audio/transcribe-2-pro"'+(c.stt_model==='fish-audio/transcribe-2-pro'?' selected':'')+'>OpenRouter Transcribe 2 Pro (paid)</option>'+
-    '</select>'+
-    '<label>Модель озвучки (TTS)</label>'+
-    '<select id="vaTtsModel">'+
-      '<option value="fish-audio/s3-pro:free"'+(c.tts_model==='fish-audio/s3-pro:free'?' selected':'')+'>OpenRouter Fish Audio S3 Pro (free)</option>'+
-      '<option value="fish-audio/s3-pro"'+(c.tts_model==='fish-audio/s3-pro'?' selected':'')+'>OpenRouter Fish Audio S3 Pro (paid)</option>'+
-      '<option value="fish-audio/s2.1-pro-free:free"'+(c.tts_model==='fish-audio/s2.1-pro-free:free'?' selected':'')+'>OpenRouter Fish Audio S2.1 Pro (free)</option>'+
-      '<option value="fish-audio/s2.1-pro"'+(c.tts_model==='fish-audio/s2.1-pro'?' selected':'')+'>OpenRouter Fish Audio S2.1 Pro (paid)</option>'+
-    '</select>'+
-    '<button class="btn pri" id="vaSaveBtn" data-u="vasave" style="width:100%;margin-top:12px">Сохранить тарифы</button>';
+  const vid=typeof c.voice_id==='string'?c.voice_id:VA_DEF_VOICE;
 
-  const updPrev=()=>{
-    const sb=Math.max(0,Number($('#vaSttBase').value)||0);
-    const tb=Math.max(0,Number($('#vaTtsBase').value)||0);
+  box.innerHTML=
+    '<div class="va-box">'+
+      '<div class="va-keys">'+
+        '<span class="va-kchip'+(k.groq?' on':'')+'"><i></i>Groq STT: '+(k.groq?'активен':'нет ключа')+'</span>'+
+        '<span class="va-kchip'+(k.openrouter?' on':'')+'"><i></i>OpenRouter TTS: '+(k.openrouter?'активен':'нет ключа')+'</span>'+
+      '</div>'+
+      '<div class="ntf-row va-tog">'+
+        '<div class="ntf-lbl"><b>Серверный голос</b><small>Для пользователей без своих ключей Groq / OpenRouter</small></div>'+
+        '<button class="ntf-sw'+(c.enabled?' on':'')+'" id="vaEnabled" data-u="vatog" role="switch" aria-checked="'+c.enabled+'"><i></i></button>'+
+      '</div>'+
+      '<div class="va-lbl">Быстрый коэффициент</div>'+
+      '<div class="va-chips">'+
+        VA_MULTS.map(m=>'<button type="button" class="va-chip'+(Number(c.multiplier)===m?' on':'')+'" data-u="vamult" data-v="'+m+'">×'+m+'</button>').join('')+
+      '</div>'+
+      '<div class="va-grid">'+
+        '<div class="va-field"><span>STT / фраза</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaSttBase" value="'+c.stt_base+'"></div>'+
+        '<div class="va-field"><span>TTS / 100 симв.</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaTtsBase" value="'+c.tts_per_100+'"></div>'+
+        '<div class="va-field"><span>Коэффициент</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="vaMult" value="'+c.multiplier+'"></div>'+
+      '</div>'+
+      '<div class="va-summary" id="vaPreview">'+
+        '<div><small>Распознавание (1 фраза)</small><b>'+sttFin+' кр.</b></div>'+
+        '<div><small>Озвучка (100 симв.)</small><b>'+ttsFin+' кр.</b></div>'+
+      '</div>'+
+      '<div class="va-lbl">Модель распознавания (STT)</div>'+
+      '<div class="va-opts">'+
+        VA_STT_OPTS.map(o=>'<button type="button" class="va-opt'+(c.stt_model===o.id?' on':'')+'" data-u="vastt" data-v="'+esc(o.id)+'"><b>'+o.name+'</b><small>'+o.sub+'</small></button>').join('')+
+      '</div>'+
+      '<div class="va-lbl">Модель озвучки (TTS)</div>'+
+      '<div class="va-opts">'+
+        VA_TTS_OPTS.map(o=>'<button type="button" class="va-opt'+(c.tts_model===o.id?' on':'')+'" data-u="vatts" data-v="'+esc(o.id)+'"><b>'+o.name+'</b><small>'+o.sub+'</small></button>').join('')+
+      '</div>'+
+      '<div class="va-lbl">ID голоса Fish Audio <span style="opacity:.65;font-weight:400">(один постоянный голос)</span></div>'+
+      '<div class="va-inrow">'+
+        '<input type="text" id="vaVoiceId" value="'+esc(vid)+'" placeholder="ID голоса с fish.audio" autocomplete="off" autocapitalize="off" spellcheck="false">'+
+        '<button type="button" class="btn sm" data-u="vadefvoice">Сброс</button>'+
+      '</div>'+
+      '<button type="button" class="btn pri va-save" id="vaSaveBtn" data-u="vasave">Сохранить</button>'+
+    '</div>';
+
+  const syncFields=()=>{
+    if(!VA.cfg)return;
+    const sb=Math.max(0,Math.round(Number($('#vaSttBase').value)||0));
+    const tb=Math.max(0,Math.round(Number($('#vaTtsBase').value)||0));
     const m=Math.max(0,Number($('#vaMult').value)||0);
+    VA.cfg.stt_base=sb;VA.cfg.tts_per_100=tb;VA.cfg.multiplier=m;
     const sF=m&&sb?Math.max(1,Math.round(sb*m)):0;
     const tF=m&&tb?Math.max(1,Math.round(tb*m)):0;
     const p=$('#vaPreview');
-    if(p)p.innerHTML='Итого спишется: <b>'+sF+'</b> кр. за фразу + <b>'+tF+'</b> кр. за 100 симв. озвучки';
+    if(p)p.innerHTML='<div><small>Распознавание (1 фраза)</small><b>'+sF+' кр.</b></div><div><small>Озвучка (100 симв.)</small><b>'+tF+' кр.</b></div>';
+    box.querySelectorAll('.va-chip').forEach(ch=>ch.classList.toggle('on',Number(ch.dataset.v)===m));
+    if(curEl)curEl.textContent=!VA.cfg.enabled?'Выкл':('×'+m);
   };
-  ['#vaSttBase','#vaTtsBase','#vaMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',updPrev)});
+  ['#vaSttBase','#vaTtsBase','#vaMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncFields)});
+  const vEl=$('#vaVoiceId');
+  if(vEl)vEl.addEventListener('input',()=>{if(VA.cfg)VA.cfg.voice_id=vEl.value.trim()});
 }
 
 async function loadVoiceAdmin(silent){
@@ -1175,11 +1205,12 @@ async function saveVoiceAdmin(btn){
   if(!VA.cfg)return;
   const payload={
     enabled:VA.cfg.enabled!==false,
-    stt_base:Math.max(0,Math.round(Number($('#vaSttBase').value)||0)),
-    tts_per_100:Math.max(0,Math.round(Number($('#vaTtsBase').value)||0)),
-    multiplier:Math.max(0,Number($('#vaMult').value)||0),
-    stt_model:$('#vaSttModel').value||'auto',
-    tts_model:$('#vaTtsModel').value||'fish-audio/s3-pro:free'
+    stt_base:Math.max(0,Math.round(Number(($('#vaSttBase')&&$('#vaSttBase').value)||VA.cfg.stt_base)||0)),
+    tts_per_100:Math.max(0,Math.round(Number(($('#vaTtsBase')&&$('#vaTtsBase').value)||VA.cfg.tts_per_100)||0)),
+    multiplier:Math.max(0,Number(($('#vaMult')&&$('#vaMult').value)||VA.cfg.multiplier)||0),
+    stt_model:VA.cfg.stt_model||'auto',
+    tts_model:VA.cfg.tts_model||'fish-audio/s3-pro:free',
+    voice_id:($('#vaVoiceId')?$('#vaVoiceId').value:(VA.cfg.voice_id||'')).trim()
   };
   if(btn){btn.disabled=true;btn.textContent='Сохранение…'}
   try{
@@ -1193,11 +1224,11 @@ async function saveVoiceAdmin(btn){
       serverVoice.stt_credits=VA.cfg.multiplier&&VA.cfg.stt_base?Math.max(1,Math.round(VA.cfg.stt_base*VA.cfg.multiplier)):0;
       serverVoice.tts_per_100_credits=VA.cfg.multiplier&&VA.cfg.tts_per_100?Math.max(1,Math.round(VA.cfg.tts_per_100*VA.cfg.multiplier)):0;
     }
-    toast('Тарифы голоса сохранены');
+    toast('Настройки голоса сохранены');
     renderVoiceAdmin();
   }catch(e){
     toast('Ошибка сохранения: '+(e&&e.message?e.message:'сбой'));
-    if(btn){btn.disabled=false;btn.textContent='Сохранить тарифы'}
+    if(btn){btn.disabled=false;btn.textContent='Сохранить'}
   }
 }
 
@@ -1217,7 +1248,7 @@ function buildUpd(){
    '<h3>Голосовой ассистент</h3>'+
    '<div class="pv th-acc'+(VA.open?' open':'')+'" id="vaAcc">'+
      '<button class="pvh" data-u="vaacc" aria-expanded="'+VA.open+'" aria-controls="vaPanel">'+
-       '<span class="th-acc-t">Тарифы и списание Credits</span>'+
+       '<span class="th-acc-t">Коэффициент списаний</span>'+
        '<span class="th-acc-cur" id="vaAccCur">…</span>'+
        '<span class="chev">'+ic('chev',18)+'</span>'+
      '</button>'+
@@ -1264,6 +1295,10 @@ $('#updBody').addEventListener('click',async e=>{
   else if(a==='openrelpage')openRelPage('cast');
   else if(a==='vaacc'){hap();toggleVoiceAcc()}
   else if(a==='vatog'){if(VA.cfg){VA.cfg.enabled=!VA.cfg.enabled;hap();renderVoiceAdmin()}}
+  else if(a==='vamult'){if(VA.cfg){VA.cfg.multiplier=Number(b.dataset.v)||0;hap();renderVoiceAdmin()}}
+  else if(a==='vastt'){if(VA.cfg){VA.cfg.stt_model=b.dataset.v||'auto';hap();renderVoiceAdmin()}}
+  else if(a==='vatts'){if(VA.cfg){VA.cfg.tts_model=b.dataset.v||'fish-audio/s3-pro:free';hap();renderVoiceAdmin()}}
+  else if(a==='vadefvoice'){if(VA.cfg){VA.cfg.voice_id=VA_DEF_VOICE;hap();renderVoiceAdmin()}}
   else if(a==='vasave'){hap();saveVoiceAdmin(b)}
   else if(a==='thtog')toggleThemesAcc();
   else if(a==='thref'){hap();loadThemesAdmin(true,false)}
