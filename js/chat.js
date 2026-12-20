@@ -520,7 +520,8 @@ function finishGen(g){
     if(last&&!last.querySelector('.act'))last.insertAdjacentHTML('beforeend',sourcesHtml(msg)+actHtml(msg,true));
     updateSendSpace();
   }
-  if(failed)showGenError(g);
+  if(failed&&!(g.opts&&g.opts.voice))showGenError(g);
+  if(g.opts&&typeof g.opts.onDone==='function'){try{g.opts.onDone(g)}catch(e){}}
 }
 
 /* Остановка в любой момент: и пока идёт запрос, и пока ответ ещё печатается */
@@ -1402,7 +1403,7 @@ async function generate(opts){
   const signal=abort.signal;
   const base=mg?'':(c.base||p.base).replace(/\/+$/,'');
   let uIn=0,uOut=0,got=false,completed=false,filtered=false,W=[];
-  const push=d=>{if(g.stopped)return;msg.content+=d;paint()};
+  const push=d=>{if(g.stopped)return;msg.content+=d;paint();if(opts.onDelta){try{opts.onDelta(d)}catch(e){}}};
   try{
     await Promise.race([configP,new Promise(r=>setTimeout(r,1500))]);
     if(signal.aborted)return;

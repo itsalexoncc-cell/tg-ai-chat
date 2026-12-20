@@ -80,7 +80,11 @@ const I={
  th_stars:'<path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2Z"/>',
  th_rain:'<path d="M7 15a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.2 8.5 3.5 3.5 0 0 1 17 15H7Z"/><path d="M9 18.5l-1 2M15 18.5l-1 2"/>',
  th_v2:'<path d="M12 3 3 7.5 12 12l9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
- th_glass:'<path d="M12 2.8S5.5 9.6 5.5 14.2a6.5 6.5 0 0 0 13 0C18.5 9.6 12 2.8 12 2.8Z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5"/>'
+ th_glass:'<path d="M12 2.8S5.5 9.6 5.5 14.2a6.5 6.5 0 0 0 13 0C18.5 9.6 12 2.8 12 2.8Z"/><path d="M9.5 14.5a2.5 2.5 0 0 0 2.5 2.5"/>',
+ wave:'<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>',
+ micOff:'<path d="M9 5a3 3 0 0 1 6 0v5a3 3 0 0 1-.4 1.5M19 10v1a7 7 0 0 1-1.6 4.5M5 10v1a7 7 0 0 0 11 5.7M12 18v4M8 22h8M3 3l18 18"/>',
+ vol:'<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/>',
+ phoneOff:'<path d="M10.7 13.3a16 16 0 0 0 4 4l1.8-1.8a1.5 1.5 0 0 1 1.6-.3c1 .4 2 .6 3.1.7a1.5 1.5 0 0 1 1.3 1.5v2.8a1.5 1.5 0 0 1-1.6 1.5A19.5 19.5 0 0 1 3 4.1 1.5 1.5 0 0 1 4.5 2.5h2.8a1.5 1.5 0 0 1 1.5 1.3c.1 1.1.3 2.1.7 3.1a1.5 1.5 0 0 1-.3 1.6L7.4 10.3"/><path d="M15 3l6 6M21 3l-6 6"/>'
 };
 const ic=(n,s)=>{s=s||22;return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+I[n]+'</svg>'};
 
@@ -112,10 +116,13 @@ const APP_LINK='https://t.me/Ghataimodel_bot';   // если у Mini App ест�
 const DEFAULT_SYSTEM='';   // по умолчанию базового промпта нет; его задаёт администратор на сервере
 let remoteSystem=null,isAdmin=false,unreadFeedback=0;   // базовый промпт с сервера, признак администратора и число новых отзывов
 let adminNotify={req:true,rev:true};
+let voiceMode=false;
+const VOICE_SYSTEM_ADDON='Ты сейчас в живом голосовом диалоге. Отвечай кратко, естественно и разговорно, без markdown-разметки, звёздочек, списков, таблиц и лишних символов — твой ответ будет сразу озвучен вслух.';
 const sysPrompt=()=>{
   const base=remoteSystem!==null?remoteSystem:DEFAULT_SYSTEM;
   const u=(S.system||'').trim();
-  return (base+(u?'\n\n'+u:'')).trim();
+  const v=voiceMode?VOICE_SYSTEM_ADDON:'';
+  return [base,u,v].filter(Boolean).join('\n\n').trim();
 };
 let configLoaded=false,configInFlight=null;
 function loadConfig(){
