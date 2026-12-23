@@ -345,7 +345,7 @@ function setTheme(t){
 }
 let S=null;
 try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}
-S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',caps:{},webOn:{},deletedChats:{},settingsUpdated:0,cloudSyncedAt:0},S||{});
+S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',autoModel:false,caps:{},webOn:{},deletedChats:{},settingsUpdated:0,cloudSyncedAt:0},S||{});
 if(!S.caps||typeof S.caps!=='object')S.caps={};
 if(!S.webOn||typeof S.webOn!=='object')S.webOn={};
 if(!S.deletedChats||typeof S.deletedChats!=='object')S.deletedChats={};

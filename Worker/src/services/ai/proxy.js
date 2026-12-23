@@ -12,6 +12,7 @@ import { decoder, encoder, readLimited, response } from "../../core/http.js";
 import { rateLimited } from "../../core/rateLimit.js";
 import { loadManaged } from "../managed.js";
 import { getUserCredits, releaseHold, reserveCredits, settleUsage } from "../credits.js";
+import { getOpenRouterBudget } from "../billingConfig.js";
 import {
   clampMaxOut,
   estimateInputTokens,
@@ -108,6 +109,25 @@ export async function managedProxy(request, env, userId, url, ctx) {
       if (["free", "basic"].includes(credits.tier) && model && !/:free(?:$|:)/i.test(model)) {
         return response({ error: "Для тарифа FREE/BASIC доступны только бесплатные модели OpenRouter", code: "tier_model" }, 403);
       }
+      const budget = await getOpenRouterBudget(env);
+      const now = Date.now();
+      const [day, month] = await Promise.all([
+        env.DB.prepare("SELECT COALESCE(SUM(cost_usd),0) AS cost FROM usage_logs WHERE provider = 'openrouter' AND created_at >= ?").bind(now - 86400000).first(),
+        env.DB.prepare("SELECT COALESCE(SUM(cost_usd),0) AS cost FROM usage_logs WHERE provider = 'openrouter' AND created_at >= ?").bind(now - 30 * 86400000).first()
+      ]);
+      if (budget.daily_usd > 0 && Number(day && day.cost || 0) >= budget.daily_usd) {
+        return response({ error: "Дневной лимит расходов OpenRouter достигнут", code: "budget_limit" }, 503);
+      }
+      if (budget.monthly_usd > 0 && Number(month && month.cost || 0) >= budget.monthly_usd) {
+        return response({ error: "Месячный лимит расходов OpenRouter достигнут", code: "budget_limit" }, 503);
+      }
+    }
+    if (parsed && parsed.documentMode === true) {
+      const credits = await getUserCredits(env, userId, d);
+      if (credits.tier !== "ultra" && !credits.unlimited) {
+        return response({ error: "Генерация документов доступна только на тарифе ULTRA", code: "tier_document" }, 403);
+      }
+      delete parsed.documentMode;
     }
 
     // проверка баланса VEYRA Credits и атомарный резерв перед отправкой провайдеру

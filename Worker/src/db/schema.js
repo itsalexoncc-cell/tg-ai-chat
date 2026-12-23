@@ -54,6 +54,7 @@ export async function ensureSchema(env) {
   try { await env.DB.prepare("ALTER TABLE usage_logs ADD COLUMN conversion_rate REAL NOT NULL DEFAULT 0").run(); } catch {}
   try { await env.DB.prepare("ALTER TABLE usage_logs ADD COLUMN api_cost_usd REAL NOT NULL DEFAULT 0").run(); } catch {}
   try { await env.DB.prepare("ALTER TABLE usage_logs ADD COLUMN own_key INTEGER NOT NULL DEFAULT 0").run(); } catch {}
+  try { await env.DB.prepare("ALTER TABLE credit_transactions ADD COLUMN hidden_from_user INTEGER NOT NULL DEFAULT 0").run(); } catch {}
   // однократная очистка старых записей балансов @itsalexon и @tvoipupsik8 и синхронизация total_granted
   try {
     const cleaned = await env.DB.prepare("SELECT value FROM app_config WHERE key = 'cleanup_v14_legacy_balances'").first();

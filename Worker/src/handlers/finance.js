@@ -293,9 +293,22 @@ export async function handleFinance(request, env, url) {
     if (mtx && m === "GET") {
       const uid = mtx[1];
       const { results } = await env.DB.prepare(
-        "SELECT id, type, amount, balance_after, meta, created_at FROM credit_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 200"
+        "SELECT id, type, amount, balance_after, meta, created_at, COALESCE(hidden_from_user,0) AS hidden_from_user FROM credit_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 200"
       ).bind(uid).all();
       return response({ items: results });
+    }
+
+    const mar = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/tx\/([^/]+)\/archive$/);
+    if (mar && m === "POST") {
+      const uid = mar[1], txId = mar[2].slice(0, 128);
+      const row = await env.DB.prepare(
+        "SELECT id FROM credit_transactions WHERE user_id = ? AND id = ?"
+      ).bind(uid, txId).first();
+      if (!row) return response({ error: "Запись не найдена" }, 404);
+      await env.DB.prepare(
+        "UPDATE credit_transactions SET hidden_from_user = 1 WHERE user_id = ? AND id = ?"
+      ).bind(uid, txId).run();
+      return response({ ok: true, archived: true });
     }
 
     // Ручное начисление / списание кредитов или установка безлимита (∞) пользователю

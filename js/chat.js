@@ -490,6 +490,112 @@ function paint(){
   requestAnimationFrame(step);
 }
 
+function xmlEscapeDocument(v){
+  return String(v||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function markdownDocumentLines(text){
+  return String(text||'').replace(/\r\n?/g,'\n').split('\n').map(s=>s.replace(/[ \t]+$/,''));
+}
+async function createDocumentFile(g,format,text){
+  format=['pdf','docx','txt'].includes(format)?format:'txt';
+  const base='document-'+new Date().toISOString().slice(0,10);
+  if(format==='txt'){
+    const blob=new Blob([String(text||'').replace(/^\uFEFF/,'')],{type:'text/plain;charset=utf-8'});
+    const id=uid(),n=(g.msg.files||[]).length+1;
+    (g.msg.files||(g.msg.files=[])).push({id,name:base+'.txt',type:'text/plain',kind:'text',size:blob.size});
+    g.saves.push(fileSave(id,blob));return;
+  }
+  if(format==='docx'){
+    if(!window.JSZip){
+      await loadScriptUrl('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',15000);
+    }
+    if(!window.JSZip)throw new Error('DOCX-библиотека недоступна');
+    const zip=new window.JSZip();
+    const lines=markdownDocumentLines(text);
+    let body='';
+    for(let i=0;i<lines.length;i++){
+      const line=lines[i].trim();
+      if(!line){body+='<w:p/>';continue}
+      let style='';
+      let content=xmlEscapeDocument(line);
+      if(/^#{1,3}\s/.test(line)){
+        const m=/^(#{1,3})\s*(.*)$/.exec(line);
+        style=m[1].length===1?'Heading1':(m[1].length===2?'Heading2':'Heading3');
+        content=xmlEscapeDocument(m[2]);
+      }else if(/^[-*]\s/.test(line)){
+        content=xmlEscapeDocument(line.replace(/^[-*]\s+/,''));
+        style='ListBullet';
+      }else if(/^\d+[.)]\s/.test(line)){
+        content=xmlEscapeDocument(line);
+        style='ListNumber';
+      }
+      const pStyle=style?'<w:pPr><w:pStyle w:val="'+style+'"/></w:pPr>':'';
+      body+='<w:p>'+pStyle+'<w:r><w:t xml:space="preserve">'+content+'</w:t></w:r></w:p>';
+    }
+    zip.file('[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+    zip.folder('_rels').file('.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+    zip.folder('word').file('document.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+body+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>');
+    zip.folder('word').file('_rels','');
+    const blob=await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+    const id=uid(),n=(g.msg.files||[]).length+1;
+    (g.msg.files||(g.msg.files=[])).push({id,name:base+'.docx',type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',kind:'text',size:blob.size});
+    g.saves.push(fileSave(id,blob));return;
+  }
+  if(!window.jspdf){
+    await loadScriptUrl('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js',15000);
+  }
+  if(!window.jspdf)throw new Error('PDF-библиотека недоступна');
+  const {jsPDF}=window.jspdf;
+  const pdf=new jsPDF({orientation:'portrait',unit:'mm',format:'a4',compress:true});
+  const margin=18,pageW=210,pageH=297,maxW=pageW-margin*2;
+  let y=margin;
+  for(const raw of markdownDocumentLines(text)){
+    const line=raw.trim();
+    if(!line){y+=4;continue}
+    let size=11,bold=false;
+    if(/^#{1,3}\s/.test(line)){size=/^#\s/.test(line)?16:(/^##\s/.test(line)?13:11);bold=true}
+    pdf.setFont('helvetica',bold?'bold':'normal');pdf.setFontSize(size);
+    const plain=line.replace(/^#{1,3}\s+/,'').replace(/^[-*]\s+/,'- ');
+    const wrapped=pdf.splitTextToSize(plain,maxW);
+    for(const part of wrapped){
+      if(y>pageH-margin){pdf.addPage();y=margin}
+      pdf.text(part,margin,y,{baseline:'top'});y+=size*0.38+2;
+    }
+  }
+  const blob=pdf.output('blob');
+  const id=uid(),n=(g.msg.files||[]).length+1;
+  (g.msg.files||(g.msg.files=[])).push({id,name:base+'.pdf',type:'application/pdf',kind:'pdf',size:blob.size});
+  g.saves.push(fileSave(id,blob));
+}
+
+function chooseAutoModel(chat,lastUser){
+  const text=String(lastUser&&lastUser.content||'').toLower();
+  const tier=typeof getActiveTier==='function'?getActiveTier():('basic');
+  let candidates=avail().filter(v=>{
+    if(!['free','basic'].includes(tier))return true;
+    const pm=splitM(v);
+    return pm[0]==='openrouter'&&/:free(?:$|:)/i.test(pm[1]);
+  });
+  if(!candidates.length)return '';
+  const attachments=lastUser&&lastUser.attachments||[];
+  const hasImage=attachments.some(a=>a.kind==='image');
+  const needsCode=/\b(js|javascript|python|typescript|html|css|sql|код|класс|функц|api|ошибк)\b/i.test(text);
+  const needsAnalysis=/анализ|сравн|план|договор|отчёт|документ|исслед|объясн/i.test(text);
+  if(hasImage){
+    const vision=candidates.find(v=>/gemini|vision|qwen|llava|gpt-4o/i.test(v));
+    if(vision)return vision;
+  }
+  if(needsCode){
+    const code=candidates.find(v=>/qwen|codestral|deepseek|coder|gemini/i.test(v));
+    if(code)return code;
+  }
+  if(needsAnalysis){
+    const analysis=candidates.find(v=>/gemini|qwen|llama|deepseek/i.test(v));
+    if(analysis)return analysis;
+  }
+  return candidates[0];
+}
+
 /* Завершает генерацию (один раз): учёт токенов, сохранение, кнопки под ответом, окно с ошибкой */
 function finishGen(g){
   if(g.done)return;
@@ -510,6 +616,13 @@ function finishGen(g){
   chat.updated=Date.now();save();
   if(chat.messages.length&&typeof syncPushChat==='function')syncPushChat(chat);
   if(g.pid==='managed'){WAL.ts=0;FIN.ts.stats=0;FIN.ts.users=0;setTimeout(()=>{loadWallet(true).catch(()=>{})},450)}
+  if(g.opts&&g.opts.documentMode&&!g.err&&!g.stopped&&msg.content){
+    createDocumentFile(g,g.opts.documentFormat||'txt',msg.content).then(()=>{
+      save();if(cur===chat)renderMsgs();
+    }).catch(e=>{
+      infoBox('Не удалось создать документ',e&&e.message?e.message:'Попробуйте другой формат.');
+    });
+  }
 
   if(cur!==chat)return;
   renderTop();
@@ -755,7 +868,7 @@ function syncTopTier(){
   if(el.__h!==html){el.__h=html;el.innerHTML=html}
 }
 function renderTop(){
-  $('#modelName').textContent=modelLabel(cur.model);
+  $('#modelName').textContent=S.autoModel?'Автовыбор':modelLabel(cur.model);
   syncWebBtn();
   syncTopTier();
 }
@@ -821,6 +934,23 @@ $('#btnImage').addEventListener('click',()=>{
   if(imageMode){
     const sel=window.prompt('Соотношение сторон: 1:1, 16:9 или 9:16','1:1');
     if(sel&&['1:1','16:9','9:16'].includes(sel.trim()))imageAspect=sel.trim();
+  }
+  hap();
+});
+let documentMode=false,documentFormat='txt';
+$('#btnDocument').innerHTML=ic('file',21);
+$('#btnDocument').addEventListener('click',async ()=>{
+  documentMode=!documentMode;
+  $('#btnDocument').classList.toggle('on',documentMode);
+  $('#inp').placeholder=documentMode?'Опишите документ для создания…':'Спроси что угодно…';
+  if(documentMode){
+    const choice=await sheet($('#btnDocument'),[
+      {id:'pdf',label:'PDF'},
+      {id:'docx',label:'DOCX'},
+      {id:'txt',label:'TXT'}
+    ]);
+    if(choice)documentFormat=choice;
+    else{documentMode=false;$('#btnDocument').classList.remove('on');$('#inp').placeholder='Спроси что угодно…'}
   }
   hap();
 });
@@ -1083,7 +1213,11 @@ async function answerDownload(i,anchor){
 }
 
 /* файлы, которые вернула модель (например, картинки от моделей с генерацией изображений) */
-const OUT_EXT={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif','application/pdf':'pdf','text/plain':'txt'};
+const OUT_EXT={
+  'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif',
+  'application/pdf':'pdf','text/plain':'txt',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document':'docx'
+};
 function b64ToBlob(b64,mime){const bin=atob(b64),n=bin.length,u=new Uint8Array(n);for(let i=0;i<n;i++)u[i]=bin.charCodeAt(i);return new Blob([u],{type:mime})}
 function addOutFile(g,mime,b64){
   mime=String(mime||'application/octet-stream').toLowerCase();
@@ -1118,7 +1252,41 @@ async function send(){
     await sendImageRequest(text,ready);
     return;
   }
-  if(!cur.model||!avail().includes(cur.model)){await needModel();return}
+  if(documentMode){
+    if(!text&&!ready.length)return;
+    if(typeof getActiveTier==='function'&&getActiveTier()!=='ultra'){
+      infoBox('Документы доступны на ULTRA','Создание PDF, DOCX и TXT доступно пользователям с тарифом ULTRA.');
+      documentMode=false;$('#btnDocument').classList.remove('on');$('#inp').placeholder='Спроси что угодно…';
+      return;
+    }
+    const atts=ready.map(a=>({id:a.id,name:a.name,type:a.type,kind:a.kind,size:a.size,from:a.from}));
+    pending.splice(0);renderAtts();
+    const um={role:'user',content:text||'Создать деловой документ',timestamp:Date.now()};
+    if(atts.length)um.attachments=atts;
+    cur.messages.push(um);
+    if(cur.messages.length===1)cur.title=(text||'Деловой документ').replace(/\s+/g,' ').slice(0,42);
+    if(S.chats.indexOf(cur)<0)S.chats.unshift(cur);
+    cur.updated=Date.now();S.lastModel=cur.model;save();
+    inp.value='';autosize();errMsg='';hap();
+    um.documentFormat=documentFormat;
+    um.documentRequest=true;
+    generate({checked:true,documentMode:true,documentFormat:documentFormat});
+    documentMode=false;
+    $('#btnDocument').classList.remove('on');
+    $('#inp').placeholder='Спроси что угодно…';
+    return;
+  }
+  if(!S.autoModel&&(!cur.model||!avail().includes(cur.model))){await needModel();return}
+  if(!S.autoModel&&typeof getActiveTier==='function'){
+    const tier=getActiveTier();
+    if(['free','basic'].includes(tier)){
+      const pm=splitM(cur.model);
+      if(pm[0]==='openrouter'&&!/:free(?:$|:)/i.test(pm[1])){
+        infoBox('Доступна только бесплатная модель','Для тарифов FREE и BASIC ручной выбор платных моделей OpenRouter недоступен.');
+        return;
+      }
+    }
+  }
   const pm=splitM(cur.model);
   const chk=await mediaCheck(pm[0],pm[1],ready);     // умеет ли модель читать приложенное
   if(chk==='stop'||busy)return;
@@ -1463,6 +1631,11 @@ async function generate(opts){
   let n=chat.messages.length;while(n&&chat.messages[n-1].role==='assistant')n--;
   if(!n)return;
   const lastUserMsg=chat.messages[n-1];
+  if(S.autoModel){
+    const chosen=chooseAutoModel(chat,lastUserMsg);
+    if(!chosen){infoBox('Нет подходящей бесплатной модели','Для текущего тарифа нет доступной бесплатной модели OpenRouter. Попробуйте позже.');return}
+    chat.model=chosen;S.lastModel=chosen;
+  }
   const pm=splitM(chat.model),pid=pm[0],model=pm[1];
   if(!pid||!isAvail(pid)){await needModel();return}
   if(!opts.checked&&!opts.noMedia&&!opts.force){
@@ -1473,6 +1646,19 @@ async function generate(opts){
   while(chat.messages.length&&chat.messages[chat.messages.length-1].role==='assistant')chat.messages.pop();
   const p=provOf(pid),c=S.providers[pid],mg=pid==='managed',caps=capsFor(pid,model);
   let activeHist=buildHist(chat.messages,new Set(lastUserMsg.attachments||[]));
+  if(opts.documentMode){
+    for(let i=activeHist.length-1;i>=0;i--){
+      if(activeHist[i].role==='user'){
+        const fmt=opts.documentFormat||'txt';
+        const instruction='Создай профессиональный деловой документ формата '+fmt.toUpperCase()+'. Верни только структурированный Markdown с заголовками, реквизитами, таблицами и разметкой подписи/даты при необходимости. Сохрани кириллицу. Не добавляй пояснений вне документа.';
+        if(typeof activeHist[i].content==='string')activeHist[i].content=instruction+'\n\nЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n'+activeHist[i].content;
+        else if(Array.isArray(activeHist[i].content)&&activeHist[i].content.length){
+          activeHist[i].content.push({type:'text',text:'\n'+instruction});
+        }
+        break;
+      }
+    }
+  }
   const msg={role:'assistant',content:'',model:chat.model};
   chat.messages.push(msg);
   const abort=new AbortController();
@@ -1568,6 +1754,7 @@ async function generate(opts){
               :{type:'input_image',image_url:'data:'+f.type+';base64,'+f.data}))}
           :{role:m.role,content:m.text});
         const body={model:model,input:input,tools:[{type:'web_search'}],stream:true};
+        if(mg&&opts.documentMode)body.documentMode=true;
         if(sysPrompt())body.instructions=sysPrompt();
         if(opts.voice&&!g.noVoiceFast&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning={effort:'low'};
         const res=mg?await managedFetch('responses',model,JSON.stringify(body),signal,opts.voiceTurn)
@@ -1607,6 +1794,7 @@ async function generate(opts){
             :{role:m.role,content:m.text};
         });
         const body={model:model,inputs:inputs,tools:[{type:'web_search'}],store:false,stream:true};
+        if(mg&&opts.documentMode)body.documentMode=true;
         if(sysPrompt())body.instructions=sysPrompt();
         const res=mg?await managedFetch('conversations',model,JSON.stringify(body),signal,opts.voiceTurn)
           :await fetch(base+'/conversations',{method:'POST',signal:signal,
@@ -1659,6 +1847,7 @@ async function generate(opts){
           }
         }
         const body={model:model,messages:oaiMsgs,stream:true};
+        if(mg&&opts.documentMode)body.documentMode=true;
         if(p.usage&&!g.noStreamUsage)body.stream_options={include_usage:true};
         if(p.id==='openrouter'&&/image/i.test(model))body.modalities=['image','text'];   // модели, которые умеют рисовать
         if(activeWm==='openrouter')body.tools=[{type:'openrouter:web_search'}];
@@ -1712,6 +1901,7 @@ async function generate(opts){
               :{type:'image',source:{type:'base64',media_type:f.type,data:f.data}}).concat(m.text?[{type:'text',text:m.text}]:[])}
           :{role:m.role,content:m.text});
         const body={model:model,max_tokens:Math.max(256,+S.maxTokens||4096),messages:wh,stream:true};
+        if(mg&&opts.documentMode)body.documentMode=true;
         if(sysPrompt())body.system=sysPrompt();
         if(activeWm==='anthropic')body.tools=[{type:'web_search_20250305',name:'web_search',max_uses:5}];
         const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
@@ -1741,6 +1931,7 @@ async function generate(opts){
         const body={contents:W.map(m=>({role:m.role==='assistant'?'model':'user',
             parts:m.files.map(f=>({inline_data:{mime_type:f.type,data:f.data}})).concat(m.files.length&&!m.text?[]:[{text:m.text}])})),
           generationConfig:{maxOutputTokens:Math.max(256,+S.maxTokens||4096)}};
+        if(mg&&opts.documentMode)body.documentMode=true;
         if(/image/i.test(model))body.generationConfig.responseModalities=['TEXT','IMAGE'];   // модели, которые умеют рисовать
         if(activeWm==='gemini')body.tools=[{googleSearch:{}}];
         if(opts.voice&&!g.noVoiceFast&&/gemini-2\.5|gemini-3/i.test(model)){
@@ -1902,6 +2093,7 @@ let popOpen=false;
 function openPicker(){
   if(popOpen)return;popOpen=true;
   const a=avail();let h='';
+  h+='<div class="pi pi-m'+(S.autoModel?' sel':'')+'"><button type="button" class="pi-pick" data-auto="1" aria-selected="'+S.autoModel+'"><span>Автовыбор модели</span></button></div>';
   if(!a.length){
     h='<div class="pn2">Нет доступных моделей. Добавьте API ключ и отметьте галочками нужные модели в настройках.</div><button class="pi" data-go="set"><span>Открыть настройки</span></button>';
   }else{
@@ -1936,6 +2128,12 @@ function closePicker(){if(!popOpen)return;popOpen=false;$('#pop').classList.remo
 $('#btnModel').addEventListener('click',()=>popOpen?closePicker():openPicker());
 $('#pop').addEventListener('click',e=>{
   if(e.target.id==='pop'){closePicker();return}
+  const auto=e.target.closest('[data-auto]');
+  if(auto){
+    S.autoModel=!S.autoModel;
+    save();closePicker();renderTop();hap();toast(S.autoModel?'Автовыбор модели включён':'Ручной выбор модели');
+    return;
+  }
   const wb=e.target.closest('[data-mweb]');
   if(wb){
     const v=wb.dataset.mweb,pm=splitM(v),ws=webSpec(pm[0],pm[1]);
@@ -1954,7 +2152,7 @@ $('#pop').addEventListener('click',e=>{
     return;
   }
   const b=e.target.closest('[data-m]');
-  if(b){cur.model=b.dataset.m;S.lastModel=cur.model;save();closePicker();renderTop();hap();return}
+  if(b){S.autoModel=false;cur.model=b.dataset.m;S.lastModel=cur.model;save();closePicker();renderTop();hap();return}
   if(e.target.closest('[data-go]')){closePicker();openSettings()}
 });
 

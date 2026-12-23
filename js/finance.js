@@ -509,11 +509,24 @@ async function openUserTxModal(uid,name){
   d.onclick=e=>{
     const tgBtn=e.target.closest('[data-txg]');
     if(tgBtn){toggleTxGroup(tgBtn);return}
+    const archive=e.target.closest('[data-archive-tx]');
+    if(archive){
+      dialog({title:'Скрыть запись в кошельке?',text:'Запись останется в административном учёте и не будет показана пользователю.',ok:'Скрыть',danger:true}).then(async ok=>{
+        if(!ok)return;
+        try{
+          await upApi('POST','/admin/finance/users/'+encodeURIComponent(uid)+'/tx/'+encodeURIComponent(archive.dataset.archiveTx)+'/archive');
+          toast('Запись скрыта в кошельке');
+          const j=await upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/tx');
+          const l=$('#ftList');if(l)l.innerHTML=renderTxList(j.items||[],true);
+        }catch(err){showError(err,{where:'cloud',title:'Не удалось скрыть запись',noNav:true})}
+      });
+      return;
+    }
     if(e.target===d||e.target.closest('[data-ft="close"]'))close();
   };
   try{
     const j=await upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/tx');
-    const l=$('#ftList');if(l)l.innerHTML=renderTxList(j.items||[]);
+    const l=$('#ftList');if(l)l.innerHTML=renderTxList(j.items||[],true);
   }catch(err){close();showError(err,{where:'cloud',title:'Не удалось загрузить историю',noNav:true})}
 }
 async function openUserModelsModal(uid,name){

@@ -652,7 +652,7 @@ function toggleTxGroup(btn){
   if(det)det.hidden=!open;
   hap();
 }
-function renderTxList(list){
+function renderTxList(list,allowArchive){
   if(!list||!list.length)return '<div class="hint" style="text-align:center;padding:18px 8px">Операций пока нет.</div>';
   const rows=[],groups=new Map();
   list.forEach(tx=>{
@@ -727,9 +727,12 @@ function renderTxList(list){
       return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
         '<div class="tx-r"><b class="neg">Лимит</b><small>Остаток: '+balTxt+'</small></div></div>';
     }
+    const archive=allowArchive
+      ?'<button class="btn sm" data-archive-tx="'+esc(tx.id)+'" style="margin-top:6px">Скрыть в кошельке</button>'
+      :'';
     return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
       '<div class="tx-r"><b class="'+(pos?'pos':'neg')+'">'+(pos?'+':'−')+fmtCr(Math.abs(amt))+'</b>'+
-      '<small>Остаток: '+balTxt+'</small></div></div>';
+      '<small>Остаток: '+balTxt+'</small>'+archive+'</div></div>';
   }).join('')+'</div>';
 }
 async function resetManagedConn(btn){

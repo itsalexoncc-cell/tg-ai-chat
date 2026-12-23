@@ -109,3 +109,18 @@ export async function getCreditConversion(env) {
   } catch {}
   return { credits_per_usd: 100000, mode: "usd_to_credits", updated_at: 0 };
 }
+
+export async function getOpenRouterBudget(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(OPENROUTER_BUDGET_KEY).first();
+    if (row && row.value) {
+      const j = JSON.parse(row.value);
+      return {
+        daily_usd: Math.max(0, Number(j.daily_usd) || 0),
+        monthly_usd: Math.max(0, Number(j.monthly_usd) || 0),
+        max_request_usd: Math.max(0, Number(j.max_request_usd) || 0)
+      };
+    }
+  } catch {}
+  return { daily_usd: 0, monthly_usd: 0, max_request_usd: 0 };
+}

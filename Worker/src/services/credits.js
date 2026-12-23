@@ -286,7 +286,7 @@ export async function settleUsage(env, { userId, hold, unlimited, provider, mode
     let inTok = Math.max(0, Math.round(Number(promptTokens) || 0));
     let outTok = Math.max(0, Math.round(Number(completionTokens) || 0));
     if (!gotUsage && inTok === 0 && outTok === 0) {
-      if (!outChars) {
+      if (!fixedCredits && !outChars) {
         await releaseHold(env, userId, hold);
         return;
       }

@@ -5,6 +5,8 @@ import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
 import { loadManaged } from "../services/managed.js";
 import { normVoiceTurn, recordTurnSpendTx } from "../services/credits.js";
+import { getCreditCoefficients } from "../services/billingConfig.js";
+import { getUserCredits } from "../services/credits.js";
 
 function cleanSttText(raw) {
   return String(raw || "").replace(/<\|[^|<>]{1,64}\|>/g, " ").replace(/\s+/g, " ").trim();
@@ -104,14 +106,14 @@ export async function getVoicePublicStatus(env) {
 }
 
 function calcSttCredits(cfg) {
-  if (!cfg.multiplier || !cfg.stt_base) return 0;
-  return Math.max(1, Math.round(cfg.stt_base * cfg.multiplier));
+  if (!cfg.stt_base) return 0;
+  return Math.max(1, Math.round(cfg.stt_base));
 }
 
 function calcTtsCredits(cfg, chars) {
-  if (!cfg.multiplier || !cfg.tts_per_100) return 0;
+  if (!cfg.tts_per_100) return 0;
   const units = Math.max(1, Math.ceil((chars || 1) / 100));
-  return Math.max(1, Math.round(units * cfg.tts_per_100 * cfg.multiplier));
+  return Math.max(1, Math.round(units * cfg.tts_per_100));
 }
 
 function b64ToUint8(b64) {
@@ -119,6 +121,15 @@ function b64ToUint8(b64) {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+
+async function applyVoiceCoefficient(env, userId, baseCost) {
+  if (!baseCost) return { cost: 0, tier: "basic", coefficient: 1 };
+  const credits = await getUserCredits(env, userId, null);
+  const tier = ["free", "basic", "pro", "ultra"].includes(credits.tier) ? credits.tier : "basic";
+  const coefficients = await getCreditCoefficients(env);
+  const coefficient = Number(coefficients[tier] && coefficients[tier].voice) || 1;
+  return { cost: Math.max(1, Math.ceil(baseCost * coefficient)), tier, coefficient };
 }
 
 async function checkCreditsForVoice(env, userId, need, isAdmin) {
@@ -244,7 +255,8 @@ export async function handleVoice(request, env, url, ctx) {
       const turnId = normVoiceTurn(parsed && parsed.turn_id);
       if (!audioData) return response({ error: "Пустая аудиозапись", code: "bad_request" }, 400);
 
-      const cost = calcSttCredits(cfg);
+      const voiceCost = await applyVoiceCoefficient(env, a.userId, calcSttCredits(cfg));
+      const cost = voiceCost.cost;
       const chk = await checkCreditsForVoice(env, a.userId, cost, a.isAdmin);
       if (!chk.ok) {
         return response({
@@ -295,7 +307,7 @@ export async function handleVoice(request, env, url, ctx) {
             model: "nova-3",
             inUnits: Math.ceil(audioData.length / 1024),
             outUnits: 0,
-            meta: { multiplier: cfg.multiplier }
+            meta: { base_credits: calcSttCredits(cfg), tier: voiceCost.tier, coefficient: voiceCost.coefficient, category: "voice" }
           });
           if (ctx && ctx.waitUntil) ctx.waitUntil(p);
           else await p;
@@ -341,7 +353,7 @@ export async function handleVoice(request, env, url, ctx) {
           model: modelName,
           inUnits: Math.ceil(audioData.length / 1024),
           outUnits: 0,
-          meta: { multiplier: cfg.multiplier }
+          meta: { base_credits: calcSttCredits(cfg), tier: voiceCost.tier, coefficient: voiceCost.coefficient, category: "voice" }
         });
         if (ctx && ctx.waitUntil) ctx.waitUntil(p);
         else await p;
@@ -395,7 +407,9 @@ export async function handleVoice(request, env, url, ctx) {
       const turnId = normVoiceTurn(parsed && parsed.turn_id);
       if (!input) return response({ error: "Пустой текст для озвучки", code: "bad_request" }, 400);
 
-      const cost = calcTtsCredits(cfg, input.length);
+      const ttsBase = calcTtsCredits(cfg, input.length);
+      const ttsCost = await applyVoiceCoefficient(env, a.userId, ttsBase);
+      const cost = ttsCost.cost;
       const chk = await checkCreditsForVoice(env, a.userId, cost, a.isAdmin);
       if (!chk.ok) {
         return response({
@@ -433,7 +447,7 @@ export async function handleVoice(request, env, url, ctx) {
             model: dgModel,
             inUnits: input.length,
             outUnits: 0,
-            meta: { chars: input.length, multiplier: cfg.multiplier }
+            meta: { chars: input.length, base_credits: ttsBase, tier: ttsCost.tier, coefficient: ttsCost.coefficient, category: "voice" }
           });
           if (ctx && ctx.waitUntil) ctx.waitUntil(p);
           else await p;
@@ -494,7 +508,7 @@ export async function handleVoice(request, env, url, ctx) {
           model: modelName,
           inUnits: input.length,
           outUnits: 0,
-          meta: { chars: input.length, multiplier: cfg.multiplier }
+          meta: { chars: input.length, base_credits: ttsBase, tier: ttsCost.tier, coefficient: ttsCost.coefficient, category: "voice" }
         });
         if (ctx && ctx.waitUntil) ctx.waitUntil(p);
         else await p;

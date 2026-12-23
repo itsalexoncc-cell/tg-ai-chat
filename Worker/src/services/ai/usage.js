@@ -1,6 +1,6 @@
 export function extractUsageFromEvent(j, providerType, acc) {
   if (!j || typeof j !== "object") return;
-  const cost = j.usage && (j.usage.cost != null ? j.usage.cost : j.usage.total_cost);
+  const cost = j.cost != null ? j.cost : (j.usage && (j.usage.cost != null ? j.usage.cost : j.usage.total_cost));
   if (cost != null && Number.isFinite(Number(cost))) acc.costUsd = Math.max(0, Number(cost));
   if (providerType === "anthropic") {
     if (j.type === "message_start" && j.message && j.message.usage) {

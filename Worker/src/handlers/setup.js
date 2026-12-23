@@ -23,7 +23,7 @@ export async function handleSetup(request, env, url, ctx) {
       const [d, txRes, allPkgs] = await Promise.all([
         loadManaged(env, a.userId),
         env.DB.prepare(
-          "SELECT id, type, amount, balance_after, meta, created_at FROM credit_transactions WHERE user_id = ? AND type NOT IN ('admin_grant','admin_debit','admin_unlimited','admin_limited','admin_tier') ORDER BY created_at DESC LIMIT 10"
+          "SELECT id, type, amount, balance_after, meta, created_at FROM credit_transactions WHERE user_id = ? AND COALESCE(hidden_from_user,0)=0 AND type NOT IN ('admin_grant','admin_debit','admin_unlimited','admin_limited','admin_tier') ORDER BY created_at DESC LIMIT 10"
         ).bind(a.userId).all(),
         getPackages(env)
       ]);
