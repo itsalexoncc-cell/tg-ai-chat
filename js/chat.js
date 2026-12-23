@@ -812,6 +812,18 @@ $('#btnSend').addEventListener('click',()=>{
   if(inp.value.trim()||pending.length)send();
 });
 $('#btnAttach').addEventListener('click',()=>$('#file').click());
+let imageMode=false,imageAspect='1:1';
+$('#btnImage').innerHTML=ic('img',21);
+$('#btnImage').addEventListener('click',()=>{
+  imageMode=!imageMode;
+  $('#btnImage').classList.toggle('on',imageMode);
+  $('#inp').placeholder=imageMode?'Опишите изображение для генерации…':'Спроси что угодно…';
+  if(imageMode){
+    const sel=window.prompt('Соотношение сторон: 1:1, 16:9 или 9:16','1:1');
+    if(sel&&['1:1','16:9','9:16'].includes(sel.trim()))imageAspect=sel.trim();
+  }
+  hap();
+});
 
 /* ---------- вложения: логика хранения, парсинга и конвертации PDF вынесена в js/files.js ---------- */
 async function addFiles(list){
@@ -1102,6 +1114,10 @@ async function send(){
   if(pending.some(a=>a.state==='up')){toast('Подождите: файл ещё обрабатывается');return}
   const ready=pending.filter(a=>a.state==='ok');
   if(!text&&!ready.length)return;
+  if(imageMode){
+    await sendImageRequest(text,ready);
+    return;
+  }
   if(!cur.model||!avail().includes(cur.model)){await needModel();return}
   const pm=splitM(cur.model);
   const chk=await mediaCheck(pm[0],pm[1],ready);     // умеет ли модель читать приложенное
@@ -1117,6 +1133,60 @@ async function send(){
   if(typeof syncPushChat==='function')syncPushChat(cur);
   inp.value='';autosize();errMsg='';hap();
   generate(Object.assign({checked:true},chk));
+}
+async function sendImageRequest(text,ready){
+  if(!text&&!ready.length)return;
+  const atts=ready.map(a=>({id:a.id,name:a.name,type:a.type,kind:a.kind,size:a.size,from:a.from}));
+  pending.splice(0);renderAtts();
+  const um={role:'user',content:text||'Создать изображение',timestamp:Date.now()};
+  if(atts.length)um.attachments=atts;
+  cur.messages.push(um);
+  if(cur.messages.length===1)cur.title=(text||'Генерация изображения').replace(/\s+/g,' ').slice(0,42);
+  if(S.chats.indexOf(cur)<0)S.chats.unshift(cur);
+  cur.updated=Date.now();S.lastModel=cur.model;save();
+  inp.value='';autosize();errMsg='';hap();
+  const am={role:'assistant',content:'',timestamp:Date.now(),files:[]};
+  cur.messages.push(am);save();render();
+  busy=true;updateComposer();
+  try{
+    let source_image='';
+    const source=ready.find(a=>a.kind==='image');
+    if(source){
+      const blob=await fileGet(source.id);
+      if(blob){
+        source_image=await new Promise((resolve,reject)=>{
+          const r=new FileReader();
+          r.onload=()=>resolve(String(r.result||''));
+          r.onerror=()=>reject(r.error);
+          r.readAsDataURL(blob);
+        });
+      }
+    }
+    const j=await cloudJson('POST','/managed/proxy?op=image',{prompt:text||'Создать изображение',aspect:imageAspect,source_image:source_image});
+    const g={msg:am,saves:[]};
+    const images=(j&&j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.images)||[];
+    if(!images.length&&(j&&j.data)&&Array.isArray(j.data)){
+      j.data.forEach(x=>{
+        if(typeof x.url==='string')images.push({image_url:{url:x.url}});
+        if(x.b64_json)images.push({image_url:{url:'data:image/png;base64,'+x.b64_json}});
+      });
+    }
+    let found=0;
+    images.forEach(im=>{
+      const u=im&&((im.image_url&&im.image_url.url)||im.url),mm=/^data:([^;,]+);base64,(.+)$/.exec(u||'');
+      if(mm){addOutFile(g,mm[1],mm[2]);found++}
+    });
+    if(!found)throw new Error(j&&j.error?j.error:'Изображение не было возвращено провайдером');
+    am.content='Готовое изображение';
+    await Promise.all(g.saves);
+  }catch(e){
+    am.content='Не удалось сгенерировать изображение: '+(e&&e.message?e.message:'ошибка провайдера');
+  }finally{
+    busy=false;imageMode=false;
+    $('#btnImage').classList.remove('on');
+    $('#inp').placeholder='Спроси что угодно…';
+    save();render();updateComposer();if(typeof syncManaged==='function')syncManaged();
+  }
 }
 function est(hist){let n=sysPrompt().length;hist.forEach(m=>n+=m.content.length);return Math.ceil(n/3.5)}
 function b64(blob){

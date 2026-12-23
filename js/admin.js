@@ -707,7 +707,7 @@ $('#fbPage').addEventListener('click',async e=>{
   const fbFin=e.target.closest('[data-fin]');
   if(fbFin){
     const fa=fbFin.dataset.fin;
-    if(fa==='adj')openAdjustDialog(fbFin.dataset.uid,fbFin.dataset.nm,+fbFin.dataset.dir,fbFin.dataset.inf==='1');
+    if(fa==='adj')openAdjustDialog(fbFin.dataset.uid,fbFin.dataset.nm,+fbFin.dataset.dir,fbFin.dataset.inf==='1',fbFin.dataset.tier);
     else if(fa==='adjbyid')openAdjustDialog('','Пользователь по ID',1,false);
     else if(fa==='utx')openUserTxModal(fbFin.dataset.uid,fbFin.dataset.nm);
     else if(fa==='umodels')openUserModelsModal(fbFin.dataset.uid,fbFin.dataset.nm);
@@ -1797,6 +1797,27 @@ $('#relPage').addEventListener('click',async e=>{
     }catch(err){showError(err,{where:'cloud',title:'Не удалось очистить историю'})}
   }
 });
+
+/* ---------- Свайп удаления пользователя в списке (с подтверждением) ---------- */
+(function(){
+  let startX=0,startY=0,row=null;
+  const page=$('#fbPage');
+  if(!page)return;
+  page.addEventListener('touchstart',e=>{
+    const t=e.touches&&e.touches[0];row=t&&e.target.closest('.fin-u');
+    startX=t?t.clientX:0;startY=t?t.clientY:0;
+  },{passive:true});
+  page.addEventListener('touchend',e=>{
+    const t=e.changedTouches&&e.changedTouches[0];if(!row||!t)return;
+    const dx=t.clientX-startX,dy=t.clientY-startY;
+    if(Math.abs(dy)<60&&dx<-80){
+      const uid=row.querySelector('[data-uid]')?.dataset.uid;
+      const name=row.querySelector('.fin-u-who b')?.textContent||('ID '+uid);
+      if(uid&&typeof deleteFinUser==='function')deleteFinUser(uid,name);
+    }
+    row=null;
+  },{passive:true});
+})();
 
 /* ---------- Общие настройки: «Промт и Чаты» как одна цельная раздвигающаяся карточка ---------- */
 (function(){

@@ -125,6 +125,10 @@ document.addEventListener('touchend',e=>{
   if(V.open)return;
   if(!dOpen&&!bootVisible()&&!$('#settings').classList.contains('open')&&!$('#upd').classList.contains('open')&&!$('#fbPage').classList.contains('open')&&!$('#wallet').classList.contains('open')&&!$('#finPage').classList.contains('open')&&!popOpen&&sx<44&&dx>70)openDrawer();
   else if(dOpen&&dx<-70)closeDrawer();
+  else if(!dOpen&&sx<44&&dx>70){
+    const f=typeof layers==='object'?layers[layers.length-1]:null;
+    if(typeof f==='function')f();
+  }
 },{passive:true});
 
 /* ---------- полноэкранный просмотр фото ---------- */
@@ -667,7 +671,12 @@ function renderTxList(list){
       const vCr=(Number(meta.voice_stt)||0)+(Number(meta.voice_tts)||0);
       g.credits+=amt;g.inTok+=inT;g.outTok+=outT;g.count++;
       if((Number(tx.created_at)||0)>g.ts)g.ts=Number(tx.created_at)||0;
-      g.items.push({amt:amt,inTok:inT,outTok:outT,vCr:vCr,bal:tx.balance_after,ts:tx.created_at});
+      g.items.push({
+        amt,inTok:inT,outTok:outT,vCr,bal:tx.balance_after,ts:tx.created_at,
+        provider:meta.provider||'',model:fullM,apiCost:meta.api_cost_usd,
+        estimate:!!meta.api_cost_estimate,conversion:meta.conversion_rate,
+        base:meta.base_credits,coefficient:meta.coefficient,tier:meta.tier,ownKey:!!meta.own_key
+      });
     }else{
       rows.push({kind:'tx',tx:tx,ts:Number(tx.created_at)||0});
     }
@@ -682,8 +691,21 @@ function renderTxList(list){
         if(it.inTok||it.outTok)ioParts.push(fmt(it.inTok)+' / '+fmt(it.outTok)+' ток.');
         if(it.vCr>0)ioParts.push('голос +'+fmtCr(it.vCr));
         const io=ioParts.join(' · ');
+        const details=[];
+        if(it.provider||it.model)details.push(esc(it.provider?(it.provider+' / '+it.model):it.model));
+        if(it.inTok||it.outTok)details.push('Вход '+fmt(it.inTok)+' · Выход '+fmt(it.outTok));
+        if(it.apiCost!=null){
+          details.push((it.estimate?'Оценка API: ':'Стоимость API: ')+'$'+Number(it.apiCost).toFixed(6));
+        }else if(it.ownKey){
+          details.push('Оплачено вашим API-ключом');
+        }
+        if(it.conversion)details.push('Курс: '+fmt(it.conversion)+' VC за $1');
+        if(it.base)details.push('Базовая стоимость: '+fmtCr(it.base)+' VC');
+        if(it.tier)details.push('Тариф: '+String(it.tier).toUpperCase()+' (×'+(Number(it.coefficient)||1)+')');
         const balTxt=Number(it.bal)<0?'∞':fmtCr(it.bal);
-        return '<div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+(io?'<small>'+esc(io)+'</small>':'')+'</div>'+
+        return '<div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+
+          (io?'<small>'+esc(io)+'</small>':'')+
+          (details.length?'<small>'+details.join('<br>')+'</small>':'')+'</div>'+
           '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></div></div>';
       }).join('');
       return '<div class="tx-grp">'+

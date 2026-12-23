@@ -1,6 +1,6 @@
 import { HOLD_AMOUNT, STALE_HOLD_MS } from "../config/constants.js";
 import { logErr } from "../core/http.js";
-import { getProviderWallet } from "./billingConfig.js";
+import { getCreditCoefficients, getCreditConversion, getProviderWallet } from "./billingConfig.js";
 
 export async function getUserCredits(env, userId, managedData) {
   const row = await env.DB.prepare(
@@ -12,7 +12,7 @@ export async function getUserCredits(env, userId, managedData) {
     const reserved = unlimited || stale ? 0 : Math.max(0, Number(row.reserved) || 0);
     const balance = Math.max(0, Number(row.balance) || 0);
     const rawTier = String(row.tier || "basic").toLowerCase();
-    const tier = (rawTier === "pro" || rawTier === "ultra") ? rawTier : "basic";
+    const tier = ["free", "basic", "pro", "ultra"].includes(rawTier) ? rawTier : "basic";
     return {
       enabled: true,
       unlimited,
@@ -49,6 +49,33 @@ export async function grantUserCredits(env, userId, amount, type, metaObj) {
       "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, ?, ?, (SELECT CASE WHEN COALESCE(unlimited, 0) = 1 THEN -1 ELSE balance END FROM user_balances WHERE telegram_user_id = ?), ?, ?)"
     ).bind(crypto.randomUUID(), userId, type || "grant", add, userId, JSON.stringify(metaObj || {}), now)
   ]);
+  return await getUserCredits(env, userId, null);
+}
+
+export async function grantWelcomeBonus(env, userId, amount) {
+  const add = Math.max(0, Math.round(Number(amount) || 0));
+  if (!add) return await getUserCredits(env, userId, null);
+  const now = Date.now();
+  const txId = "welcome:" + userId;
+  const ins = await env.DB.prepare(
+    "INSERT OR IGNORE INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'welcome_bonus', 0, 0, ?, ?)"
+  ).bind(txId, userId, JSON.stringify({ tier: "basic", welcome_bonus: add }), now).run();
+  if (!ins.meta || ins.meta.changes) {
+    await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at)
+        VALUES (?, ?, 0, ?, 0, 0, 'basic', ?)
+        ON CONFLICT(telegram_user_id) DO UPDATE SET
+          balance = balance + excluded.balance,
+          total_granted = total_granted + excluded.total_granted,
+          tier = CASE WHEN user_balances.tier = 'free' THEN 'basic' ELSE user_balances.tier END,
+          updated_at = excluded.updated_at
+      `).bind(userId, add, add, now),
+      env.DB.prepare(
+        "UPDATE credit_transactions SET amount = ?, balance_after = (SELECT CASE WHEN COALESCE(unlimited,0)=1 THEN -1 ELSE balance END FROM user_balances WHERE telegram_user_id = ?), meta = ? WHERE id = ?"
+      ).bind(add, userId, JSON.stringify({ tier: "basic", welcome_bonus: add }), txId)
+    ]);
+  }
   return await getUserCredits(env, userId, null);
 }
 
@@ -231,6 +258,14 @@ export async function recordTurnSpendTx(env, { userId, turnId, credits, balAfter
     nextMeta.in = (Number(nextMeta.in) || 0) + (Number(part.in) || 0);
     nextMeta.out = (Number(nextMeta.out) || 0) + (Number(part.out) || 0);
     nextMeta.llm_credits = (Number(nextMeta.llm_credits) || 0) + credits;
+    nextMeta.api_cost_usd = part.api_cost_usd != null ? part.api_cost_usd : null;
+    nextMeta.api_cost_estimate = !!part.api_cost_estimate;
+    nextMeta.conversion_rate = part.conversion_rate || null;
+    nextMeta.base_credits = (Number(nextMeta.base_credits) || 0) + (Number(part.base_credits) || 0);
+    nextMeta.coefficient = part.coefficient || 1;
+    nextMeta.tier = part.tier || "basic";
+    nextMeta.category = part.category || "general";
+    nextMeta.own_key = !!part.own_key;
   } else if (part && part.kind === "stt") {
     nextMeta.voice_stt = (Number(nextMeta.voice_stt) || 0) + credits;
     nextMeta.stt_model = part.model || nextMeta.stt_model || "";
@@ -246,7 +281,7 @@ export async function recordTurnSpendTx(env, { userId, turnId, credits, balAfter
   ).bind(credits, balAfter, JSON.stringify(nextMeta), now, now, txId).run();
 }
 
-export async function settleUsage(env, { userId, hold, unlimited, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status, voiceTurn }) {
+export async function settleUsage(env, { userId, hold, unlimited, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status, voiceTurn, category, apiCostUsd, ownKey, fixedCredits }) {
   try {
     let inTok = Math.max(0, Math.round(Number(promptTokens) || 0));
     let outTok = Math.max(0, Math.round(Number(completionTokens) || 0));
@@ -258,11 +293,25 @@ export async function settleUsage(env, { userId, hold, unlimited, provider, mode
       inTok = Math.max(1, Math.ceil((reqChars || 0) / 4));
       outTok = Math.max(1, Math.ceil(outChars / 4));
     }
-    // Базовый расход всегда 1:1 (1 токен провайдера = 1 VEYRA Credit)
     const pr = await getModelPrice(env, model);
-    const credits = Math.max(1, Math.ceil(inTok * pr.in + outTok * pr.out));
-    const pw = await getProviderWallet(env);
-    const costUsd = ((inTok + outTok) * (pw.cost_per_1m_usd || 0)) / 1e6;
+    const conversion = await getCreditConversion(env);
+    const actualCost = Number.isFinite(Number(apiCostUsd)) && Number(apiCostUsd) > 0 ? Number(apiCostUsd) : null;
+    const estimatedCostUsd = ((inTok + outTok) * (await getProviderWallet(env)).cost_per_1m_usd || 0) / 1e6;
+    const costUsd = actualCost != null ? actualCost : estimatedCostUsd;
+    const prBase = fixedCredits > 0
+      ? fixedCredits
+      : provider === "openrouter" && actualCost != null
+      ? Math.ceil(actualCost * conversion.credits_per_usd)
+      : Math.ceil(inTok * pr.in + outTok * pr.out);
+    const coeffs = await getCreditCoefficients(env);
+    const creditRow = await env.DB.prepare(
+      "SELECT COALESCE(NULLIF(tier, ''), 'basic') AS tier FROM user_balances WHERE telegram_user_id = ?"
+    ).bind(userId).first();
+    const rawTier = String(creditRow && creditRow.tier || "basic").toLowerCase();
+    const tier = ["free", "basic", "pro", "ultra"].includes(rawTier) ? rawTier : "basic";
+    const cat = category === "voice" ? "voice" : category === "image" ? "image" : "general";
+    const coefficient = Number(coeffs[tier][cat]) || 1;
+    const credits = ownKey ? 0 : Math.max(1, Math.ceil(Math.max(1, prBase) * coefficient));
     const now = Date.now();
 
     let balAfter = -1;
@@ -280,8 +329,12 @@ export async function settleUsage(env, { userId, hold, unlimited, provider, mode
     }
 
     await env.DB.prepare(
-      "INSERT INTO usage_logs (id, user_id, provider, model, prompt_tokens, completion_tokens, credits_charged, cost_usd, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    ).bind(crypto.randomUUID(), userId, String(provider || ""), String(model || ""), inTok, outTok, credits, costUsd, status || "ok", now).run();
+      "INSERT INTO usage_logs (id, user_id, provider, model, prompt_tokens, completion_tokens, credits_charged, cost_usd, status, created_at, category, tier, coefficient, base_credits, conversion_rate, api_cost_usd, own_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
+      crypto.randomUUID(), userId, String(provider || ""), String(model || ""), inTok, outTok, credits,
+      costUsd, status || "ok", now, cat, tier, coefficient, prBase, conversion.credits_per_usd,
+      actualCost != null ? actualCost : 0, ownKey ? 1 : 0
+    ).run();
 
     await recordTurnSpendTx(env, {
       userId,
@@ -290,7 +343,22 @@ export async function settleUsage(env, { userId, hold, unlimited, provider, mode
       balAfter,
       unlimited,
       now,
-      part: { kind: "llm", provider, model, in: inTok, out: outTok }
+      part: {
+        kind: "llm",
+        provider,
+        model,
+        in: inTok,
+        out: outTok,
+        api_cost_usd: costUsd,
+        api_cost_estimate: actualCost == null,
+        conversion_rate: conversion.credits_per_usd,
+        base_credits: prBase,
+        coefficient,
+        tier,
+        category: cat,
+        charged_credits: credits,
+        own_key: !!ownKey
+      }
     });
   } catch (e) {
     logErr("settleUsage", e);

@@ -12,12 +12,18 @@ import { escHtml } from "../core/html.js";
 import { logErr, response, validProvider } from "../core/http.js";
 import { ensureSchema } from "../db/schema.js";
 import {
+  CREDIT_COEFFICIENTS_KEY,
+  CREDIT_CONVERSION_KEY,
+  OPENROUTER_BUDGET_KEY,
+  getCreditCoefficients,
+  getCreditConversion,
   getPackages,
   getProviderWallet,
   getStarUsdRate,
+  sanitizeCreditCoefficients,
   sanitizePackages
 } from "../services/billingConfig.js";
-import { adjustUserCredits, setUserUnlimited } from "../services/credits.js";
+import { adjustUserCredits, getUserCredits, setUserUnlimited } from "../services/credits.js";
 import { loadManaged, managedMeta } from "../services/managed.js";
 import { tgCall } from "../services/telegram.js";
 
@@ -101,6 +107,7 @@ export async function handleFinance(request, env, url) {
         COALESCE(b.total_granted, 0) AS total_granted,
         COALESCE(b.total_spent, 0) AS total_spent,
         COALESCE(b.unlimited, 0) AS unlimited,
+        COALESCE(NULLIF(b.tier, ''), 'basic') AS tier,
         CASE WHEN b.telegram_user_id IS NOT NULL THEN 1 ELSE 0 END AS has_wallet,
         CASE WHEN m.telegram_user_id IS NOT NULL THEN 1 ELSE 0 END AS has_managed,
         m.code AS managed_code,
@@ -142,6 +149,76 @@ export async function handleFinance(request, env, url) {
         payments: payRes.results,
         packages
       });
+    }
+
+    if (p === "/admin/finance/credit-settings" && m === "GET") {
+      const [coefficients, conversion] = await Promise.all([
+        getCreditCoefficients(env),
+        getCreditConversion(env)
+      ]);
+      let budget = { daily_usd: 0, monthly_usd: 0, max_request_usd: 0 };
+      try {
+        const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(OPENROUTER_BUDGET_KEY).first();
+        if (row && row.value) budget = Object.assign(budget, JSON.parse(row.value));
+      } catch {}
+      return response({ coefficients, conversion, budget });
+    }
+
+    if (p === "/admin/finance/credit-settings" && m === "PUT") {
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const now = Date.now();
+      const ops = [];
+      if (body.coefficients) {
+        const coefficients = sanitizeCreditCoefficients(body.coefficients);
+        ops.push(env.DB.prepare(
+          "INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP"
+        ).bind(CREDIT_COEFFICIENTS_KEY, JSON.stringify(coefficients)));
+      }
+      if (body.conversion) {
+        const creditsPerUsd = Number(body.conversion.credits_per_usd);
+        if (!Number.isFinite(creditsPerUsd) || creditsPerUsd <= 0 || creditsPerUsd > 100000000) {
+          return response({ error: "Некорректный курс конвертации USD в VEYRA Credits" }, 400);
+        }
+        ops.push(env.DB.prepare(
+          "INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP"
+        ).bind(CREDIT_CONVERSION_KEY, JSON.stringify({ credits_per_usd: Number(creditsPerUsd), mode: "usd_to_credits", updated_at: now })));
+      }
+      if (body.budget) {
+        const budget = {
+          daily_usd: Math.max(0, Number(body.budget.daily_usd) || 0),
+          monthly_usd: Math.max(0, Number(body.budget.monthly_usd) || 0),
+          max_request_usd: Math.max(0, Number(body.budget.max_request_usd) || 0)
+        };
+        ops.push(env.DB.prepare(
+          "INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP"
+        ).bind(OPENROUTER_BUDGET_KEY, JSON.stringify(budget)));
+      }
+      if (ops.length) await env.DB.batch(ops);
+      return response({ ok: true });
+    }
+
+    if (p === "/admin/finance/image-generation" && (m === "GET" || m === "PUT")) {
+      if (m === "GET") {
+        let cfg = { enabled: true, provider: "openrouter", model: "", base_credits: 1000 };
+        try {
+          const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = 'image_generation_config'").first();
+          if (row && row.value) cfg = Object.assign(cfg, JSON.parse(row.value));
+        } catch {}
+        return response(cfg);
+      }
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const cfg = {
+        enabled: body.enabled !== false,
+        provider: "openrouter",
+        model: String(body.model || "").trim().slice(0, 120),
+        base_credits: Math.max(1, Math.min(1000000, Math.round(Number(body.base_credits) || 1000)))
+      };
+      await env.DB.prepare(
+        "INSERT INTO app_config (key, value, updated_at) VALUES ('image_generation_config', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP"
+      ).bind(JSON.stringify(cfg)).run();
+      return response({ ok: true, config: cfg });
     }
 
     // Статистика: кошелёк провайдера, выданные/израсходованные кредиты и прибыль
@@ -228,6 +305,23 @@ export async function handleFinance(request, env, url) {
       let body = {};
       try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
       const reason = String(body.reason || "").trim().slice(0, 120);
+      if (body.tier) {
+        const tier = String(body.tier).trim().toLower();
+        if (!["free", "basic", "pro", "ultra"].includes(tier)) {
+          return response({ error: "Некорректный тариф" }, 400);
+        }
+        await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_user_id) VALUES (?)").bind(uid).run();
+        await env.DB.prepare(`
+          INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at)
+          VALUES (?, 0, 0, 0, 0, 0, ?, ?)
+          ON CONFLICT(telegram_user_id) DO UPDATE SET tier = excluded.tier, updated_at = excluded.updated_at
+        `).bind(uid, tier, Date.now()).run();
+        await env.DB.prepare(
+          "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'admin_tier', 0, (SELECT CASE WHEN COALESCE(unlimited,0)=1 THEN -1 ELSE balance END FROM user_balances WHERE telegram_user_id = ?), ?, ?)"
+        ).bind(crypto.randomUUID(), uid, uid, JSON.stringify({ tier, reason, by: a.userId }), Date.now()).run();
+        const credits = await getUserCredits(env, uid, null);
+        return response({ ok: true, tier, credits });
+      }
       if (body.unlimited === true || body.unlimited === false) {
         await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_user_id) VALUES (?)").bind(uid).run();
         const credits = await setUserUnlimited(env, uid, !!body.unlimited, { reason, by: a.userId });

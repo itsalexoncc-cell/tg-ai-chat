@@ -57,3 +57,55 @@ export async function getProviderWallet(env) {
   } catch {}
   return { base_tokens: 0, set_at: 0, cost_per_1m_usd: 0 };
 }
+
+export const CREDIT_COEFFICIENTS_KEY = "credit_coefficients";
+export const CREDIT_CONVERSION_KEY = "credit_conversion";
+export const OPENROUTER_BUDGET_KEY = "openrouter_budget";
+
+export function sanitizeCreditCoefficients(raw) {
+  const tiers = ["free", "basic", "pro", "ultra"];
+  const categories = ["general", "voice", "image"];
+  const defaults = {
+    free: { general: 1, voice: 1, image: 1 },
+    basic: { general: 3, voice: 3, image: 3 },
+    pro: { general: 2, voice: 2, image: 2 },
+    ultra: { general: 1, voice: 1, image: 1 }
+  };
+  const out = {};
+  for (const tier of tiers) {
+    out[tier] = {};
+    for (const category of categories) {
+      const v = raw && raw[tier] ? Number(raw[tier][category]) : NaN;
+      out[tier][category] = Number.isFinite(v) && v > 0 && v <= 100
+        ? Number(v.toFixed(4))
+        : defaults[tier][category];
+    }
+  }
+  return out;
+}
+
+export async function getCreditCoefficients(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(CREDIT_COEFFICIENTS_KEY).first();
+    if (row && row.value) return sanitizeCreditCoefficients(JSON.parse(row.value));
+  } catch {}
+  return sanitizeCreditCoefficients(null);
+}
+
+export async function getCreditConversion(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(CREDIT_CONVERSION_KEY).first();
+    if (row && row.value) {
+      const j = JSON.parse(row.value);
+      const creditsPerUsd = Number(j.credits_per_usd);
+      if (Number.isFinite(creditsPerUsd) && creditsPerUsd > 0) {
+        return {
+          credits_per_usd: Number(creditsPerUsd),
+          mode: j.mode === "fixed" ? "fixed" : "usd_to_credits",
+          updated_at: Number(j.updated_at) || 0
+        };
+      }
+    }
+  } catch {}
+  return { credits_per_usd: 100000, mode: "usd_to_credits", updated_at: 0 };
+}

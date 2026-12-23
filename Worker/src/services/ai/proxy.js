@@ -11,7 +11,7 @@ import { PROVIDER_META, STREAM_USAGE_PROVS } from "../../config/providers.js";
 import { decoder, encoder, readLimited, response } from "../../core/http.js";
 import { rateLimited } from "../../core/rateLimit.js";
 import { loadManaged } from "../managed.js";
-import { releaseHold, reserveCredits, settleUsage } from "../credits.js";
+import { getUserCredits, releaseHold, reserveCredits, settleUsage } from "../credits.js";
 import {
   clampMaxOut,
   estimateInputTokens,
@@ -43,12 +43,14 @@ export async function managedProxy(request, env, userId, url, ctx) {
   if (!/^https:\/\//i.test(base)) return response({ error: "Некорректный адрес провайдера", code: "server" }, 500);
 
   const op = url.searchParams.get("op");
-  const isGenOp = op === "chat" || op === "responses" || op === "conversations";
+  const isGenOp = op === "chat" || op === "responses" || op === "conversations" || op === "image";
   let model = url.searchParams.get("model") || "";
   const voiceTurn = url.searchParams.get("vturn") || "";
   let target, init;
   let billing = { enabled: false, hold: 0 };
   let reqChars = 0;
+  let billingCategory = "general";
+  let fixedImageCredits = 0;
 
   if (op === "models") {
     if (meta.type === "anthropic") {
@@ -99,6 +101,13 @@ export async function managedProxy(request, env, userId, url, ctx) {
     if (!model) {
       if (parsed && typeof parsed.model === "string") model = parsed.model;
       else if (rawModels && rawModels[0]) model = rawModels[0];
+    }
+    // FREE/BASIC: только бесплатные OpenRouter-модели. Серверная проверка не зависит от интерфейса.
+    if (d.provider === "openrouter") {
+      const credits = await getUserCredits(env, userId, d);
+      if (["free", "basic"].includes(credits.tier) && model && !/:free(?:$|:)/i.test(model)) {
+        return response({ error: "Для тарифа FREE/BASIC доступны только бесплатные модели OpenRouter", code: "tier_model" }, 403);
+      }
     }
 
     // проверка баланса VEYRA Credits и атомарный резерв перед отправкой провайдеру
@@ -154,6 +163,57 @@ export async function managedProxy(request, env, userId, url, ctx) {
       if (d.key) headers.Authorization = "Bearer " + d.key;
     }
     init = { method: "POST", headers, body: bodyBuf };
+  } else if (op === "image") {
+    billingCategory = "image";
+    if (d.provider !== "openrouter") {
+      return response({ error: "Генерация изображений через системный провайдер временно поддерживается только через OpenRouter", code: "unsupported_provider" }, 400);
+    }
+    if (await rateLimited(env, "image:" + userId)) {
+      return response({ error: "Слишком много запросов генерации изображений", code: "rate" }, 429);
+    }
+    const bodyBuf = await readLimited(request, 10 * 1024 * 1024);
+    if (!bodyBuf) return response({ error: "Запрос изображения слишком большой", code: "too_large" }, 413);
+    let parsed = null;
+    try { parsed = JSON.parse(decoder.decode(bodyBuf)); } catch {}
+    if (!parsed || typeof parsed.prompt !== "string" || !parsed.prompt.trim()) {
+      return response({ error: "Введите текстовый запрос для изображения", code: "bad_request" }, 400);
+    }
+    model = String(parsed.model || model || "").trim();
+    let imageConfig = { enabled: true, base_credits: 1000, model: "" };
+    try {
+      const cfgRow = await env.DB.prepare("SELECT value FROM app_config WHERE key = 'image_generation_config'").first();
+      if (cfgRow && cfgRow.value) imageConfig = Object.assign(imageConfig, JSON.parse(cfgRow.value));
+    } catch {}
+    if (imageConfig.enabled === false) return response({ error: "Генерация изображений отключена администратором", code: "disabled" }, 403);
+    if (!model) model = String(imageConfig.model || "").trim();
+    if (!model) return response({ error: "Модель генерации изображений не настроена", code: "not_configured" }, 503);
+    if (!/^[\w.-]+\/[\w.-]+(?::[\w.-]+)?$/i.test(model)) {
+      return response({ error: "Некорректный идентификатор модели", code: "bad_request" }, 400);
+    }
+    const fixedCredits = Math.max(1, Math.round(Number(imageConfig.base_credits) || 1000));
+    fixedImageCredits = fixedCredits;
+    billing = await reserveCredits(env, userId, d, fixedCredits, 1);
+    if (billing.enabled && billing.insufficient) {
+      return response({ error: "Недостаточно VEYRA Credits", code: "no_credits", balance: billing.balance }, 402);
+    }
+    const content = [{ type: "text", text: parsed.prompt.trim().slice(0, 4000) }];
+    if (typeof parsed.source_image === "string" && /^data:image\/(png|jpeg|webp);base64,/i.test(parsed.source_image)) {
+      content.push({ type: "image_url", image_url: { url: parsed.source_image.slice(0, 6 * 1024 * 1024) } });
+    }
+    const payload = {
+      model,
+      messages: [{ role: "user", content }],
+      modalities: ["image", "text"]
+    };
+    const aspect = ["1:1", "16:9", "9:16"].includes(parsed.aspect) ? parsed.aspect : "1:1";
+    payload.image_config = { aspect_ratio: aspect };
+    const headers = { "Content-Type": "application/json", Authorization: "Bearer " + d.key };
+    if (env.APP_URL) {
+      headers["HTTP-Referer"] = env.APP_URL;
+      headers["X-Title"] = "AI Chat";
+    }
+    target = base + "/chat/completions";
+    init = { method: "POST", headers, body: JSON.stringify(payload) };
   } else if (op === "tts") {
     if (meta.type !== "oai") {
       return response({ error: "Озвучка не поддерживается этим провайдером", code: "bad_request" }, 400);
@@ -280,12 +340,13 @@ export async function managedProxy(request, env, userId, url, ctx) {
   const ct = String(up.headers.get("Content-Type") || "");
   if (/application\/json/i.test(ct)) {
     const rawText = await up.text();
-    const acc = { inTok: 0, outTok: 0, outChars: 0, got: false };
+    const acc = { inTok: 0, outTok: 0, outChars: 0, got: false, costUsd: null };
     try { extractUsageFromEvent(JSON.parse(rawText), meta.type, acc); } catch {}
     const settleP = settleUsage(env, {
       userId, hold: billing.hold, unlimited: !!billing.unlimited, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
       reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok", voiceTurn
+      , category: billingCategory, apiCostUsd: acc.costUsd, fixedCredits: fixedImageCredits
     });
     if (ctx && ctx.waitUntil) ctx.waitUntil(settleP);
     else await settleP;
@@ -296,7 +357,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
   const reader = up.body.getReader();
   const sseDec = new TextDecoder();
   let sseBuf = "";
-  const acc = { inTok: 0, outTok: 0, outChars: 0, got: false };
+  const acc = { inTok: 0, outTok: 0, outChars: 0, got: false, costUsd: null };
   let settled = false;
 
   const parseSseBuf = (flush) => {
@@ -317,7 +378,8 @@ export async function managedProxy(request, env, userId, url, ctx) {
     const p = settleUsage(env, {
       userId, hold: billing.hold, unlimited: !!billing.unlimited, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
-      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok", voiceTurn
+      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok", voiceTurn,
+      category: billingCategory, apiCostUsd: acc.costUsd, fixedCredits: fixedImageCredits
     });
     if (ctx && ctx.waitUntil) ctx.waitUntil(p);
   };

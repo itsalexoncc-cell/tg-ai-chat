@@ -41,8 +41,8 @@ export const MSG_PER_SEC = 25;      // запас от лимита Telegram (~3
 export const BATCH_DEFAULT = 20;    // пользователей за один вызов /run (укладывается в 50 подзапросов бесплатного плана)
 
 /* ---------- приветственный бонус и промокоды ---------- */
-export const WELCOME_BONUS_CREDITS = 200000;
-export const WELCOME_BONUS_TEXT = "Заявка на приветственный бонус 200 000 VEYRA Credits";
+export const WELCOME_BONUS_CREDITS = 50000;
+export const WELCOME_BONUS_TEXT = "Приветственный бонус 50 000 VEYRA Credits";
 export const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 /* ---------- AI Gateway и баланс VEYRA Credits ---------- */
