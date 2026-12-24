@@ -38,19 +38,3 @@ GITHUB_BRANCH = "antigravity-dev"
 # type = "ratelimit"
 # namespace_id = "<RATELIMIT_NAMESPACE_ID>"
 # simple = { limit = 60, period = 60 }
-
-# Окружение разработки (tg-ai-api-dev) — используется при `wrangler deploy --env dev`
-[env.dev]
-name = "tg-ai-api-dev"
-
-[[env.dev.d1_databases]]
-binding = "DB"
-database_name = "tg-ai-database-dev"
-database_id = "68865eb0-dff8-47ed-9e44-0cc19ce078d4"
-
-[env.dev.vars]
-# ADMIN_ID = "<TELEGRAM_ADMIN_ID>"
-APP_URL = "https://itsalexoncc-cell.github.io/tg-ai-chat-dev/"
-GITHUB_REPO = "itsalexoncc-cell/tg-ai-chat"
-GITHUB_BRANCH = "dev"
-# Test deployment
