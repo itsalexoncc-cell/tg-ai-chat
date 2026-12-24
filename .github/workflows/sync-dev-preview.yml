@@ -1,44 +1,83 @@
-name: Sync dev to test Pages
+name: Deploy Pages (prod + dev)
 
 on:
   push:
     branches:
-      - dev
+      - main
+      - antigravity-dev
+  workflow_dispatch:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
-  sync:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout dev branch
+      - name: Checkout main (production frontend)
         uses: actions/checkout@v4
         with:
-          ref: dev
+          ref: main
+          path: src-prod
           persist-credentials: false
 
-      - name: Build clean snapshot
-        run: |
-          MIRROR_DIR="$RUNNER_TEMP/dev_mirror"
-          rm -rf "$MIRROR_DIR"
-          mkdir -p "$MIRROR_DIR"
-          cp -a . "$MIRROR_DIR/"
-          rm -rf "$MIRROR_DIR/.git" "$MIRROR_DIR/.github" "$MIRROR_DIR/node_modules" "$MIRROR_DIR/.env" "$MIRROR_DIR/.env."* "$MIRROR_DIR/worker" "$MIRROR_DIR/reserve" "$MIRROR_DIR/_config.yml" "$MIRROR_DIR/AGENTS.md"
-          touch "$MIRROR_DIR/.nojekyll"
+      - name: Checkout antigravity-dev (development frontend)
+        uses: actions/checkout@v4
+        with:
+          ref: antigravity-dev
+          path: src-dev
+          persist-credentials: false
 
-      - name: Push snapshot to tg-ai-chat-dev
-        env:
-          DEV_REPO_TOKEN: ${{ secrets.DEV_REPO_TOKEN }}
+      - name: Assemble GitHub Pages site
         run: |
-          if [ -z "$DEV_REPO_TOKEN" ]; then
-            echo "Error: secret DEV_REPO_TOKEN is missing."
-            exit 1
-          fi
-          cd "$RUNNER_TEMP/dev_mirror"
-          git init -b main
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "Mirror dev snapshot (${GITHUB_SHA::7})"
-          git push --force "https://x-access-token:${DEV_REPO_TOKEN}@github.com/itsalexoncc-cell/tg-ai-chat-dev.git" main
+          SITE_DIR="${{ runner.temp }}/pages_site"
+          rm -rf "$SITE_DIR"
+          mkdir -p "$SITE_DIR/dev"
+
+          # Production frontend -> /
+          cp -a src-prod/index.html "$SITE_DIR/"
+          for dir in css js themes; do
+            if [ -d "src-prod/$dir" ]; then
+              cp -a "src-prod/$dir" "$SITE_DIR/"
+            fi
+          done
+
+          # Development frontend -> /dev/
+          cp -a src-dev/index.html "$SITE_DIR/dev/"
+          for dir in css js themes; do
+            if [ -d "src-dev/$dir" ]; then
+              cp -a "src-dev/$dir" "$SITE_DIR/dev/"
+            fi
+          done
+
+          # Disable Jekyll processing
+          touch "$SITE_DIR/.nojekyll"
+
+          # Guard against publishing server code, backups, secrets, or service files
+          for forbidden in Worker worker reserve screenshots .git .github .agents .env AGENTS.md QA_AGENT.md README.md _config.yml; do
+            if [ -e "$SITE_DIR/$forbidden" ] || [ -e "$SITE_DIR/dev/$forbidden" ]; then
+              echo "Forbidden path found in artifact: $forbidden"
+              exit 1
+            fi
+          done
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/pages_site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
