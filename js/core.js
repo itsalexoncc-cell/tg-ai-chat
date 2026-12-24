@@ -179,8 +179,8 @@ const PROV={};PROVIDERS.forEach(p=>PROV[p.id]=p);
 const VISIBLE=PROVIDERS.filter(p=>!p.hidden);
 /* реальное описание провайдера: для системного слота берём тип/флаги того провайдера, что указан в коде */
 const provOf=pid=>{if(pid==='managed'){const m=S.providers.managed.meta;return (m&&PROV[m.provider])||PROV.managed}return PROV[pid]};
-const IS_DEV=window.location.pathname.startsWith('/tg-ai-chat-dev');
-const CLOUD_API=IS_DEV?'https://tg-ai-api-dev.itsalexoncc.workers.dev':'https://tg-ai-api.itsalexoncc.workers.dev';
+const IS_DEV=window.location.pathname==='/tg-ai-chat/dev'||window.location.pathname.startsWith('/tg-ai-chat/dev/');
+const CLOUD_API=IS_DEV?'https://tg-ai-chat-dev.itsalexoncc.workers.dev':'https://tg-ai-api.itsalexoncc.workers.dev';
 const APP_LINK='https://t.me/Ghataimodel_bot';   // если у Mini App есть короткое имя: https://t.me/Ghataimodel_bot/ИМЯ_APP
 /* Базовый промпт: добавляется к каждому запросу у всех пользователей. Свой промпт из настроек дописывается после него. */
 const DEFAULT_SYSTEM='';   // по умолчанию базового промпта нет; его задаёт администратор на сервере
