@@ -53,3 +53,4 @@ database_id = "68865eb0-dff8-47ed-9e44-0cc19ce078d4"
 APP_URL = "https://itsalexoncc-cell.github.io/tg-ai-chat-dev/"
 GITHUB_REPO = "itsalexoncc-cell/tg-ai-chat"
 GITHUB_BRANCH = "dev"
+# Test deployment
