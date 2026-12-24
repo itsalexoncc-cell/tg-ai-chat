@@ -32,7 +32,7 @@ async function redeemCode(raw){
 }
 
 /* ---------- фоновая предзагрузка после синхронизации ключей ---------- */
-let bgReady=false,bgWalStarted=false,bgAdminStarted=false,bgPrebuilt=false;
+let bgReady=false,bgWalStarted=false,bgAdminStarted=false,bgPrebuilt=false,bgDrawerBuilt=false;
 /* Страницы панели управления собираются заранее, пока они закрыты и за экраном: к моменту открытия остаётся только плавный выезд */
 function bgPrebuildAdmin(){
   if(!isAdmin||bgPrebuilt)return;
@@ -53,8 +53,15 @@ function bgPreloadAdmin(){
     bgPrebuildAdmin();
   },120);
 }
+/* Боковое меню собирается заранее: к первому свайпу остаётся только выезд, без промежуточного пустого состояния */
+function bgPrebuildDrawer(){
+  if(bgDrawerBuilt)return;
+  bgDrawerBuilt=true;
+  setTimeout(()=>idle(()=>{try{renderDrawer();syncDrawerWal()}catch(e){}}),140);
+}
 function startBgPreload(){
   bgReady=true;
+  bgPrebuildDrawer();
   if(!tg||!tg.initData)return;
   if(!bgWalStarted&&(!isAdmin||isAvail('managed'))){
     bgWalStarted=true;

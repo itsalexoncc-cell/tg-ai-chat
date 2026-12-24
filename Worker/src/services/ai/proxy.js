@@ -13,7 +13,7 @@ import { rateLimited } from "../../core/rateLimit.js";
 import { imageGeneration } from "../media.js";
 import { loadManaged } from "../managed.js";
 import { getUserCredits, releaseHold, reserveCredits, settleUsage } from "../credits.js";
-import { getOpenRouterBudget } from "../billingConfig.js";
+import { getCreditConversion, getOpenRouterBudget } from "../billingConfig.js";
 import {
   clampMaxOut,
   estimateInputTokens,
@@ -108,12 +108,19 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin) {
       if (parsed && typeof parsed.model === "string") model = parsed.model;
       else if (rawModels && rawModels[0]) model = rawModels[0];
     }
-    // FREE/BASIC: только бесплатные OpenRouter-модели. Серверная проверка не зависит от интерфейса.
-    if (d.provider === "openrouter") {
+    // FREE/BASIC: только бесплатные модели OpenRouter. Проверка на сервере не зависит от интерфейса.
+    {
       const credits = await getUserCredits(env, userId, d);
-      if (["free", "basic"].includes(credits.tier) && model && !/:free(?:$|:)/i.test(model)) {
-        return response({ error: "Для тарифа FREE/BASIC доступны только бесплатные модели OpenRouter", code: "tier_model" }, 403);
+      if (["free", "basic"].includes(credits.tier)) {
+        if (d.provider !== "openrouter") {
+          return response({ error: "Для тарифа FREE/BASIC доступны только бесплатные модели OpenRouter. Оформите PRO или подключите свой API-ключ.", code: "tier_model" }, 403);
+        }
+        if (model && !/:free(?:$|:)/i.test(model)) {
+          return response({ error: "Для тарифа FREE/BASIC доступны только бесплатные модели OpenRouter", code: "tier_model" }, 403);
+        }
       }
+    }
+    if (d.provider === "openrouter") {
       const budget = await getOpenRouterBudget(env);
       const now = Date.now();
       const [day, month] = await Promise.all([
@@ -134,12 +141,34 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin) {
       }
       delete parsed.documentMode;
     }
+    // конвертация документов в текст (PDF → текст) открыта с PRO
+    if (parsed && parsed.fileConvert === true) {
+      const credits = await getUserCredits(env, userId, d);
+      if (!["pro", "ultra"].includes(credits.tier) && !credits.unlimited) {
+        return response({ error: "Конвертация документов в текст доступна на тарифе PRO и выше", code: "tier_convert" }, 403);
+      }
+      delete parsed.fileConvert;
+    }
 
     // проверка баланса VEYRA Credits и атомарный резерв перед отправкой провайдеру
     const strict = env.STRICT_HOLD !== "0";
     const estIn = parsed ? estimateInputTokens(parsed) : BIG_BODY_EST_TOKENS;
     const outReq = parsed ? requestedMaxOut(parsed) : 0;
     const want = strict ? estIn + (outReq || DEFAULT_OUT_EST) : HOLD_AMOUNT;
+    // потолок стоимости одного запроса: не даём одному запросу съесть бюджет владельца ключа
+    if (d.provider === "openrouter") {
+      const budget = await getOpenRouterBudget(env);
+      if (budget.max_request_usd > 0) {
+        const conv = await getCreditConversion(env);
+        const estUsd = (want / Math.max(1, conv.credits_per_usd));
+        if (estUsd > budget.max_request_usd) {
+          return response({
+            error: "Запрос слишком большой для текущего лимита стоимости одной операции (" + budget.max_request_usd + " $). Сократите переписку или вложения.",
+            code: "budget_request"
+          }, 402);
+        }
+      }
+    }
     billing = await reserveCredits(env, userId, d, want, strict ? estIn : 0);
     if (billing.enabled && billing.insufficient) {
       return response({

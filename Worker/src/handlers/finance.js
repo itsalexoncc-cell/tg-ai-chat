@@ -233,10 +233,16 @@ export async function handleFinance(request, env, url) {
       const free = {};
       for (const fn of ["stt", "tts", "image"]) {
         const src = body.free && body.free[fn] ? body.free[fn] : body[fn] || {};
-        free[fn] = {
-          provider: typeof src.provider === "string" ? src.provider.trim() : "",
-          model: typeof src.model === "string" ? src.model.trim() : ""
-        };
+        const provider = typeof src.provider === "string" ? src.provider.trim() : "";
+        const model = typeof src.model === "string" ? src.model.trim() : "";
+        // бесплатный резерв допускает только модели с подтверждённой нулевой ценой (OpenRouter :free)
+        if (model && provider !== "openrouter") {
+          return response({ error: "Бесплатный резерв поддерживает только модели OpenRouter с суффиксом :free" }, 400);
+        }
+        if (model && !/:free$/.test(model)) {
+          return response({ error: "Модель «" + model + "» платная. Укажите вариант с суффиксом :free" }, 400);
+        }
+        free[fn] = { provider: model ? provider : "", model };
       }
       const cfg = await saveMediaConfig(env, { free });
       return response({ ok: true, free: cfg.free });
@@ -346,9 +352,9 @@ export async function handleFinance(request, env, url) {
         }
         await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_user_id) VALUES (?)").bind(uid).run();
         await env.DB.prepare(`
-          INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at)
-          VALUES (?, 0, 0, 0, 0, 0, ?, ?)
-          ON CONFLICT(telegram_user_id) DO UPDATE SET tier = excluded.tier, updated_at = excluded.updated_at
+          INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, tier_source, updated_at)
+          VALUES (?, 0, 0, 0, 0, 0, ?, 'admin', ?)
+          ON CONFLICT(telegram_user_id) DO UPDATE SET tier = excluded.tier, tier_source = 'admin', updated_at = excluded.updated_at
         `).bind(uid, tier, Date.now()).run();
         await env.DB.prepare(
           "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'admin_tier', 0, (SELECT CASE WHEN COALESCE(unlimited,0)=1 THEN -1 ELSE balance END FROM user_balances WHERE telegram_user_id = ?), ?, ?)"

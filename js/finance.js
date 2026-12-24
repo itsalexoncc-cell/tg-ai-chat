@@ -28,12 +28,7 @@ function renderFinUsers(forceFade){
         return '<div class="fin-u"><div class="fin-u-top"><div class="fin-u-who"><b>'+esc(nm)+'</b><small>'+esc(sub)+'</small></div>'+
           '<div class="fin-u-bal">'+(isInf?'<span class="inf-sym" aria-label="Безлимит">∞</span>':fmtCr(u.balance))+'<small>потр. '+fmt(u.total_spent)+'</small></div></div>'+
           '<div class="rc-acts">'+
-            '<button class="btn sm" data-fin="utx" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'">История</button>'+
-            '<button class="btn pri sm rc-ico" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="1" data-inf="'+(isInf?'1':'0')+'" data-tier="'+esc(u.tier||'basic')+'" aria-label="Начислить">'+ic('plus',15)+'</button>'+
-            '<button class="btn sm rc-ico" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="-1" data-inf="'+(isInf?'1':'0')+'" data-tier="'+esc(u.tier||'basic')+'" aria-label="Списать">'+ic('minus',15)+'</button>'+
-            '<span class="rc-right">'+
-              '<button class="btn sm rc-ico rc-set" data-fin="umodels" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" aria-label="Настройки подключения">'+ic('set',15)+'</button>'+
-            '</span>'+
+            '<button class="btn pri sm rc-open" data-fin="uopen" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'">Настройки</button>'+
           '</div></div>';
       }).join(''));
   setHtml(el,html,forceFade?'force':true);
@@ -828,3 +823,172 @@ $('#finPage').addEventListener('click',async e=>{
     catch(err){showError(err,{where:'cloud',title:'Не удалось сбросить пакеты',noNav:true})}
   }
 });
+
+/* ==========================================================================
+   Страница пользователя (Пользователи → «Настройки»)
+   Одна кнопка в списке открывает отдельную панель: тариф, безлимит, кредиты,
+   системное подключение, история операций и удаление пользователя.
+   ========================================================================== */
+const FINU = { uid: '', name: '', tx: [], loading: false, ts: 0 };
+const FINU_TIERS = [['free', 'FREE'], ['basic', 'BASIC'], ['pro', 'PRO'], ['ultra', 'ULTRA']];
+
+function finUserOf(uid) {
+  return (FIN.users || []).find(u => String(u.user_id) === String(uid)) || null;
+}
+
+/* кто и когда менял тариф/безлимит — из журнала операций */
+function finUserRightsLog(tx) {
+  const out = [];
+  (tx || []).forEach(t => {
+    if (t.type !== 'admin_tier' && t.type !== 'admin_unlimited' && t.type !== 'admin_limited') return;
+    let m = {};
+    try { m = JSON.parse(t.meta || '{}') || {}; } catch (e) {}
+    const what = t.type === 'admin_tier'
+      ? 'Тариф → ' + String(m.tier || '').toUpperCase()
+      : (t.type === 'admin_unlimited' ? 'Безлимит включён' : 'Безлимит снят');
+    out.push(what + ' · ' + fbDate(t.created_at) + (m.by ? ' · админ ' + m.by : ''));
+  });
+  return out.slice(0, 4);
+}
+
+function renderFinUser() {
+  const el = $('#fbUserBody');
+  if (!el) return;
+  const u = finUserOf(FINU.uid) || { user_id: FINU.uid, balance: 0, tier: 'basic', unlimited: 0, total_spent: 0 };
+  const isInf = !!Number(u.unlimited);
+  const tier = String(u.tier || 'basic').toLowerCase();
+  const nm = u.first_name || FINU.name || ('ID ' + u.user_id);
+  const sub = [u.username ? '@' + String(u.username).replace(/^@/, '') : '', 'ID ' + u.user_id, u.has_managed ? 'промокод' : 'свой API'].filter(Boolean).join(' · ');
+  const log = finUserRightsLog(FINU.tx);
+
+  const tierBtns = FINU_TIERS.map(t =>
+    '<button class="btn sm' + (t[0] === tier ? ' pri' : '') + '" data-fu="tier" data-t="' + t[0] + '">' + t[1] + '</button>'
+  ).join('');
+
+  el.innerHTML =
+    '<div class="uc wal-hero">' +
+      '<div class="wal-lbl">' + esc(nm) + '</div>' +
+      '<div class="wal-num' + (isInf ? ' inf' : '') + '">' + (isInf ? '∞' : fmtCr(u.balance)) + '</div>' +
+      '<div class="wal-unit">' + (isInf ? 'VEYRA Credits · Безлимит' : 'VEYRA Credits · ' + tier.toUpperCase()) + '</div>' +
+      '<div class="wal-sub"><span>' + esc(sub) + '</span><span>Потрачено: ' + fmtCr(u.total_spent) + '</span></div>' +
+    '</div>' +
+    '<h3>Тариф</h3>' +
+    '<div class="btns" style="flex-wrap:wrap;gap:8px">' + tierBtns + '</div>' +
+    '<p class="hint" style="margin:8px 0 0">Тариф применяется на Worker сразу. Приветственный BASIC снимается сам после исчерпания бонусных кредитов; назначенный администратором тариф не снимается.</p>' +
+    '<h3>Безлимит</h3>' +
+    '<div class="gb"><div class="ntf-row"><div class="ntf-lbl"><b>Безлимитный доступ (∞)</b><small>Отдельное разрешение, не связано с тарифом</small></div>' +
+      '<button class="ntf-sw" data-fu="unlimited" role="switch" aria-checked="' + (isInf ? 'true' : 'false') + '" aria-label="Безлимит"><i></i></button></div></div>' +
+    (log.length ? '<p class="hint" style="margin:8px 0 0">' + log.map(esc).join('<br>') + '</p>' : '') +
+    '<h3>Кредиты</h3>' +
+    '<div class="btns" style="gap:8px">' +
+      '<button class="btn pri" data-fu="grant" style="flex:1">Начислить</button>' +
+      '<button class="btn" data-fu="debit" style="flex:1">Списать</button>' +
+    '</div>' +
+    '<h3>Системное подключение</h3>' +
+    '<button class="btn" data-fu="managed" style="width:100%">Настроить провайдера и модели</button>' +
+    '<h3>История операций</h3>' +
+    (FINU.loading && !FINU.tx.length
+      ? '<div class="hint" style="text-align:center;padding:14px 0">Загрузка…</div>'
+      : renderTxList(FINU.tx, true)) +
+    '<h3>Удаление</h3>' +
+    '<button class="btn dan" data-fu="delete" style="width:100%">Удалить пользователя</button>' +
+    '<p class="hint" style="margin:8px 0 0">Удаляются карточка, баланс, системное подключение и история операций. Действие необратимо. В списке то же самое доступно свайпом строки влево.</p>';
+}
+
+async function loadFinUserTx() {
+  if (!FINU.uid) return;
+  FINU.loading = true;
+  try {
+    const j = await upApi('GET', '/admin/finance/users/' + encodeURIComponent(FINU.uid) + '/tx');
+    FINU.tx = Array.isArray(j.items) ? j.items : [];
+    FINU.ts = Date.now();
+  } catch (e) {
+    FINU.tx = [];
+  } finally {
+    FINU.loading = false;
+    if ($('#fbUser').classList.contains('open')) renderFinUser();
+  }
+}
+
+async function refreshFinUser() {
+  try {
+    const j = await upApi('GET', '/admin/finance/users');
+    if (Array.isArray(j.items)) FIN.users = j.items;
+  } catch (e) {}
+  await loadFinUserTx();
+  renderFinUser();
+  renderFinUsers();
+}
+
+function openFinUser(uid, name) {
+  FINU.uid = String(uid);
+  FINU.name = name || '';
+  FINU.tx = [];
+  const t = $('#fbUserTitle');
+  if (t) t.textContent = name || 'Пользователь';
+  $('#fbUser').classList.add('open');
+  pushLayer(closeFinUser);
+  renderFinUser();
+  loadFinUserTx();
+}
+
+function closeFinUser() {
+  if (!$('#fbUser').classList.contains('open')) return;
+  $('#fbUser').classList.remove('open');
+  popLayer(closeFinUser);
+  FINU.uid = '';
+}
+
+async function finUserSetTier(tier, btn) {
+  if (!FINU.uid) return;
+  if (btn) btn.disabled = true;
+  try {
+    const j = await upApi('POST', '/admin/finance/users/' + encodeURIComponent(FINU.uid) + '/adjust', { tier: tier, notify: false });
+    const u = finUserOf(FINU.uid);
+    if (u && j && j.credits) Object.assign(u, { tier: j.credits.tier, balance: j.credits.balance, unlimited: j.credits.unlimited ? 1 : 0 });
+    toast('Тариф изменён: ' + String(tier).toUpperCase());
+    await loadFinUserTx();
+    renderFinUser();
+    renderFinUsers();
+  } catch (err) {
+    showError(err, { where: 'cloud', title: 'Не удалось изменить тариф', noNav: true });
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function finUserSetUnlimited(on, btn) {
+  if (!FINU.uid) return;
+  if (btn) btn.disabled = true;
+  try {
+    const j = await upApi('POST', '/admin/finance/users/' + encodeURIComponent(FINU.uid) + '/adjust', { unlimited: !!on });
+    const u = finUserOf(FINU.uid);
+    if (u && j && j.credits) Object.assign(u, { tier: j.credits.tier, balance: j.credits.balance, unlimited: j.credits.unlimited ? 1 : 0 });
+    toast(on ? 'Безлимит включён' : 'Безлимит снят');
+    await loadFinUserTx();
+    renderFinUser();
+    renderFinUsers();
+  } catch (err) {
+    showError(err, { where: 'cloud', title: 'Не удалось изменить безлимит', noNav: true });
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function finUserArchiveTx(txId) {
+  if (!FINU.uid || !txId) return;
+  const ok = await dialog({
+    title: 'Скрыть запись в кошельке?',
+    text: 'Запись останется в административном учёте и не будет показана пользователю.',
+    ok: 'Скрыть',
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    await upApi('POST', '/admin/finance/users/' + encodeURIComponent(FINU.uid) + '/tx/' + encodeURIComponent(txId) + '/archive');
+    toast('Запись скрыта в кошельке');
+    await loadFinUserTx();
+  } catch (err) {
+    showError(err, { where: 'cloud', title: 'Не удалось скрыть запись', noNav: true });
+  }
+}

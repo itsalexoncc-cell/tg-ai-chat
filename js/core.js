@@ -207,11 +207,12 @@ function mediaFallbackNotice(fn,source){
 }
 let voiceMode=false;
 const VOICE_SYSTEM_ADDON='Ты сейчас в живом голосовом звонке. Отвечай ОЧЕНЬ кратко: максимум 1–3 коротких разговорных предложения (до 45 слов), сразу по сути, без длинных вступлений, без списков, таблиц, markdown и звёздочек — текст сразу озвучивается вслух. Если вопрос объёмный, дай краткую суть и спроси, рассказать ли подробнее.';
+let docAddon='';   // инструкция генератора документов, действует только на время запроса
 const sysPrompt=()=>{
   const base=remoteSystem!==null?remoteSystem:DEFAULT_SYSTEM;
   const u=(S.system||'').trim();
   const v=voiceMode?VOICE_SYSTEM_ADDON:'';
-  return [base,u,v].filter(Boolean).join('\n\n').trim();
+  return [base,u,v,docAddon].filter(Boolean).join('\n\n').trim();
 };
 let configLoaded=false,configInFlight=null;
 function loadConfig(){

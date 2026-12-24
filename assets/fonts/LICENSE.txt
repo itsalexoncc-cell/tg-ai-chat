@@ -1,0 +1,3 @@
+PT Sans (c) ParaType, лицензия SIL Open Font License 1.1.
+Файлы используются для корректной кириллицы в генерируемых PDF.
+https://github.com/google/fonts/tree/main/ofl/ptsans

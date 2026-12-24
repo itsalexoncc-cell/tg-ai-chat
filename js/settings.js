@@ -694,10 +694,12 @@ function renderTxList(list,allowArchive){
         const details=[];
         if(it.provider||it.model)details.push(esc(it.provider?(it.provider+' / '+it.model):it.model));
         if(it.inTok||it.outTok)details.push('Вход '+fmt(it.inTok)+' · Выход '+fmt(it.outTok));
-        if(it.apiCost!=null){
-          details.push((it.estimate?'Оценка API: ':'Стоимость API: ')+'$'+Number(it.apiCost).toFixed(6));
-        }else if(it.ownKey){
-          details.push('Оплачено вашим API-ключом');
+        if(it.ownKey){
+          details.push('Оплачено вашим API-ключом · списание 0 VC');
+        }else if(it.apiCost!=null){
+          details.push((it.estimate?'Оценка стоимости API: ':'Стоимость API: ')+'$'+Number(it.apiCost).toFixed(6));
+        }else{
+          details.push('Стоимость API: недоступна');
         }
         if(it.conversion)details.push('Курс: '+fmt(it.conversion)+' VC за $1');
         if(it.base)details.push('Базовая стоимость: '+fmtCr(it.base)+' VC');

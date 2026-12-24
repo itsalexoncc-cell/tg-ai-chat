@@ -711,6 +711,7 @@ $('#fbPage').addEventListener('click',async e=>{
     else if(fa==='adjbyid')openAdjustDialog('','Пользователь по ID',1,false);
     else if(fa==='utx')openUserTxModal(fbFin.dataset.uid,fbFin.dataset.nm);
     else if(fa==='umodels')openUserModelsModal(fbFin.dataset.uid,fbFin.dataset.nm);
+    else if(fa==='uopen'&&typeof openFinUser==='function')openFinUser(fbFin.dataset.uid,fbFin.dataset.nm);
     else if(fa==='udel'&&typeof deleteFinUser==='function')deleteFinUser(fbFin.dataset.uid,fbFin.dataset.nm,fbFin);
     return;
   }
@@ -1797,6 +1798,35 @@ $('#relPage').addEventListener('click',async e=>{
     }catch(err){showError(err,{where:'cloud',title:'Не удалось очистить историю'})}
   }
 });
+
+/* ---------- Страница пользователя: тариф, безлимит, кредиты, история ---------- */
+(function(){
+  const page=$('#fbUser');
+  if(!page)return;
+  const back=$('#fbUserBack'),ref=$('#fbUserRefresh');
+  if(back){back.innerHTML=ic('back',24);back.addEventListener('click',()=>{hap();if(typeof closeFinUser==='function')closeFinUser()})}
+  if(ref){ref.innerHTML=ic('refresh',20);ref.addEventListener('click',()=>{hap();if(typeof refreshFinUser==='function')refreshFinUser()})}
+  page.addEventListener('click',e=>{
+    const archive=e.target.closest('[data-archive-tx]');
+    if(archive){if(typeof finUserArchiveTx==='function')finUserArchiveTx(archive.dataset.archiveTx);return}
+    const b=e.target.closest('[data-fu]');
+    if(!b)return;
+    const act=b.dataset.fu;
+    if(act==='tier'){hap();if(typeof finUserSetTier==='function')finUserSetTier(b.dataset.t,b);return}
+    if(act==='unlimited'){hap();if(typeof finUserSetUnlimited==='function')finUserSetUnlimited(b.getAttribute('aria-checked')!=='true',b);return}
+    if(act==='grant'||act==='debit'){
+      const u=typeof finUserOf==='function'?finUserOf(FINU.uid):null;
+      openAdjustDialog(FINU.uid,(u&&u.first_name)||FINU.name,act==='grant'?1:-1,!!(u&&Number(u.unlimited)),(u&&u.tier)||'basic');
+      return;
+    }
+    if(act==='managed'){openUserModelsModal(FINU.uid,(typeof finUserOf==='function'&&finUserOf(FINU.uid)&&finUserOf(FINU.uid).first_name)||FINU.name);return}
+    if(act==='delete'){
+      const u=typeof finUserOf==='function'?finUserOf(FINU.uid):null;
+      deleteFinUser(FINU.uid,(u&&u.first_name)||FINU.name,b).then(()=>{if(typeof closeFinUser==='function')closeFinUser()});
+      return;
+    }
+  });
+})();
 
 /* ---------- Свайп удаления пользователя в списке (с подтверждением) ---------- */
 (function(){

@@ -184,7 +184,7 @@
 :root[data-theme] #app,
 :root #app{background:var(--amb),var(--bg)}
 :root[data-theme] #settings,:root[data-theme] #manual,:root[data-theme] #upd,
-:root[data-theme] #fbPage,:root[data-theme] #wallet,:root[data-theme] #finPage,
+:root[data-theme] #fbPage,#fbUser,:root[data-theme] #wallet,:root[data-theme] #finPage,
 :root[data-theme] #boot{background:var(--amb),var(--bg)}
 
 /* Типографика и табличные числа */
@@ -410,10 +410,10 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 
 /* ===== Страницы поверх чата: закрытые не участвуют в отрисовке, открытие и закрытие без рывков =====
    visibility переключается мгновенно при открытии и с задержкой на время анимации при закрытии. */
-#settings,#manual,#upd,#fbPage,#wallet,#finPage{
+#settings,#manual,#upd,#fbPage,#fbUser,#wallet,#finPage{
   visibility:hidden;
   transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear .28s}
-#settings.open,#manual.open,#upd.open,#fbPage.open,#wallet.open,#finPage.open{
+#settings.open,#manual.open,#upd.open,#fbPage.open,#fbUser.open,#wallet.open,#finPage.open{
   visibility:visible;transition-delay:0s,0s}
 
 /* Мягкая подложка под парящей шапкой страниц (как у шапки чата): прокручиваемые карточки не наезжают на кнопки и на системную зону Telegram */
@@ -522,10 +522,10 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 
 /* =====================================================================
    АДМИН-ПАНЕЛЬ — ОФОРМЛЕНИЕ V2 ПО УМОЛЧАНИЮ И ИЗОЛЯЦИЯ ОТ СЕЗОННЫХ ТЕМ
-   Панель управления (#upd, #fbPage, #finPage, #relPage) и её модальные окна
+   Панель управления (#upd, #fbPage,#fbUser, #finPage, #relPage) и её модальные окна
    всегда используют дизайн V2 вне зависимости от выбранной темы пользователей.
    ===================================================================== */
-#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,
+#app #upd,#app #fbPage,#fbUser,#app #finPage,#app #relPage,#app #voicePage,
 :root[data-admin-open="1"] #dlg,
 :root[data-admin-open="1"] #dlg2,
 :root[data-admin-open="1"] #toast{
@@ -560,7 +560,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   --deb-sh:var(--base-deb-sh);
   color:var(--base-text);
 }
-#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage{
+#app #upd,#app #fbPage,#fbUser,#app #finPage,#app #relPage,#app #voicePage{
   background:var(--base-amb),var(--base-bg);
 }
 
@@ -571,26 +571,26 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   letter-spacing:.07em;
   color:var(--base-muted);
 }
-#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,
+#upd .sh h2,#fbPage .sh h2,#fbUser .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,
 #finPage .fin-big,#finPage .fin-stat b,#finPage .pk-adm-cr,#finPage .wal-num,
 :root[data-admin-open="1"] .dcard h4{
   letter-spacing:-.015em;
 }
 #finPage .fin-big,#finPage .fin-stat b,#finPage .fin-row-r,#finPage .fin-u-bal,
 #finPage .pk-adm-cr,#finPage .wal-num,#finPage .pkg-cr,#finPage .pkg-st,#finPage .tx-r b,
-#fbPage .fb-tbadge,#fbPage .fb-badge,#upd .fb-badge,#upd .th-acc-cnt,#voicePage .va-summary b,
+#fbPage .fb-tbadge,#fbUser .fb-tbadge,#fbPage .fb-badge,#fbUser .fb-badge,#upd .fb-badge,#upd .th-acc-cnt,#voicePage .va-summary b,
 :root[data-admin-open="1"] .tx-r b{
   font-variant-numeric:tabular-nums;
 }
 
 /* Шапки страниц админки и закреплённые панели вкладок */
-#upd .sh > .ib,#fbPage .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib,#voicePage .sh > .ib{
+#upd .sh > .ib,#fbPage .sh > .ib,#fbUser .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib,#voicePage .sh > .ib{
   border-radius:50%;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
   color:var(--base-text);
 }
-#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2{
+#upd .sh h2,#fbPage .sh h2,#fbUser .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2{
   border-radius:999px;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
@@ -603,25 +603,25 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   -webkit-backdrop-filter:blur(14px);
   backdrop-filter:blur(14px);
 }
-#fbPage .fb-sticky::before,#finPage .fin-sticky::before,#relPage .rel-sticky::before{
+#fbPage .fb-sticky::before,#fbUser .fb-sticky::before,#finPage .fin-sticky::before,#relPage .rel-sticky::before{
   background:linear-gradient(to bottom,var(--base-fade) 82%,transparent);
   -webkit-backdrop-filter:blur(14px);
   backdrop-filter:blur(14px);
 }
 
 /* Вкладки админки — полукруглые капсулы */
-#fbPage .fb-tab,#finPage .fin-tab,#relPage .fb-tab{
+#fbPage .fb-tab,#fbUser .fb-tab,#finPage .fin-tab,#relPage .fb-tab{
   border-radius:999px;
   font-weight:600;
   text-shadow:none;
 }
-#fbPage .fb-tab.on,#finPage .fin-tab.on,#relPage .fb-tab.on{
+#fbPage .fb-tab.on,#fbUser .fb-tab.on,#finPage .fin-tab.on,#relPage .fb-tab.on{
   text-shadow:none;
 }
 
 /* Округлые карточки и капсульные пункты меню админки */
 #upd .pv,#upd .uc,#upd .gb,#upd .th-list.th-unified,#upd .sk,
-#fbPage .uc,#fbPage .gb,#fbPage .sk,
+#fbPage .uc,#fbUser .uc,#fbPage .gb,#fbUser .gb,#fbPage .sk,#fbUser .sk,
 #finPage .fin-card,#finPage .wal-prev,#finPage .pkg,#finPage .uc,#finPage .gb,#finPage .sk,
 #relPage .uc,#relPage .gb,#relPage .sk,
 #voicePage .gb{
@@ -630,7 +630,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #upd .manbtn{
   border-radius:999px;
 }
-#fbPage .req-card,#fbPage .fin-u,
+#fbPage .req-card,#fbUser .req-card,#fbPage .fin-u,#fbUser .fin-u,
 #finPage .fin-u,#finPage .pk-adm,#finPage .tx,#finPage .tx-grp{
   border-radius:22px;
 }
@@ -662,7 +662,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 }
 
 /* Кнопки админки и админских модалок — полукруглые капсулы */
-#upd .btn,#fbPage .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,#voicePage .btn,
+#upd .btn,#fbPage .btn,#fbUser .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,#voicePage .btn,
 :root[data-admin-open="1"] #dlg .btn,
 :root[data-admin-open="1"] #dlg2 .btn,
 :root[data-admin-open="1"] .nt-btns .btn,
@@ -671,34 +671,34 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   font-weight:600;
   text-shadow:none;
 }
-#upd .btn.pri,#fbPage .btn.pri,#finPage .btn.pri,#finPage .pkg-st,#relPage .btn.pri,#voicePage .btn.pri,
+#upd .btn.pri,#fbPage .btn.pri,#fbUser .btn.pri,#finPage .btn.pri,#finPage .pkg-st,#relPage .btn.pri,#voicePage .btn.pri,
 :root[data-admin-open="1"] #dlg .btn.pri,
 :root[data-admin-open="1"] #dlg2 .btn.pri,
 :root[data-admin-open="1"] .fb-type.on,
 :root[data-admin-open="1"] .fb-chip.on{
   text-shadow:none;
 }
-#upd .btn.dan,#fbPage .btn.dan,#finPage .btn.dan,#relPage .btn.dan,
+#upd .btn.dan,#fbPage .btn.dan,#fbUser .btn.dan,#finPage .btn.dan,#relPage .btn.dan,
 :root[data-admin-open="1"] #dlg .btn.dan,
 :root[data-admin-open="1"] #dlg2 .btn.dan{
   color:#fca5a5;
 }
 :root[data-theme="light"] #upd .btn.dan,
-:root[data-theme="light"] #fbPage .btn.dan,
+:root[data-theme="light"] #fbPage .btn.dan,#fbUser .btn.dan,
 :root[data-theme="light"] #finPage .btn.dan,
 :root[data-theme="light"] #relPage .btn.dan,
 :root[data-theme="light"][data-admin-open="1"] #dlg .btn.dan,
 :root[data-theme="light"][data-admin-open="1"] #dlg2 .btn.dan{
   color:#b91c1c;
 }
-#fbPage .fb-chip,#finPage .fb-chip{
+#fbPage .fb-chip,#fbUser .fb-chip,#finPage .fb-chip{
   border-radius:999px;
   font-weight:600;
 }
 
 /* Однострочные поля ввода — полукруглые капсулы */
 #upd .gb input,#upd .gb select,
-#fbPage .gb input,#fbPage .gb select,
+#fbPage .gb input,#fbUser .gb input,#fbPage .gb select,#fbUser .gb select,
 #finPage .fin-inrow input,#finPage .gb input,
 #relPage .gb input,#relPage .gb select,#relPage .attach-btn,
 :root[data-admin-open="1"] .dcard input,
@@ -708,7 +708,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 }
 /* Многострочные поля, метрики и блоки патчера — мягкое скругление */
 #upd .gb textarea,
-#fbPage .gb textarea,#fbPage .rc-codebar,#fbPage .mbox,
+#fbPage .gb textarea,#fbUser .gb textarea,#fbPage .rc-codebar,#fbUser .rc-codebar,#fbPage .mbox,#fbUser .mbox,
 #finPage .fin-stat,#finPage .gb textarea,
 #relPage .gb textarea,#relPage .pt-st,#relPage .pt-f,#relPage .tgp,
 :root[data-admin-open="1"] .fb-ta,
@@ -719,7 +719,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   transition:box-shadow .16s ease,background-color .16s ease;
 }
 #upd .gb input:focus,#upd .gb textarea:focus,#upd .gb select:focus,
-#fbPage .gb input:focus,#fbPage .gb textarea:focus,#fbPage .gb select:focus,
+#fbPage .gb input:focus,#fbUser .gb input:focus,#fbPage .gb textarea:focus,#fbUser .gb textarea:focus,#fbPage .gb select:focus,#fbUser .gb select:focus,
 #finPage .fin-inrow input:focus,#finPage .gb input:focus,#finPage .gb textarea:focus,
 #relPage .gb input:focus,#relPage .gb textarea:focus,#relPage .gb select:focus,
 :root[data-admin-open="1"] .dcard input:focus,
@@ -727,7 +727,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root[data-admin-open="1"] .fb-ta:focus{
   box-shadow:var(--base-focus);
 }
-#fbPage .qs-u,#fbPage .mrow,#finPage .mrow,
+#fbPage .qs-u,#fbUser .qs-u,#fbPage .mrow,#fbUser .mrow,#finPage .mrow,
 :root[data-admin-open="1"] .qs-u,
 :root[data-admin-open="1"] .mrow{
   border-radius:20px;
@@ -766,14 +766,14 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 /* Плавные hover-состояния и фокус в админке */
 @media (hover:hover){
   #upd .manbtn:hover,#upd .btn:hover:not(:disabled),#upd .sh > .ib:hover,
-  #fbPage .btn:hover:not(:disabled),#fbPage .fb-tab:hover:not(.on),#fbPage .fb-chip:hover:not(.on),#fbPage .sh > .ib:hover,
+  #fbPage .btn:hover:not(:disabled),#fbUser .btn:hover:not(:disabled),#fbPage .fb-tab:hover:not(.on),#fbUser .fb-tab:hover:not(.on),#fbPage .fb-chip:hover:not(.on),#fbUser .fb-chip:hover:not(.on),#fbPage .sh > .ib:hover,#fbUser .sh > .ib:hover,
   #finPage .btn:hover:not(:disabled),#finPage .fin-tab:hover:not(.on),#finPage .fin-actbtn:hover,#finPage .sh > .ib:hover,
   #relPage .btn:hover:not(:disabled),#relPage .fb-tab:hover:not(.on),#relPage .sh > .ib:hover{
     filter:brightness(1.05);
   }
   :root[data-theme="light"] #upd .manbtn:hover,
   :root[data-theme="light"] #upd .sh > .ib:hover,
-  :root[data-theme="light"] #fbPage .sh > .ib:hover,
+  :root[data-theme="light"] #fbPage .sh > .ib:hover,#fbUser .sh > .ib:hover,
   :root[data-theme="light"] #finPage .sh > .ib:hover,
   :root[data-theme="light"] #finPage .fin-actbtn:hover,
   :root[data-theme="light"] #relPage .sh > .ib:hover{
@@ -781,7 +781,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
     box-shadow:0 2px 8px -2px rgba(15,23,42,.08),inset 0 0 0 1px #cbd5e1;
   }
   :root[data-theme="light"] #upd .btn:hover:not(.pri):not(.dan):not(:disabled),
-  :root[data-theme="light"] #fbPage .btn:hover:not(.pri):not(.dan):not(:disabled),
+  :root[data-theme="light"] #fbPage .btn:hover:not(.pri):not(.dan):not(:disabled),#fbUser .btn:hover:not(.pri):not(.dan):not(:disabled),
   :root[data-theme="light"] #finPage .btn:hover:not(.pri):not(.dan):not(:disabled),
   :root[data-theme="light"] #relPage .btn:hover:not(.pri):not(.dan):not(:disabled){
     filter:none;

@@ -311,6 +311,7 @@ if(window.ResizeObserver){
 function actHtml(m,last){
   return '<div class="act"><button data-act="copy" aria-label="Копировать">'+ic('copy',18)+'</button>'+
     (m&&m.content?'<button data-act="dl" aria-label="Скачать ответ">'+ic('download',18)+'</button>':'')+
+    (m&&m.docSpec?'<button data-act="docedit" aria-label="Изменить документ">'+ic('edit',18)+'</button>':'')+
     (last?'<button data-act="regen" aria-label="Повторить">'+ic('refresh',18)+'</button>':'')+'</div>';
 }
 function renderMsgs(){
@@ -490,82 +491,39 @@ function paint(){
   requestAnimationFrame(step);
 }
 
-function xmlEscapeDocument(v){
-  return String(v||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+/* Название файла документа: заголовок + дата, безопасные символы */
+function docFileName(spec,ext){
+  const raw=(spec&&spec.title)||'Документ';
+  const slug=String(raw).replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,'-').replace(/^-+|-+$/g,'').slice(0,60)||'Документ';
+  const d=new Date(),pad=n=>String(n).padStart(2,'0');
+  return slug+'-'+d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'.'+ext;
 }
-function markdownDocumentLines(text){
-  return String(text||'').replace(/\r\n?/g,'\n').split('\n').map(s=>s.replace(/[ \t]+$/,''));
-}
+
+/* Создание файла документа из ответа модели.
+   Модель возвращает структурированный JSON (spec); если он не разобрался — документ
+   собирается из Markdown-текста, чтобы пользователь в любом случае получил файл. */
 async function createDocumentFile(g,format,text){
   format=['pdf','docx','txt'].includes(format)?format:'txt';
-  const base='document-'+new Date().toISOString().slice(0,10);
-  if(format==='txt'){
-    const blob=new Blob([String(text||'').replace(/^\uFEFF/,'')],{type:'text/plain;charset=utf-8'});
-    const id=uid(),n=(g.msg.files||[]).length+1;
-    (g.msg.files||(g.msg.files=[])).push({id,name:base+'.txt',type:'text/plain',kind:'text',size:blob.size});
-    g.saves.push(fileSave(id,blob));return;
+  if(typeof DocGen==='undefined')throw new Error('Модуль документов не загружен');
+  let spec=DocGen.parseSpec(text);
+  if(!spec){
+    const prev=g.msg&&g.msg.docSpec;
+    spec=DocGen.fromMarkdown(text,{title:(prev&&prev.title)||''});
   }
-  if(format==='docx'){
-    if(!window.JSZip){
-      await loadScriptUrl('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',15000);
-    }
-    if(!window.JSZip)throw new Error('DOCX-библиотека недоступна');
-    const zip=new window.JSZip();
-    const lines=markdownDocumentLines(text);
-    let body='';
-    for(let i=0;i<lines.length;i++){
-      const line=lines[i].trim();
-      if(!line){body+='<w:p/>';continue}
-      let style='';
-      let content=xmlEscapeDocument(line);
-      if(/^#{1,3}\s/.test(line)){
-        const m=/^(#{1,3})\s*(.*)$/.exec(line);
-        style=m[1].length===1?'Heading1':(m[1].length===2?'Heading2':'Heading3');
-        content=xmlEscapeDocument(m[2]);
-      }else if(/^[-*]\s/.test(line)){
-        content=xmlEscapeDocument(line.replace(/^[-*]\s+/,''));
-        style='ListBullet';
-      }else if(/^\d+[.)]\s/.test(line)){
-        content=xmlEscapeDocument(line);
-        style='ListNumber';
-      }
-      const pStyle=style?'<w:pPr><w:pStyle w:val="'+style+'"/></w:pPr>':'';
-      body+='<w:p>'+pStyle+'<w:r><w:t xml:space="preserve">'+content+'</w:t></w:r></w:p>';
-    }
-    zip.file('[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
-    zip.folder('_rels').file('.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
-    zip.folder('word').file('document.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+body+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>');
-    zip.folder('word').file('_rels','');
-    const blob=await zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
-    const id=uid(),n=(g.msg.files||[]).length+1;
-    (g.msg.files||(g.msg.files=[])).push({id,name:base+'.docx',type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',kind:'text',size:blob.size});
-    g.saves.push(fileSave(id,blob));return;
-  }
-  if(!window.jspdf){
-    await loadScriptUrl('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js',15000);
-  }
-  if(!window.jspdf)throw new Error('PDF-библиотека недоступна');
-  const {jsPDF}=window.jspdf;
-  const pdf=new jsPDF({orientation:'portrait',unit:'mm',format:'a4',compress:true});
-  const margin=18,pageW=210,pageH=297,maxW=pageW-margin*2;
-  let y=margin;
-  for(const raw of markdownDocumentLines(text)){
-    const line=raw.trim();
-    if(!line){y+=4;continue}
-    let size=11,bold=false;
-    if(/^#{1,3}\s/.test(line)){size=/^#\s/.test(line)?16:(/^##\s/.test(line)?13:11);bold=true}
-    pdf.setFont('helvetica',bold?'bold':'normal');pdf.setFontSize(size);
-    const plain=line.replace(/^#{1,3}\s+/,'').replace(/^[-*]\s+/,'- ');
-    const wrapped=pdf.splitTextToSize(plain,maxW);
-    for(const part of wrapped){
-      if(y>pageH-margin){pdf.addPage();y=margin}
-      pdf.text(part,margin,y,{baseline:'top'});y+=size*0.38+2;
+  if(!spec.blocks.length)throw new Error('Модель вернула пустой документ');
+  const out=await DocGen.render(format,spec);
+  const id=uid();
+  const name=docFileName(spec,out.ext);
+  if(g.msg){
+    g.msg.docSpec=spec;
+    g.msg.docTitle=spec.title||'';
+    if(!(g.msg.files&&g.msg.files.length)){
+      const kindLabel={pdf:'PDF',docx:'DOCX',txt:'TXT'}[out.ext]||out.ext.toUpperCase();
+      g.msg.content='Документ «'+(spec.title||'без названия')+'» готов · '+kindLabel+'.';
     }
   }
-  const blob=pdf.output('blob');
-  const id=uid(),n=(g.msg.files||[]).length+1;
-  (g.msg.files||(g.msg.files=[])).push({id,name:base+'.pdf',type:'application/pdf',kind:'pdf',size:blob.size});
-  g.saves.push(fileSave(id,blob));
+  (g.msg.files||(g.msg.files=[])).push({id,name,type:out.mime,kind:out.kind,size:out.blob.size});
+  g.saves.push(fileSave(id,out.blob));
 }
 
 function chooseAutoModel(chat,lastUser){
@@ -600,6 +558,7 @@ function chooseAutoModel(chat,lastUser){
 function finishGen(g){
   if(g.done)return;
   g.done=true;
+  docAddon='';
   const chat=g.chat,msg=g.msg,hasFiles=!!(msg.files&&msg.files.length);
 
   if(!g.got){g.uIn=est(g.hist);g.uOut=Math.ceil(msg.content.length/3.5)}
@@ -1276,7 +1235,11 @@ async function send(){
     inp.value='';autosize();errMsg='';hap();
     um.documentFormat=documentFormat;
     um.documentRequest=true;
-    generate({checked:true,documentMode:true,documentFormat:documentFormat});
+    let prevDoc=null;
+    for(let i=cur.messages.length-2;i>=0;i--){
+      if(cur.messages[i]&&cur.messages[i].docSpec){prevDoc=cur.messages[i].docSpec;break}
+    }
+    generate({checked:true,documentMode:true,documentFormat:documentFormat,prevDoc:prevDoc});
     documentMode=false;
     $('#btnDocument').classList.remove('on');
     $('#inp').placeholder='Спроси что угодно…';
@@ -1294,6 +1257,15 @@ async function send(){
     }
   }
   const pm=splitM(cur.model);
+  // конвертация PDF в текст выполняется силами приложения и открыта с PRO
+  if(ready.some(a=>a.kind==='pdf')&&typeof capsFor==='function'){
+    const tier=typeof getActiveTier==='function'?getActiveTier():'basic';
+    const inf=!!(S.providers&&S.providers.managed&&S.providers.managed.credits&&S.providers.managed.credits.unlimited);
+    if(capsFor(pm[0],pm[1]).pdf===false&&!['pro','ultra'].includes(tier)&&!inf){
+      infoBox('Конвертация документов доступна с PRO','Эта модель не читает PDF напрямую, а конвертация документа в текст доступна на тарифе PRO и выше. Выберите модель с поддержкой PDF или оформите PRO.');
+      return;
+    }
+  }
   const chk=await mediaCheck(pm[0],pm[1],ready);     // умеет ли модель читать приложенное
   if(chk==='stop'||busy)return;
   const atts=ready.map(a=>({id:a.id,name:a.name,type:a.type,kind:a.kind,size:a.size,from:a.from}));
@@ -1636,6 +1608,12 @@ async function showGenError(g){
   else if(act==='retry')generate({force:o.force,noWeb:o.noWeb});
   else if(act==='text')generate({noMedia:true,noWeb:o.noWeb});
   else if(act==='noold')generate({noOld:true,force:o.force,noWeb:o.noWeb});
+  else if(act==='docedit'){
+    documentMode=true;
+    $('#btnDocument').classList.add('on');
+    $('#inp').placeholder='Что изменить в документе «'+(g.msg.docTitle||'документ')+'»?';
+    $('#inp').focus();
+  }
   else if(act==='noweb'){setWebOn(g.pid,g.model,false);syncWebBtn();generate({noWeb:true,force:o.force})}
 }
 async function generate(opts){
@@ -1661,10 +1639,10 @@ async function generate(opts){
   const p=provOf(pid),c=S.providers[pid],mg=pid==='managed',caps=capsFor(pid,model);
   let activeHist=buildHist(chat.messages,new Set(lastUserMsg.attachments||[]));
   if(opts.documentMode){
+    docAddon=(typeof DocGen!=='undefined'&&DocGen.prompt)?DocGen.prompt(opts.prevDoc):'';
     for(let i=activeHist.length-1;i>=0;i--){
       if(activeHist[i].role==='user'){
-        const fmt=opts.documentFormat||'txt';
-        const instruction='Создай профессиональный деловой документ формата '+fmt.toUpperCase()+'. Верни только структурированный Markdown с заголовками, реквизитами, таблицами и разметкой подписи/даты при необходимости. Сохрани кириллицу. Не добавляй пояснений вне документа.';
+        const instruction='Подготовь деловой документ по запросу ниже и верни только JSON описанной структуры.';
         if(typeof activeHist[i].content==='string')activeHist[i].content=instruction+'\n\nЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n'+activeHist[i].content;
         else if(Array.isArray(activeHist[i].content)&&activeHist[i].content.length){
           activeHist[i].content.push({type:'text',text:'\n'+instruction});
@@ -1769,6 +1747,7 @@ async function generate(opts){
           :{role:m.role,content:m.text});
         const body={model:model,input:input,tools:[{type:'web_search'}],stream:true};
         if(mg&&opts.documentMode)body.documentMode=true;
+        if(mg&&g.pdfConverted)body.fileConvert=true;
         if(sysPrompt())body.instructions=sysPrompt();
         if(opts.voice&&!g.noVoiceFast&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning={effort:'low'};
         const res=mg?await managedFetch('responses',model,JSON.stringify(body),signal,opts.voiceTurn)
@@ -1809,6 +1788,7 @@ async function generate(opts){
         });
         const body={model:model,inputs:inputs,tools:[{type:'web_search'}],store:false,stream:true};
         if(mg&&opts.documentMode)body.documentMode=true;
+        if(mg&&g.pdfConverted)body.fileConvert=true;
         if(sysPrompt())body.instructions=sysPrompt();
         const res=mg?await managedFetch('conversations',model,JSON.stringify(body),signal,opts.voiceTurn)
           :await fetch(base+'/conversations',{method:'POST',signal:signal,
@@ -1862,6 +1842,7 @@ async function generate(opts){
         }
         const body={model:model,messages:oaiMsgs,stream:true};
         if(mg&&opts.documentMode)body.documentMode=true;
+        if(mg&&g.pdfConverted)body.fileConvert=true;
         if(p.usage&&!g.noStreamUsage)body.stream_options={include_usage:true};
         if(p.id==='openrouter'&&/image/i.test(model))body.modalities=['image','text'];   // модели, которые умеют рисовать
         if(activeWm==='openrouter')body.tools=[{type:'openrouter:web_search'}];
@@ -1916,6 +1897,7 @@ async function generate(opts){
           :{role:m.role,content:m.text});
         const body={model:model,max_tokens:Math.max(256,+S.maxTokens||4096),messages:wh,stream:true};
         if(mg&&opts.documentMode)body.documentMode=true;
+        if(mg&&g.pdfConverted)body.fileConvert=true;
         if(sysPrompt())body.system=sysPrompt();
         if(activeWm==='anthropic')body.tools=[{type:'web_search_20250305',name:'web_search',max_uses:5}];
         const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
@@ -1946,6 +1928,7 @@ async function generate(opts){
             parts:m.files.map(f=>({inline_data:{mime_type:f.type,data:f.data}})).concat(m.files.length&&!m.text?[]:[{text:m.text}])})),
           generationConfig:{maxOutputTokens:Math.max(256,+S.maxTokens||4096)}};
         if(mg&&opts.documentMode)body.documentMode=true;
+        if(mg&&g.pdfConverted)body.fileConvert=true;
         if(/image/i.test(model))body.generationConfig.responseModalities=['TEXT','IMAGE'];   // модели, которые умеют рисовать
         if(activeWm==='gemini')body.tools=[{googleSearch:{}}];
         if(opts.voice&&!g.noVoiceFast&&/gemini-2\.5|gemini-3/i.test(model)){
@@ -2291,7 +2274,22 @@ function syncDrawerWal(){
   const topEl=b.querySelector('.dr-topup');
   if(topEl)topEl.textContent=isInf?'Безлимит':'Пополнить';
 }
-function openDrawer(){if(dOpen)return;dOpen=true;$('#q').value='';renderDrawer();syncDrawerWal();$('#drawer').classList.add('open');$('#scrim').classList.add('on');pushLayer(closeDrawer);inp.blur();if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{})}
+function openDrawer(){
+  if(dOpen)return;
+  dOpen=true;
+  const el=$('#drawer'),sc=$('#scrim');
+  $('#q').value='';
+  renderDrawer();syncDrawerWal();
+  // содержимое уже в DOM и размечено: слайд начинается без пустого контейнера
+  void el.offsetWidth;
+  requestAnimationFrame(()=>{
+    if(!dOpen)return;
+    el.classList.add('open');sc.classList.add('on');
+  });
+  pushLayer(closeDrawer);
+  inp.blur();
+  if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{})
+}
 function closeDrawer(){if(!dOpen)return;dOpen=false;$('#drawer').classList.remove('open');$('#scrim').classList.remove('on');popLayer(closeDrawer)}
 $('#btnMenu').addEventListener('click',openDrawer);
 $('#scrim').addEventListener('click',closeDrawer);

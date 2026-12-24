@@ -3,7 +3,7 @@ import { decryptKey } from "../core/crypto.js";
 import { decoder, logErr, readLimited, response } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 import { getCreditCoefficients } from "./billingConfig.js";
-import { getUserCredits, recordTurnSpendTx } from "./credits.js";
+import { expireWelcomeTier, getUserCredits, recordTurnSpendTx } from "./credits.js";
 import { loadManaged } from "./managed.js";
 
 /* =====================================================================
@@ -57,6 +57,11 @@ const OWN_ORDER = {
 };
 
 const MEDIA_FUNCS = ["stt", "tts", "image"];
+
+/* Порядок выбора источника. По умолчанию приоритет у собственного ключа пользователя:
+   он платит провайдеру сам и не тратит кредиты. Переключение на false даёт приоритет
+   подписке (системной модели) — тогда свой ключ используется только без подписки. */
+export const MEDIA_POLICY = { ownKeyFirst: true };
 
 /* ---------- конфигурация бесплатного резерва ---------- */
 function sanitizeMediaCfg(raw) {
@@ -197,10 +202,12 @@ export async function resolveMedia(env, userId, fn, opts) {
   plan.available = credits.available;
   plan.initialCredits = managed ? Math.max(0, Number(managed.initial_credits != null ? managed.initial_credits : managed.limit) || 0) : 0;
 
-  // 1) собственный ключ пользователя
-  const own = await pickOwnKey(env, userId, fn);
-  if (own) {
-    return Object.assign(plan, own, { source: "own", charge: false, reason: "own_key" });
+  // 1) собственный ключ пользователя (при приоритете своего ключа)
+  if (MEDIA_POLICY.ownKeyFirst) {
+    const own = await pickOwnKey(env, userId, fn);
+    if (own) {
+      return Object.assign(plan, own, { source: "own", charge: false, reason: "own_key" });
+    }
   }
 
   // 2) системная настройка администратора (подписка / безлимит)
@@ -251,6 +258,14 @@ export async function resolveMedia(env, userId, fn, opts) {
         baseCredits: fn === "stt" ? Math.max(1, Math.round((voice && voice.stt_base) || 0)) : 0,
         voiceCfg: voice
       });
+    }
+  }
+
+  // 2c) собственный ключ пользователя, если подписки нет или она не дала модель
+  if (!MEDIA_POLICY.ownKeyFirst) {
+    const own = await pickOwnKey(env, userId, fn);
+    if (own) {
+      return Object.assign(plan, own, { source: "own", charge: false, reason: "own_key" });
     }
   }
 
@@ -337,6 +352,7 @@ export async function mediaCharge(env, userId, plan, { cost, coefficient, catego
       crypto.randomUUID(), userId, provider || "", model || "", Number(units) || 0, 0, cost, now,
       category, plan.tier, coefficient, Math.max(0, Math.round(Number(baseCredits) || 0))
     ).run();
+    await expireWelcomeTier(env, userId);
     await recordTurnSpendTx(env, {
       userId,
       turnId: turnId || "",

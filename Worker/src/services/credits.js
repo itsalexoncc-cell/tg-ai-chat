@@ -63,12 +63,13 @@ export async function grantWelcomeBonus(env, userId, amount) {
   if (!ins.meta || ins.meta.changes) {
     await env.DB.batch([
       env.DB.prepare(`
-        INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at)
-        VALUES (?, ?, 0, ?, 0, 0, 'basic', ?)
+        INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, tier_source, updated_at)
+        VALUES (?, ?, 0, ?, 0, 0, 'basic', 'welcome', ?)
         ON CONFLICT(telegram_user_id) DO UPDATE SET
           balance = balance + excluded.balance,
           total_granted = total_granted + excluded.total_granted,
           tier = CASE WHEN user_balances.tier = 'free' THEN 'basic' ELSE user_balances.tier END,
+          tier_source = CASE WHEN user_balances.tier = 'free' OR user_balances.tier_source = '' THEN 'welcome' ELSE user_balances.tier_source END,
           updated_at = excluded.updated_at
       `).bind(userId, add, add, now),
       env.DB.prepare(
@@ -77,6 +78,17 @@ export async function grantWelcomeBonus(env, userId, amount) {
     ]);
   }
   return await getUserCredits(env, userId, null);
+}
+
+/* BASIC, выданный только приветственным бонусом, действует до исчерпания кредитов.
+   После обнуления баланса пользователь переходит на FREE (тариф, назначенный администратором, не трогаем). */
+export async function expireWelcomeTier(env, userId) {
+  try {
+    await env.DB.prepare(
+      "UPDATE user_balances SET tier = 'free', tier_source = '', updated_at = ? " +
+      "WHERE telegram_user_id = ? AND tier_source = 'welcome' AND COALESCE(unlimited, 0) = 0 AND balance <= 0"
+    ).bind(Date.now(), userId).run();
+  } catch (e) { logErr("expireWelcomeTier", e); }
 }
 
 export async function setUserUnlimited(env, userId, unlimited, metaObj) {
@@ -336,6 +348,7 @@ export async function settleUsage(env, { userId, hold, unlimited, provider, mode
       actualCost != null ? actualCost : 0, ownKey ? 1 : 0
     ).run();
 
+    await expireWelcomeTier(env, userId);
     await recordTurnSpendTx(env, {
       userId,
       turnId: voiceTurn,
