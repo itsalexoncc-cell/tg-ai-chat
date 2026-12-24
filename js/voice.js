@@ -445,6 +445,43 @@
     if(V.srRec){const r=V.srRec;V.srRec=null;try{r.abort()}catch(e){}}
   }
 
+  /* ---------- приведение записи к WAV 16 кГц ----------
+     OpenRouter принимает во input_audio только wav/mp3, а MediaRecorder пишет webm/opus,
+     поэтому перед распознаванием декодируем запись и отдаём WAV — его понимают все провайдеры. */
+  async function toWav16k(ab){
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext;
+      if(!AC)return null;
+      const ctx=V.ctx||new AC();
+      const buf=await ctx.decodeAudioData(ab.slice(0));
+      const rate=16000,n=Math.max(1,Math.round(buf.length*rate/buf.sampleRate));
+      const chans=buf.numberOfChannels,mono=new Float32Array(n);
+      const src=[];
+      for(let c=0;c<chans;c++)src.push(buf.getChannelData(c));
+      const step=buf.sampleRate/rate;
+      for(let i=0;i<n;i++){
+        const pos=i*step,idx=Math.floor(pos),frac=pos-idx;
+        let v=0;
+        for(let c=0;c<chans;c++){
+          const d=src[c],a=d[idx]||0,b=d[idx+1]!=null?d[idx+1]:a;
+          v+=a+(b-a)*frac;
+        }
+        mono[i]=v/chans;
+      }
+      const out=new ArrayBuffer(44+n*2),v=new DataView(out);
+      const str=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
+      str(0,'RIFF');v.setUint32(4,36+n*2,true);str(8,'WAVE');str(12,'fmt ');
+      v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+      v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
+      str(36,'data');v.setUint32(40,n*2,true);
+      for(let i=0;i<n;i++){
+        const x=Math.max(-1,Math.min(1,mono[i]));
+        v.setInt16(44+i*2,x<0?x*0x8000:x*0x7fff,true);
+      }
+      return out;
+    }catch(e){return null}
+  }
+
   /* ---------- отправка аудио в STT с авто-переключением при 402/401/403 ---------- */
   async function callSttBackend(cfg,ab,fmt,mime,turnKey){
     let res;
@@ -483,7 +520,12 @@
   }
 
   async function transcribeAudio(ab,fmt,mime,turnKey){
-    const chain=V.sttChain&&V.sttChain.length?V.sttChain:(V.sttCfg?[V.sttCfg]:[]);
+    if(fmt!=='wav'){
+      const wav=await toWav16k(ab);
+      if(wav){ab=wav;fmt='wav';mime='audio/wav'}
+    }
+    // копия: неудачные источники убираем только для этого запроса, конфиг не портим
+    const chain=V.sttChain&&V.sttChain.length?V.sttChain.slice():(V.sttCfg?[V.sttCfg]:[]);
     if(!chain.length)throw new Error('STT не настроен');
     let lastErr=null;
     for(let i=0;i<chain.length;i++){
@@ -508,6 +550,10 @@
           chain.splice(i,1);i--;continue;
         }
         const msg=String((e&&e.message)||'');
+        const badReq=e&&(e.status===400||e.status===404||e.status===415||e.status===422);
+        if(cfg.kind==='server-voice'&&badReq&&chain.length>1){
+          chain.splice(i,1);i--;continue;   // источник не подошёл (модель/формат) — пробуем следующий
+        }
         if(e&&(e.status===402||e.status===401||e.status===403||e.status===429||/no credits|insufficient|quota|billing|balance/i.test(msg))){
           chain.splice(i,1);i--;
           continue;

@@ -58,10 +58,11 @@ const OWN_ORDER = {
 
 const MEDIA_FUNCS = ["stt", "tts", "image"];
 
-/* Порядок выбора источника. По умолчанию приоритет у собственного ключа пользователя:
-   он платит провайдеру сам и не тратит кредиты. Переключение на false даёт приоритет
-   подписке (системной модели) — тогда свой ключ используется только без подписки. */
-export const MEDIA_POLICY = { ownKeyFirst: true };
+/* Порядок выбора источника по правилу продукта:
+   подписка/безлимит/тариф PRO-ULTRA → системная (настроенная администратором) модель,
+   без подписки → собственный ключ пользователя, затем системная, затем бесплатный резерв.
+   ownKeyFirst=true переворачивает первые два шага (свой ключ даже при подписке). */
+export const MEDIA_POLICY = { ownKeyFirst: false };
 
 /* ---------- конфигурация бесплатного резерва ---------- */
 function sanitizeMediaCfg(raw) {
@@ -202,8 +203,11 @@ export async function resolveMedia(env, userId, fn, opts) {
   plan.available = credits.available;
   plan.initialCredits = managed ? Math.max(0, Number(managed.initial_credits != null ? managed.initial_credits : managed.limit) || 0) : 0;
 
+  const skip = Array.isArray(o.skip) ? o.skip : [];
+  const useOwnFirst = (o.ownKeyFirst != null ? !!o.ownKeyFirst : MEDIA_POLICY.ownKeyFirst);
+
   // 1) собственный ключ пользователя (при приоритете своего ключа)
-  if (MEDIA_POLICY.ownKeyFirst) {
+  if (useOwnFirst && skip.indexOf("own") < 0) {
     const own = await pickOwnKey(env, userId, fn);
     if (own) {
       return Object.assign(plan, own, { source: "own", charge: false, reason: "own_key" });
@@ -214,7 +218,7 @@ export async function resolveMedia(env, userId, fn, opts) {
   const isSubscriber = plan.unlimited || !!o.isAdmin || ["pro", "ultra"].includes(plan.tier) || !!managed;
   if (fn === "image") {
     const img = o.imageCfg || await getImageConfig(env);
-    if (isSubscriber && img.enabled && img.model && managed && managed.provider === "openrouter" && managed.key) {
+    if (skip.indexOf("system") < 0 && isSubscriber && img.enabled && img.model && managed && managed.provider === "openrouter" && managed.key) {
       const meta = PROVIDER_META.openrouter;
       return Object.assign(plan, {
         source: "system",
@@ -229,8 +233,9 @@ export async function resolveMedia(env, userId, fn, opts) {
     }
   } else {
     const voice = o.voiceCfg || null;
+    const allowSystem = skip.indexOf("system") < 0;
     // 2a) явная системная настройка голоса администратора (Deepgram / Groq / OpenRouter-секрет)
-    if (isSubscriber && voice && voice.enabled !== false) {
+    if (allowSystem && isSubscriber && voice && voice.enabled !== false) {
       const sys = pickSystemVoice(voice, env, fn);
       if (sys) {
         const baseCredits = fn === "stt" ? Math.max(1, Math.round(voice.stt_base || 0)) : 0;
@@ -245,7 +250,7 @@ export async function resolveMedia(env, userId, fn, opts) {
     }
     // 2b) ключ из системного подключения пользователя (код быстрой настройки), если провайдер умеет функцию
     const ownCaps = MEDIA_DEFAULTS.own[fn] || {};
-    if (isSubscriber && managed && managed.key && ownCaps[managed.provider]) {
+    if (allowSystem && isSubscriber && managed && managed.key && ownCaps[managed.provider]) {
       const meta = PROVIDER_META[managed.provider];
       return Object.assign(plan, {
         source: "system",
@@ -262,7 +267,7 @@ export async function resolveMedia(env, userId, fn, opts) {
   }
 
   // 2c) собственный ключ пользователя, если подписки нет или она не дала модель
-  if (!MEDIA_POLICY.ownKeyFirst) {
+  if (!useOwnFirst && skip.indexOf("own") < 0) {
     const own = await pickOwnKey(env, userId, fn);
     if (own) {
       return Object.assign(plan, own, { source: "own", charge: false, reason: "own_key" });
@@ -270,6 +275,7 @@ export async function resolveMedia(env, userId, fn, opts) {
   }
 
   // 3) бесплатный системный резерв (только модели с нулевой стоимостью)
+  if (skip.indexOf("free") >= 0) return Object.assign(plan, { reason: "skipped" });
   const cfg = o.mediaCfg || await getMediaConfig(env);
   const free = cfg.free[fn];
   if (free && free.provider && free.model) {
@@ -429,6 +435,10 @@ export async function execStt(plan, { audioData, audioFmt, language }) {
   }
 
   if (plan.provider === "openrouter") {
+    // OpenRouter принимает во input_audio только wav/mp3 — остальное отбивает 400
+    if (fmt !== "wav" && fmt !== "mp3") {
+      return { error: "OpenRouter принимает для распознавания только wav или mp3", status: 415 };
+    }
     const headers = { "Content-Type": "application/json", Authorization: "Bearer " + plan.key };
     const up = await fetch(plan.base.replace(/\/+$/, "") + "/chat/completions", {
       method: "POST",

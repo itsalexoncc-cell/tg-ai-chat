@@ -448,6 +448,19 @@ async function openUserTxModal(uid,name){
   d.onclick=e=>{
     const tgBtn=e.target.closest('[data-txg]');
     if(tgBtn){toggleTxGroup(tgBtn);return}
+    const delBtn=e.target.closest('[data-del-tx]');
+    if(delBtn){
+      dialog({title:'Удалить запись из истории?',text:'Запись будет удалена из журнала операций пользователя безвозвратно. Баланс не пересчитывается.',ok:'Удалить',danger:true}).then(async ok=>{
+        if(!ok)return;
+        try{
+          await upApi('DELETE','/admin/finance/users/'+encodeURIComponent(uid)+'/tx/'+encodeURIComponent(delBtn.dataset.delTx));
+          toast('Запись удалена');
+          const j=await upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/tx');
+          const l=$('#ftList');if(l)l.innerHTML=renderTxList(j.items||[],true);
+        }catch(err){showError(err,{where:'cloud',title:'Не удалось удалить запись',noNav:true})}
+      });
+      return;
+    }
     const archive=e.target.closest('[data-archive-tx]');
     if(archive){
       dialog({title:'Скрыть запись в кошельке?',text:'Запись останется в административном учёте и не будет показана пользователю.',ok:'Скрыть',danger:true}).then(async ok=>{
@@ -846,9 +859,15 @@ async function refreshFinUser() {
 function openFinUser(uid, name) {
   FINU.uid = String(uid);
   FINU.name = name || '';
-  FINU.tx = [];
   const t = $('#fbUserTitle');
   if (t) t.textContent = name || 'Пользователь';
+  // повторное открытие не должно плодить слои: иначе кнопка «Назад» перестаёт закрывать карточку
+  if ($('#fbUser').classList.contains('open')) {
+    renderFinUser();
+    loadFinUserTx();
+    return;
+  }
+  FINU.tx = [];
   $('#fbUser').classList.add('open');
   pushLayer(closeFinUser);
   renderFinUser();
@@ -898,6 +917,23 @@ async function finUserSetUnlimited(on, btn) {
   }
 }
 
+async function finUserDeleteTx(txId) {
+  if (!FINU.uid || !txId) return;
+  const ok = await dialog({
+    title: 'Удалить запись из истории?',
+    text: 'Запись будет удалена из журнала операций пользователя безвозвратно. Баланс не пересчитывается.',
+    ok: 'Удалить',
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    await upApi('DELETE', '/admin/finance/users/' + encodeURIComponent(FINU.uid) + '/tx/' + encodeURIComponent(txId));
+    toast('Запись удалена');
+    await loadFinUserTx();
+  } catch (err) {
+    showError(err, { where: 'cloud', title: 'Не удалось удалить запись', noNav: true });
+  }
+}
 async function finUserArchiveTx(txId) {
   if (!FINU.uid || !txId) return;
   const ok = await dialog({

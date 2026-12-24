@@ -1353,7 +1353,7 @@ async function saveVoiceAdmin(btn){
     enabled:VA.cfg.enabled!==false,
     stt_base:Math.max(0,Math.round(csNum('#vaSttBase',VA.cfg.stt_base))),
     tts_per_100:Math.max(0,Math.round(csNum('#vaTtsBase',VA.cfg.tts_per_100))),
-    multiplier:Math.max(0,Number(VA.cfg.multiplier)||0),
+    multiplier:Math.max(0,Number(VA.cfg.multiplier)||1),
     stt_model:VA.cfg.stt_model||'auto',
     tts_model:VA.cfg.tts_model||'auto',
     voice_id:($('#vaVoiceId')?$('#vaVoiceId').value:(VA.cfg.voice_id||'')).trim(),
@@ -1376,18 +1376,22 @@ async function saveVoiceAdmin(btn){
     free[fn]={provider:model&&prov?prov.value:'',model};
   });
   if(btn){btn.disabled=true;btn.textContent='Сохранение…'}
-  try{
-    await upApi('PUT','/admin/finance/credit-settings',{
-      coefficients,
-      conversion:{credits_per_usd:Math.max(1,Math.round(csNum('#csConv',CS.conversion.credits_per_usd||100000)))},
-      budget:{daily_usd:csNum('#csDaily',0),monthly_usd:csNum('#csMonthly',0),max_request_usd:csNum('#csMax',0)}
-    });
-    await upApi('PUT','/admin/finance/image-generation',{
-      enabled:!!CS.image.enabled,
-      model:String(($('#csImageModel')||{}).value||'').trim(),
-      base_credits:Math.max(1,Math.round(csNum('#csImageCredits',1000)))
-    });
-    await upApi('PUT','/admin/finance/media-free',{free});
+  // секции сохраняются независимо: ошибка в одной (например, платная модель в бесплатном
+  // резерве) не должна отменять сохранение остальных настроек
+  const failed=[];
+  const save=async(label,fn)=>{try{await fn()}catch(e){failed.push(label)}};
+  await save('коэффициенты',()=>upApi('PUT','/admin/finance/credit-settings',{
+    coefficients,
+    conversion:{credits_per_usd:Math.max(1,Math.round(csNum('#csConv',CS.conversion.credits_per_usd||100000)))},
+    budget:{daily_usd:csNum('#csDaily',0),monthly_usd:csNum('#csMonthly',0),max_request_usd:csNum('#csMax',0)}
+  }));
+  await save('генерация изображений',()=>upApi('PUT','/admin/finance/image-generation',{
+    enabled:!!CS.image.enabled,
+    model:String(($('#csImageModel')||{}).value||'').trim(),
+    base_credits:Math.max(1,Math.round(csNum('#csImageCredits',1000)))
+  }));
+  await save('бесплатный резерв',()=>upApi('PUT','/admin/finance/media-free',{free}));
+  await save('голос',async()=>{
     const j=await upApi('PUT','/admin/voice-config',payload);
     VA.cfg=j.config||payload;
     VA.keys=j.keys||VA.keys;
@@ -1399,13 +1403,10 @@ async function saveVoiceAdmin(btn){
       serverVoice.stt_credits=VA.cfg.stt_base?Math.max(1,Math.round(VA.cfg.stt_base)):0;
       serverVoice.tts_per_100_credits=VA.cfg.tts_per_100?Math.max(1,Math.round(VA.cfg.tts_per_100)):0;
     }
-    if(btn){btn.disabled=false;btn.textContent='Сохранить'}
-    toast('Настройки сохранены');
-    await loadCreditAdmin(true);
-  }catch(e){
-    toast('Ошибка сохранения: '+(e&&e.message?e.message:'сбой'));
-    if(btn){btn.disabled=false;btn.textContent='Сохранить'}
-  }
+  });
+  if(btn){btn.disabled=false;btn.textContent='Сохранить'}
+  toast(failed.length?('Сохранено, кроме: '+failed.join(', ')):'Настройки сохранены');
+  await loadCreditAdmin(true);
 }
 
 function openVoicePage(){
@@ -1906,8 +1907,12 @@ $('#relPage').addEventListener('click',async e=>{
   if(back){back.innerHTML=ic('back',24);back.addEventListener('click',()=>{hap();if(typeof closeFinUser==='function')closeFinUser()})}
   if(ref){ref.innerHTML=ic('refresh',20);ref.addEventListener('click',()=>{hap();if(typeof refreshFinUser==='function')refreshFinUser()})}
   page.addEventListener('click',e=>{
+    const tg=e.target.closest('[data-txg]');
+    if(tg){if(typeof toggleTxGroup==='function')toggleTxGroup(tg);return}
     const archive=e.target.closest('[data-archive-tx]');
     if(archive){if(typeof finUserArchiveTx==='function')finUserArchiveTx(archive.dataset.archiveTx);return}
+    const del=e.target.closest('[data-del-tx]');
+    if(del){if(typeof finUserDeleteTx==='function')finUserDeleteTx(del.dataset.delTx);return}
     const b=e.target.closest('[data-fu]');
     if(!b)return;
     const act=b.dataset.fu;

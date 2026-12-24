@@ -652,6 +652,13 @@ function toggleTxGroup(btn){
   if(det)det.hidden=!open;
   hap();
 }
+function txActionsHtml(id,allow){
+  if(!allow||!id)return '';
+  return '<div class="tx-acts">'+
+    '<button class="btn sm" data-archive-tx="'+esc(id)+'">Скрыть в кошельке</button>'+
+    '<button class="btn sm dan" data-del-tx="'+esc(id)+'">Удалить</button>'+
+  '</div>';
+}
 function renderTxList(list,allowArchive){
   if(!list||!list.length)return '<div class="hint" style="text-align:center;padding:18px 8px">Операций пока нет.</div>';
   const rows=[],groups=new Map();
@@ -672,6 +679,7 @@ function renderTxList(list,allowArchive){
       g.credits+=amt;g.inTok+=inT;g.outTok+=outT;g.count++;
       if((Number(tx.created_at)||0)>g.ts)g.ts=Number(tx.created_at)||0;
       g.items.push({
+        id:tx.id,
         amt,inTok:inT,outTok:outT,vCr,bal:tx.balance_after,ts:tx.created_at,
         provider:meta.provider||'',model:fullM,apiCost:meta.api_cost_usd,
         estimate:!!meta.api_cost_estimate,conversion:meta.conversion_rate,
@@ -705,10 +713,11 @@ function renderTxList(list,allowArchive){
         if(it.base)details.push('Базовая стоимость: '+fmtCr(it.base)+' VC');
         if(it.tier)details.push('Тариф: '+String(it.tier).toUpperCase()+' (×'+(Number(it.coefficient)||1)+')');
         const balTxt=Number(it.bal)<0?'∞':fmtCr(it.bal);
-        return '<div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+
+        return '<div class="tx-sub-wrap"><div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+
           (io?'<small>'+esc(io)+'</small>':'')+
           (details.length?'<small>'+details.join('<br>')+'</small>':'')+'</div>'+
-          '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></div></div>';
+          '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></div></div>'+
+          txActionsHtml(it.id,allowArchive)+'</div>';
       }).join('');
       return '<div class="tx-grp">'+
         '<button class="tx-gh" data-txg aria-expanded="false">'+
@@ -729,12 +738,10 @@ function renderTxList(list,allowArchive){
       return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
         '<div class="tx-r"><b class="neg">Лимит</b><small>Остаток: '+balTxt+'</small></div></div>';
     }
-    const archive=allowArchive
-      ?'<button class="btn sm" data-archive-tx="'+esc(tx.id)+'" style="margin-top:6px">Скрыть в кошельке</button>'
-      :'';
-    return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
+    return '<div class="tx-wrap"><div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
       '<div class="tx-r"><b class="'+(pos?'pos':'neg')+'">'+(pos?'+':'−')+fmtCr(Math.abs(amt))+'</b>'+
-      '<small>Остаток: '+balTxt+'</small>'+archive+'</div></div>';
+      '<small>Остаток: '+balTxt+'</small></div></div>'+
+      txActionsHtml(tx.id,allowArchive)+'</div>';
   }).join('')+'</div>';
 }
 async function resetManagedConn(btn){

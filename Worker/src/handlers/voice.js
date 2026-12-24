@@ -126,6 +126,20 @@ function calcTtsCredits(cfg, chars) {
   return Math.max(1, Math.round(units * cfg.tts_per_100));
 }
 
+/* Порядок источников для голоса: если выбранный источник отвечает ошибкой (нет модели,
+   неверный формат, отказ провайдера), пробуем следующий — системный → свой ключ → бесплатный. */
+async function voicePlanChain(env, userId, fn, opts) {
+  const list = [];
+  const skip = [];
+  for (let i = 0; i < 4; i++) {
+    const plan = await resolveMedia(env, userId, fn, Object.assign({}, opts, { skip: skip.slice() }));
+    if (!plan || plan.source === "none" || skip.indexOf(plan.source) >= 0) break;
+    list.push(plan);
+    skip.push(plan.source);
+  }
+  return list;
+}
+
 function mediaHeaders(contentType, plan) {
   return {
     "Content-Type": contentType,
@@ -205,48 +219,63 @@ export async function handleVoice(request, env, url, ctx) {
       const turnId = parsed && typeof parsed.turn_id === "string" ? parsed.turn_id : "";
       if (!audioData) return response({ error: "Пустая аудиозапись", code: "bad_request" }, 400);
 
-      const plan = await resolveMedia(env, a.userId, "stt", { voiceCfg: cfg, isAdmin: a.isAdmin });
-      if (plan.source === "none") return unavailableResponse("stt", plan);
+      const plans = await voicePlanChain(env, a.userId, "stt", { voiceCfg: cfg, isAdmin: a.isAdmin });
+      if (!plans.length) {
+        return unavailableResponse("stt", await resolveMedia(env, a.userId, "stt", { voiceCfg: cfg, isAdmin: a.isAdmin }));
+      }
 
-      const baseCredits = plan.source === "system" ? Math.max(1, Math.round(cfg.stt_base || 0)) : 0;
-      const { cost, coefficient } = await mediaCost(env, plan, "voice", baseCredits);
-      const pay = mediaCanPay(plan, cost);
-      if (!pay.ok) {
+      let lastErr = null, noCredits = null;
+      for (const plan of plans) {
+        const baseCredits = plan.source === "system" ? Math.max(1, Math.round(cfg.stt_base || 0)) : 0;
+        const { cost, coefficient } = await mediaCost(env, plan, "voice", baseCredits);
+        const pay = mediaCanPay(plan, cost);
+        if (!pay.ok) { noCredits = pay; continue; }   // свой ключ или бесплатный резерв могут сработать без кредитов
+
+        let res;
+        try {
+          res = await execStt(plan, { audioData, audioFmt, language: "ru" });
+        } catch (e) {
+          logErr("voice.stt", e);
+          lastErr = { error: "Сервис распознавания речи недоступен", status: 502, source: plan.source };
+          continue;
+        }
+        if (res.error) {
+          lastErr = { error: res.error, status: res.status, source: plan.source };
+          continue;
+        }
+
+        if (cost > 0) {
+          const p = mediaCharge(env, a.userId, plan, {
+            cost, coefficient, category: "voice", baseCredits,
+            provider: "voice-" + plan.provider, model: plan.model,
+            units: Math.ceil(audioData.length / 1024), kind: "stt", turnId
+          });
+          if (ctx && ctx.waitUntil) ctx.waitUntil(p); else await p;
+        }
+
+        return new Response(JSON.stringify({
+          text: cleanSttText(res.text),
+          source: plan.source,
+          reason: plan.reason,
+          provider: plan.provider,
+          model: plan.model
+        }), { status: 200, headers: mediaHeaders("application/json", plan) });
+      }
+      if (noCredits) {
         return response({
           error: "Недостаточно VEYRA Credits для распознавания речи. Пополните баланс или добавьте свой API-ключ.",
           code: "no_credits",
-          balance: pay.balance
+          balance: noCredits.balance
         }, 402);
       }
-
-      let res;
-      try {
-        res = await execStt(plan, { audioData, audioFmt, language: "ru" });
-      } catch (e) {
-        logErr("voice.stt", e);
-        return response({ error: "Сервис распознавания речи недоступен", code: "upstream" }, 502);
+      {
+        const st = lastErr && lastErr.status && lastErr.status >= 400 && lastErr.status < 600 ? lastErr.status : 502;
+        return response({
+          error: (lastErr && lastErr.error) || "Сервис распознавания речи недоступен",
+          code: "upstream",
+          source: lastErr ? lastErr.source : "none"
+        }, st);
       }
-      if (res.error) {
-        const st = res.status && res.status >= 400 && res.status < 600 ? res.status : 502;
-        return response({ error: res.error, code: "upstream", source: plan.source, reason: plan.reason }, st);
-      }
-
-      if (cost > 0) {
-        const p = mediaCharge(env, a.userId, plan, {
-          cost, coefficient, category: "voice", baseCredits,
-          provider: "voice-" + plan.provider, model: plan.model,
-          units: Math.ceil(audioData.length / 1024), kind: "stt", turnId
-        });
-        if (ctx && ctx.waitUntil) ctx.waitUntil(p); else await p;
-      }
-
-      return new Response(JSON.stringify({
-        text: cleanSttText(res.text),
-        source: plan.source,
-        reason: plan.reason,
-        provider: plan.provider,
-        model: plan.model
-      }), { status: 200, headers: mediaHeaders("application/json", plan) });
     }
 
     /* ---------- POST /voice/tts ---------- */
@@ -259,49 +288,64 @@ export async function handleVoice(request, env, url, ctx) {
       const turnId = parsed && typeof parsed.turn_id === "string" ? parsed.turn_id : "";
       if (!input) return response({ error: "Пустой текст для озвучки", code: "bad_request" }, 400);
 
-      const plan = await resolveMedia(env, a.userId, "tts", { voiceCfg: cfg, isAdmin: a.isAdmin });
-      if (plan.source === "none") return unavailableResponse("tts", plan);
+      const plans = await voicePlanChain(env, a.userId, "tts", { voiceCfg: cfg, isAdmin: a.isAdmin });
+      if (!plans.length) {
+        return unavailableResponse("tts", await resolveMedia(env, a.userId, "tts", { voiceCfg: cfg, isAdmin: a.isAdmin }));
+      }
 
-      const baseCredits = plan.source === "system" ? calcTtsCredits(cfg, input.length) : 0;
-      const { cost, coefficient } = await mediaCost(env, plan, "voice", baseCredits);
-      const pay = mediaCanPay(plan, cost);
-      if (!pay.ok) {
+      let lastErr = null, noCredits = null;
+      for (const plan of plans) {
+        const baseCredits = plan.source === "system" ? calcTtsCredits(cfg, input.length) : 0;
+        const { cost, coefficient } = await mediaCost(env, plan, "voice", baseCredits);
+        const pay = mediaCanPay(plan, cost);
+        if (!pay.ok) { noCredits = pay; continue; }
+
+        const voice = (parsed && typeof parsed.voice === "string" && parsed.voice.trim())
+          || (plan.provider === "deepgram" ? cfg.dg_voice : cfg.voice_id) || "";
+        let res;
+        try {
+          res = await execTts(plan, {
+            input,
+            voice,
+            format: parsed && (parsed.response_format === "wav" || parsed.response_format === "pcm") ? parsed.response_format : "mp3"
+          });
+        } catch (e) {
+          logErr("voice.tts", e);
+          lastErr = { error: "Сервис озвучки недоступен", status: 502, source: plan.source };
+          continue;
+        }
+        if (res.error) {
+          lastErr = { error: res.error, status: res.status, source: plan.source };
+          continue;
+        }
+
+        if (cost > 0) {
+          const p = mediaCharge(env, a.userId, plan, {
+            cost, coefficient, category: "voice", baseCredits,
+            provider: "voice-" + plan.provider, model: plan.model,
+            units: input.length, kind: "tts", turnId,
+            meta: { chars: input.length }
+          });
+          if (ctx && ctx.waitUntil) ctx.waitUntil(p); else await p;
+        }
+
+        return new Response(res.bytes, { status: 200, headers: mediaHeaders(res.mime || "audio/mpeg", plan) });
+      }
+      if (noCredits) {
         return response({
           error: "Недостаточно VEYRA Credits для озвучки. Пополните баланс или добавьте свой API-ключ.",
           code: "no_credits",
-          balance: pay.balance
+          balance: noCredits.balance
         }, 402);
       }
-
-      const voice = (parsed && typeof parsed.voice === "string" && parsed.voice.trim())
-        || (plan.provider === "deepgram" ? cfg.dg_voice : cfg.voice_id) || "";
-      let res;
-      try {
-        res = await execTts(plan, {
-          input,
-          voice,
-          format: parsed && (parsed.response_format === "wav" || parsed.response_format === "pcm") ? parsed.response_format : "mp3"
-        });
-      } catch (e) {
-        logErr("voice.tts", e);
-        return response({ error: "Сервис озвучки недоступен", code: "upstream" }, 502);
+      {
+        const st = lastErr && lastErr.status && lastErr.status >= 400 && lastErr.status < 600 ? lastErr.status : 502;
+        return response({
+          error: (lastErr && lastErr.error) || "Сервис озвучки недоступен",
+          code: "upstream",
+          source: lastErr ? lastErr.source : "none"
+        }, st);
       }
-      if (res.error) {
-        const st = res.status && res.status >= 400 && res.status < 600 ? res.status : 502;
-        return response({ error: res.error, code: "upstream", source: plan.source, reason: plan.reason }, st);
-      }
-
-      if (cost > 0) {
-        const p = mediaCharge(env, a.userId, plan, {
-          cost, coefficient, category: "voice", baseCredits,
-          provider: "voice-" + plan.provider, model: plan.model,
-          units: input.length, kind: "tts", turnId,
-          meta: { chars: input.length }
-        });
-        if (ctx && ctx.waitUntil) ctx.waitUntil(p); else await p;
-      }
-
-      return new Response(res.bytes, { status: 200, headers: mediaHeaders(res.mime || "audio/mpeg", plan) });
     }
 
     return response({ error: "Not found" }, 404);

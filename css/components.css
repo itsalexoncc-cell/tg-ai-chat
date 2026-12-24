@@ -275,6 +275,8 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .fb-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--danger);color:#fff;font-size:11.5px;font-weight:700;line-height:1}
 .fb-badge.on-pri{background:#ef4444;color:#fff}
 #fbPage,#fbUser{position:absolute;inset:0;background:var(--bg);z-index:37;transform:translateX(102%);transition:transform .28s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column}
+/* карточка пользователя открывается поверх страницы финансов (#finPage, z-index 39) */
+#fbUser{z-index:41}
 #fbPage.open,#fbUser.open{transform:none}
 #fbPageBody,#fbUserBody{flex:1;overflow-y:auto;padding:4px 16px max(30px,var(--sab));overscroll-behavior:contain}
 .fb-bar{display:flex;align-items:center;gap:6px;margin:4px 0 12px}

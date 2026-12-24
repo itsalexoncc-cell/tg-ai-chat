@@ -338,6 +338,19 @@ export async function handleFinance(request, env, url) {
       return response({ ok: true, archived: true });
     }
 
+    const mdel = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/tx\/([^/]+)$/);
+    if (mdel && m === "DELETE") {
+      const uid = mdel[1], txId = mdel[2].slice(0, 128);
+      const row = await env.DB.prepare(
+        "SELECT id FROM credit_transactions WHERE user_id = ? AND id = ?"
+      ).bind(uid, txId).first();
+      if (!row) return response({ error: "Запись не найдена" }, 404);
+      await env.DB.prepare(
+        "DELETE FROM credit_transactions WHERE user_id = ? AND id = ?"
+      ).bind(uid, txId).run();
+      return response({ ok: true, deleted: true });
+    }
+
     // Ручное начисление / списание кредитов или установка безлимита (∞) пользователю
     const madj = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/adjust$/);
     if (madj && m === "POST") {
@@ -346,7 +359,7 @@ export async function handleFinance(request, env, url) {
       try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
       const reason = String(body.reason || "").trim().slice(0, 120);
       if (body.tier) {
-        const tier = String(body.tier).trim().toLower();
+        const tier = String(body.tier).trim().toLowerCase();
         if (!["free", "basic", "pro", "ultra"].includes(tier)) {
           return response({ error: "Некорректный тариф" }, 400);
         }

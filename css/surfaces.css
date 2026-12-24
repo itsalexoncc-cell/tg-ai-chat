@@ -712,6 +712,13 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .tx-sr{flex:none;text-align:right}
 .tx-sr b{display:block;font-size:13px;font-weight:600}
 .tx-sr small{display:block;font-size:11px;color:var(--muted)}
+.tx-wrap{display:flex;flex-direction:column;gap:10px;padding:10px 14px;border:1px solid var(--border);border-radius:20px;background:var(--surface)}
+.tx-wrap .tx{padding:0;border:0;border-radius:0;background:none}
+.tx-sub-wrap{display:flex;flex-direction:column;gap:8px;padding:2px 0 6px}
+.tx-sub-wrap+.tx-sub-wrap{border-top:1px dashed var(--line);padding-top:8px}
+.tx-acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.tx-acts .btn.sm{padding:7px 12px;font-size:12px;line-height:1.1}
+.tx-gd .tx-sub{border-top:0}
 /* Финансовая админка */
 .fin-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:2px 0 8px;padding:4px 0 10px}
 .fin-tab{height:38px;padding:0 6px;border:0;border-radius:999px;font-size:13px;font-weight:600;color:var(--muted);background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:transform .14s ease,background .16s ease,color .16s ease}
