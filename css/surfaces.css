@@ -35,7 +35,7 @@
 /* Верхняя панель и отступы прокручиваемых страниц (чтобы тени никогда не обрезались) */
 #top{padding:max(12px,var(--sat)) 16px 12px}
 #msgs{padding:10px 16px 20px}
-#setBody,#manBody,#updBody,#fbPageBody{padding:10px 16px max(34px,var(--sab))}
+#setBody,#manBody,#updBody,#fbPageBody,#fbUserBody{padding:10px 16px max(34px,var(--sab))}
 .circle{width:40px;height:40px;border:0;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);transition:transform .14s ease,box-shadow .16s ease}
 .circle:active{transform:scale(.94)}
 .pill{height:40px;padding:0 14px 0 18px;border:0;border-radius:999px;background:var(--pri-bg);box-shadow:var(--pri-sh);transition:transform .14s ease}
@@ -90,12 +90,16 @@
 .send:disabled{background:var(--flt-bg-hi);box-shadow:none;opacity:.55}
 :root[data-theme="light"] .send{background:var(--pri-bg);color:#fff}
 :root[data-theme="light"] .send:disabled{background:#cdd3e2;color:#7e8599;box-shadow:none;opacity:.85}
-.sugg{gap:10px;margin:-10px -16px 0;padding:14px 16px 20px;scroll-padding-left:16px}
-.sc{border:0;border-radius:999px;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);transition:transform .14s ease}
-.sc:active{transform:scale(.97)}
-.sc .tile{background:var(--deb-bg);box-shadow:var(--deb-sh)}
-:root[data-theme="light"] .sc{background:var(--flt-bg-hi);border:0;box-shadow:var(--flt-sh-sm)}
-:root[data-theme="light"] .sc .tile{background:var(--deb-bg)}
+.tools{padding:0 0 8px}
+.tools .pill{height:38px;font-size:14px;max-width:100%;min-width:0}
+.tools-btn{border:0;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);transition:transform .14s ease}
+.tools-btn:active{transform:scale(.95)}
+.tools-btn.on{background:var(--pri-bg);color:#fff}
+.mode{border:0;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);transition:transform .14s ease}
+.mode:active{transform:scale(.97)}
+.mode .m-ic{background:var(--deb-bg);box-shadow:var(--deb-sh)}
+.mode.on{background:var(--pri-bg);color:#fff}
+.mode.on .m-ic{background:rgba(255,255,255,.22);color:#fff}
 
 /* Полукруглые парящие кнопки по всему интерфейсу */
 .btn,.btn.sm,.fb-type,.fb-chip,.err button,.attach-btn,.newc,.ci,.pi{border-radius:999px}
@@ -196,7 +200,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .tgb{border-radius:20px 20px 20px 6px;box-shadow:var(--flt-sh-sm)}
 #toast{border-radius:999px;padding:10px 18px;box-shadow:var(--flt-sh-lg)}
 .hint{font-size:12.5px;line-height:1.4;margin:6px 6px 10px;opacity:.82}
-#setBody h3,#updBody h3,#fbPageBody h3{margin:20px 0 8px 6px}
+#setBody h3,#updBody h3,#fbPageBody h3,#fbUserBody h3{margin:20px 0 8px 6px}
 
 /* Заголовок истории рассылок с кнопкой очистки */
 .uh-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:20px 0 8px}
@@ -244,7 +248,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   background:rgba(238,242,250,.76);color:var(--text);
 }
 :root[data-theme="light"] .sh > .ib:active{background:rgba(224,230,244,.9)}
-#setBody,#manBody,#updBody,#fbPageBody{
+#setBody,#manBody,#updBody,#fbPageBody,#fbUserBody{
   position:absolute;inset:0;overflow-y:auto;
   padding:calc(max(12px,var(--sat)) + 60px) 16px max(34px,var(--sab));
   overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
@@ -357,7 +361,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 :root[data-theme="light"] #walBody h3,:root[data-theme="light"] #finBody h3{color:var(--muted)}
 :root.has-tg-back #walBack,:root.has-tg-back #finBack{display:none}
 .top-l{display:inline-flex;align-items:center;gap:10px;min-width:0;flex:none}
-.top-tier{display:inline-flex;align-items:center;justify-content:center;height:38px;flex:none;pointer-events:none;line-height:1}
+.top-tier{display:inline-flex;align-items:center;justify-content:center;height:38px;flex:none;pointer-events:none;line-height:1;margin-left:auto}
 .dr-wal{position:relative;overflow:visible;display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 12px 2px;padding:10px 14px;border-radius:20px;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);width:calc(100% - 24px);text-align:left;transition:transform .14s ease}
 .dr-wal:active{transform:scale(.98)}
 .dr-wal-sticker{position:absolute;top:-8px;right:10px;z-index:3;pointer-events:none;transform:rotate(4deg);transform-origin:center;line-height:1}

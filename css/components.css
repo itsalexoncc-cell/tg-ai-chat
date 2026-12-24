@@ -75,7 +75,7 @@
 :root[data-theme="light"] .composer{background:#f4f4f7;border-color:#c0c0ca}
 :root[data-theme="light"] #drawer{background:#fafafc}
 :root[data-theme="light"] .pcard,:root[data-theme="light"] .dcard{background:#fff;box-shadow:0 12px 40px rgba(0,0,0,.18)}
-:root[data-theme="light"] .sc{background:#f4f4f7;border-color:#c9c9d2}
+:root[data-theme="light"] .mode{background:#f4f4f7;border-color:#c9c9d2}
 
 /* Размер текста ответа */
 
@@ -130,8 +130,8 @@
 #upd{position:absolute;inset:0;background:var(--bg);z-index:35;transform:translateX(102%);transition:transform .28s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column}
 #upd.open{transform:none}
 #updBody{flex:1;overflow-y:auto;padding:4px 16px max(30px,var(--sab));overscroll-behavior:contain}
-#updBody h3,#fbPageBody h3{margin:22px 0 10px;font-size:13px;color:#8a8a8a;font-weight:600;text-transform:uppercase;letter-spacing:.05em}
-:root[data-theme="light"] #updBody h3,:root[data-theme="light"] #fbPageBody h3{color:var(--muted)}
+#updBody h3,#fbPageBody h3,#fbUserBody h3{margin:22px 0 10px;font-size:13px;color:#8a8a8a;font-weight:600;text-transform:uppercase;letter-spacing:.05em}
+:root[data-theme="light"] #updBody h3,:root[data-theme="light"] #fbPageBody h3,:root[data-theme="light"] #fbUserBody h3{color:var(--muted)}
 #updBody .atts{padding-top:10px}
 #updBody .atts:empty{display:none}
 .att.up{opacity:.45}
@@ -276,7 +276,7 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .fb-badge.on-pri{background:#ef4444;color:#fff}
 #fbPage,#fbUser{position:absolute;inset:0;background:var(--bg);z-index:37;transform:translateX(102%);transition:transform .28s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column}
 #fbPage.open,#fbUser.open{transform:none}
-#fbPageBody{flex:1;overflow-y:auto;padding:4px 16px max(30px,var(--sab));overscroll-behavior:contain}
+#fbPageBody,#fbUserBody{flex:1;overflow-y:auto;padding:4px 16px max(30px,var(--sab));overscroll-behavior:contain}
 .fb-bar{display:flex;align-items:center;gap:6px;margin:4px 0 12px}
 .fb-empty{color:var(--muted);text-align:center;padding:44px 16px;font-size:15px;line-height:1.45}
 .fb-filters{display:flex;gap:6px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;padding:2px 0}
@@ -604,6 +604,35 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 }
 .va-inrow .btn{flex:none;height:42px;padding:0 14px}
 .va-save{width:100%;height:48px;margin-top:16px;font-weight:600}
+
+/* Коэффициенты списания: сетка «категория × тариф» */
+.cs-grid{display:grid;grid-template-columns:1.5fr repeat(4,minmax(0,1fr));gap:7px;align-items:center}
+.cs-grid .cs-h{font-size:10.5px;font-weight:700;letter-spacing:.04em;color:var(--muted);text-align:center;text-transform:uppercase}
+.cs-grid .cs-lbl{font-size:12.5px;color:var(--text);line-height:1.2;padding-right:4px}
+.cs-grid .cs-inp{
+  width:100%!important;min-width:0;height:40px;margin:0!important;
+  border:0!important;border-radius:14px!important;
+  background:var(--deb-bg)!important;box-shadow:var(--deb-sh)!important;
+  padding:0 4px!important;text-align:center;
+  font-size:15px;font-weight:700;color:var(--text);
+}
+.cs-free{display:grid;grid-template-columns:1fr 96px 1.25fr;gap:7px;align-items:center;margin-bottom:7px}
+.cs-free .cs-lbl{font-size:12.5px;color:var(--text)}
+.cs-free select,.cs-free input{
+  width:100%!important;min-width:0;height:40px;margin:0!important;
+  border:0!important;border-radius:14px!important;
+  background:var(--deb-bg)!important;box-shadow:var(--deb-sh)!important;
+  padding:0 10px!important;font-size:12.5px;color:var(--text);
+}
+.cs-free select{appearance:none;-webkit-appearance:none}
+@media (max-width:430px){
+  .cs-grid{grid-template-columns:1.1fr repeat(4,minmax(0,1fr));gap:5px}
+  .cs-grid .cs-lbl{font-size:11px}
+  .cs-grid .cs-h{font-size:9.5px}
+  .cs-grid .cs-inp{height:36px;font-size:14px;border-radius:12px!important}
+  .cs-free{grid-template-columns:1fr 84px 1.05fr;gap:6px}
+  .cs-free select,.cs-free input{height:36px;font-size:11.5px;border-radius:12px!important}
+}
 #vaUpdCur:empty{display:none}
 
 /* Компактное окно настроек пользователя (.um-dialog) */

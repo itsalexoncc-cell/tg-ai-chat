@@ -132,10 +132,15 @@ function setWebOn(pid,model,on){
   else delete S.webOn[k];
   save();
 }
+function modePlaceholder(){
+  if(imageMode)return 'Опишите изображение для генерации…';
+  if(documentMode)return 'Опишите документ для создания…';
+  const pm=cur&&cur.model?splitM(cur.model):['',''];
+  return isWebOn(pm[0],pm[1])?'Спроси — найду в интернете…':'Спроси что угодно…';
+}
 function syncWebBtn(){
   const el=$('#inp');if(!el)return;
-  const pm=cur&&cur.model?splitM(cur.model):['',''];
-  el.placeholder=isWebOn(pm[0],pm[1])?'Спроси — найду в интернете…':'Спроси что угодно…';
+  el.placeholder=modePlaceholder();
 }
 function addSource(g,url,title){
   if(!url||typeof url!=='string'||!/^https?:\/\//i.test(url))return;
@@ -153,10 +158,13 @@ function sourcesHtml(m){
   ).join('')+'</div>';
 }
 
+let imageMode=false,imageAspect='1:1';
+let documentMode=false,documentFormat='txt';
+
 async function needModel(){
   if(!avail().length){openConn();return}
   const a=await notice({icon:'info',title:'Сначала выберите модель',
-    text:'Нажмите на название модели вверху экрана и выберите ту, с которой хотите общаться.',
+    text:'Нажмите на название модели под полем ввода и выберите ту, с которой хотите общаться.',
     actions:[{id:'pick',label:'Выбрать модель',kind:'pri'},{id:'close',label:'Закрыть',kind:'ghost'}],dismiss:'close'});
   if(a==='pick')openPicker();
 }
@@ -526,14 +534,32 @@ async function createDocumentFile(g,format,text){
   g.saves.push(fileSave(id,out.blob));
 }
 
-function chooseAutoModel(chat,lastUser){
-  const text=String(lastUser&&lastUser.content||'').toLower();
+function managedIsOpenRouter(){
+  const c=S.providers&&S.providers.managed;
+  const prov=String((c&&c.meta&&c.meta.provider)||'').toLowerCase();
+  return prov==='openrouter'||(!prov&&!!(c&&c.meta));
+}
+/* Порядок кандидатов для автовыбора: сначала подходящие под тариф, затем остальные —
+   список не бывает пустым, если у пользователя есть хотя бы одна модель. */
+function autoModelCandidates(){
+  const all=avail();
   const tier=typeof getActiveTier==='function'?getActiveTier():('basic');
-  let candidates=avail().filter(v=>{
-    if(!['free','basic'].includes(tier))return true;
-    const pm=splitM(v);
-    return pm[0]==='openrouter'&&/:free(?:$|:)/i.test(pm[1]);
-  });
+  const isFree=v=>/:free(?:$|:)/i.test(splitM(v)[1]);
+  const isManaged=v=>splitM(v)[0]==='managed';
+  const list=['free','basic'].includes(tier)
+    ? all.filter(v=>isFree(v)&&!isManaged(v))
+      .concat(all.filter(v=>isFree(v)&&isManaged(v)&&managedIsOpenRouter()))
+      .concat(all.filter(v=>!isFree(v)))
+    : all.filter(v=>!isManaged(v))
+      .concat(all.filter(isManaged))
+      .concat(all.filter(isFree));
+  const seen=new Set();
+  return list.concat(all).filter(v=>!seen.has(v)&&seen.add(v));
+}
+function chooseAutoModel(chat,lastUser){
+  const text=String((lastUser&&lastUser.content)||'').toLowerCase();
+  let candidates=[];
+  try{candidates=autoModelCandidates()}catch(e){candidates=avail()}
   if(!candidates.length)return '';
   const attachments=lastUser&&lastUser.attachments||[];
   const hasImage=attachments.some(a=>a.kind==='image');
@@ -807,12 +833,24 @@ box.addEventListener('click',e=>{
   }
 });
 
+function syncModeBtns(){
+  const img=$('#btnImage'),doc=$('#btnDocument'),tools=$('#btnTools');
+  if(img){img.classList.toggle('on',imageMode);img.setAttribute('aria-pressed',String(imageMode))}
+  if(doc){doc.classList.toggle('on',documentMode);doc.setAttribute('aria-pressed',String(documentMode))}
+  if(tools)tools.classList.toggle('active',imageMode||documentMode);
+}
+function setModesOpen(open){
+  const m=$('#modes');if(!m)return;
+  m.hidden=!open;
+  const t=$('#btnTools');
+  if(t){t.setAttribute('aria-expanded',String(!!open));t.innerHTML=open?ic('x',22):ic('plus',24)}
+}
 function updateComposer(){
   const has=$('#inp').value.trim().length>0||pending.length>0;
   const s=$('#btnSend');
   s.innerHTML=busy?ic('stop',22):ic('up',22);
   s.disabled=!has&&!busy;
-  $('#sugg').classList.toggle('hide',cur.messages.length>0||has||busy);
+  syncModeBtns();
 }
 function syncTopTier(){
   const el=$('#topTier');if(!el)return;
@@ -854,16 +892,6 @@ $('#themeSw').addEventListener('click',e=>{
   else setTheme(currentTheme==='light'?'dark':'light');
   hap();
 });
-(function(){
-  const cards=[
-    ['book','Объясни тему','Просто о сложном','Объясни простыми словами: '],
-    ['code','Помоги с кодом','Написать или починить','Помоги с кодом: '],
-    ['lang','Переведи текст','На любой язык','Переведи на английский: '],
-    ['pen','Напиши текст','Письма, посты, идеи','Напиши текст: ']
-  ];
-  $('#sugg').innerHTML=cards.map((c,i)=>'<button class="sc" data-i="'+i+'"><span class="tile">'+ic(c[0],20)+'</span><span><b>'+c[1]+'</b><small>'+c[2]+'</small></span></button>').join('');
-  $('#sugg').addEventListener('click',e=>{const b=e.target.closest('.sc');if(!b)return;inp.value=cards[+b.dataset.i][3];autosize();inp.focus();updateComposer()});
-})();
 const user=tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user;
 $('#pname').textContent=user?([user.first_name,user.last_name].filter(Boolean).join(' ')||user.username||'Гость'):'Гость';
 $('#av').textContent=($('#pname').textContent[0]||'A').toUpperCase();
@@ -884,25 +912,33 @@ $('#btnSend').addEventListener('click',()=>{
   if(inp.value.trim()||pending.length)send();
 });
 $('#btnAttach').addEventListener('click',()=>$('#file').click());
-let imageMode=false,imageAspect='1:1';
-$('#btnImage').innerHTML=ic('img',21);
-$('#btnImage').addEventListener('click',()=>{
-  imageMode=!imageMode;
-  $('#btnImage').classList.toggle('on',imageMode);
-  $('#inp').placeholder=imageMode?'Опишите изображение для генерации…':'Спроси что угодно…';
-  if(imageMode){
-    const sel=window.prompt('Соотношение сторон: 1:1, 16:9 или 9:16','1:1');
-    if(sel&&['1:1','16:9','9:16'].includes(sel.trim()))imageAspect=sel.trim();
-    if(typeof mediaFallbackNotice==='function')mediaFallbackNotice('image');
-  }
-  hap();
+$('#btnTools').innerHTML=ic('plus',24);
+$('#btnTools').addEventListener('click',()=>{hap();setModesOpen($('#modes').hidden)});
+document.addEventListener('click',e=>{
+  const m=$('#modes');if(!m||m.hidden)return;
+  if(e.target.closest('#modes')||e.target.closest('#btnTools'))return;
+  setModesOpen(false);
 });
-let documentMode=false,documentFormat='txt';
-$('#btnDocument').innerHTML=ic('file',21);
+$('#btnImage').querySelector('.m-ic').innerHTML=ic('img',17);
+$('#btnImage').addEventListener('click',async ()=>{
+  hap();
+  if(imageMode){imageMode=false;syncModeBtns();syncWebBtn();return}
+  const sel=await sheet($('#btnImage'),[
+    {id:'1:1',label:'1:1 — квадрат'},
+    {id:'16:9',label:'16:9 — широкое'},
+    {id:'9:16',label:'9:16 — вертикальное'}
+  ]);
+  if(!sel)return;
+  imageAspect=sel;imageMode=true;documentMode=false;
+  syncModeBtns();syncWebBtn();
+  if(typeof mediaFallbackNotice==='function')mediaFallbackNotice('image');
+  $('#inp').focus();
+});
+$('#btnDocument').querySelector('.m-ic').innerHTML=ic('file',17);
 $('#btnDocument').addEventListener('click',async ()=>{
   documentMode=!documentMode;
-  $('#btnDocument').classList.toggle('on',documentMode);
-  $('#inp').placeholder=documentMode?'Опишите документ для создания…':'Спроси что угодно…';
+  if(documentMode)imageMode=false;
+  syncModeBtns();syncWebBtn();
   if(documentMode){
     const choice=await sheet($('#btnDocument'),[
       {id:'pdf',label:'PDF'},
@@ -910,7 +946,7 @@ $('#btnDocument').addEventListener('click',async ()=>{
       {id:'txt',label:'TXT'}
     ]);
     if(choice)documentFormat=choice;
-    else{documentMode=false;$('#btnDocument').classList.remove('on');$('#inp').placeholder='Спроси что угодно…'}
+    else{documentMode=false;syncModeBtns();syncWebBtn()}
   }
   hap();
 });
@@ -1211,7 +1247,7 @@ async function send(){
   if(imageMode){
     if(typeof mediaSourceOf==='function'&&mediaSourceOf('image')==='none'){
       infoBox('Генерация изображений недоступна','Ваш API не поддерживает генерацию изображений, и бесплатная версия недоступна. Добавьте свой API-ключ OpenRouter / OpenAI / Gemini или оформите подписку ULTRA.');
-      imageMode=false;$('#btnImage').classList.remove('on');$('#inp').placeholder='Спроси что угодно…';
+      imageMode=false;syncModeBtns();syncWebBtn();
       return;
     }
     await sendImageRequest(text,ready);
@@ -1221,7 +1257,7 @@ async function send(){
     if(!text&&!ready.length)return;
     if(typeof getActiveTier==='function'&&getActiveTier()!=='ultra'){
       infoBox('Документы доступны на ULTRA','Создание PDF, DOCX и TXT доступно пользователям с тарифом ULTRA.');
-      documentMode=false;$('#btnDocument').classList.remove('on');$('#inp').placeholder='Спроси что угодно…';
+      documentMode=false;syncModeBtns();syncWebBtn();
       return;
     }
     const atts=ready.map(a=>({id:a.id,name:a.name,type:a.type,kind:a.kind,size:a.size,from:a.from}));
@@ -1240,9 +1276,7 @@ async function send(){
       if(cur.messages[i]&&cur.messages[i].docSpec){prevDoc=cur.messages[i].docSpec;break}
     }
     generate({checked:true,documentMode:true,documentFormat:documentFormat,prevDoc:prevDoc});
-    documentMode=false;
-    $('#btnDocument').classList.remove('on');
-    $('#inp').placeholder='Спроси что угодно…';
+    documentMode=false;syncModeBtns();syncWebBtn();
     return;
   }
   if(!S.autoModel&&(!cur.model||!avail().includes(cur.model))){await needModel();return}
@@ -1258,7 +1292,7 @@ async function send(){
   }
   const pm=splitM(cur.model);
   // конвертация PDF в текст выполняется силами приложения и открыта с PRO
-  if(ready.some(a=>a.kind==='pdf')&&typeof capsFor==='function'){
+  if(ready.some(a=>a.kind==='pdf')&&typeof capsFor==='function'&&!S.autoModel){
     const tier=typeof getActiveTier==='function'?getActiveTier():'basic';
     const inf=!!(S.providers&&S.providers.managed&&S.providers.managed.credits&&S.providers.managed.credits.unlimited);
     if(capsFor(pm[0],pm[1]).pdf===false&&!['pro','ultra'].includes(tier)&&!inf){
@@ -1336,9 +1370,7 @@ async function sendImageRequest(text,ready){
   }catch(e){
     am.content='Не удалось сгенерировать изображение: '+(e&&e.message?e.message:'ошибка провайдера');
   }finally{
-    busy=false;imageMode=false;
-    $('#btnImage').classList.remove('on');
-    $('#inp').placeholder='Спроси что угодно…';
+    busy=false;imageMode=false;syncModeBtns();syncWebBtn();
     save();render();updateComposer();if(typeof syncManaged==='function')syncManaged();
   }
 }
@@ -1609,8 +1641,7 @@ async function showGenError(g){
   else if(act==='text')generate({noMedia:true,noWeb:o.noWeb});
   else if(act==='noold')generate({noOld:true,force:o.force,noWeb:o.noWeb});
   else if(act==='docedit'){
-    documentMode=true;
-    $('#btnDocument').classList.add('on');
+    documentMode=true;imageMode=false;syncModeBtns();syncWebBtn();
     $('#inp').placeholder='Что изменить в документе «'+(g.msg.docTitle||'документ')+'»?';
     $('#inp').focus();
   }
@@ -1625,8 +1656,19 @@ async function generate(opts){
   const lastUserMsg=chat.messages[n-1];
   if(S.autoModel){
     const chosen=chooseAutoModel(chat,lastUserMsg);
-    if(!chosen){infoBox('Нет подходящей бесплатной модели','Для текущего тарифа нет доступной бесплатной модели OpenRouter. Попробуйте позже.');return}
-    chat.model=chosen;S.lastModel=chosen;
+    if(!chosen){
+      if(!avail().length){await needModel();return}
+      const tier=typeof getActiveTier==='function'?getActiveTier():'basic';
+      const act=await notice({icon:'info',title:'Автовыбор не нашёл модель',
+        text:['free','basic'].includes(tier)
+          ?'На вашем тарифе доступны только бесплатные модели OpenRouter, и сейчас ни одна не подключена. Выберите модель вручную или отключите автовыбор.'
+          :'Сейчас нет доступной модели для автовыбора. Выберите модель вручную.',
+        actions:[{id:'pick',label:'Выбрать модель',kind:'pri'},{id:'off',label:'Отключить автовыбор',kind:'ghost'}],dismiss:'pick'});
+      if(act==='off'){S.autoModel=false;save();renderTop();}
+      openPicker();
+      return;
+    }
+    chat.model=chosen;S.lastModel=chosen;save();
   }
   const pm=splitM(chat.model),pid=pm[0],model=pm[1];
   if(!pid||!isAvail(pid)){await needModel();return}

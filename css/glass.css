@@ -216,7 +216,7 @@
 
 /* Поверхности (blur активен только в стеклянных/сезонных темах через --glass-blur) */
 #drawer,.pcard,.dcard,.dcard.cn,.dcard.nt,.dcard.fb,.uc,.pv,.gb,.manbtn,.fin-card,.fin-u,.pk-adm,.pkg,.tier-card,.dr-wal,
-.circle,.pill,.composer,.sc,.btn,.fb-chip,.fb-type,.fb-tab,.fin-tab,.fin-actbtn,.web-hint,.search,
+.circle,.pill,.composer,.mode,.btn,.fb-chip,.fb-type,.fb-tab,.fin-tab,.fin-actbtn,.web-hint,.search,
 .sh > .ib,.sh h2,.sh .tsw,#toast,.send,.webbtn.on{
   -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);
 }
@@ -252,8 +252,8 @@
   background:var(--flt-btn);color:var(--muted);box-shadow:var(--rim);opacity:.72;
 }
 .webbtn.on{box-shadow:var(--sel-sh)}
-.sc{border-radius:999px}
-.sc .tile{border-radius:50%}
+.mode{border-radius:999px}
+.mode .m-ic{border-radius:50%}
 
 /* Вдавленные поля внутри карточек + фокус-кольца */
 .search,.pvb input,.pvb textarea,.gb input,.gb textarea,.gb select,.dcard input,.dcard select,.fb-ta,.fin-inrow input{
@@ -312,17 +312,17 @@
 /* Нажатия и hover без смещения раскладки */
 :root[data-theme] .ib:active,:root[data-theme] .act button:active,:root[data-theme] .newc:active,:root[data-theme] .ci:active,
 :root[data-theme] .pi:active{background:rgba(127,127,140,.22)}
-.circle:active,.pill:active,.btn:active:not(:disabled),.sc:active,.fb-chip:active,.fb-tab:active,.fin-tab:active{
+.circle:active,.pill:active,.btn:active:not(:disabled),.mode:active,.fb-chip:active,.fb-tab:active,.fin-tab:active{
   filter:brightness(1.08)}
 @media (hover:hover){
   :root:not([data-season]) .manbtn:hover,:root:not([data-season]) .btn:hover:not(:disabled),
-  :root:not([data-season]) .sc:hover,:root:not([data-season]) .pkg:hover,:root:not([data-season]) .dr-wal:hover,
+  :root:not([data-season]) .mode:hover,:root:not([data-season]) .pkg:hover,:root:not([data-season]) .dr-wal:hover,
   :root:not([data-season]) .ci:hover:not(.sel),:root:not([data-season]) .pi:hover:not(.sel),
   :root:not([data-season]) .mrow:hover:not(.on),:root:not([data-season]) .circle:hover,:root:not([data-season]) .sh > .ib:hover{
     filter:brightness(1.04);
   }
   :root:not([data-season])[data-theme="light"] .manbtn:hover,
-  :root:not([data-season])[data-theme="light"] .sc:hover,
+  :root:not([data-season])[data-theme="light"] .mode:hover,
   :root:not([data-season])[data-theme="light"] .pkg:hover,
   :root:not([data-season])[data-theme="light"] .dr-wal:hover,
   :root:not([data-season])[data-theme="light"] .circle:hover,
@@ -565,7 +565,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 }
 
 /* Заголовки секций и табличные цифры в админке */
-#updBody h3,#fbPageBody h3,#finBody h3,#relPageBody h3,#voicePageBody h3{
+#updBody h3,#fbPageBody h3,#fbUserBody h3,#finBody h3,#relPageBody h3,#voicePageBody h3{
   font-size:11.5px;
   font-weight:600;
   letter-spacing:.07em;

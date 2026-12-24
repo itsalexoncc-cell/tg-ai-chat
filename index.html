@@ -6,31 +6,35 @@
 <meta name="theme-color" content="#0b0d12">
 <title>AI Chat</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="css/core.css?v=35">
-<link rel="stylesheet" href="css/components.css?v=62">
-<link rel="stylesheet" href="css/surfaces.css?v=58">
-<link rel="stylesheet" href="css/glass.css?v=46">
+<link rel="stylesheet" href="css/core.css?v=36">
+<link rel="stylesheet" href="css/components.css?v=64">
+<link rel="stylesheet" href="css/surfaces.css?v=60">
+<link rel="stylesheet" href="css/glass.css?v=47">
 </head>
 <body>
 <div id="app">
   <header id="top">
     <div class="top-l">
       <button class="circle" id="btnMenu" aria-label="Чаты"></button>
-      <span id="topTier" class="top-tier" hidden></span>
     </div>
-    <button class="pill" id="btnModel"><span id="modelName">Модель</span><i id="pchev"></i></button>
+    <span id="topTier" class="top-tier" hidden></span>
   </header>
 
   <main id="msgs"></main>
 
   <div id="bottom">
-    <div id="sugg" class="sugg"></div>
+    <div class="modes" id="modes" hidden>
+      <button class="mode" id="btnImage" aria-pressed="false"><span class="m-ic"></span><b>Картинка</b></button>
+      <button class="mode" id="btnDocument" aria-pressed="false"><span class="m-ic"></span><b>Документ</b></button>
+    </div>
+    <div class="tools">
+      <button class="ib tools-btn" id="btnTools" aria-label="Создать картинку или документ" aria-expanded="false" aria-controls="modes"></button>
+      <button class="pill" id="btnModel"><span id="modelName">Модель</span><i id="pchev"></i></button>
+    </div>
     <div class="composer">
       <div class="atts" id="atts"></div>
       <div class="crow">
         <button class="ib" id="btnAttach" aria-label="Прикрепить файл"></button>
-        <button class="ib" id="btnImage" aria-label="Режим генерации изображений" title="Картинка"></button>
-        <button class="ib" id="btnDocument" aria-label="Режим создания документа" title="Документ"></button>
         <button class="ib" id="btnMic" aria-label="Диктовка" hidden></button>
         <textarea id="inp" rows="1" placeholder="Спроси что угодно…" enterkeyhint="enter"></textarea>
         <button class="ib live-btn" id="btnLive" aria-label="Голосовой ассистент Live"></button>
@@ -125,7 +129,7 @@
   </section>
 
   <section id="voicePage">
-    <div class="sh"><button class="ib" id="voiceBack" aria-label="Назад"></button><h2>Голосовой ассистент</h2><button class="ib" id="voiceRefresh" aria-label="Обновить" style="margin-left:auto"></button></div>
+    <div class="sh"><button class="ib" id="voiceBack" aria-label="Назад"></button><h2>Коэффициенты и списания</h2><button class="ib" id="voiceRefresh" aria-label="Обновить" style="margin-left:auto"></button></div>
     <div id="voicePageBody"></div>
   </section>
 
@@ -169,14 +173,14 @@
 <input type="file" id="upFile" hidden multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4">
 <input type="file" id="file" hidden multiple>
 
-<script defer src="js/core.js?v=72"></script>
+<script defer src="js/core.js?v=73"></script>
 <script defer src="js/files.js?v=4"></script>
 <script defer src="js/docgen.js?v=1"></script>
-<script defer src="js/chat.js?v=70"></script>
+<script defer src="js/chat.js?v=72"></script>
 <script defer src="js/voice.js?v=9"></script>
 <script defer src="js/settings.js?v=64"></script>
-<script defer src="js/admin.js?v=61"></script>
-<script defer src="js/finance.js?v=55"></script>
+<script defer src="js/admin.js?v=63"></script>
+<script defer src="js/finance.js?v=56"></script>
 <script defer src="js/init.js?v=33"></script>
 </body>
 </html>

@@ -1100,9 +1100,11 @@ function toggleThemesAcc(){
 }
 
 const VA={loaded:false,loading:false,cfg:null,keys:{deepgram:false,groq:false,openrouter:false},lastStt:'',lastTts:''};
+const CS_TIERS=['free','basic','pro','ultra'];
+const CS_CATS=[['general','Общие'],['voice','Голосовой чат'],['image','Изображения']];
+const CS={loaded:false,loading:false,coefficients:null,conversion:{credits_per_usd:100000},budget:{daily_usd:0,monthly_usd:0,max_request_usd:0},image:{enabled:true,model:'',base_credits:1000},free:{}};
 const VA_DEF_VOICE='6d23d3209d6849e0b24ddae6f734afe9';
 const VA_DEF_DG_VOICE='flux-olga-ru';
-const VA_MULTS=[0,0.5,1,1.5,2,3];
 const VA_STT_OPTS=[
   {id:'deepgram:nova-3',name:'Deepgram Nova-3',sub:'Точный · русский'},
   {id:'whisper-large-v3-turbo',name:'Groq Whisper',sub:'Очень быстрый'},
@@ -1136,20 +1138,42 @@ function syncVoiceUpdBadge(){
   const curEl=$('#vaUpdCur');
   if(!curEl)return;
   if(!VA.cfg){curEl.textContent='';return}
-  curEl.textContent=!VA.cfg.enabled?'Выкл':('×'+VA.cfg.multiplier);
+  curEl.textContent=VA.cfg.enabled?'Вкл':'Выкл';
+}
+
+async function loadCreditAdmin(silent){
+  if(!isAdmin||CS.loading)return;
+  CS.loading=true;
+  try{
+    const [cs,img,free]=await Promise.all([
+      upApi('GET','/admin/finance/credit-settings'),
+      upApi('GET','/admin/finance/image-generation').catch(()=>null),
+      upApi('GET','/admin/finance/media-free').catch(()=>null)
+    ]);
+    CS.coefficients=cs.coefficients||null;
+    CS.conversion=cs.conversion||CS.conversion;
+    CS.budget=Object.assign({daily_usd:0,monthly_usd:0,max_request_usd:0},cs.budget||{});
+    if(img)CS.image={enabled:img.enabled!==false,model:String(img.model||''),base_credits:Number(img.base_credits)||1000};
+    CS.free=(free&&free.free)||{};
+    CS.loaded=true;
+  }catch(e){
+    if(!silent)toast('Не удалось загрузить коэффициенты');
+  }finally{
+    CS.loading=false;renderVoiceAdmin();
+  }
 }
 
 function renderVoiceAdmin(){
   syncVoiceUpdBadge();
   const box=$('#voicePageBody');
   if(!box)return;
-  if(!VA.cfg){
-    box.innerHTML='<div class="gb"><p class="hint" style="margin:6px 2px">'+(VA.loading?'Загрузка настроек…':'Не удалось загрузить настройки. Нажмите «Обновить» сверху.')+'</p></div>';
+  if(!VA.cfg||!CS.coefficients){
+    const loading=VA.loading||CS.loading||!CS.loaded;
+    box.innerHTML='<div class="gb"><p class="hint" style="margin:6px 2px">'+(loading?'Загрузка настроек…':'Не удалось загрузить настройки. Нажмите «Обновить» сверху.')+'</p></div>';
+    if(!CS.loaded&&!CS.loading)loadCreditAdmin(true);
     return;
   }
   const c=VA.cfg,k=VA.keys||{};
-  const sttFin=c.multiplier&&c.stt_base?Math.max(1,Math.round(c.stt_base*c.multiplier)):0;
-  const ttsFin=c.multiplier&&c.tts_per_100?Math.max(1,Math.round(c.tts_per_100*c.multiplier)):0;
   const vid=typeof c.voice_id==='string'?c.voice_id:VA_DEF_VOICE;
   const dgV=c.dg_voice||VA_DEF_DG_VOICE;
   const sttAuto=c.stt_model==='auto';
@@ -1173,20 +1197,61 @@ function renderVoiceAdmin(){
       '</div>'+
     '</div>'+
 
-    '<h3>Коэффициент списаний</h3>'+
+    '<h3>Коэффициенты списания</h3>'+
     '<div class="gb va-card">'+
-      '<div class="va-chips">'+
-        VA_MULTS.map(m=>'<button type="button" class="va-chip'+(Number(c.multiplier)===m?' on':'')+'" data-va="mult" data-v="'+m+'">×'+m+'</button>').join('')+
+      '<div class="cs-grid">'+
+        '<span></span>'+CS_TIERS.map(t=>'<span class="cs-h">'+t.toUpperCase()+'</span>').join('')+
+        CS_CATS.map(cat=>'<span class="cs-lbl">'+cat[1]+'</span>'+
+          CS_TIERS.map(t=>'<input class="cs-inp" inputmode="decimal" data-cs="'+t+':'+cat[0]+'" value="'+CS.coefficients[t][cat[0]]+'" aria-label="'+cat[1]+' '+t.toUpperCase()+'">').join('')
+        ).join('')+
+      '</div>'+
+      '<p class="hint" style="margin:10px 2px 0">Итог = базовая цена операции × коэффициент тарифа. Категории независимы и не перемножаются.</p>'+
+    '</div>'+
+
+    '<h3>Базовые цены</h3>'+
+    '<div class="gb va-card">'+
+      '<div class="va-grid">'+
+        '<div class="va-field"><span>Распознавание, 1 фраза (VC)</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaSttBase" value="'+c.stt_base+'"></div>'+
+        '<div class="va-field"><span>Озвучка, 100 символов (VC)</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaTtsBase" value="'+c.tts_per_100+'"></div>'+
+      '</div>'+
+      '<p class="hint" style="margin:10px 2px 0">Собственные API-ключи пользователей не тарифицируются.</p>'+
+    '</div>'+
+
+    '<h3>Курс и лимиты расходов OpenRouter</h3>'+
+    '<div class="gb va-card">'+
+      '<div class="va-grid">'+
+        '<div class="va-field"><span>Курс: VC за $1 API</span><input id="csConv" inputmode="numeric" value="'+CS.conversion.credits_per_usd+'"></div>'+
+        '<div class="va-field"><span>Лимит в день, $</span><input id="csDaily" inputmode="decimal" value="'+(CS.budget.daily_usd||0)+'"></div>'+
+        '<div class="va-field"><span>Лимит в месяц, $</span><input id="csMonthly" inputmode="decimal" value="'+(CS.budget.monthly_usd||0)+'"></div>'+
+        '<div class="va-field"><span>Максимум на запрос, $</span><input id="csMax" inputmode="decimal" value="'+(CS.budget.max_request_usd||0)+'"></div>'+
+      '</div>'+
+      '<p class="hint" style="margin:10px 2px 0">0 — без ограничения. При достижении лимита платные запросы блокируются на сервере.</p>'+
+    '</div>'+
+
+    '<h3>Генерация изображений</h3>'+
+    '<div class="gb va-card">'+
+      '<div class="ntf-row va-tog">'+
+        '<div class="ntf-lbl"><b>Функция включена</b><small>Серверная генерация по управляемому ключу</small></div>'+
+        '<button class="ntf-sw'+(CS.image.enabled?' on':'')+'" id="csImgOn" role="switch" aria-checked="'+(CS.image.enabled?'true':'false')+'"><i></i></button>'+
       '</div>'+
       '<div class="va-grid">'+
-        '<div class="va-field"><span>STT / фраза</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaSttBase" value="'+c.stt_base+'"></div>'+
-        '<div class="va-field"><span>TTS / 100 симв.</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaTtsBase" value="'+c.tts_per_100+'"></div>'+
-        '<div class="va-field"><span>Коэффициент</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="vaMult" value="'+c.multiplier+'"></div>'+
+        '<div class="va-field"><span>Модель OpenRouter</span><input id="csImageModel" value="'+esc(CS.image.model)+'" placeholder="provider/model" autocomplete="off" autocapitalize="off" spellcheck="false"></div>'+
+        '<div class="va-field"><span>Цена генерации (VC)</span><input id="csImageCredits" inputmode="numeric" value="'+CS.image.base_credits+'"></div>'+
       '</div>'+
-      '<div class="va-summary" id="vaPreview">'+
-        '<div><small>Распознавание (1 фраза)</small><b>'+sttFin+' кр.</b></div>'+
-        '<div><small>Озвучка (100 симв.)</small><b>'+ttsFin+' кр.</b></div>'+
-      '</div>'+
+    '</div>'+
+
+    '<h3>Бесплатный резерв</h3>'+
+    '<div class="gb va-card">'+
+      ['stt','tts','image'].map(fn=>{
+        const cur=CS.free[fn]||{};
+        const label=fn==='stt'?'Распознавание':(fn==='tts'?'Озвучка':'Изображения');
+        return '<div class="cs-free">'+
+          '<span class="cs-lbl">'+label+'</span>'+
+          '<select data-mf-prov="'+fn+'">'+['','openrouter'].map(pp=>'<option value="'+pp+'"'+((cur.provider||'')===pp?' selected':'')+'>'+(pp||'— выкл —')+'</option>').join('')+'</select>'+
+          '<input data-mf-model="'+fn+'" value="'+esc(cur.model||'')+'" placeholder="provider/model:free">'+
+        '</div>';
+      }).join('')+
+      '<p class="hint" style="margin:10px 2px 0">Только модели с нулевой ценой (суффикс :free). Пусто — функция недоступна без ключа и подписки.</p>'+
     '</div>'+
 
     '<div class="va-head">'+
@@ -1230,22 +1295,21 @@ function renderVoiceAdmin(){
         :'')+
     '</div>'+
 
-    '<button type="button" class="btn pri va-save" id="vaSaveBtn" data-va="save">Сохранить настройки</button>';
+    '<button type="button" class="btn pri va-save" id="vaSaveBtn" data-va="save">Сохранить</button>';
 
   const syncFields=()=>{
     if(!VA.cfg)return;
-    const sb=Math.max(0,Math.round(Number($('#vaSttBase').value)||0));
-    const tb=Math.max(0,Math.round(Number($('#vaTtsBase').value)||0));
-    const m=Math.max(0,Number($('#vaMult').value)||0);
-    VA.cfg.stt_base=sb;VA.cfg.tts_per_100=tb;VA.cfg.multiplier=m;
-    const sF=m&&sb?Math.max(1,Math.round(sb*m)):0;
-    const tF=m&&tb?Math.max(1,Math.round(tb*m)):0;
-    const p=$('#vaPreview');
-    if(p)p.innerHTML='<div><small>Распознавание (1 фраза)</small><b>'+sF+' кр.</b></div><div><small>Озвучка (100 симв.)</small><b>'+tF+' кр.</b></div>';
-    box.querySelectorAll('.va-chip').forEach(ch=>ch.classList.toggle('on',Number(ch.dataset.v)===m));
-    syncVoiceUpdBadge();
+    VA.cfg.stt_base=Math.max(0,Math.round(Number($('#vaSttBase').value)||0));
+    VA.cfg.tts_per_100=Math.max(0,Math.round(Number($('#vaTtsBase').value)||0));
   };
-  ['#vaSttBase','#vaTtsBase','#vaMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncFields)});
+  ['#vaSttBase','#vaTtsBase'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncFields)});
+  const imgOn=$('#csImgOn');
+  if(imgOn)imgOn.addEventListener('click',()=>{
+    CS.image.enabled=!CS.image.enabled;
+    imgOn.classList.toggle('on',CS.image.enabled);
+    imgOn.setAttribute('aria-checked',CS.image.enabled?'true':'false');
+    hap();
+  });
   const vEl=$('#vaVoiceId');
   if(vEl)vEl.addEventListener('input',()=>{
     if(!VA.cfg)return;
@@ -1278,35 +1342,69 @@ async function loadVoiceAdmin(silent){
   }
 }
 
+function csNum(sel,def){
+  const el=$(sel);if(!el)return def;
+  const v=Number(String(el.value||'').replace(',','.').trim());
+  return Number.isFinite(v)?v:def;
+}
 async function saveVoiceAdmin(btn){
-  if(!VA.cfg)return;
+  if(!VA.cfg||!CS.coefficients)return;
   const payload={
     enabled:VA.cfg.enabled!==false,
-    stt_base:Math.max(0,Math.round(Number(($('#vaSttBase')&&$('#vaSttBase').value)||VA.cfg.stt_base)||0)),
-    tts_per_100:Math.max(0,Math.round(Number(($('#vaTtsBase')&&$('#vaTtsBase').value)||VA.cfg.tts_per_100)||0)),
-    multiplier:Math.max(0,Number(($('#vaMult')&&$('#vaMult').value)||VA.cfg.multiplier)||0),
+    stt_base:Math.max(0,Math.round(csNum('#vaSttBase',VA.cfg.stt_base))),
+    tts_per_100:Math.max(0,Math.round(csNum('#vaTtsBase',VA.cfg.tts_per_100))),
+    multiplier:Math.max(0,Number(VA.cfg.multiplier)||0),
     stt_model:VA.cfg.stt_model||'auto',
     tts_model:VA.cfg.tts_model||'auto',
     voice_id:($('#vaVoiceId')?$('#vaVoiceId').value:(VA.cfg.voice_id||'')).trim(),
     dg_voice:VA.cfg.dg_voice||VA_DEF_DG_VOICE
   };
+  const coefficients={};
+  CS_TIERS.forEach(t=>{
+    coefficients[t]={};
+    CS_CATS.forEach(cat=>{
+      const el=document.querySelector('[data-cs="'+t+':'+cat[0]+'"]');
+      const v=el?Number(String(el.value||'').replace(',','.').trim()):NaN;
+      coefficients[t][cat[0]]=Number.isFinite(v)&&v>0?v:CS.coefficients[t][cat[0]];
+    });
+  });
+  const free={};
+  ['stt','tts','image'].forEach(fn=>{
+    const prov=document.querySelector('[data-mf-prov="'+fn+'"]');
+    const mdl=document.querySelector('[data-mf-model="'+fn+'"]');
+    const model=mdl?String(mdl.value||'').trim():'';
+    free[fn]={provider:model&&prov?prov.value:'',model};
+  });
   if(btn){btn.disabled=true;btn.textContent='Сохранение…'}
   try{
+    await upApi('PUT','/admin/finance/credit-settings',{
+      coefficients,
+      conversion:{credits_per_usd:Math.max(1,Math.round(csNum('#csConv',CS.conversion.credits_per_usd||100000)))},
+      budget:{daily_usd:csNum('#csDaily',0),monthly_usd:csNum('#csMonthly',0),max_request_usd:csNum('#csMax',0)}
+    });
+    await upApi('PUT','/admin/finance/image-generation',{
+      enabled:!!CS.image.enabled,
+      model:String(($('#csImageModel')||{}).value||'').trim(),
+      base_credits:Math.max(1,Math.round(csNum('#csImageCredits',1000)))
+    });
+    await upApi('PUT','/admin/finance/media-free',{free});
     const j=await upApi('PUT','/admin/voice-config',payload);
     VA.cfg=j.config||payload;
     VA.keys=j.keys||VA.keys;
+    CS.coefficients=coefficients;
     if(typeof serverVoice==='object'&&serverVoice){
       serverVoice.enabled=VA.cfg.enabled;
       serverVoice.stt=VA.cfg.enabled&&(VA.keys.deepgram||VA.keys.groq||VA.keys.openrouter);
       serverVoice.tts=VA.cfg.enabled&&(VA.keys.deepgram||VA.keys.openrouter);
-      serverVoice.stt_credits=VA.cfg.multiplier&&VA.cfg.stt_base?Math.max(1,Math.round(VA.cfg.stt_base*VA.cfg.multiplier)):0;
-      serverVoice.tts_per_100_credits=VA.cfg.multiplier&&VA.cfg.tts_per_100?Math.max(1,Math.round(VA.cfg.tts_per_100*VA.cfg.multiplier)):0;
+      serverVoice.stt_credits=VA.cfg.stt_base?Math.max(1,Math.round(VA.cfg.stt_base)):0;
+      serverVoice.tts_per_100_credits=VA.cfg.tts_per_100?Math.max(1,Math.round(VA.cfg.tts_per_100)):0;
     }
-    toast('Настройки голоса сохранены');
-    renderVoiceAdmin();
+    if(btn){btn.disabled=false;btn.textContent='Сохранить'}
+    toast('Настройки сохранены');
+    await loadCreditAdmin(true);
   }catch(e){
     toast('Ошибка сохранения: '+(e&&e.message?e.message:'сбой'));
-    if(btn){btn.disabled=false;btn.textContent='Сохранить настройки'}
+    if(btn){btn.disabled=false;btn.textContent='Сохранить'}
   }
 }
 
@@ -1314,6 +1412,7 @@ function openVoicePage(){
   if(!isAdmin)return;
   const pg=$('#voicePage');if(!pg)return;
   renderVoiceAdmin();
+  if(!CS.loaded&&!CS.loading)loadCreditAdmin(true);
   if(!pg.classList.contains('open')){
     pg.classList.add('open');
     pushLayer(closeVoicePage);
@@ -1328,14 +1427,13 @@ function closeVoicePage(){
 const _vBack=$('#voiceBack');
 if(_vBack){_vBack.innerHTML=ic('back',24);_vBack.addEventListener('click',closeVoicePage)}
 const _vRef=$('#voiceRefresh');
-if(_vRef){_vRef.innerHTML=ic('refresh',20);_vRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false)})}
+if(_vRef){_vRef.innerHTML=ic('refresh',20);_vRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false);loadCreditAdmin(false)})}
 const _vBody=$('#voicePageBody');
 if(_vBody){
   _vBody.addEventListener('click',e=>{
     const b=e.target.closest('[data-va]');if(!b)return;
     const a=b.dataset.va;
     if(a==='tog'){if(VA.cfg){VA.cfg.enabled=!VA.cfg.enabled;hap();renderVoiceAdmin()}}
-    else if(a==='mult'){if(VA.cfg){VA.cfg.multiplier=Number(b.dataset.v)||0;hap();renderVoiceAdmin()}}
     else if(a==='sttauto'){
       if(!VA.cfg)return;
       if(VA.cfg.stt_model==='auto'){
@@ -1370,8 +1468,9 @@ if(_vBody){
 function buildUpd(){
   if(UP.built)return;UP.built=true;
   $('#updBody').innerHTML=
-   '<h3>Монетизация</h3><button class="manbtn" data-u="openfinpage"><span>Финансы</span><span class="chev" id="finUpdChev"></span></button>'+
-   '<h3>Голосовой ассистент</h3><button class="manbtn" data-u="openvoicepage"><span>Коэффициент списаний</span><span class="mright"><span class="th-acc-cur" id="vaUpdCur"></span><span class="chev" id="vaUpdChev"></span></span></button>'+
+   '<h3>Монетизация</h3>'+
+   '<button class="manbtn" data-u="openvoicepage"><span>Коэффициенты и списания</span><span class="mright"><span class="th-acc-cur" id="vaUpdCur"></span><span class="chev" id="vaUpdChev"></span></span></button>'+
+   '<button class="manbtn" data-u="openfinpage"><span>Финансы</span><span class="chev" id="finUpdChev"></span></button>'+
    '<h3>Пользователи</h3><button class="manbtn" data-u="openfbpage"><span>Пользователи</span><span class="mright"><span class="fb-badge" id="fbBadge" hidden></span><span class="chev" id="fbUpdChev"></span></span></button>'+
    '<h3>Обновления</h3><button class="manbtn" data-u="openrelpage"><span>Обновления</span><span class="chev" id="relUpdChev"></span></button>'+
    '<h3>Оформление</h3>'+

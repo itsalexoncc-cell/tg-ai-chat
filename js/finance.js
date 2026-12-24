@@ -75,7 +75,6 @@ function renderFin(){
     const barHtml=
       '<div class="fin-bar1">'+
         '<button class="fin-actbtn" data-fin="permenu"><span>Период: '+esc(perObj[1])+'</span>'+ic('chev',15)+'</button>'+
-        '<button class="fin-actbtn" data-fin="creditsettings">Коэффициенты и курс</button>'+
       '</div>';
     if(!s){putSk(barHtml+skel([300,290]));return}
 
@@ -291,81 +290,6 @@ function openFinPage(){
 function closeFinPage(){
   if(!$('#finPage').classList.contains('open'))return;
   $('#finPage').classList.remove('open');popLayer(closeFinPage);
-}
-async function openCreditSettingsModal(){
-  const d=$('#dlg');if(d.classList.contains('on'))return;
-  let cfg={coefficients:{},conversion:{credits_per_usd:100000},budget:{}};
-  let imageCfg={enabled:true,model:'',base_credits:1000};
-  let mediaFree={free:{}};
-  try{
-    cfg=await upApi('GET','/admin/finance/credit-settings');
-    imageCfg=await upApi('GET','/admin/finance/image-generation');
-    try{mediaFree=await upApi('GET','/admin/finance/media-free')}catch(e){mediaFree={free:{}}}
-  }catch(e){showError(e,{where:'cloud',title:'Не удалось загрузить коэффициенты',noNav:true});return}
-  const tiers=['free','basic','pro','ultra'],cats=[['general','Общие'],['voice','Голосовой чат'],['image','Изображения']];
-  d.classList.remove('context');
-  d.innerHTML='<div class="dcard fb fin-dialog" role="dialog" aria-modal="true">'+
-    '<div class="fb-h"><h4>Коэффициенты списания</h4><button class="ib" data-cs="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
-    '<div class="fin-grid2">'+cats.map(c=>(
-      '<div><b>'+esc(c[1])+'</b>'+tiers.map(t=>
-        '<label style="display:block;margin:8px 0 3px;color:var(--muted);font-size:12px">'+t.toUpperCase()+'</label>'+
-        '<input data-cs-coeff="'+t+':'+c[0]+'" inputmode="decimal" value="'+esc((cfg.coefficients[t]&&cfg.coefficients[t][c[0]])||1)+'">'
-      ).join('')
-    )).join('')+'</div>'+
-    '<label style="display:block;margin:10px 0 5px">Курс: VEYRA Credits за $1 API</label>'+
-    '<input id="csConv" inputmode="numeric" value="'+esc(cfg.conversion.credits_per_usd||100000)+'">'+
-    '<div class="fin-grid2">'+
-      '<div><label>Дневной лимит OpenRouter $</label><input id="csDaily" inputmode="decimal" value="'+esc(cfg.budget.daily_usd||0)+'"></div>'+
-      '<div><label>Месячный лимит $</label><input id="csMonthly" inputmode="decimal" value="'+esc(cfg.budget.monthly_usd||0)+'"></div>'+
-    '</div>'+
-    '<label style="display:block;margin:8px 0 5px">Максимум одного запроса $</label><input id="csMax" inputmode="decimal" value="'+esc(cfg.budget.max_request_usd||0)+'">'+
-    '<h4 style="margin:14px 0 8px">Генерация изображений</h4>'+
-    '<label class="fb-anon" style="margin:0 0 8px"><input type="checkbox" id="csImageEnabled"'+(imageCfg.enabled!==false?' checked':'')+'><span>Функция включена</span></label>'+
-    '<label style="display:block;margin:8px 0 5px">OpenRouter model ID</label><input id="csImageModel" value="'+esc(imageCfg.model||'')+'" placeholder="provider/model">'+
-    '<label style="display:block;margin:8px 0 5px">Базовая цена одной генерации, VC</label><input id="csImageCredits" inputmode="numeric" value="'+esc(imageCfg.base_credits||1000)+'">'+
-    '<h4 style="margin:16px 0 6px">Бесплатный резерв (free-модели)</h4>'+
-    '<small style="display:block;margin-bottom:6px;color:var(--muted)">Используется, когда у пользователя нет своего ключа и он не на подписке. Только модели с нулевой ценой. Пустое поле — функция недоступна.</small>'+
-    [['stt','Распознавание речи'],['tts','Озвучка'],['image','Изображения']].map(fn=>{
-      const cur=(mediaFree&&mediaFree.free&&mediaFree.free[fn[0]])||{};
-      return '<label style="display:block;margin:8px 0 3px;color:var(--muted);font-size:12px">'+fn[1]+'</label>'+
-        '<div class="fin-grid2">'+
-          '<select data-mf-prov="'+fn[0]+'">'+['','openrouter','openai','gemini','groq'].map(p=>'<option value="'+p+'"'+((cur.provider||'')===p?' selected':'')+'>'+(p||'— выкл —')+'</option>').join('')+'</select>'+
-          '<input data-mf-model="'+fn[0]+'" value="'+esc(cur.model||'')+'" placeholder="provider/model или пусто">'+
-        '</div>';
-    }).join('')+
-    '<button class="btn pri cn-b" data-cs="save">Сохранить</button>'+
-  '</div>';
-  d.classList.add('finance-dialog','on');
-  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';popLayer(close)};
-  pushLayer(close);
-  d.onclick=async e=>{
-    if(e.target===d){close();return}
-    const b=e.target.closest('[data-cs]');if(!b)return;
-    if(b.dataset.cs==='close'){close();return}
-    if(b.dataset.cs==='save'){
-      const coefficients={};tiers.forEach(t=>coefficients[t]={});
-      d.querySelectorAll('[data-cs-coeff]').forEach(i=>{const [t,c]=i.dataset.csCoeff.split(':');coefficients[t][c]=Number(i.value)||1});
-      const payload={coefficients,conversion:{credits_per_usd:Number($('#csConv').value)||100000},budget:{daily_usd:Number($('#csDaily').value)||0,monthly_usd:Number($('#csMonthly').value)||0,max_request_usd:Number($('#csMax').value)||0}};
-      b.disabled=true;
-      try{
-        await upApi('PUT','/admin/finance/credit-settings',payload);
-        await upApi('PUT','/admin/finance/image-generation',{
-          enabled:!!$('#csImageEnabled').checked,
-          model:$('#csImageModel').value.trim(),
-          base_credits:Number($('#csImageCredits').value)||1000
-        });
-        const free={};
-        ['stt','tts','image'].forEach(fn=>{
-          const prov=d.querySelector('[data-mf-prov="'+fn+'"]');
-          const mdl=d.querySelector('[data-mf-model="'+fn+'"]');
-          const model=mdl?String(mdl.value||'').trim():'';
-          free[fn]={provider:model&&prov?prov.value:'',model:model};
-        });
-        await upApi('PUT','/admin/finance/media-free',{free});
-        close();toast('Настройки списания сохранены');
-      }catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось сохранить коэффициенты',noNav:true})}
-    }
-  };
 }
 function openProviderWalletModal(){
   const d=$('#dlg');if(d.classList.contains('on'))return;
@@ -804,7 +728,6 @@ $('#finPage').addEventListener('click',async e=>{
     }catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось сохранить баланс',noNav:true})}
   }
   else if(a==='pwedit'){openProviderWalletModal()}
-  else if(a==='creditsettings'){openCreditSettingsModal()}
   else if(a==='pkadd'){openPkgModal(null)}
   else if(a==='pkedit'){openPkgModal(+b.dataset.i)}
   else if(a==='pkdel'){
