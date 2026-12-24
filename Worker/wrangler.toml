@@ -3,7 +3,7 @@
 # Секреты (TELEGRAM_BOT_TOKEN, ENCRYPTION_SECRET, WEBHOOK_SECRET, GITHUB_TOKEN)
 # НЕ хранятся в этом файле — задавайте их через Cloudflare Dashboard или `wrangler secret put`.
 
-name = "tg-ai-api"
+name = "tg-ai-chat-dev"
 main = "src/index.js"
 compatibility_date = "2025-05-01"
 # Сохраняет обычные переменные из Cloudflare Dashboard (например, ADMIN_ID) при деплое через Wrangler
@@ -11,15 +11,16 @@ keep_vars = true
 
 [[d1_databases]]
 binding = "DB"
-database_name = "tg-ai-database"
-database_id = "abc5f5a9-a786-4f9a-885b-625792be3a2c"
+database_name = "tg-ai-chat-dev-db"
+database_id = "091f795b-7a7f-495f-aa85-64de58950d4c"
 
 [vars]
 # Обязательные / основные переменные окружения (можно переопределить в Cloudflare Dashboard):
 # ADMIN_ID = "<TELEGRAM_ADMIN_ID>"
-APP_URL = "https://itsalexoncc-cell.github.io/tg-ai-chat/"
+[vars]
+APP_URL = "https://itsalexoncc-cell.github.io/tg-ai-chat/dev/"
 GITHUB_REPO = "itsalexoncc-cell/tg-ai-chat"
-GITHUB_BRANCH = "main"
+GITHUB_BRANCH = "antigravity-dev"
 # Необязательные переключатели поведения:
 # STRICT_HOLD = "1"
 # ENFORCE_MODELS = "1"
