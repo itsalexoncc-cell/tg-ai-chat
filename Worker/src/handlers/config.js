@@ -9,7 +9,9 @@ import { ensureSchema } from "../db/schema.js";
 import { touchUser } from "../db/users.js";
 import { getAdminNotify } from "../services/notifications.js";
 import { getActiveSeasonalTheme } from "../services/themes.js";
-import { getVoicePublicStatus } from "./voice.js";
+import { loadManaged } from "../services/managed.js";
+import { getImageConfig, mediaStatus } from "../services/media.js";
+import { getVoiceConfig, getVoicePublicStatus } from "./voice.js";
 
 export async function handleConfig(request, env, url) {
   try {
@@ -28,6 +30,21 @@ export async function handleConfig(request, env, url) {
         getVoicePublicStatus(env)
       ]);
       const out = { system_prompt: row ? row.value : null, seasonal_theme: seasonalTheme, voice, admin: a.isAdmin };
+      // Как будет выполняться STT/TTS/генерация изображений именно для этого пользователя:
+      // own — свой ключ, system — системная модель по подписке, free — бесплатная модель, none — недоступно.
+      try {
+        const [voiceCfg, imageCfg, managed] = await Promise.all([
+          getVoiceConfig(env),
+          getImageConfig(env),
+          loadManaged(env, a.userId)
+        ]);
+        out.media = await mediaStatus(env, a.userId, {
+          voiceCfg,
+          imageCfg,
+          managed,
+          isAdmin: a.isAdmin
+        });
+      } catch (e) { logErr("config.media", e); }
       if (a.isAdmin) {
         const fb = await env.DB.prepare(
           "SELECT COUNT(*) AS n FROM feedback WHERE status != 'read'"

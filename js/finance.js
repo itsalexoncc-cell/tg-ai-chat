@@ -301,9 +301,11 @@ async function openCreditSettingsModal(){
   const d=$('#dlg');if(d.classList.contains('on'))return;
   let cfg={coefficients:{},conversion:{credits_per_usd:100000},budget:{}};
   let imageCfg={enabled:true,model:'',base_credits:1000};
+  let mediaFree={free:{}};
   try{
     cfg=await upApi('GET','/admin/finance/credit-settings');
     imageCfg=await upApi('GET','/admin/finance/image-generation');
+    try{mediaFree=await upApi('GET','/admin/finance/media-free')}catch(e){mediaFree={free:{}}}
   }catch(e){showError(e,{where:'cloud',title:'Не удалось загрузить коэффициенты',noNav:true});return}
   const tiers=['free','basic','pro','ultra'],cats=[['general','Общие'],['voice','Голосовой чат'],['image','Изображения']];
   d.classList.remove('context');
@@ -326,6 +328,16 @@ async function openCreditSettingsModal(){
     '<label class="fb-anon" style="margin:0 0 8px"><input type="checkbox" id="csImageEnabled"'+(imageCfg.enabled!==false?' checked':'')+'><span>Функция включена</span></label>'+
     '<label style="display:block;margin:8px 0 5px">OpenRouter model ID</label><input id="csImageModel" value="'+esc(imageCfg.model||'')+'" placeholder="provider/model">'+
     '<label style="display:block;margin:8px 0 5px">Базовая цена одной генерации, VC</label><input id="csImageCredits" inputmode="numeric" value="'+esc(imageCfg.base_credits||1000)+'">'+
+    '<h4 style="margin:16px 0 6px">Бесплатный резерв (free-модели)</h4>'+
+    '<small style="display:block;margin-bottom:6px;color:var(--muted)">Используется, когда у пользователя нет своего ключа и он не на подписке. Только модели с нулевой ценой. Пустое поле — функция недоступна.</small>'+
+    [['stt','Распознавание речи'],['tts','Озвучка'],['image','Изображения']].map(fn=>{
+      const cur=(mediaFree&&mediaFree.free&&mediaFree.free[fn[0]])||{};
+      return '<label style="display:block;margin:8px 0 3px;color:var(--muted);font-size:12px">'+fn[1]+'</label>'+
+        '<div class="fin-grid2">'+
+          '<select data-mf-prov="'+fn[0]+'">'+['','openrouter','openai','gemini','groq'].map(p=>'<option value="'+p+'"'+((cur.provider||'')===p?' selected':'')+'>'+(p||'— выкл —')+'</option>').join('')+'</select>'+
+          '<input data-mf-model="'+fn[0]+'" value="'+esc(cur.model||'')+'" placeholder="provider/model или пусто">'+
+        '</div>';
+    }).join('')+
     '<button class="btn pri cn-b" data-cs="save">Сохранить</button>'+
   '</div>';
   d.classList.add('finance-dialog','on');
@@ -347,6 +359,14 @@ async function openCreditSettingsModal(){
           model:$('#csImageModel').value.trim(),
           base_credits:Number($('#csImageCredits').value)||1000
         });
+        const free={};
+        ['stt','tts','image'].forEach(fn=>{
+          const prov=d.querySelector('[data-mf-prov="'+fn+'"]');
+          const mdl=d.querySelector('[data-mf-model="'+fn+'"]');
+          const model=mdl?String(mdl.value||'').trim():'';
+          free[fn]={provider:model&&prov?prov.value:'',model:model};
+        });
+        await upApi('PUT','/admin/finance/media-free',{free});
         close();toast('Настройки списания сохранены');
       }catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось сохранить коэффициенты',noNav:true})}
     }

@@ -190,6 +190,21 @@ const DEFAULT_SYSTEM='';   // по умолчанию базового пром�
 let remoteSystem=null,isAdmin=false,unreadFeedback=0;   // базовый промпт с сервера, признак администратора и число новых отзывов
 let adminNotify={req:true,rev:true};
 let serverVoice={enabled:false,stt:false,tts:false,stt_label:'',tts_label:'',stt_credits:0,tts_per_100_credits:0};
+/* Источник выполнения служебных функций (с сервера): own | system | free | none */
+let mediaStatus={stt:null,tts:null,image:null};
+const MEDIA_WHAT={stt:'распознавание речи',tts:'озвучку',image:'генерацию изображений'};
+const _mediaNoticeShown={};
+function mediaSourceOf(fn){
+  const m=mediaStatus&&mediaStatus[fn];
+  return m&&m.source?m.source:'';
+}
+/* Один раз за сессию показываем, что для функции включилась бесплатная версия */
+function mediaFallbackNotice(fn,source){
+  const src=source||mediaSourceOf(fn);
+  if(src!=='free'||_mediaNoticeShown[fn])return;
+  _mediaNoticeShown[fn]=1;
+  toast('Ваш API не поддерживает '+(MEDIA_WHAT[fn]||'эту функцию')+' — используется бесплатная версия');
+}
 let voiceMode=false;
 const VOICE_SYSTEM_ADDON='Ты сейчас в живом голосовом звонке. Отвечай ОЧЕНЬ кратко: максимум 1–3 коротких разговорных предложения (до 45 слов), сразу по сути, без длинных вступлений, без списков, таблиц, markdown и звёздочек — текст сразу озвучивается вслух. Если вопрос объёмный, дай краткую суть и спроси, рассказать ли подробнее.';
 const sysPrompt=()=>{
@@ -214,6 +229,7 @@ function loadConfig(){
       if(typeof j.unread_feedback==='number')unreadFeedback=Math.max(0,j.unread_feedback);
       if(j.admin_notify&&typeof j.admin_notify==='object')adminNotify={req:j.admin_notify.req!==false,rev:j.admin_notify.rev!==false};
       if(j.voice&&typeof j.voice==='object')serverVoice=Object.assign({},serverVoice,j.voice);
+      if(j.media&&typeof j.media==='object')mediaStatus=Object.assign({},mediaStatus,j.media);
       if('seasonal_theme' in j&&typeof applySeasonalTheme==='function')applySeasonalTheme(j.seasonal_theme||null,true);
       syncFbBadges();
       if(typeof syncNotifySw==='function')syncNotifySw();

@@ -934,6 +934,7 @@ $('#btnImage').addEventListener('click',()=>{
   if(imageMode){
     const sel=window.prompt('Соотношение сторон: 1:1, 16:9 или 9:16','1:1');
     if(sel&&['1:1','16:9','9:16'].includes(sel.trim()))imageAspect=sel.trim();
+    if(typeof mediaFallbackNotice==='function')mediaFallbackNotice('image');
   }
   hap();
 });
@@ -1249,6 +1250,11 @@ async function send(){
   const ready=pending.filter(a=>a.state==='ok');
   if(!text&&!ready.length)return;
   if(imageMode){
+    if(typeof mediaSourceOf==='function'&&mediaSourceOf('image')==='none'){
+      infoBox('Генерация изображений недоступна','Ваш API не поддерживает генерацию изображений, и бесплатная версия недоступна. Добавьте свой API-ключ OpenRouter / OpenAI / Gemini или оформите подписку ULTRA.');
+      imageMode=false;$('#btnImage').classList.remove('on');$('#inp').placeholder='Спроси что угодно…';
+      return;
+    }
     await sendImageRequest(text,ready);
     return;
   }
@@ -1332,19 +1338,27 @@ async function sendImageRequest(text,ready){
     }
     const j=await cloudJson('POST','/managed/proxy?op=image',{prompt:text||'Создать изображение',aspect:imageAspect,source_image:source_image});
     const g={msg:am,saves:[]};
-    const images=(j&&j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.images)||[];
-    if(!images.length&&(j&&j.data)&&Array.isArray(j.data)){
-      j.data.forEach(x=>{
-        if(typeof x.url==='string')images.push({image_url:{url:x.url}});
-        if(x.b64_json)images.push({image_url:{url:'data:image/png;base64,'+x.b64_json}});
+    const out=[];
+    if(j&&Array.isArray(j.images)){
+      j.images.forEach(x=>{if(x&&x.b64)out.push({mime:x.mime||'image/png',b64:x.b64})});
+    }
+    // совместимость со старым форматом ответа (choices[].message.images / data[])
+    if(!out.length){
+      const images=(j&&j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.images)||[];
+      if(!images.length&&(j&&j.data)&&Array.isArray(j.data)){
+        j.data.forEach(x=>{
+          if(typeof x.url==='string')images.push({image_url:{url:x.url}});
+          if(x.b64_json)images.push({image_url:{url:'data:image/png;base64,'+x.b64_json}});
+        });
+      }
+      images.forEach(im=>{
+        const u=im&&((im.image_url&&im.image_url.url)||im.url),mm=/^data:([^;,]+);base64,(.+)$/.exec(u||'');
+        if(mm)out.push({mime:mm[1],b64:mm[2]});
       });
     }
-    let found=0;
-    images.forEach(im=>{
-      const u=im&&((im.image_url&&im.image_url.url)||im.url),mm=/^data:([^;,]+);base64,(.+)$/.exec(u||'');
-      if(mm){addOutFile(g,mm[1],mm[2]);found++}
-    });
-    if(!found)throw new Error(j&&j.error?j.error:'Изображение не было возвращено провайдером');
+    out.forEach(x=>addOutFile(g,x.mime,x.b64));
+    if(!out.length)throw new Error(j&&j.error?j.error:'Изображение не было возвращено провайдером');
+    if(typeof mediaFallbackNotice==='function')mediaFallbackNotice('image',j&&j.source);
     am.content='Готовое изображение';
     await Promise.all(g.saves);
   }catch(e){

@@ -134,7 +134,7 @@ export async function handleSetup(request, env, url, ctx) {
     }
 
     // проксирование запроса к провайдеру: ключ подставляется на сервере, кредиты контролируются здесь же
-    if (p === "/managed/proxy" && m === "POST") return await managedProxy(request, env, a.userId, url, ctx);
+    if (p === "/managed/proxy" && m === "POST") return await managedProxy(request, env, a.userId, url, ctx, a.isAdmin);
 
     if (!a.isAdmin) return response({ error: "Forbidden" }, 403);
 

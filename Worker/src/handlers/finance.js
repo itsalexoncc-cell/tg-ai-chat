@@ -24,6 +24,7 @@ import {
   sanitizePackages
 } from "../services/billingConfig.js";
 import { adjustUserCredits, getUserCredits, setUserUnlimited } from "../services/credits.js";
+import { MEDIA_DEFAULTS, getMediaConfig, saveMediaConfig } from "../services/media.js";
 import { loadManaged, managedMeta } from "../services/managed.js";
 import { tgCall } from "../services/telegram.js";
 
@@ -219,6 +220,26 @@ export async function handleFinance(request, env, url) {
         "INSERT INTO app_config (key, value, updated_at) VALUES ('image_generation_config', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP"
       ).bind(JSON.stringify(cfg)).run();
       return response({ ok: true, config: cfg });
+    }
+
+    // Бесплатный резерв служебных функций (STT / TTS / изображения): только модели с нулевой ценой
+    if (p === "/admin/finance/media-free" && (m === "GET" || m === "PUT")) {
+      if (m === "GET") {
+        const cfg = await getMediaConfig(env, true);
+        return response({ free: cfg.free, defaults: MEDIA_DEFAULTS.free });
+      }
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const free = {};
+      for (const fn of ["stt", "tts", "image"]) {
+        const src = body.free && body.free[fn] ? body.free[fn] : body[fn] || {};
+        free[fn] = {
+          provider: typeof src.provider === "string" ? src.provider.trim() : "",
+          model: typeof src.model === "string" ? src.model.trim() : ""
+        };
+      }
+      const cfg = await saveMediaConfig(env, { free });
+      return response({ ok: true, free: cfg.free });
     }
 
     // Статистика: кошелёк провайдера, выданные/израсходованные кредиты и прибыль
