@@ -14,7 +14,6 @@ binding = "DB"
 database_name = "tg-ai-chat-dev-db"
 database_id = "091f795b-7a7f-495f-aa85-64de58950d4c"
 
-[vars]
 # Обязательные / основные переменные окружения (можно переопределить в Cloudflare Dashboard):
 # ADMIN_ID = "<TELEGRAM_ADMIN_ID>"
 [vars]
