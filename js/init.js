@@ -133,9 +133,12 @@ try{tg&&tg.onEvent&&tg.onEvent('viewportChanged',kbFix)}catch(e){}
 (async()=>{
   let failed=0;
   try{
-    const res=await Promise.all([loadCloudKeys(),Promise.race([configP,new Promise(r=>setTimeout(r,1500))])]);
+    const res=await Promise.all([loadCloudKeys(),Promise.race([configP,new Promise(r=>setTimeout(r,6000))])]);
     failed=res[0]||0;
   }catch(e){failed=1}
+  if(!configLoaded){
+    try{await Promise.race([loadConfig(),new Promise(r=>setTimeout(r,3000))])}catch(e){}
+  }
   if(!failed)startBgPreload();   // сеть — самое долгое: стартуем фоновую подгрузку сразу после синхронизации ключей, пока идёт анимация экрана загрузки
   newChat();
   if(failed){bootHide(true);return}   // не удалось связаться с облаком — не считаем пользователя новым
@@ -173,7 +176,7 @@ try{tg&&tg.onEvent&&tg.onEvent('viewportChanged',kbFix)}catch(e){}
       return;
     }
   }
-  if(hasSetup()){
+  if(hasSetup()||isAdmin){
     await bootUnlock('Ключи синхронизированы',modelsReadyText());
     startBgPreload();
   }else{

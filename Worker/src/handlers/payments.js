@@ -3,7 +3,7 @@ import { authUser } from "../core/auth.js";
 import { escHtml } from "../core/html.js";
 import { logErr, response } from "../core/http.js";
 import { ensureSchema } from "../db/schema.js";
-import { getPackages, getStarUsdRate } from "../services/billingConfig.js";
+import { getPackages, getStarUsdRate, getTierPricing } from "../services/billingConfig.js";
 import { getUserCredits } from "../services/credits.js";
 import { loadManaged } from "../services/managed.js";
 import { tgCall } from "../services/telegram.js";
@@ -110,9 +110,10 @@ export async function handlePayments(request, env, url) {
 
       let pkgId = "", tierId = null, credits = 0, stars = 0, title = "", description = "", priceLabel = "VEYRA Credits";
 
-      // Новый интерактивный расчёт по тарифу и количеству токенов: сумма в Stars всегда пересчитывается на сервере!
+      // Интерактивный расчёт по тарифу и количеству токенов: сумма в Stars всегда пересчитывается на сервере по актуальным тарифам!
       if (body.tier != null || body.tokens != null) {
-        const calc = calcTierPrice(body.tier, body.tokens);
+        const tierPricing = await getTierPricing(env);
+        const calc = calcTierPrice(body.tier, body.tokens, tierPricing);
         if (!calc) {
           return response({ error: "Некорректный тариф или количество токенов" }, 400);
         }

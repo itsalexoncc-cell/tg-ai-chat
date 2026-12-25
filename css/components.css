@@ -762,3 +762,11 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .cf-maxp-lbl small{display:block;font-size:11px;color:var(--muted);margin-top:1px}
 .cf-maxp-in{width:92px;flex:0 0 92px;height:36px;padding:0 10px;border:0;border-radius:12px;background:var(--deb-bg);box-shadow:var(--deb-sh);color:var(--text);font-size:13.5px;font-weight:600;text-align:right;outline:none}
 
+/* Редактор тарифов в разделе Финансы -> Тарифы */
+.fin-tier-list{display:flex;flex-direction:column;gap:10px}
+.fin-tier-ed{padding:13px 14px!important}
+.fin-tier-ed-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;overflow:visible}
+.fin-tier-ed-badge{overflow:visible;padding:2px 4px}
+.fin-tier-ed-meta{font-size:11.5px;font-weight:600;color:var(--muted);text-align:right}
+
+

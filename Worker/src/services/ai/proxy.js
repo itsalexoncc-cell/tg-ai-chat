@@ -95,6 +95,46 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
   let billing = { enabled: false, hold: 0, freeMode: false };
   let reqChars = 0;
 
+  if (op === "balance") {
+    if (d.provider === "deepseek") {
+      try {
+        const up = await fetch(base + "/user/balance", { headers: { Authorization: "Bearer " + d.key } });
+        if (!up.ok) return response({ error: "DeepSeek HTTP " + up.status, code: "upstream" }, up.status);
+        const j = await up.json();
+        const text = (j.balance_infos || []).map(b => b.total_balance + " " + b.currency).join(" · ") || "—";
+        return response({ ok: true, provider: "deepseek", text });
+      } catch {
+        return response({ error: "DeepSeek недоступен", code: "upstream" }, 502);
+      }
+    }
+    if (d.provider === "openrouter") {
+      try {
+        const headers = { Authorization: "Bearer " + d.key };
+        if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
+        let up = await fetch(base + "/credits", { headers });
+        if (up.ok) {
+          const j = await up.json();
+          const cd = j && j.data;
+          if (cd && cd.total_credits != null) {
+            const rem = Number(cd.total_credits) - Number(cd.total_usage || 0);
+            return response({ ok: true, provider: "openrouter", text: "$" + rem.toFixed(2) });
+          }
+        }
+        up = await fetch(base + "/key", { headers });
+        if (!up.ok) return response({ error: "OpenRouter HTTP " + up.status, code: "upstream" }, up.status);
+        const j = await up.json();
+        const kd = j && j.data;
+        const text = kd && kd.limit_remaining != null
+          ? "$" + Number(kd.limit_remaining).toFixed(2)
+          : ("потрачено $" + Number((kd && kd.usage) || 0).toFixed(2));
+        return response({ ok: true, provider: "openrouter", text });
+      } catch {
+        return response({ error: "OpenRouter недоступен", code: "upstream" }, 502);
+      }
+    }
+    return response({ error: "Баланс не поддерживается этим провайдером", code: "bad_request" }, 400);
+  }
+
   if (op === "models") {
     if (meta.type === "anthropic") {
       target = base + "/v1/models?limit=100";

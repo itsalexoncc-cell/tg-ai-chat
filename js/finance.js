@@ -1,12 +1,12 @@
 'use strict';
 /* ---------- Финансовая админ-панель (Этап 6) ---------- */
-const FIN={tab:'stats',days:30,payDays:0,stats:null,users:[],q:'',payments:[],packages:[],loading:false,ts:{stats:0,users:0,payments:0,packs:0},inflightAll:null,inflight:{}};const FIN_TTL=45000;
+const FIN={tab:'stats',days:30,payDays:0,stats:null,users:[],q:'',payments:[],packages:[],tierPricing:null,loading:false,ts:{stats:0,users:0,payments:0,packs:0},inflightAll:null,inflight:{}};const FIN_TTL=45000;
 const FIN_PERS=[[1,'Сегодня'],[7,'7 дней'],[30,'30 дней'],[0,'Всё время']];
 const fmtUsd=n=>{const v=Number(n)||0,a=Math.abs(v);return (v<0?'−':'')+'$'+a.toFixed(a>0&&a<1?4:2)};
 
 function renderFinTabs(){
   const el=$('#finTabs');if(!el)return;
-  const tabs=[['stats','Сводка'],['payments','Оплаты'],['packs','Пакеты']];
+  const tabs=[['stats','Сводка'],['payments','Оплаты'],['packs','Тарифы']];
   if(!el.firstChild)el.innerHTML=tabs.map(t=>'<button class="fin-tab" data-fin="tab" data-t="'+t[0]+'">'+t[1]+'</button>').join('');
   el.querySelectorAll('.fin-tab').forEach(b=>b.classList.toggle('on',b.dataset.t===FIN.tab));
 }
@@ -247,28 +247,45 @@ function renderFin(){
         }).join('')+'</div>'
       :'<div class="hint" style="text-align:center">Нет активных пакетов</div>';
 
+    const tp=FIN.tierPricing||(typeof getTierPricingSnapshot==='function'?getTierPricingSnapshot():null);
+    if(tp)FIN.tierPricing=JSON.parse(JSON.stringify(tp));
+    const curTp=FIN.tierPricing||{min_tokens:200000,max_tokens:5000000,step_tokens:50000,max_discount:0.10,tiers:{}};
+    const discPct=Math.round((Number(curTp.max_discount)||0)*1000)/10;
+    const tierCardsHtml=['basic','pro','ultra'].map(tid=>{
+      const def=TIERS.find(x=>x.id===tid)||{id:tid,title:tid,desc:'',badge:'',baseRate:10};
+      const t=(curTp.tiers&&curTp.tiers[tid])||def;
+      const offerMin=calcTierOffer(tid,curTp.min_tokens||TIER_MIN_TOKENS);
+      const offer1m=calcTierOffer(tid,1000000);
+      return '<div class="gb fin-tier-ed" data-ftcard="'+tid+'">'+
+        '<div class="fin-tier-ed-h">'+
+          '<div class="fin-tier-ed-badge">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(tid,'sz-card'):esc(t.title||tid))+'</div>'+
+          '<div class="fin-tier-ed-meta" data-ftmeta="'+tid+'">от '+fmtCr(offerMin.stars)+' ⭐ · 1 млн ≈ '+fmtCr(offer1m.stars)+' ⭐</div>'+
+        '</div>'+
+        '<div class="va-grid cf-grid2">'+
+          '<div class="va-field"><span>⭐ за '+esc(fmtShortTok(curTp.step_tokens||50000))+' ток.</span><input type="number" inputmode="decimal" min="0.5" max="10000" step="0.5" data-ft="rate" data-tid="'+tid+'" value="'+(t.baseRate!=null?t.baseRate:def.baseRate)+'"></div>'+
+          '<div class="va-field"><span>Бейдж</span><input type="text" maxlength="24" data-ft="badge" data-tid="'+tid+'" value="'+esc(t.badge||'')+'" placeholder="например Популярный"></div>'+
+        '</div>'+
+        '<div class="va-field" style="margin-top:6px"><span>Описание</span><input type="text" maxlength="80" data-ft="desc" data-tid="'+tid+'" value="'+esc(t.desc||'')+'" placeholder="Краткое описание тарифа"></div>'+
+      '</div>';
+    }).join('');
+
     put(
-      '<h3>Пакеты VEYRA Credits</h3>'+
-      '<div class="pk-adm-grid">'+
-      FIN.packages.map((p,i)=>
-        '<div class="pk-adm">'+
-          '<div class="pk-adm-top">'+
-            '<div class="pk-adm-t">'+esc(p.title||'Пакет')+'</div>'+
-            '<div class="pk-adm-cr">'+fmtCr(p.credits)+'</div>'+
-            '<div class="pk-adm-sub">'+p.stars+' ⭐'+(p.badge?' · '+esc(p.badge):'')+(p.active===false?' · скрыт':'')+'</div>'+
-          '</div>'+
-          '<div class="pk-adm-acts">'+
-            '<button class="btn sm pk-ed" data-fin="pkedit" data-i="'+i+'">Изм.</button>'+
-            '<button class="btn dan sm pk-dl" data-fin="pkdel" data-i="'+i+'" aria-label="Удалить пакет">'+ic('trash',14)+'</button>'+
-          '</div>'+
-        '</div>'
-      ).join('')+
+      '<h3>Тарифы и стоимость (Telegram Stars)</h3>'+
+      '<div class="fin-tier-list">'+tierCardsHtml+'</div>'+
+      '<div class="gb va-card" style="margin-top:10px">'+
+        '<div class="cf-field-lbl" style="margin-top:0"><span>Параметры ползунка и скидки</span></div>'+
+        '<div class="va-grid cf-grid2">'+
+          '<div class="va-field"><span>Мин. токенов</span><input type="number" inputmode="numeric" min="50000" max="5000000" step="50000" data-ftg="min_tokens" value="'+(curTp.min_tokens||200000)+'"></div>'+
+          '<div class="va-field"><span>Макс. токенов</span><input type="number" inputmode="numeric" min="200000" max="50000000" step="100000" data-ftg="max_tokens" value="'+(curTp.max_tokens||5000000)+'"></div>'+
+          '<div class="va-field"><span>Шаг (ток.)</span><input type="number" inputmode="numeric" min="10000" max="500000" step="10000" data-ftg="step_tokens" value="'+(curTp.step_tokens||50000)+'"></div>'+
+          '<div class="va-field"><span>Макс. скидка (%)</span><input type="number" inputmode="decimal" min="0" max="60" step="1" data-ftg="max_discount_pct" value="'+discPct+'"></div>'+
+        '</div>'+
       '</div>'+
-      '<div class="btns one"><button class="btn pri" data-fin="pkadd">+ Добавить пакет</button><button class="btn" data-fin="pkreset">По умолчанию</button></div>'+
-      '<h3>Превью кошелька пользователя</h3>'+
-      '<div class="wal-prev">'+
+      '<div class="btns one"><button class="btn pri" data-fin="tiersave">Сохранить тарифы</button><button class="btn" data-fin="tierreset">По умолчанию</button></div>'+
+      '<h3>Интерактивное превью кошелька</h3>'+
+      '<div class="wal-prev" id="finTierPreview">'+
         '<div class="uc wal-hero">'+
-          '<div class="wal-hero-tier">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml('pro','sz-hero'):'')+'</div>'+
+          '<div class="wal-hero-tier" id="finPrevHeroTier">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(WAL.openTier||'pro','sz-hero'):'')+'</div>'+
           '<div class="wal-lbl">Текущий баланс</div>'+
           '<div class="wal-num">200 000</div>'+
           '<div class="wal-unit">VEYRA Credits</div>'+
@@ -276,9 +293,22 @@ function renderFin(){
           '<div class="bar" style="margin-top:10px"><i style="width:100%"></i></div>'+
         '</div>'+
         '<div class="wp-h">Пополнить через Telegram Stars</div>'+
-        (typeof renderTierAccordion==='function'?renderTierAccordion(true):prevCards)+
+        '<div id="finTierPrevAcc">'+(typeof renderTierAccordion==='function'?renderTierAccordion(true):prevCards)+'</div>'+
       '</div>');
   }
+}
+
+function refreshFinTierPreview(){
+  if(FIN.tierPricing&&typeof applyTierPricing==='function')applyTierPricing(FIN.tierPricing);
+  const acc=$('#finTierPrevAcc');
+  if(acc&&typeof renderTierAccordion==='function')acc.innerHTML=renderTierAccordion(true);
+  ['basic','pro','ultra'].forEach(tid=>{
+    const m=document.querySelector('[data-ftmeta="'+tid+'"]');
+    if(!m)return;
+    const oMin=calcTierOffer(tid,TIER_MIN_TOKENS);
+    const o1m=calcTierOffer(tid,1000000);
+    m.textContent='от '+fmtCr(oMin.stars)+' ⭐ · 1 млн ≈ '+fmtCr(o1m.stars)+' ⭐';
+  });
 }
 
 async function loadFinAll(silent){
@@ -296,6 +326,7 @@ async function loadFinAll(silent){
       if(Array.isArray(j.users)){FIN.users=j.users;FIN.ts.users=now}
       if(Array.isArray(j.payments)){FIN.payments=j.payments;FIN.ts.payments=now}
       if(Array.isArray(j.packages)){FIN.packages=j.packages;FIN.ts.packs=now}
+      if(j.tier_pricing){FIN.tierPricing=j.tier_pricing;FIN.ts.packs=now;if(typeof applyTierPricing==='function')applyTierPricing(j.tier_pricing)}
     }catch(e){
       // совместимость со старой версией воркера без /admin/finance/all
       if(e&&e.status===404){
@@ -304,7 +335,7 @@ async function loadFinAll(silent){
           upApi('GET','/admin/finance/stats?days='+FIN.days).then(j=>{FIN.stats=j;FIN.ts.stats=now}).catch(()=>{}),
           upApi('GET','/admin/finance/users').then(j=>{FIN.users=Array.isArray(j.items)?j.items:[];FIN.ts.users=now}).catch(()=>{}),
           upApi('GET','/admin/finance/payments?days='+FIN.payDays).then(j=>{FIN.payments=Array.isArray(j.items)?j.items:[];FIN.ts.payments=now}).catch(()=>{}),
-          upApi('GET','/admin/finance/packages').then(j=>{FIN.packages=Array.isArray(j.packages)?j.packages:[];FIN.ts.packs=now}).catch(()=>{})
+          upApi('GET','/admin/finance/packages').then(j=>{FIN.packages=Array.isArray(j.packages)?j.packages:[];if(j.tier_pricing){FIN.tierPricing=j.tier_pricing;if(typeof applyTierPricing==='function')applyTierPricing(j.tier_pricing)}FIN.ts.packs=now}).catch(()=>{})
         ]);
       }else if(!silent){
         showError(e,{where:'cloud',title:'Не удалось загрузить данные финансов',noNav:true});
@@ -346,7 +377,9 @@ async function loadFin(silent,tabOverride){
         FIN.payments=Array.isArray(j.items)?j.items:[];FIN.ts.payments=Date.now();
       }else if(tab==='packs'){
         const j=await upApi('GET','/admin/finance/packages');
-        FIN.packages=Array.isArray(j.packages)?j.packages:[];FIN.ts.packs=Date.now();
+        FIN.packages=Array.isArray(j.packages)?j.packages:[];
+        if(j.tier_pricing){FIN.tierPricing=j.tier_pricing;if(typeof applyTierPricing==='function')applyTierPricing(j.tier_pricing)}
+        FIN.ts.packs=Date.now();
       }
     }catch(e){
       if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить данные финансов',noNav:true});
@@ -761,7 +794,56 @@ $('#finBack').innerHTML=ic('back',24);
 $('#finBack').addEventListener('click',closeFinPage);
 $('#finRefresh').innerHTML=ic('refresh',20);
 $('#finRefresh').addEventListener('click',()=>{hap();loadFinAll(false)});
+$('#finPage').addEventListener('input',e=>{
+  const rng=e.target.closest('.tier-range');
+  if(rng&&typeof syncTierSlider==='function'){syncTierSlider(rng);return}
+  const ft=e.target.closest('[data-ft]');
+  if(ft){
+    if(!FIN.tierPricing&&typeof getTierPricingSnapshot==='function')FIN.tierPricing=getTierPricingSnapshot();
+    const tid=ft.dataset.tid,field=ft.dataset.ft;
+    if(FIN.tierPricing&&FIN.tierPricing.tiers&&FIN.tierPricing.tiers[tid]){
+      if(field==='rate'){
+        const v=Number(ft.value);
+        if(Number.isFinite(v)&&v>0)FIN.tierPricing.tiers[tid].baseRate=v;
+      }else if(field==='desc'){
+        FIN.tierPricing.tiers[tid].desc=ft.value;
+      }else if(field==='badge'){
+        FIN.tierPricing.tiers[tid].badge=ft.value;
+      }
+      refreshFinTierPreview();
+    }
+    return;
+  }
+  const ftg=e.target.closest('[data-ftg]');
+  if(ftg){
+    if(!FIN.tierPricing&&typeof getTierPricingSnapshot==='function')FIN.tierPricing=getTierPricingSnapshot();
+    if(!FIN.tierPricing)return;
+    const k=ftg.dataset.ftg,v=Number(ftg.value);
+    if(k==='max_discount_pct'){
+      if(Number.isFinite(v)&&v>=0)FIN.tierPricing.max_discount=Math.min(0.6,v/100);
+    }else if(Number.isFinite(v)&&v>0){
+      FIN.tierPricing[k]=Math.round(v);
+    }
+    refreshFinTierPreview();
+  }
+});
 $('#finPage').addEventListener('click',async e=>{
+  const prevBtn=e.target.closest('#finTierPreview [data-w]');
+  if(prevBtn){
+    const wa=prevBtn.dataset.w;
+    if(wa==='tier'){
+      const tid=normPaidTier(prevBtn.dataset.tier);
+      if(typeof setOpenTier==='function')setOpenTier(tid,$('#finTierPreview'));
+      const ht=$('#finPrevHeroTier');
+      if(ht&&typeof tierBadgeHtml==='function')ht.innerHTML=tierBadgeHtml(tid,'sz-hero');
+    }else if(wa==='buytier'){
+      const tid=normPaidTier(prevBtn.dataset.tier);
+      const offer=calcTierOffer(tid,WAL.tierTokens[tid]);
+      hap('light');
+      toast('Превью: '+offer.title+' · '+fmtCr(offer.tokens)+' ток. = '+fmtCr(offer.stars)+' ⭐');
+    }
+    return;
+  }
   const b=e.target.closest('[data-fin]');if(!b)return;
   const a=b.dataset.fin;
   if(a==='tab'){FIN.tab=b.dataset.t;hap();renderFin();if(!FIN.ts[FIN.tab])loadFin(false);else if(Date.now()-FIN.ts[FIN.tab]>FIN_TTL)loadFin(true)}
@@ -786,6 +868,34 @@ $('#finPage').addEventListener('click',async e=>{
     }catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось сохранить баланс',noNav:true})}
   }
   else if(a==='pwedit'){openProviderWalletModal()}
+  else if(a==='tiersave'){
+    const payload=FIN.tierPricing||(typeof getTierPricingSnapshot==='function'?getTierPricingSnapshot():null);
+    if(!payload)return;
+    b.disabled=true;b.textContent='Сохранение…';
+    try{
+      const j=await upApi('PUT','/admin/finance/tiers',{tier_pricing:payload});
+      FIN.tierPricing=j.tier_pricing||payload;
+      if(typeof applyTierPricing==='function')applyTierPricing(FIN.tierPricing);
+      FIN.ts.packs=Date.now();WAL.ts=0;
+      hap('medium');toast('Тарифы сохранены');
+      renderFin();
+    }catch(err){showError(err,{where:'cloud',title:'Не удалось сохранить тарифы',noNav:true})}
+    finally{b.disabled=false;b.textContent='Сохранить тарифы'}
+  }
+  else if(a==='tierreset'){
+    const ok=await dialog({title:'Сбросить тарифы по умолчанию?',ok:'Сбросить'});
+    if(!ok)return;
+    b.disabled=true;
+    try{
+      const j=await upApi('PUT','/admin/finance/tiers',{reset:true});
+      FIN.tierPricing=j.tier_pricing||null;
+      if(FIN.tierPricing&&typeof applyTierPricing==='function')applyTierPricing(FIN.tierPricing);
+      FIN.ts.packs=Date.now();WAL.ts=0;
+      hap('medium');toast('Тарифы восстановлены');
+      renderFin();
+    }catch(err){showError(err,{where:'cloud',title:'Не удалось сбросить тарифы',noNav:true})}
+    finally{b.disabled=false}
+  }
   else if(a==='pkadd'){openPkgModal(null)}
   else if(a==='pkedit'){openPkgModal(+b.dataset.i)}
   else if(a==='pkdel'){

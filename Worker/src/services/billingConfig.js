@@ -1,10 +1,51 @@
 import {
   DEFAULT_PACKAGES,
   DEFAULT_STAR_USD_RATE,
+  DEFAULT_TIER_PRICING,
   PACKAGES_CONFIG_KEY,
   PROVIDER_WALLET_KEY,
-  STAR_USD_RATE_KEY
+  STAR_USD_RATE_KEY,
+  TIERS_CONFIG_KEY
 } from "../config/constants.js";
+
+export function sanitizeTierPricing(raw) {
+  const d = DEFAULT_TIER_PRICING;
+  const o = raw && typeof raw === "object" ? raw : {};
+  const step_tokens = Math.max(10000, Math.min(500000, Math.round((Number(o.step_tokens) || d.step_tokens) / 10000) * 10000));
+  const rawMin = Math.max(step_tokens, Math.min(5000000, Math.round(Number(o.min_tokens) || d.min_tokens)));
+  const min_tokens = Math.max(step_tokens, Math.round(rawMin / step_tokens) * step_tokens);
+  const rawMax = Math.max(min_tokens + step_tokens, Math.min(50000000, Math.round(Number(o.max_tokens) || d.max_tokens)));
+  const max_tokens = Math.max(min_tokens + step_tokens, Math.round(rawMax / step_tokens) * step_tokens);
+  const rawDisc = Number(o.max_discount != null ? o.max_discount : d.max_discount);
+  const max_discount = Number.isFinite(rawDisc) ? Math.max(0, Math.min(0.6, Math.round(rawDisc * 1000) / 1000)) : d.max_discount;
+
+  const rt = o.tiers && typeof o.tiers === "object" ? o.tiers : {};
+  const tiers = {};
+  for (const id of ["basic", "pro", "ultra"]) {
+    const def = d.tiers[id];
+    const src = rt[id] && typeof rt[id] === "object" ? rt[id] : {};
+    const rateNum = Number(src.baseRate != null ? src.baseRate : def.baseRate);
+    const baseRate = Number.isFinite(rateNum) && rateNum > 0 ? Math.min(10000, Math.round(rateNum * 100) / 100) : def.baseRate;
+    const minStars = Math.max(1, Math.ceil((min_tokens / step_tokens) * baseRate));
+    tiers[id] = {
+      id,
+      title: String(src.title || def.title).trim().slice(0, 24) || def.title,
+      desc: String(src.desc != null ? src.desc : def.desc).trim().slice(0, 80) || def.desc,
+      badge: String(src.badge != null ? src.badge : def.badge).trim().slice(0, 24),
+      baseRate,
+      minStars
+    };
+  }
+  return { min_tokens, max_tokens, step_tokens, max_discount, tiers };
+}
+
+export async function getTierPricing(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(TIERS_CONFIG_KEY).first();
+    if (row && row.value) return sanitizeTierPricing(JSON.parse(row.value));
+  } catch {}
+  return sanitizeTierPricing(DEFAULT_TIER_PRICING);
+}
 
 export function sanitizePackages(raw) {
   if (!Array.isArray(raw) || !raw.length) return DEFAULT_PACKAGES.map(x => Object.assign({}, x));

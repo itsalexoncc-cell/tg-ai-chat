@@ -2,9 +2,19 @@ import { logErr } from "../core/http.js";
 
 /* ---------- схема БД (создаётся автоматически при первом обращении) ---------- */
 let schemaReady = false;
+let schemaPromise = null;
+const SCHEMA_MARKER_KEY = "schema_v26";
 
-export async function ensureSchema(env) {
-  if (schemaReady) return;
+async function initSchema(env) {
+  // Быстрый путь: если миграции уже выполнены в этой БД — один лёгкий SELECT вместо 40+ запросов на каждом холодном старте
+  try {
+    const marker = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(SCHEMA_MARKER_KEY).first();
+    if (marker && marker.value === "1") {
+      schemaReady = true;
+      return;
+    }
+  } catch {}
+
   await env.DB.batch([
     env.DB.prepare("CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS users (telegram_user_id TEXT PRIMARY KEY, first_name TEXT, username TEXT, language_code TEXT, blocked INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP, last_seen TEXT DEFAULT CURRENT_TIMESTAMP)"),
@@ -43,17 +53,20 @@ export async function ensureSchema(env) {
       "INSERT OR IGNORE INTO users (telegram_user_id) SELECT DISTINCT telegram_user_id FROM user_keys"
     ).run();
   } catch {}
-  // миграции для уже существующей таблицы setup_codes
-  try { await env.DB.prepare("ALTER TABLE setup_codes ADD COLUMN target_user_id TEXT").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE setup_codes ADD COLUMN request_id TEXT").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE setup_codes ADD COLUMN initial_credits INTEGER NOT NULL DEFAULT 0").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE user_balances ADD COLUMN unlimited INTEGER NOT NULL DEFAULT 0").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE user_balances ADD COLUMN tier TEXT NOT NULL DEFAULT 'basic'").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE user_balances ADD COLUMN free_day_key TEXT NOT NULL DEFAULT ''").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE user_balances ADD COLUMN free_day_spent INTEGER NOT NULL DEFAULT 0").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE user_balances ADD COLUMN free_week_key TEXT NOT NULL DEFAULT ''").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE user_balances ADD COLUMN free_week_spent INTEGER NOT NULL DEFAULT 0").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE payments ADD COLUMN tier TEXT").run(); } catch {}
+  // миграции для уже существующей таблицы setup_codes / user_balances / payments
+  const alters = [
+    "ALTER TABLE setup_codes ADD COLUMN target_user_id TEXT",
+    "ALTER TABLE setup_codes ADD COLUMN request_id TEXT",
+    "ALTER TABLE setup_codes ADD COLUMN initial_credits INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE user_balances ADD COLUMN unlimited INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE user_balances ADD COLUMN tier TEXT NOT NULL DEFAULT 'basic'",
+    "ALTER TABLE user_balances ADD COLUMN free_day_key TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE user_balances ADD COLUMN free_day_spent INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE user_balances ADD COLUMN free_week_key TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE user_balances ADD COLUMN free_week_spent INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE payments ADD COLUMN tier TEXT"
+  ];
+  await Promise.all(alters.map(sql => env.DB.prepare(sql).run().catch(() => {})));
   // однократная очистка старых записей балансов @itsalexon и @tvoipupsik8 и синхронизация total_granted
   try {
     const cleaned = await env.DB.prepare("SELECT value FROM app_config WHERE key = 'cleanup_v14_legacy_balances'").first();
@@ -87,5 +100,19 @@ export async function ensureSchema(env) {
       ]);
     }
   } catch (e) { logErr("schema.backfill", e); }
+
+  try {
+    await env.DB.prepare(
+      "INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES (?, '1', CURRENT_TIMESTAMP)"
+    ).bind(SCHEMA_MARKER_KEY).run();
+  } catch {}
   schemaReady = true;
+}
+
+export async function ensureSchema(env) {
+  if (schemaReady) return;
+  if (!schemaPromise) {
+    schemaPromise = initSchema(env).finally(() => { schemaPromise = null; });
+  }
+  return schemaPromise;
 }

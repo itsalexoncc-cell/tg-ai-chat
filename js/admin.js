@@ -1326,7 +1326,7 @@ function renderVoiceAdmin(){
     box.innerHTML='<div class="gb"><p class="hint" style="margin:6px 2px">'+(VA.loading?'Загрузка настроек…':'Не удалось загрузить настройки. Нажмите «Обновить» сверху.')+'</p></div>';
     return;
   }
-  const c=VA.cfg,v=c.voice||{},tm=c.tier_multipliers||{},sr=c.search||{};
+  const c=VA.cfg,v=c.voice||{},tm=c.tier_multipliers||{},sr=c.search||{},k=VA.keys||{};
   const actCnt=(VA.models||[]).filter(m=>m.status!=='deprecated').length;
   const depCnt=(VA.models||[]).filter(m=>m.status==='deprecated').length;
   const mainIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot!=='stt'&&it.slot!=='tts');
@@ -1408,7 +1408,7 @@ function renderVoiceAdmin(){
         '<button type="button" class="ntf-sw'+(sr.enabled?' on':'')+'" data-cf="searchtog" role="switch" aria-checked="'+!!sr.enabled+'"><i></i></button>'+
       '</div>'+
       '<div class="va-keys" style="margin-top:4px">'+
-        [['serper','Serper'],['tavily','Tavily'],['brave','Brave'],['exa','Exa']].map(x=>'<span class="va-kchip'+(k[x[0]]?' on':'')+'"><i></i>'+x[1]+': '+(k[x[0]]?'активен':'нет ключа')+'</span>').join('')+
+        [['serper','Serper'],['tavily','Tavily'],['brave','Brave'],['exa','Exa'],['openrouter','OpenRouter'],['gemini','Gemini'],['openai','OpenAI'],['perplexity','Perplexity']].map(x=>'<span class="va-kchip'+(k[x[0]]?' on':'')+'"><i></i>'+x[1]+': '+(k[x[0]]?'активен':'нет ключа')+'</span>').join('')+
       '</div>'+
       '<div class="cf-field-lbl"><span>Основной провайдер</span></div>'+
       cfPickBtnHtml('search','model',sr.provider||'auto',!sr.provider||sr.provider==='auto',searchWarn.model,'Авто')+
@@ -1925,11 +1925,11 @@ async function saveVoiceAdmin(btn){
 function openVoicePage(){
   if(!isAdmin)return;
   const pg=$('#voicePage');if(!pg)return;
-  renderVoiceAdmin();
   if(!pg.classList.contains('open')){
     pg.classList.add('open');
     pushLayer(closeVoicePage);
   }
+  try{renderVoiceAdmin()}catch(e){console.error(e)}
   loadVoiceAdmin(false);
 }
 function closeVoicePage(){
@@ -1940,11 +1940,11 @@ function closeVoicePage(){
 function openVoiceCfgPage(){
   if(!isAdmin)return;
   const pg=$('#voiceCfgPage');if(!pg)return;
-  renderVoiceCfgPage();
   if(!pg.classList.contains('open')){
     pg.classList.add('open');
     pushLayer(closeVoiceCfgPage);
   }
+  try{renderVoiceCfgPage()}catch(e){console.error(e)}
   if(!VA.loaded)loadVoiceAdmin(false);
 }
 function closeVoiceCfgPage(){
@@ -1955,11 +1955,11 @@ function closeVoiceCfgPage(){
 function openCatalogPage(){
   if(!isAdmin)return;
   const pg=$('#catalogPage');if(!pg)return;
-  renderCatalogPage();
   if(!pg.classList.contains('open')){
     pg.classList.add('open');
     pushLayer(closeCatalogPage);
   }
+  try{renderCatalogPage()}catch(e){console.error(e)}
   if(!VA.loaded)loadVoiceAdmin(false);
 }
 function closeCatalogPage(){

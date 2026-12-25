@@ -7,7 +7,7 @@ import { logErr, readJson, response, validProvider } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
 import { managedProxy } from "../services/ai/proxy.js";
-import { getPackages } from "../services/billingConfig.js";
+import { getPackages, getTierPricing } from "../services/billingConfig.js";
 import { getUserCredits, grantUserCredits } from "../services/credits.js";
 import { genCode, loadManaged, managedMeta, normCode } from "../services/managed.js";
 import { R, tgCall } from "../services/telegram.js";
@@ -19,10 +19,10 @@ export async function handleSetup(request, env, url, ctx) {
     await ensureSchema(env);
     const p = url.pathname, m = request.method;
 
-    // баланс, пакеты и история операций VEYRA Credits текущего пользователя
+    // баланс, пакеты, тарифы и история операций VEYRA Credits текущего пользователя
     // Списания администратором и смена тарифов НИКОГДА не возвращаются в кошелёк пользователя
     if (p === "/credits" && m === "GET") {
-      const [d, txRes, allPkgs] = await Promise.all([
+      const [d, txRes, allPkgs, tierPricing] = await Promise.all([
         loadManaged(env, a.userId),
         env.DB.prepare(
           "SELECT id, type, amount, balance_after, meta, created_at FROM credit_transactions " +
@@ -30,11 +30,12 @@ export async function handleSetup(request, env, url, ctx) {
           "AND NOT (type = 'admin_grant' AND amount < 0) " +
           "ORDER BY created_at DESC LIMIT 200"
         ).bind(a.userId).all(),
-        getPackages(env)
+        getPackages(env),
+        getTierPricing(env)
       ]);
       const credits = await getUserCredits(env, a.userId, d, a.isAdmin);
       const pkgs = allPkgs.filter(x => x.active !== false);
-      return response(Object.assign(credits, { transactions: txRes.results, packages: pkgs }));
+      return response(Object.assign(credits, { transactions: txRes.results, packages: pkgs, tier_pricing: tierPricing }));
     }
 
     // проверка кода без списания: есть ли уже системное подключение (нужно для подтверждения перезаписи)

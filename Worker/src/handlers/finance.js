@@ -1,10 +1,12 @@
 import {
   DEFAULT_PACKAGES,
+  DEFAULT_TIER_PRICING,
   FREE_DAILY_LIMIT,
   FREE_WEEKLY_LIMIT,
   PACKAGES_CONFIG_KEY,
   PROVIDER_WALLET_KEY,
   STAR_USD_RATE_KEY,
+  TIERS_CONFIG_KEY,
   VALID_TIERS,
   getAppUrl
 } from "../config/constants.js";
@@ -19,7 +21,9 @@ import {
   getPackages,
   getProviderWallet,
   getStarUsdRate,
-  sanitizePackages
+  getTierPricing,
+  sanitizePackages,
+  sanitizeTierPricing
 } from "../services/billingConfig.js";
 import {
   adjustUserCredits,
@@ -178,17 +182,19 @@ export async function handleFinance(request, env, url) {
       const rawDays = url.searchParams.get("days");
       const days = rawDays === "0" ? 0 : Math.max(0, Math.min(3650, parseInt(rawDays) || 30));
       const payDays = Math.max(0, Math.min(3650, parseInt(url.searchParams.get("pay_days")) || 0));
-      const [stats, usersRes, payRes, packages] = await Promise.all([
+      const [stats, usersRes, payRes, packages, tierPricing] = await Promise.all([
         buildStats(days),
         queryUsers(),
         queryPayments(payDays),
-        getPackages(env)
+        getPackages(env),
+        getTierPricing(env)
       ]);
       return response({
         stats,
         users: usersRes.results,
         payments: payRes.results,
-        packages
+        packages,
+        tier_pricing: tierPricing
       });
     }
 
@@ -517,9 +523,10 @@ export async function handleFinance(request, env, url) {
       ));
     }
 
-    // Пакеты пополнения
+    // Пакеты и тарифы пополнения
     if (p === "/admin/finance/packages" && m === "GET") {
-      return response({ packages: await getPackages(env) });
+      const [packages, tierPricing] = await Promise.all([getPackages(env), getTierPricing(env)]);
+      return response({ packages, tier_pricing: tierPricing });
     }
 
     if (p === "/admin/finance/packages" && m === "PUT") {
@@ -531,6 +538,21 @@ export async function handleFinance(request, env, url) {
         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
       `).bind(PACKAGES_CONFIG_KEY, JSON.stringify(pkgs)).run();
       return response({ ok: true, packages: pkgs });
+    }
+
+    if (p === "/admin/finance/tiers" && m === "GET") {
+      return response({ tier_pricing: await getTierPricing(env) });
+    }
+
+    if (p === "/admin/finance/tiers" && m === "PUT") {
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const next = body.reset ? sanitizeTierPricing(DEFAULT_TIER_PRICING) : sanitizeTierPricing(body.tier_pricing || body);
+      await env.DB.prepare(`
+        INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+      `).bind(TIERS_CONFIG_KEY, JSON.stringify(next)).run();
+      return response({ ok: true, tier_pricing: next });
     }
 
     return response({ error: "Not found" }, 404);

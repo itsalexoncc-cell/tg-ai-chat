@@ -4,7 +4,7 @@ import { logErr } from "../core/http.js";
 export const COEFF_CFG_KEY = "coefficients_config";
 export const VOICE_CFG_KEY = "voice_billing";
 export const CATALOG_SYNC_KEY = "catalog_sync_meta";
-const CATALOG_SEED_FLAG = "catalog_seeded_v2";
+const CATALOG_SEED_FLAG = "catalog_seeded_v3";
 const DAILY_SYNC_MS = 24 * 60 * 60 * 1000;
 
 export const DEFAULT_FISH_VOICE = "6d23d3209d6849e0b24ddae6f734afe9";
@@ -128,11 +128,22 @@ export const SEED_MODELS = [
   { id: "gpt-image-1-mini", provider: "openai", type: "image", name: "GPT Image 1 Mini (Direct)", price_input: 0.015, price_output: 0, price_unit: "per_image", is_free: 0 },
   { id: "gpt-image-1", provider: "openai", type: "image", name: "GPT Image 1 (Direct)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0 },
 
-  // ---- Search (единый поисковый шлюз) ----
+  // ---- Search (единый поисковый шлюз: специализированные API + модели провайдеров) ----
   { id: "serper:google", provider: "serper", type: "search", name: "Serper (Google SERP)", price_input: 0.001, price_output: 0, price_unit: "per_req", is_free: 0 },
   { id: "brave:web", provider: "brave", type: "search", name: "Brave Search API", price_input: 0.005, price_output: 0, price_unit: "per_req", is_free: 0 },
   { id: "exa:search", provider: "exa", type: "search", name: "Exa AI Search", price_input: 0.005, price_output: 0, price_unit: "per_req", is_free: 0 },
-  { id: "tavily:basic", provider: "tavily", type: "search", name: "Tavily Search", price_input: 0.008, price_output: 0, price_unit: "per_req", is_free: 0 }
+  { id: "tavily:basic", provider: "tavily", type: "search", name: "Tavily Search", price_input: 0.008, price_output: 0, price_unit: "per_req", is_free: 0 },
+  { id: "openrouter:google/gemini-2.5-flash:online", provider: "openrouter", type: "search", name: "Gemini 2.5 Flash Online (OpenRouter)", price_input: 0.004, price_output: 0, price_unit: "per_req", is_free: 0 },
+  { id: "openrouter:openai/gpt-4o-mini:online", provider: "openrouter", type: "search", name: "GPT-4o Mini Online (OpenRouter)", price_input: 0.004, price_output: 0, price_unit: "per_req", is_free: 0 },
+  { id: "openrouter:perplexity/sonar", provider: "openrouter", type: "search", name: "Perplexity Sonar (OpenRouter)", price_input: 0.006, price_output: 0, price_unit: "per_req", is_free: 0 },
+  { id: "openrouter:perplexity/sonar-pro", provider: "openrouter", type: "search", name: "Perplexity Sonar Pro (OpenRouter)", price_input: 0.015, price_output: 0, price_unit: "per_req", is_free: 0 },
+  { id: "gemini:gemini-2.5-flash", provider: "gemini", type: "search", name: "Google Gemini 2.5 Flash (Google Search)", price_input: 0.005, price_output: 0, price_unit: "per_req", is_free: 0 },
+  { id: "gemini:gemini-2.5-pro", provider: "gemini", type: "search", name: "Google Gemini 2.5 Pro (Google Search)", price_input: 0.015, price_output: 0, price_unit: "per_req", is_free: 0 },
+  { id: "openai:gpt-4o-mini", provider: "openai", type: "search", name: "OpenAI GPT-4o Mini (Web Search)", price_input: 0.01, price_output: 0, price_unit: "per_req", is_free: 0 },
+  { id: "openai:gpt-4.1-mini", provider: "openai", type: "search", name: "OpenAI GPT-4.1 Mini (Web Search)", price_input: 0.012, price_output: 0, price_unit: "per_req", is_free: 0 },
+  { id: "perplexity:sonar", provider: "perplexity", type: "search", name: "Perplexity Sonar (Direct)", price_input: 0.006, price_output: 0, price_unit: "per_req", is_free: 0 },
+  { id: "xai:grok-4", provider: "xai", type: "search", name: "xAI Grok 4 (Web Search)", price_input: 0.015, price_output: 0, price_unit: "per_req", is_free: 0 },
+  { id: "anthropic:claude-haiku-4-5", provider: "anthropic", type: "search", name: "Anthropic Claude Haiku (Web Search)", price_input: 0.012, price_output: 0, price_unit: "per_req", is_free: 0 }
 ];
 
 /* Динамические роутеры с ценой -1 (например openrouter/auto) получают высокий price_sort,

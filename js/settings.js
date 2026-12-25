@@ -248,7 +248,7 @@ function openSettings(){
   if($('#settings').classList.contains('open'))return;
   renderSettings();$('#settings').classList.add('open');pushLayer(closeSettings);
   if(!configLoaded&&typeof loadConfig==='function')loadConfig();
-  VISIBLE.forEach(p=>{if(p.balance&&S.providers[p.id].key)fetchBal(p.id,true)});
+  VISIBLE.forEach(p=>{if(p.balance&&(S.providers[p.id].key||isAdminServerProv(p.id)))fetchBal(p.id,true)});
   if(Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{});
   else if(isAvail('managed'))syncManaged().then(()=>{save();renderUsageSafe()}).catch(()=>{});
 }
@@ -258,7 +258,7 @@ function closeSettings(){
   if(cur.model&&!avail().includes(cur.model)){const a=avail();cur.model=a.includes(S.lastModel)?S.lastModel:(a[0]||'')}
   else if(!cur.model){const a=avail();cur.model=a.includes(S.lastModel)?S.lastModel:(a[0]||'')}
   save();renderTop();
-  if(!hasSetup())openConn();
+  if(!hasSetup()&&!isAdmin)openConn();
 }
 $('#setBack').addEventListener('click',closeSettings);
 
@@ -298,7 +298,7 @@ function byokRoutingHtml(){
   return '<div class="gb sr-card">'+
     '<div class="ntf-row">'+
       '<div class="ntf-lbl"><b>Smart Auto-Routing</b><small>Умный выбор модели для ваших API-ключей (BYOK)</small></div>'+
-      '<button type="button" class="ntf-sw" data-act="byokrtog" role="switch" aria-checked="'+br.enabled+'" aria-label="Smart Auto-Routing"><i></i></button>'+
+      '<button type="button" class="ntf-sw'+(br.enabled?' on':'')+'" data-act="byokrtog" role="switch" aria-checked="'+br.enabled+'" aria-label="Smart Auto-Routing"><i></i></button>'+
     '</div>'+
     (br.enabled
       ?'<div class="sr-table">'+
@@ -307,7 +307,7 @@ function byokRoutingHtml(){
          '<div class="sr-row"><label>Модель для кода</label><select data-byokr="coding">'+modelOpts(br.coding,'Текущая модель чата')+'</select></div>'+
          '<div class="sr-row"><label>Провайдер картинок</label><select data-byokr="image">'+imgOpts+'</select></div>'+
        '</div>'+
-       (models.length?'':'<p class="hint" style="margin:8px 0 0">Добавьте свои API-ключи в «Ручной настройке API», чтобы выбрать конкретные модели для слотов.</p>')+
+       (models.length?'':'<p class="hint" style="margin:8px 0 0">'+(isAdmin?'Для аккаунта администратора системная маршрутизация настраивается в разделе «Коэффициенты». Для личных BYOK-ключей добавьте ключ в «Ручной настройке API».':'Добавьте свои API-ключи в «Ручной настройке API», чтобы выбрать конкретные модели для слотов.')+'</p>')+
        '<p class="hint" style="margin:8px 0 0">Работает локально или через ваш ключ-диспетчер. Системная Decisions-модель никогда не расходуется на BYOK-запросы.</p>'
       :'<p class="hint" style="margin:8px 0 0">Включите, чтобы автоматически направлять простые вопросы, код и генерацию картинок в нужные модели по вашим API-ключам.</p>')+
   '</div>';
@@ -360,7 +360,7 @@ function openManual(fromConn){
    '<p class="hint">Вставьте API-ключ — поддерживаемые функции (чат, STT, TTS, изображения, поиск) подключатся автоматически. Ключи шифруются и хранятся в облаке.</p>';
   renderProvs();
   $('#manual').classList.add('open');pushLayer(closeManual);
-  VISIBLE.forEach(p=>{if(p.balance&&S.providers[p.id].key)fetchBal(p.id,true)});
+  VISIBLE.forEach(p=>{if(p.balance&&(S.providers[p.id].key||isAdminServerProv(p.id)))fetchBal(p.id,true)});
 }
 function closeManual(){
   if(!$('#manual').classList.contains('open'))return;
@@ -369,7 +369,7 @@ function closeManual(){
   if(!cur.model||!a.includes(cur.model))cur.model=a.includes(S.lastModel)?S.lastModel:(a[0]||'');
   save();renderTop();renderUsageSafe();renderByokRoutingSafe();
   /* пришли из окна «Подключение API» и ничего не настроили — возвращаемся к нему, минуя обычные настройки */
-  if(manualFromConn){manualFromConn=false;if(!hasSetup())closeSettings()}
+  if(manualFromConn){manualFromConn=false;if(!hasSetup()&&!isAdmin)closeSettings()}
 }
 $('#manBack').innerHTML=ic('back',24);
 $('#manBack').addEventListener('click',closeManual);
@@ -396,6 +396,7 @@ function renderUsage(){
   const walBtn=isAdmin?'':'<button class="manbtn wal-btn" data-act="openwal"><span class="wal-mid"><span class="wal-ic-o">'+ic('wallet',20)+'</span><span>Кошелёк</span>'+tierHtml+'</span><span class="chev">'+ic('next',18)+'</span></button>';
   const ownHtml=own.map(p=>{
     const c=S.providers[p.id],tot=c.used.in+c.used.out;
+    const canBal=!!(p.balance&&(c.key||isAdminServerProv(p.id)));
     let line='',bar='';
     if(p.balance&&c.bal){line='<div class="ul">Баланс: <em>'+esc(c.bal.text)+'</em></div>'}
     if(c.limit>0){
@@ -405,7 +406,7 @@ function renderUsage(){
     }
     const top=Object.keys(c.by).sort((a,b)=>(c.by[b].in+c.by[b].out)-(c.by[a].in+c.by[a].out)).slice(0,4)
       .map(m=>'<div class="ul sub">'+esc(m)+' — '+fmt(c.by[m].in+c.by[m].out)+'</div>').join('');
-    return '<div class="uc" data-pid="'+p.id+'"><div class="uh"><b>'+esc(provName(p.id))+'</b>'+(p.balance&&c.key?'<button class="ib" data-act="bal" aria-label="Обновить">'+ic('refresh',18)+'</button>':'')+'</div>'+
+    return '<div class="uc" data-pid="'+p.id+'"><div class="uh"><b>'+esc(provName(p.id))+'</b>'+(canBal?'<button class="ib" data-act="bal" aria-label="Обновить баланс">'+ic('refresh',18)+'</button>':'')+'</div>'+
       '<div class="ul">Вход: <em>'+fmt(c.used.in)+'</em> · Выход: <em>'+fmt(c.used.out)+'</em> · Всего: <em>'+fmt(tot)+'</em></div>'+line+bar+top+'</div>';
   }).join('');
   if(!walBtn&&!own.length){setHtml(el,'<div class="uc"><div class="ul">Пока нет данных. Добавьте API ключ ниже.</div></div>');return}
@@ -453,7 +454,7 @@ function pvBodyHtml(p){
       '<div class="adm-sec-pill"><i></i><span>Используется секрет Cloudflare Worker · ключ не хранится в браузере</span></div>'+
       (p.audioOnly?'<p class="hint" style="margin:6px 0 0">Голосовые маршруты STT (Nova-3) и TTS (Flux) подключены через секрет сервера.</p>'
         :(p.searchOnly?'<p class="hint" style="margin:6px 0 0">Поисковый шлюз подключён через секрет сервера.</p>':modelsHtml(p)))+
-      '<div class="btns"><button class="btn ghost sm" data-act="resetu">Сбросить счётчик</button></div></div>';
+      '<div class="btns">'+(p.balance?'<button class="btn sm" data-act="bal">Проверить баланс</button>':'')+'<button class="btn ghost sm" data-act="resetu">Сбросить счётчик</button></div></div>';
   }
   if(p.audioOnly){
     return '<div class="pvb">'+capsH+
@@ -595,6 +596,7 @@ onSet('click',async e=>{
     S.byokRouting=normByokRouting(S.byokRouting);
     S.byokRouting.enabled=!S.byokRouting.enabled;
     save();
+    if(typeof pushCloudSettings==='function')pushCloudSettings();
     renderByokRouting();
     hap();
   }
@@ -624,7 +626,7 @@ onSet('click',async e=>{
   else if(a==='openfb'){openFeedback()}
   else if(a==='reqcode'){openCodeRequest()}
   else if(a==='openmanual'){openManual()}
-  else if(a==='bal'){fetchBal(pid,false)}
+  else if(a==='bal'){fetchBal(pid,false,b)}
   else if(a==='crref'){b.disabled=true;syncManaged().then(()=>{save();renderUsageSafe();toast('Баланс обновлён')}).catch(err=>showError(err,{where:'cloud',title:'Не удалось обновить баланс',noNav:true})).finally(()=>{b.disabled=false})}
   else if(a==='setredeem'){
     const i=$('#setCode'),v=i?i.value.trim():'';
@@ -648,27 +650,40 @@ onSet('click',async e=>{
   else if(a==='clearchats'){const ok=await dialog({title:'Удалить все чаты?',text:'Это действие нельзя отменить.',ok:'Удалить',danger:true});if(ok){stopGen();const ids=S.chats.map(c=>c.id);S.chats.forEach(c=>fileDel(chatFileIds(c)));S.chats=[];save();if(typeof syncClearChats==='function')syncClearChats(ids);newChat();toast('Чаты удалены')}}
 });
 
-async function fetchBal(pid,silent){
-  if(isAdminServerProv(pid))return;
-  const p=PROV[pid],c=S.providers[pid];if(!c.key||!p.balance)return;
-  const base=(c.base||p.base).replace(/\/+$/,''),H={Authorization:'Bearer '+c.key};
+async function fetchBal(pid,silent,btn){
+  const p=PROV[pid],c=S.providers[pid];
+  if(!p||!p.balance||!c)return;
+  const adminSec=isAdminServerProv(pid);
+  if(!adminSec&&!c.key)return;
+  if(btn)btn.classList.add('spin');
   try{
     let text='';
-    if(p.balance==='deepseek'){
-      const r=await fetch(base+'/user/balance',{headers:H});
+    if(adminSec){
+      const r=await managedFetch('balance','',undefined,undefined,'',pid);
       if(!r.ok)throw await apiErr(r);
       const j=await r.json();
-      text=(j.balance_infos||[]).map(b=>b.total_balance+' '+b.currency).join(' · ')||'—';
+      text=j&&j.text?String(j.text):'—';
     }else{
-      let r=await fetch(base+'/credits',{headers:H});
-      if(r.ok){const d=(await r.json()).data;text='$'+(d.total_credits-d.total_usage).toFixed(2)}
-      else{r=await fetch(base+'/key',{headers:H});if(!r.ok)throw await apiErr(r);const j=await r.json();
-        const d=j.data;text=d.limit_remaining!=null?'$'+Number(d.limit_remaining).toFixed(2):'потрачено $'+Number(d.usage).toFixed(2)}
+      const base=(c.base||p.base).replace(/\/+$/,''),H={Authorization:'Bearer '+c.key};
+      if(p.balance==='deepseek'){
+        const r=await fetch(base+'/user/balance',{headers:H});
+        if(!r.ok)throw await apiErr(r);
+        const j=await r.json();
+        text=(j.balance_infos||[]).map(b=>b.total_balance+' '+b.currency).join(' · ')||'—';
+      }else{
+        let r=await fetch(base+'/credits',{headers:H});
+        if(r.ok){const d=(await r.json()).data;text='$'+(d.total_credits-d.total_usage).toFixed(2)}
+        else{r=await fetch(base+'/key',{headers:H});if(!r.ok)throw await apiErr(r);const j=await r.json();
+          const d=j.data;text=d.limit_remaining!=null?'$'+Number(d.limit_remaining).toFixed(2):'потрачено $'+Number(d.usage).toFixed(2)}
+      }
     }
     c.bal={text:text,t:Date.now()};save();
+    if(!silent)toast('Баланс '+p.name+': '+text);
   }catch(e){
     delete c.bal;
     if(!silent)showError(e,{where:'models',provider:p.name,title:'Не удалось проверить баланс',noNav:true});
+  }finally{
+    if(btn)btn.classList.remove('spin');
   }
   renderUsage();
 }
@@ -864,12 +879,15 @@ async function resetManagedConn(btn){
   }
 }
 function renderTierAccordion(preview){
-  const openTier=preview?'pro':normPaidTier(WAL.openTier||'pro');
+  const openTier=normPaidTier(WAL.openTier||'pro');
+  const minLbl=typeof fmtShortTok==='function'?fmtShortTok(TIER_MIN_TOKENS):'200 тыс.';
+  const maxLbl=typeof fmtShortTok==='function'?fmtShortTok(TIER_MAX_TOKENS):'5 млн';
   return '<div class="tier-list'+(preview?' preview':'')+'">'+TIERS.map(t=>{
     const isOpen=t.id===openTier;
-    const tok=preview?TIER_DEFAULT_TOKENS:(WAL.tierTokens[t.id]||TIER_DEFAULT_TOKENS);
+    const tok=WAL.tierTokens[t.id]||TIER_DEFAULT_TOKENS;
     const offer=calcTierOffer(t.id,tok);
-    const pct=((offer.tokens-TIER_MIN_TOKENS)/(TIER_MAX_TOKENS-TIER_MIN_TOKENS)*100).toFixed(2);
+    const span=TIER_MAX_TOKENS-TIER_MIN_TOKENS;
+    const pct=(span>0?((offer.tokens-TIER_MIN_TOKENS)/span*100):0).toFixed(2);
     return '<div class="tier-card tier-card-'+t.id+(isOpen?' open':'')+'" data-tier-card="'+t.id+'">'+
       '<button type="button" class="tier-hd" data-w="tier" data-tier="'+t.id+'" aria-expanded="'+(isOpen?'true':'false')+'">'+
         '<div class="tier-hd-l">'+
@@ -890,8 +908,8 @@ function renderTierAccordion(preview){
           '<div class="tier-price"><span data-tierstars="'+t.id+'">'+fmtCr(offer.stars)+'</span>'+STAR_SVG+'</div>'+
         '</div>'+
         '<div class="tier-slider-wrap">'+
-          '<input type="range" class="tier-range" data-tier-range="'+t.id+'" min="'+TIER_MIN_TOKENS+'" max="'+TIER_MAX_TOKENS+'" step="'+TIER_STEP_TOKENS+'" value="'+offer.tokens+'" style="--pct:'+pct+'%" aria-label="Количество токенов для тарифа '+esc(t.title)+'"'+(preview?' tabindex="-1"':'')+'>'+
-          '<div class="tier-limits"><span>200 тыс.</span><span>5 млн</span></div>'+
+          '<input type="range" class="tier-range" data-tier-range="'+t.id+'" min="'+TIER_MIN_TOKENS+'" max="'+TIER_MAX_TOKENS+'" step="'+TIER_STEP_TOKENS+'" value="'+offer.tokens+'" style="--pct:'+pct+'%" aria-label="Количество токенов для тарифа '+esc(t.title)+'">'+
+          '<div class="tier-limits"><span>'+esc(minLbl)+'</span><span>'+esc(maxLbl)+'</span></div>'+
         '</div>'+
         '<button type="button" class="btn pri tier-pay" data-w="buytier" data-tier="'+t.id+'"><span>Оплатить <span data-tierpay="'+t.id+'">'+fmtCr(offer.stars)+'</span></span>'+STAR_SVG+'</button>'+
       '</div></div>'+
@@ -978,6 +996,7 @@ async function loadWallet(silent){
         total_granted:j.total_granted,
         total_spent:j.total_spent
       };
+      if(j.tier_pricing&&typeof applyTierPricing==='function')applyTierPricing(j.tier_pricing);
       if(Array.isArray(j.packages))S.walMeta={packages:j.packages};
       save();renderUsageSafe();syncDrawerWal();
     }catch(e){
@@ -1047,17 +1066,18 @@ async function buyTier(tier,tokens,stars,btn){
 async function buyPackage(pkgId,btn){
   await processInvoice({package_id:pkgId},btn);
 }
-function setOpenTier(tierId){
+function setOpenTier(tierId,hostEl){
   const next=normPaidTier(tierId);
-  if(WAL.openTier===next)return;
   WAL.openTier=next;
-  const host=$('#walBody');
-  if(!host)return;
-  host.querySelectorAll('.tier-card').forEach(card=>{
-    const on=card.dataset.tierCard===next;
-    card.classList.toggle('open',on);
-    const hd=card.querySelector('.tier-hd');
-    if(hd)hd.setAttribute('aria-expanded',on?'true':'false');
+  const hosts=hostEl?[hostEl]:[$('#walBody')];
+  hosts.forEach(host=>{
+    if(!host)return;
+    host.querySelectorAll('.tier-card').forEach(card=>{
+      const on=card.dataset.tierCard===next;
+      card.classList.toggle('open',on);
+      const hd=card.querySelector('.tier-hd');
+      if(hd)hd.setAttribute('aria-expanded',on?'true':'false');
+    });
   });
   hap('light');
 }

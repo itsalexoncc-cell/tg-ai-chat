@@ -7,18 +7,51 @@ const hap=t=>{try{tg&&tg.HapticFeedback&&tg.HapticFeedback.impactOccurred(t||'li
 const hapSel=()=>{try{if(window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.HapticFeedback&&window.Telegram.WebApp.HapticFeedback.selectionChanged)window.Telegram.WebApp.HapticFeedback.selectionChanged()}catch(e){}};
 
 /* ---------- Тарифы VEYRA Credits и типографические бейджи ---------- */
-const TIER_MIN_TOKENS=200000;
-const TIER_MAX_TOKENS=5000000;
-const TIER_STEP_TOKENS=50000;
-const TIER_DEFAULT_TOKENS=1000000;
-const TIER_MAX_DISCOUNT=0.10;
+let TIER_MIN_TOKENS=200000;
+let TIER_MAX_TOKENS=5000000;
+let TIER_STEP_TOKENS=50000;
+let TIER_DEFAULT_TOKENS=1000000;
+let TIER_MAX_DISCOUNT=0.10;
 const FREE_DAILY_LIMIT=5000;
 const FREE_WEEKLY_LIMIT=15000;
 const TIERS=[
-  {id:'basic',title:'Basic',desc:'Базовые модели',baseRate:6,minStars:24},
+  {id:'basic',title:'Basic',desc:'Базовые модели',badge:'',baseRate:6,minStars:24},
   {id:'pro',title:'Pro',desc:'Быстрые и стабильные модели',baseRate:15,minStars:60,badge:'Популярный'},
-  {id:'ultra',title:'Ultra',desc:'Флагманские модели',baseRate:60,minStars:240}
+  {id:'ultra',title:'Ultra',desc:'Флагманские модели',badge:'',baseRate:60,minStars:240}
 ];
+function fmtShortTok(n){
+  const v=Math.max(0,Math.round(Number(n)||0));
+  if(v>=1000000){const m=v/1000000;return (Math.abs(m-Math.round(m))<0.01?Math.round(m):m.toFixed(1).replace(/\.0$/,''))+' млн'}
+  if(v>=1000){const k=v/1000;return (Math.abs(k-Math.round(k))<0.01?Math.round(k):k.toFixed(1).replace(/\.0$/,''))+' тыс.'}
+  return String(v);
+}
+function applyTierPricing(raw){
+  if(!raw||typeof raw!=='object')return;
+  if(Number(raw.step_tokens)>=10000)TIER_STEP_TOKENS=Math.round(Number(raw.step_tokens)/10000)*10000;
+  if(Number(raw.min_tokens)>=TIER_STEP_TOKENS)TIER_MIN_TOKENS=Math.round(Number(raw.min_tokens)/TIER_STEP_TOKENS)*TIER_STEP_TOKENS;
+  if(Number(raw.max_tokens)>TIER_MIN_TOKENS)TIER_MAX_TOKENS=Math.round(Number(raw.max_tokens)/TIER_STEP_TOKENS)*TIER_STEP_TOKENS;
+  if(raw.max_discount!=null&&Number.isFinite(Number(raw.max_discount))){
+    TIER_MAX_DISCOUNT=Math.max(0,Math.min(0.6,Number(raw.max_discount)));
+  }
+  TIER_DEFAULT_TOKENS=Math.max(TIER_MIN_TOKENS,Math.min(TIER_MAX_TOKENS,Math.round(1000000/TIER_STEP_TOKENS)*TIER_STEP_TOKENS));
+  const rt=raw.tiers&&typeof raw.tiers==='object'?raw.tiers:{};
+  TIERS.forEach(t=>{
+    const src=rt[t.id];
+    if(src&&typeof src==='object'){
+      if(typeof src.title==='string'&&src.title.trim())t.title=src.title.trim();
+      if(typeof src.desc==='string')t.desc=src.desc.trim()||t.desc;
+      if(typeof src.badge==='string')t.badge=src.badge.trim();
+      const r=Number(src.baseRate);
+      if(Number.isFinite(r)&&r>0)t.baseRate=r;
+    }
+    t.minStars=Math.max(1,Math.ceil((TIER_MIN_TOKENS/TIER_STEP_TOKENS)*t.baseRate));
+  });
+}
+function getTierPricingSnapshot(){
+  const tiers={};
+  TIERS.forEach(t=>{tiers[t.id]={id:t.id,title:t.title,desc:t.desc,badge:t.badge||'',baseRate:t.baseRate,minStars:t.minStars}});
+  return {min_tokens:TIER_MIN_TOKENS,max_tokens:TIER_MAX_TOKENS,step_tokens:TIER_STEP_TOKENS,max_discount:TIER_MAX_DISCOUNT,tiers:tiers};
+}
 const ALL_TIERS=[
   {id:'free',title:'Free',desc:'5 000 / день · 15 000 / нед.'},
   {id:'basic',title:'Basic',desc:'Базовые модели'},
@@ -40,8 +73,9 @@ function calcTierOffer(tierId,rawTokens){
   const n=Number(rawTokens);
   const clamped=Math.max(TIER_MIN_TOKENS,Math.min(TIER_MAX_TOKENS,Math.round((Number.isFinite(n)?n:TIER_DEFAULT_TOKENS)/TIER_STEP_TOKENS)*TIER_STEP_TOKENS));
   const steps=clamped/TIER_STEP_TOKENS;
-  const discount=TIER_MAX_DISCOUNT*(clamped-TIER_MIN_TOKENS)/(TIER_MAX_TOKENS-TIER_MIN_TOKENS);
-  const stars=Math.ceil(steps*t.baseRate*(1-discount));
+  const span=TIER_MAX_TOKENS-TIER_MIN_TOKENS;
+  const discount=span>0?(TIER_MAX_DISCOUNT*(clamped-TIER_MIN_TOKENS)/span):0;
+  const stars=Math.max(1,Math.ceil(steps*t.baseRate*(1-discount)));
   const pct=discount*100;
   const discLabel=pct>0.01?('-'+(Math.abs(pct-Math.round(pct))<0.05?Math.round(pct):pct.toFixed(1))+'%'):'';
   return {tier:t.id,title:t.title,tokens:clamped,stars:stars,discount:discount,discLabel:discLabel};
@@ -215,14 +249,14 @@ const VISIBLE=PROVIDERS.filter(p=>!p.hidden);
 
 /* Готовые BYOK-адаптеры: пользователю достаточно вставить API-ключ, функции определяются автоматически */
 const BYOK_ADAPTERS={
-  openrouter:{caps:['chat','stt','tts','image'],stt:'fish-audio/transcribe-2-pro:free',tts:'fish-audio/s3-pro:free',image:'google/gemini-2.5-flash-image'},
+  openrouter:{caps:['chat','stt','tts','image','web'],stt:'fish-audio/transcribe-2-pro:free',tts:'fish-audio/s3-pro:free',image:'google/gemini-2.5-flash-image'},
   groq:{caps:['chat','stt'],stt:'whisper-large-v3-turbo'},
   deepgram:{caps:['stt','tts'],stt:'nova-3',tts:'flux-olga-ru'},
-  gemini:{caps:['chat','stt','tts','image'],stt:'gemini-2.5-flash',tts:'gemini-2.5-flash-preview-tts',image:'gemini-2.5-flash-image'},
-  openai:{caps:['chat','stt','tts','image'],stt:'whisper-1',tts:'gpt-4o-mini-tts',image:'gpt-image-1'},
-  anthropic:{caps:['chat']},
+  gemini:{caps:['chat','stt','tts','image','web'],stt:'gemini-2.5-flash',tts:'gemini-2.5-flash-preview-tts',image:'gemini-2.5-flash-image'},
+  openai:{caps:['chat','stt','tts','image','web'],stt:'whisper-1',tts:'gpt-4o-mini-tts',image:'gpt-image-1'},
+  anthropic:{caps:['chat','web']},
   deepseek:{caps:['chat']},
-  xai:{caps:['chat']},
+  xai:{caps:['chat','web']},
   mistral:{caps:['chat']},
   serper:{caps:['web']},
   tavily:{caps:['web']},
@@ -268,7 +302,7 @@ function byokImageProviders(){
 }
 function byokSearchKeys(){
   const keys={};
-  ['serper','tavily','brave','exa'].forEach(pid=>{
+  ['serper','tavily','brave','exa','openrouter','gemini','openai','xai','anthropic'].forEach(pid=>{
     const c=S&&S.providers&&S.providers[pid];
     if(c&&c.key&&!isAdminServerProv(pid))keys[pid]=c.key.trim();
   });
@@ -331,6 +365,7 @@ function loadConfig(){
       if(typeof j.unread_feedback==='number')unreadFeedback=Math.max(0,j.unread_feedback);
       if(j.admin_notify&&typeof j.admin_notify==='object')adminNotify={req:j.admin_notify.req!==false,rev:j.admin_notify.rev!==false};
       if(j.voice&&typeof j.voice==='object')serverVoice=Object.assign({},serverVoice,j.voice);
+      if(j.tier_pricing&&typeof applyTierPricing==='function')applyTierPricing(j.tier_pricing);
       if('seasonal_theme' in j&&typeof applySeasonalTheme==='function')applySeasonalTheme(j.seasonal_theme||null,true);
       if(isAdmin&&adminProviders.length){
         if(typeof cur==='object'&&cur&&typeof avail==='function'){
@@ -894,13 +929,13 @@ function bootHide(fast){
 }
 async function bootUnlock(title,sub){
   const b=$('#boot');if(!b||b.hidden||b.classList.contains('hide'))return;
-  const minWait=Math.max(0,450-(Date.now()-bootT));
+  const minWait=Math.max(0,180-(Date.now()-bootT));
   if(minWait)await new Promise(r=>setTimeout(r,minWait));
   if(b.hidden||b.classList.contains('hide'))return;
   bootText(title||'Ключи синхронизированы',sub||'Готово к работе');
   b.classList.add('ok');
   try{if(tg&&tg.HapticFeedback&&tg.HapticFeedback.notificationOccurred)tg.HapticFeedback.notificationOccurred('success');else hap('light')}catch(e){}
-  await new Promise(r=>setTimeout(r,620));
+  await new Promise(r=>setTimeout(r,380));
   bootHide(false);
 }
 function modelsReadyText(){
@@ -939,7 +974,8 @@ async function loadCloudKeys(){
       }));
     }
   })();
-  await Promise.all([keysTask,syncManaged().catch(()=>{failed++}),pullCloudSync(true).catch(()=>{})]);
+  const syncP=pullCloudSync(true).catch(()=>{});
+  await Promise.all([keysTask,syncManaged().catch(()=>{failed++}),Promise.race([syncP,new Promise(r=>setTimeout(r,450))])]);
   saveLocalOnly();
   if(failed){bootHide(true);syncFailedNotice()}
   else if((migrated||loaded)&&!bootVisible())toast('Ключи синхронизированы с облаком');
@@ -958,10 +994,10 @@ function syncFailedNotice(){
     const f=await loadCloudKeys();
     const av=avail();
     if(cur&&(!cur.model||av.indexOf(cur.model)<0))cur.model=av.indexOf(S.lastModel)>=0?S.lastModel:(av[0]||'');
-    if(!f&&hasSetup())closeConn();
+    if(!f&&(hasSetup()||isAdmin))closeConn();
     renderTop();
     if(!f){
-      if(hasSetup()){await bootUnlock('Ключи синхронизированы',modelsReadyText());startBgPreload()}
+      if(hasSetup()||isAdmin){await bootUnlock('Ключи синхронизированы',modelsReadyText());startBgPreload()}
       else bootHide(false);
     }
   });
@@ -974,7 +1010,7 @@ const getModels=pid=>{const c=S.providers[pid],all=allModels(pid);return Array.i
 const provName=pid=>{const c=S.providers[pid];if(pid==='managed')return (c&&c.meta&&(c.meta.name||(PROV[c.meta.provider]&&PROV[c.meta.provider].name)))||'Системный';const p=PROV[pid];return (p&&p.custom&&c&&c.name)||(p&&p.name)||pid||'Модель'};
 const isAvail=pid=>{const p=PROV[pid],c=S.providers[pid];if(!p||!c)return false;if(p.managed)return !!c.meta;if(isAdminServerProv(pid))return true;return p.custom?!!c.base:!!c.key};
 const hasSystemAuto=()=>isAvail('managed')||(isAdmin&&Array.isArray(adminProviders)&&adminProviders.length>0);
-const hasSetup=()=>PROVIDERS.some(p=>!p.audioOnly&&!p.searchOnly&&isAvail(p.id));
+const hasSetup=()=>!!isAdmin||PROVIDERS.some(p=>!p.audioOnly&&!p.searchOnly&&isAvail(p.id));
 const avail=()=>{const r=[];if(hasSystemAuto())r.push('managed|auto');PROVIDERS.forEach(p=>{if(!p.audioOnly&&!p.searchOnly&&isAvail(p.id))getModels(p.id).forEach(m=>r.push(p.id+'|'+m))});return r};
 const splitM=s=>{const i=(s||'').indexOf('|');return i<0?['','']:[s.slice(0,i),s.slice(i+1)]};
 const modelLabel=s=>{if(s==='managed|auto')return 'Авто';const m=splitM(s)[1];if(!m)return 'Выбрать модель';if(m==='auto')return 'Авто';const t=m.split('/').pop();return t.length>20?t.slice(0,19)+'…':t};

@@ -58,6 +58,7 @@ export const FILE_SEND_MAX = 25 * 1024 * 1024;
 
 /* ---------- пакеты кредитов, Telegram Stars и финансы ---------- */
 export const PACKAGES_CONFIG_KEY = "credit_packages";
+export const TIERS_CONFIG_KEY = "tier_pricing";
 export const STAR_USD_RATE_KEY = "star_usd_rate";
 export const PROVIDER_WALLET_KEY = "provider_wallet";
 export const DEFAULT_STAR_USD_RATE = 0.013;
@@ -87,28 +88,48 @@ export const ALL_TIERS = {
 export const HIDDEN_WALLET_TX_TYPES = ["admin_debit", "admin_tier", "admin_unlimited", "admin_limited"];
 
 export const CREDIT_TIERS = {
-  basic: { id: "basic", title: "Basic", baseRate: 6 },
-  pro: { id: "pro", title: "Pro", baseRate: 15 },
-  ultra: { id: "ultra", title: "Ultra", baseRate: 60 }
+  basic: { id: "basic", title: "Basic", desc: "Базовые модели", badge: "", baseRate: 6 },
+  pro: { id: "pro", title: "Pro", desc: "Быстрые и стабильные модели", badge: "Популярный", baseRate: 15 },
+  ultra: { id: "ultra", title: "Ultra", desc: "Флагманские модели", badge: "", baseRate: 60 }
 };
 
-export function calcTierPrice(tierId, rawTokens) {
+export const DEFAULT_TIER_PRICING = {
+  min_tokens: TIER_MIN_TOKENS,
+  max_tokens: TIER_MAX_TOKENS,
+  step_tokens: TIER_STEP_TOKENS,
+  max_discount: TIER_MAX_DISCOUNT,
+  tiers: {
+    basic: { id: "basic", title: "Basic", desc: "Базовые модели", badge: "", baseRate: 6 },
+    pro: { id: "pro", title: "Pro", desc: "Быстрые и стабильные модели", badge: "Популярный", baseRate: 15 },
+    ultra: { id: "ultra", title: "Ultra", desc: "Флагманские модели", badge: "", baseRate: 60 }
+  }
+};
+
+export function calcTierPrice(tierId, rawTokens, pricingCfg) {
+  const cfg = pricingCfg && typeof pricingCfg === "object" ? pricingCfg : DEFAULT_TIER_PRICING;
+  const tiersMap = (cfg.tiers && typeof cfg.tiers === "object") ? cfg.tiers : CREDIT_TIERS;
   const key = String(tierId || "").trim().toLowerCase();
-  const tier = CREDIT_TIERS[key];
+  const tier = tiersMap[key] || CREDIT_TIERS[key];
   if (!tier) return null;
+  const minT = Math.max(10000, Math.round(Number(cfg.min_tokens) || TIER_MIN_TOKENS));
+  const maxT = Math.max(minT, Math.round(Number(cfg.max_tokens) || TIER_MAX_TOKENS));
+  const stepT = Math.max(1000, Math.round(Number(cfg.step_tokens) || TIER_STEP_TOKENS));
+  const maxDisc = Math.max(0, Math.min(0.8, Number(cfg.max_discount != null ? cfg.max_discount : TIER_MAX_DISCOUNT) || 0));
   const tokens = Number(rawTokens);
   if (
     !Number.isInteger(tokens) ||
-    tokens < TIER_MIN_TOKENS ||
-    tokens > TIER_MAX_TOKENS ||
-    (tokens - TIER_MIN_TOKENS) % TIER_STEP_TOKENS !== 0
+    tokens < minT ||
+    tokens > maxT ||
+    (tokens - minT) % stepT !== 0
   ) {
     return null;
   }
-  const steps = tokens / TIER_STEP_TOKENS;
-  const discount = TIER_MAX_DISCOUNT * (tokens - TIER_MIN_TOKENS) / (TIER_MAX_TOKENS - TIER_MIN_TOKENS);
-  const stars = Math.ceil(steps * tier.baseRate * (1 - discount));
-  return { tier: tier.id, title: tier.title, tokens, stars, discount };
+  const steps = tokens / stepT;
+  const span = maxT - minT;
+  const discount = span > 0 ? (maxDisc * (tokens - minT) / span) : 0;
+  const rate = Math.max(0.1, Number(tier.baseRate) || 1);
+  const stars = Math.max(1, Math.ceil(steps * rate * (1 - discount)));
+  return { tier: tier.id || key, title: tier.title || key, tokens, stars, discount };
 }
 
 /* ---------- отзывы и предложения ---------- */

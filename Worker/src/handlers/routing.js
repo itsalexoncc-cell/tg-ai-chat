@@ -166,7 +166,8 @@ export async function handleRouting(request, env, url) {
         provider: searchCfg.provider || "auto",
         fallback: searchCfg.fallback || "",
         maxResults: searchCfg.max_results || 6,
-        maxTokens: searchCfg.max_tokens || 2400
+        maxTokens: searchCfg.max_tokens || 2400,
+        appUrl: env.APP_URL || ""
       });
       if (!res.ok) {
         return response({ error: res.error, code: res.code }, res.status || 502);
@@ -175,7 +176,7 @@ export async function handleRouting(request, env, url) {
       const billed = await chargeFixedCredits(env, a.userId, managed, cost, {
         kind: "web_search",
         provider: res.provider,
-        model: "Веб-поиск (" + res.provider + ")",
+        model: "Веб-поиск (" + (res.model || res.provider) + ")",
         results: res.results.length
       }, a.isAdmin);
       if (!billed.ok) {
@@ -185,6 +186,7 @@ export async function handleRouting(request, env, url) {
       return response({
         ok: true,
         provider: res.provider,
+        model: res.model || res.provider,
         query: res.query,
         results: res.results,
         context_text: res.context_text,
@@ -207,7 +209,7 @@ export async function handleRouting(request, env, url) {
       }
       if (!Object.keys(keys).length) {
         return response({
-          error: "Добавьте ключ Exa, Tavily, Brave или Serper в Профиле (раздел «Настройка API») либо подключите тариф Pro / Ultra.",
+          error: "Добавьте ключ Serper, Tavily, Brave, Exa, OpenRouter, Google Gemini или OpenAI в Профиле («Ручная настройка API») либо подключите тариф Pro / Ultra.",
           code: "search_not_configured"
         }, 403);
       }
@@ -221,7 +223,8 @@ export async function handleRouting(request, env, url) {
         provider: typeof body.provider === "string" ? body.provider : "auto",
         fallback: "",
         maxResults,
-        maxTokens
+        maxTokens,
+        appUrl: env.APP_URL || ""
       });
       if (!res.ok) {
         return response({ error: res.error, code: res.code }, res.status || 502);
@@ -229,6 +232,7 @@ export async function handleRouting(request, env, url) {
       return response({
         ok: true,
         provider: res.provider,
+        model: res.model || res.provider,
         query: res.query,
         results: res.results,
         context_text: res.context_text
