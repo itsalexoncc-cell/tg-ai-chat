@@ -1447,7 +1447,8 @@ async function classifyByokDispatcher(dispSpec,text,signal){
       const validT=['simple_chat','coding','deep_reasoning'];
       const validI=['generate_image','generate_document','web_search'];
       const task=validT.indexOf(parsed.task)>=0?parsed.task:localRes.task;
-      const intents=Array.isArray(parsed.intents)?Array.from(new Set(parsed.intents.filter(x=>validI.indexOf(x)>=0))):localRes.intents;
+      const fromDisp=Array.isArray(parsed.intents)?parsed.intents.filter(x=>validI.indexOf(x)>=0):[];
+      const intents=Array.from(new Set(fromDisp.concat(localRes.intents||[])));
       return {task:task,intents:intents,engine:'byok-dispatcher'};
     }
   }catch(e){}
@@ -1536,8 +1537,11 @@ async function generate(opts){
     };
 
     if(isSysAuto){
-      // Если пользователь явно нажал кнопку «Изображение», не гоняем текстовый классификатор
-      if(explicitTool==='img'){
+      const locAuto=(!explicitTool&&!opts.allowTextFallback&&!opts.voice&&typeof clientClassifyTask==='function')?clientClassifyTask(lastText):null;
+      const locAutoIntents=(locAuto&&Array.isArray(locAuto.intents))?locAuto.intents:[];
+      // Если пользователь явно нажал кнопку «Изображение» или локальный классификатор уверенно распознал генерацию картинки,
+      // сразу идём в /images/generate (без риска, что слабая Decisions-модель отправит запрос в текстовый чат)
+      if(explicitTool==='img'||locAutoIntents.indexOf('generate_image')>=0){
         wantImg=true;
       }else{
         // Уровень 1: Системная маршрутизация Decisions (ТОЛЬКО подписка / админ)
@@ -1547,8 +1551,8 @@ async function generate(opts){
         const decIntents=Array.isArray(dec.intents)?dec.intents:[];
         if(!explicitTool&&!opts.allowTextFallback&&!opts.voice){
           if(decIntents.indexOf('generate_image')>=0)wantImg=true;
-          if(decIntents.indexOf('generate_document')>=0)wantDoc=true;
-          if(decIntents.indexOf('web_search')>=0)wantWeb=true;
+          if(decIntents.indexOf('generate_document')>=0||locAutoIntents.indexOf('generate_document')>=0)wantDoc=true;
+          if(decIntents.indexOf('web_search')>=0||locAutoIntents.indexOf('web_search')>=0)wantWeb=true;
         }
         if(dec.route&&dec.route.model){
           const rProv=dec.route.provider||'';

@@ -308,7 +308,9 @@ function byokSearchKeys(){
   });
   return keys;
 }
-const _CL_IMG_RE=/(?:^|[\s,.;:!?])(нарисуй|сгенерируй\s+(?:мне\s+)?(?:картинк|изображен|фото|арт|логотип|иллюстрац|обложк|аватар)|создай\s+(?:мне\s+)?(?:картинк|изображен|логотип|арт|иллюстрац|обложк)|сделай\s+(?:мне\s+)?(?:картинк|изображен|фото|арт|логотип|обложк)|generate\s+(?:an?\s+)?(?:image|picture|photo|illustration|logo|art)|draw\s+(?:me\s+)?(?:an?\s+)?|render\s+(?:an?\s+)?image)/i;
+const _CL_IMG_NOUNS='(?:картинк\\w*|изображен\\w*|фото(?:графи\\w*)?|фотк\\w*|арт\\w*|логотип\\w*|иллюстрац\\w*|обложк\\w*|аватар\\w*|рисун\\w*|портрет\\w*|постер\\w*|баннер\\w*|обо[ий]\\w*|эскиз\\w*|открытк\\w*|стикер\\w*|мем\\w*)';
+const _CL_IMG_RE=new RegExp('(?:^|[\\s,.;:!?])((?:нарисуй(?:те)?|нарисовать|отрисуй(?:те)?|изобрази(?:те)?|визуализируй(?:те)?)|(?:сгенерируй(?:те)?|сгенерировать|создай(?:те)?|создать|сделай(?:те)?|сделать|покажи(?:те)?|выдай(?:те)?|придумай(?:те)?\\s+и\\s+(?:нарисуй|сделай|создай))\\s+(?:[а-яёa-z0-9-]+\\s+){0,3}'+_CL_IMG_NOUNS+'|(?:generate|create|make|render|paint|draw)\\s+(?:[a-z0-9-]+\\s+){0,3}(?:image|picture|photo|photograph|illustration|logo|art|artwork|portrait|poster|banner|avatar|wallpaper|sketch)|draw\\s+(?:me\\s+)?(?:an?\\s+)?)','i');
+const _CL_IMG_EXCL_RE=/(\b(?:css|svg|canvas|html|matplotlib|chart\.js|echarts|plotly|mermaid|graphviz|react|three\.js)\b|(?:^|[\s,.;:!?])как\s+(?:нарисовать|сделать|создать|сгенерировать|отрисовать)|промпт\w*\s+(?:для|на)\s+(?:генерац|картин|изображ|фото|midjourney|flux|dall)|prompt\s+for\s+(?:image|midjourney|flux|dall))/i;
 const _CL_DOC_RE=/(?:^|[\s,.;:!?])((?:составь|напиши|подготовь|оформи|сделай|сгенерируй|создай)\s+(?:мне\s+)?(?:заявлен|жалоб|претензи|договор|акт|приказ|доверенност|ходатайств|иск|справк|письмо\s+в|служебн\w+\s+записк|документ|файл|отч[её]т|резюме|коммерческ\w+\s+предложен|таблиц|презентац|pdf|docx|txt|pages)|сохрани\s+(?:в|как)\s+(?:pdf|docx|txt|pages|файл)|export\s+(?:as|to)\s+(?:pdf|docx|txt|pages)|generate\s+(?:a\s+)?(?:document|report|letter|contract|pdf|docx|txt|pages))/i;
 const _CL_WEB_RE=/(?:^|[\s,.;:!?])(найди\s+в\s+интернет|погугли|поищи\s+в\s+сет|свежие\s+новости|последние\s+новости|курс\s+(?:доллар|евро|рубл|биткоин|btc|usd|eur)|погода\s+(?:в|на|сегодня|завтра)|что\s+произошло\s+сегодня|актуальн(?:ая|ые|ый)\s+(?:цен|курс|новост|верси)|search\s+the\s+web|latest\s+news|current\s+price)/i;
 const _CL_CODE_RE=/(```|\b(?:function|const|let|var|class|import|export|async|await|SELECT\s+.+\s+FROM|CREATE\s+TABLE|def\s+\w+|public\s+static|console\.log|docker|kubernetes|nginx|git\s+|npm\s+|pip\s+|regex|typescript|javascript|python|golang|rust|kotlin|swift|solidity|graphql)\b|напиши\s+(?:код|скрипт|функци|запрос\s+sql|программ)|исправь\s+(?:баг|ошибк|код)|рефакторинг|отладк)/i;
@@ -316,7 +318,7 @@ const _CL_REASON_RE=/(докажи|теорем|пошагов(?:ый|ое)\s+(?
 function clientClassifyTask(text){
   const s=String(text||'').trim();
   const intents=[];
-  if(_CL_IMG_RE.test(s)&&!/\b(?:css|svg|canvas|html|matplotlib|chart\.js)\b/i.test(s))intents.push('generate_image');
+  if(_CL_IMG_RE.test(s)&&!_CL_IMG_EXCL_RE.test(s))intents.push('generate_image');
   if(_CL_DOC_RE.test(s))intents.push('generate_document');
   if(_CL_WEB_RE.test(s))intents.push('web_search');
   let task='simple_chat';

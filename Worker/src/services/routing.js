@@ -10,7 +10,17 @@ export const PRO_FEATURE_TIERS = new Set(["pro", "ultra", "infinity"]);
 export const TASK_TYPES = new Set(["simple_chat", "coding", "deep_reasoning"]);
 export const INTENT_TYPES = new Set(["generate_image", "generate_document", "web_search"]);
 
-const IMG_INTENT_RE = /(?:^|[\s,.;:!?])(нарисуй|сгенерируй\s+(?:мне\s+)?(?:картинк|изображен|фото|арт|логотип|иллюстрац|обложк|аватар)|создай\s+(?:мне\s+)?(?:картинк|изображен|логотип|арт|иллюстрац|обложк)|сделай\s+(?:мне\s+)?(?:картинк|изображен|логотип|арт|иллюстрац)|generate\s+(?:an?\s+)?(?:image|picture|photo|illustration|logo|art)|draw\s+(?:me\s+)?(?:an?\s+)?|render\s+(?:an?\s+)?image)/i;
+const IMG_NOUNS = "(?:картинк\\w*|изображен\\w*|фото(?:графи\\w*)?|фотк\\w*|арт\\w*|логотип\\w*|иллюстрац\\w*|обложк\\w*|аватар\\w*|рисун\\w*|портрет\\w*|постер\\w*|баннер\\w*|обо[ий]\\w*|эскиз\\w*|открытк\\w*|стикер\\w*|мем\\w*)";
+const IMG_INTENT_RE = new RegExp(
+  "(?:^|[\\s,.;:!?])(" +
+  "(?:нарисуй(?:те)?|нарисовать|отрисуй(?:те)?|изобрази(?:те)?|визуализируй(?:те)?)" +
+  "|(?:сгенерируй(?:те)?|сгенерировать|создай(?:те)?|создать|сделай(?:те)?|сделать|покажи(?:те)?|выдай(?:те)?|придумай(?:те)?\\s+и\\s+(?:нарисуй|сделай|создай))\\s+(?:[а-яёa-z0-9-]+\\s+){0,3}" + IMG_NOUNS +
+  "|(?:generate|create|make|render|paint|draw)\\s+(?:[a-z0-9-]+\\s+){0,3}(?:image|picture|photo|photograph|illustration|logo|art|artwork|portrait|poster|banner|avatar|wallpaper|sketch)" +
+  "|draw\\s+(?:me\\s+)?(?:an?\\s+)?" +
+  ")",
+  "i"
+);
+const IMG_EXCLUDE_RE = /(\b(?:css|svg|canvas|html|matplotlib|chart\.js|echarts|plotly|mermaid|graphviz|react|three\.js)\b|(?:^|[\s,.;:!?])как\s+(?:нарисовать|сделать|создать|сгенерировать|отрисовать)|промпт\w*\s+(?:для|на)\s+(?:генерац|картин|изображ|фото|midjourney|flux|dall)|prompt\s+for\s+(?:image|midjourney|flux|dall))/i;
 const DOC_INTENT_RE = /(?:^|[\s,.;:!?])((?:составь|напиши|подготовь|сделай|оформи|сгенерируй|создай)\s+(?:мне\s+)?(?:заявлени|жалоб|претензи|договор|акт|доверенност|резюме|коммерческ\w+\s+предложени|приказ|докладн|объяснительн|характеристик|ходатайств|исков\w+\s+заявлени|документ|отч[её]т|файл|таблиц|презентац|pdf|docx|xlsx|csv|pages)|сохрани\s+(?:в|как)\s+(?:pdf|docx|txt|pages|файл)|export\s+(?:as|to)\s+(?:pdf|docx|txt|pages)|generate\s+(?:a\s+)?(?:document|report|contract|complaint|application|pdf|docx|pages))/i;
 const WEB_INTENT_RE = /(?:^|[\s,.;:!?])(найди\s+в\s+интернет|найди\s+в\s+сет|погугли|поищи\s+в\s+(?:сет|интернет)|свежие\s+новости|последние\s+новости|курс\s+(?:доллар|евро|рубл|биткоин|btc|usd|eur)|погода\s+(?:в|на|сегодня|завтра)|что\s+произошло\s+сегодня|актуальн(?:ая|ые|ый)\s+(?:цен|курс|новост|верси)|search\s+the\s+web|latest\s+news|current\s+price)/i;
 
@@ -21,7 +31,7 @@ const REASON_RE = /(докажи|теорем|пошагов(?:ый|ое)\s+(?:�
 export function classifyLocal(text) {
   const s = String(text || "").trim();
   const intents = [];
-  if (IMG_INTENT_RE.test(s) && !/\b(?:css|svg|canvas|html|matplotlib|chart\.js)\b/i.test(s)) {
+  if (IMG_INTENT_RE.test(s) && !IMG_EXCLUDE_RE.test(s)) {
     intents.push("generate_image");
   }
   if (DOC_INTENT_RE.test(s)) {
@@ -129,7 +139,7 @@ async function classifyWithCloudDecision(env, cfg, models, text, tier) {
   const model = picked.model;
   const maxPrice = picked.max_price != null && Number(picked.max_price) > 0 ? Number(picked.max_price) : null;
 
-  const sysMsg = "Classify the user message strictly as JSON: {\"task\":\"simple_chat|coding|deep_reasoning\",\"intents\":[]}. Allowed intents: \"generate_image\", \"generate_document\", \"web_search\". Reply with JSON only.";
+  const sysMsg = "Classify the user message strictly as JSON: {\"task\":\"simple_chat|coding|deep_reasoning\",\"intents\":[]}. Allowed intents: \"generate_image\" (any request to draw/create/generate a picture, photo, logo, art, e.g. нарисуй, сделай картинку/фото, создай изображение), \"generate_document\" (e.g. составь заявление/договор/жалобу/pdf/docx), \"web_search\" (current news, prices, weather, search web). Reply with JSON only.";
   const userSnippet = String(text || "").slice(0, 1200);
 
   try {
@@ -480,11 +490,16 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
   if (forced === "generate_image") {
     decision = { task: "simple_chat", intents: ["generate_image"], engine: "explicit" };
   } else {
+    const localDec = classifyLocal(text);
     if (mode !== "local") {
       decision = await classifyWithCloudDecision(env, cfg, models, text, tier);
     }
     if (!decision) {
-      decision = classifyLocal(text);
+      decision = localDec;
+    } else if (localDec && Array.isArray(localDec.intents) && localDec.intents.length) {
+      // Подстраховка: если локальный классификатор уверенно нашёл интент (например generate_image),
+      // не позволяем слабой облачной Decisions-модели потерять его и отправить запрос в обычный текст
+      decision.intents = Array.from(new Set(decision.intents.concat(localDec.intents)));
     }
     if (forced && !decision.intents.includes(forced)) {
       decision.intents = decision.intents.concat([forced]);
