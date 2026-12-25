@@ -8,6 +8,7 @@ import {
   PROXY_MAX_BODY
 } from "../../config/constants.js";
 import { PROVIDER_META, STREAM_USAGE_PROVS } from "../../config/providers.js";
+import { getProviderSecret, hasProviderSecret } from "../../config/secrets.js";
 import { decoder, encoder, readLimited, response } from "../../core/http.js";
 import { rateLimited } from "../../core/rateLimit.js";
 import { loadManaged } from "../managed.js";
@@ -34,12 +35,30 @@ function b64ToUint8(b64) {
   return out;
 }
 
-export async function managedProxy(request, env, userId, url, ctx) {
-  const d = await loadManaged(env, userId);
-  if (!d) return response({ error: "Системное подключение не настроено", code: "no_managed" }, 404);
+export async function managedProxy(request, env, userId, url, ctx, isAdmin = false) {
+  const reqProv = String(url.searchParams.get("provider") || "").trim().toLowerCase();
+  let d = null;
+  let adminDirect = false;
+
+  // Для администратора Worker автоматически подставляет свои секреты напрямую (без хранения ключа на клиенте)
+  if (isAdmin && reqProv) {
+    const pMeta = PROVIDER_META[reqProv];
+    if (!pMeta) return response({ error: "Неизвестный провайдер", code: "bad_request" }, 400);
+    const secKey = getProviderSecret(env, reqProv);
+    if (!secKey) return response({ error: "Секрет провайдера не настроен в Cloudflare Worker", code: "not_configured" }, 503);
+    d = { provider: reqProv, key: secKey, base: pMeta.base, models: [], billing: false };
+    adminDirect = true;
+  } else {
+    d = await loadManaged(env, userId);
+    if (!d) return response({ error: "Системное подключение не настроено", code: "no_managed" }, 404);
+    if ((d.use_worker_key || !d.key) && hasProviderSecret(env, d.provider)) {
+      d = Object.assign({}, d, { key: getProviderSecret(env, d.provider) });
+    }
+  }
 
   const meta = PROVIDER_META[d.provider] || { type: "oai", base: "" };
-  const base = String(d.base || meta.base || "").replace(/\/+$/, "");
+  // Для серверного секрета админа всегда используем официальный базовый URL провайдера
+  const base = String((adminDirect ? meta.base : (d.base || meta.base)) || "").replace(/\/+$/, "");
   if (!/^https:\/\//i.test(base)) return response({ error: "Некорректный адрес провайдера", code: "server" }, 500);
 
   const op = url.searchParams.get("op");
@@ -47,7 +66,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
   let model = url.searchParams.get("model") || "";
   const voiceTurn = url.searchParams.get("vturn") || "";
   let target, init;
-  let billing = { enabled: false, hold: 0 };
+  let billing = { enabled: false, hold: 0, freeMode: false };
   let reqChars = 0;
 
   if (op === "models") {
@@ -58,11 +77,16 @@ export async function managedProxy(request, env, userId, url, ctx) {
       target = base + "/models?pageSize=200";
       init = { method: "GET", headers: { "x-goog-api-key": d.key } };
     } else {
+      const headers = d.key ? { Authorization: "Bearer " + d.key } : {};
+      if (d.provider === "openrouter" && env.APP_URL) {
+        headers["HTTP-Referer"] = env.APP_URL;
+        headers["X-Title"] = "AI Chat";
+      }
       target = base + "/models";
-      init = { method: "GET", headers: d.key ? { Authorization: "Bearer " + d.key } : {} };
+      init = { method: "GET", headers };
     }
   } else if (isGenOp) {
-    if (await rateLimited(env, "chat:" + userId)) return response({ error: "Слишком много запросов. Подождите немного.", code: "rate" }, 429);
+    if (!isAdmin && await rateLimited(env, "chat:" + userId)) return response({ error: "Слишком много запросов. Подождите немного.", code: "rate" }, 429);
     const len = parseInt(request.headers.get("Content-Length") || "0");
     if (len > PROXY_MAX_BODY) return response({ error: "Запрос слишком большой: вложения и переписка весят больше " + Math.round(PROXY_MAX_BODY / 1048576) + " МБ", code: "too_large" }, 413);
     // читаем тело целиком с жёстким ограничением: без заголовка Content-Length (chunked) лимит иначе не сработал бы
@@ -72,7 +96,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     // небольшие запросы разбираем целиком; большие (с вложениями) не копируем в память лишний раз
     let parsed = null, rawModels = null;
     const bodyBytes = bodyBuf.byteLength;
-    const whitelist = (env.ENFORCE_MODELS !== "0" && Array.isArray(d.models) && d.models.length) ? d.models : null;
+    const whitelist = (!isAdmin && env.ENFORCE_MODELS !== "0" && Array.isArray(d.models) && d.models.length) ? d.models : null;
     if (bodyBytes <= PARSE_MAX) {
       try {
         const txt = decoder.decode(bodyBuf);
@@ -101,17 +125,23 @@ export async function managedProxy(request, env, userId, url, ctx) {
       else if (rawModels && rawModels[0]) model = rawModels[0];
     }
 
-    // проверка баланса VEYRA Credits и атомарный резерв перед отправкой провайдеру
+    // проверка баланса VEYRA Credits (или квоты Free) и атомарный резерв перед отправкой провайдеру
     const strict = env.STRICT_HOLD !== "0";
     const estIn = parsed ? estimateInputTokens(parsed) : BIG_BODY_EST_TOKENS;
     const outReq = parsed ? requestedMaxOut(parsed) : 0;
     const want = strict ? estIn + (outReq || DEFAULT_OUT_EST) : HOLD_AMOUNT;
-    billing = await reserveCredits(env, userId, d, want, strict ? estIn : 0);
+    billing = await reserveCredits(env, userId, d, want, strict ? estIn : 0, isAdmin);
     if (billing.enabled && billing.insufficient) {
+      const msg = billing.freeMode
+        ? "Исчерпан лимит тарифа Free (5 000 кредитов в день / 15 000 в неделю). Пополните баланс или дождитесь обновления лимита."
+        : "Недостаточно VEYRA Credits на балансе. Пополните баланс или примените промокод.";
       return response({
-        error: "Недостаточно VEYRA Credits на балансе. Пополните баланс или примените промокод.",
+        error: msg,
         code: "no_credits",
-        balance: billing.balance
+        balance: billing.balance,
+        free_mode: !!billing.freeMode,
+        free_daily_remaining: billing.free_daily_remaining,
+        free_weekly_remaining: billing.free_weekly_remaining
       }, 402);
     }
 
@@ -131,6 +161,10 @@ export async function managedProxy(request, env, userId, url, ctx) {
     }
 
     const headers = { "Content-Type": "application/json" };
+    if (d.provider === "openrouter" && env.APP_URL) {
+      headers["HTTP-Referer"] = env.APP_URL;
+      headers["X-Title"] = "AI Chat";
+    }
     if (op === "responses") {
       target = base + "/responses";
       if (d.key) headers.Authorization = "Bearer " + d.key;
@@ -158,7 +192,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     if (meta.type !== "oai") {
       return response({ error: "Озвучка не поддерживается этим провайдером", code: "bad_request" }, 400);
     }
-    if (await rateLimited(env, "voice:" + userId)) {
+    if (!isAdmin && await rateLimited(env, "voice:" + userId)) {
       return response({ error: "Слишком много голосовых запросов. Подождите немного.", code: "rate" }, 429);
     }
     const bodyBuf = await readLimited(request, VOICE_TTS_MAX_BODY);
@@ -169,15 +203,16 @@ export async function managedProxy(request, env, userId, url, ctx) {
     const ttsModel = String(parsed.model || model || (d.provider === "openrouter" ? "fish-audio/s3-pro:free" : "gpt-4o-mini-tts")).trim();
     const input = String(parsed.input || "").trim().slice(0, 1500);
     if (!input) return response({ error: "Пустой текст для озвучки", code: "bad_request" }, 400);
-    const whitelist = (env.ENFORCE_MODELS !== "0" && Array.isArray(d.models) && d.models.length) ? d.models : null;
-    if (!ALLOWED_TTS_MODELS.has(ttsModel) && (!whitelist || whitelist.indexOf(ttsModel) < 0)) {
+    const whitelist = (!isAdmin && env.ENFORCE_MODELS !== "0" && Array.isArray(d.models) && d.models.length) ? d.models : null;
+    if (!isAdmin && !ALLOWED_TTS_MODELS.has(ttsModel) && (!whitelist || whitelist.indexOf(ttsModel) < 0)) {
       return response({ error: "Эта модель озвучки недоступна", code: "bad_request" }, 400);
     }
-    if (!FREE_TTS_MODELS.has(ttsModel)) {
-      const check = await reserveCredits(env, userId, d, 0, 1);
+    if (!isAdmin && !FREE_TTS_MODELS.has(ttsModel)) {
+      const check = await reserveCredits(env, userId, d, 0, 1, false);
       if (check.enabled && check.insufficient) {
         return response({ error: "Недостаточно VEYRA Credits на балансе.", code: "no_credits", balance: check.balance }, 402);
       }
+      if (check.hold > 0) await releaseHold(env, userId, check.hold);
     }
     const payload = {
       model: ttsModel,
@@ -197,7 +232,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     if (meta.type !== "oai") {
       return response({ error: "Распознавание речи не поддерживается этим провайдером", code: "bad_request" }, 400);
     }
-    if (await rateLimited(env, "voice:" + userId)) {
+    if (!isAdmin && await rateLimited(env, "voice:" + userId)) {
       return response({ error: "Слишком много голосовых запросов. Подождите немного.", code: "rate" }, 429);
     }
     const bodyBuf = await readLimited(request, VOICE_STT_MAX_BODY);
@@ -210,15 +245,16 @@ export async function managedProxy(request, env, userId, url, ctx) {
     if (!audioData) return response({ error: "Пустая аудиозапись", code: "bad_request" }, 400);
     const defaultStt = d.provider === "openrouter" ? "fish-audio/transcribe-2-pro:free" : (d.provider === "groq" ? "whisper-large-v3-turbo" : "whisper-1");
     const sttModel = String((parsed && parsed.model) || model || defaultStt).trim();
-    const whitelist = (env.ENFORCE_MODELS !== "0" && Array.isArray(d.models) && d.models.length) ? d.models : null;
-    if (!ALLOWED_STT_MODELS.has(sttModel) && (!whitelist || whitelist.indexOf(sttModel) < 0)) {
+    const whitelist = (!isAdmin && env.ENFORCE_MODELS !== "0" && Array.isArray(d.models) && d.models.length) ? d.models : null;
+    if (!isAdmin && !ALLOWED_STT_MODELS.has(sttModel) && (!whitelist || whitelist.indexOf(sttModel) < 0)) {
       return response({ error: "Эта модель распознавания недоступна", code: "bad_request" }, 400);
     }
-    if (!FREE_STT_MODELS.has(sttModel)) {
-      const check = await reserveCredits(env, userId, d, 0, 1);
+    if (!isAdmin && !FREE_STT_MODELS.has(sttModel)) {
+      const check = await reserveCredits(env, userId, d, 0, 1, false);
       if (check.enabled && check.insufficient) {
         return response({ error: "Недостаточно VEYRA Credits на балансе.", code: "no_credits", balance: check.balance }, 402);
       }
+      if (check.hold > 0) await releaseHold(env, userId, check.hold);
     }
     target = base + "/audio/transcriptions";
     if (d.provider === "openrouter") {
@@ -283,7 +319,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     const acc = { inTok: 0, outTok: 0, outChars: 0, got: false };
     try { extractUsageFromEvent(JSON.parse(rawText), meta.type, acc); } catch {}
     const settleP = settleUsage(env, {
-      userId, hold: billing.hold, unlimited: !!billing.unlimited, provider: d.provider, model,
+      userId, hold: billing.hold, unlimited: !!billing.unlimited, freeMode: !!billing.freeMode, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
       reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok", voiceTurn
     });
@@ -315,7 +351,7 @@ export async function managedProxy(request, env, userId, url, ctx) {
     settled = true;
     try { sseBuf += sseDec.decode(); parseSseBuf(true); } catch {}
     const p = settleUsage(env, {
-      userId, hold: billing.hold, unlimited: !!billing.unlimited, provider: d.provider, model,
+      userId, hold: billing.hold, unlimited: !!billing.unlimited, freeMode: !!billing.freeMode, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
       reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok", voiceTurn
     });

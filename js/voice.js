@@ -93,9 +93,11 @@
     if(cor)add({kind:'direct-or',key:cor.key,base:cor.base.replace(/\/+$/,''),model:STT_FREE,label:'Transcribe 2 Pro'});
     const oa=S.providers.openai||findCustomByHost(/api\.openai\.com/i);
     if(oa&&oa.key)add({kind:'direct-oai',key:oa.key,base:(oa.base||PROV.openai.base).replace(/\/+$/,''),model:'whisper-1',label:'OpenAI Whisper'});
-    // 2. Серверный ключ воркера со списанием VEYRA Credits (если у пользователя нет своих ключей)
+    // 2. Серверный ключ воркера со списанием VEYRA Credits (для админа — бесплатно через секреты Worker)
     if(typeof serverVoice==='object'&&serverVoice&&serverVoice.stt){
-      add({kind:'server-voice',model:'server-stt',label:(serverVoice.stt_label||'Сервер STT')+' · Credits'});
+      add({kind:'server-voice',model:'server-stt',label:(serverVoice.stt_label||'Сервер STT')+(isAdmin?'':' · Credits')});
+    }else if(typeof isAdminServerProv==='function'&&isAdminServerProv('openai')){
+      add({kind:'managed-oai',provider:'openai',model:'whisper-1',label:'OpenAI Whisper'});
     }else{
       const mp=managedProv();
       if(mp==='groq')add({kind:'managed-oai',model:'whisper-large-v3-turbo',label:'Groq Whisper'});
@@ -117,9 +119,11 @@
     if(cor)add({kind:'direct-or',key:cor.key,base:cor.base.replace(/\/+$/,''),model:TTS_FREE,label:'S3 Pro'});
     const oa=S.providers.openai||findCustomByHost(/api\.openai\.com/i);
     if(oa&&oa.key)add({kind:'direct-oai',key:oa.key,base:(oa.base||PROV.openai.base).replace(/\/+$/,''),model:'gpt-4o-mini-tts',label:'OpenAI Voice'});
-    // 2. Серверный ключ воркера со списанием VEYRA Credits
+    // 2. Серверный ключ воркера со списанием VEYRA Credits (для админа — бесплатно через секреты Worker)
     if(typeof serverVoice==='object'&&serverVoice&&serverVoice.tts){
-      add({kind:'server-voice',model:'server-tts',label:(serverVoice.tts_label||'S3 Pro')+' · Credits'});
+      add({kind:'server-voice',model:'server-tts',label:(serverVoice.tts_label||'S3 Pro')+(isAdmin?'':' · Credits')});
+    }else if(typeof isAdminServerProv==='function'&&isAdminServerProv('openai')){
+      add({kind:'managed-oai',provider:'openai',model:'gpt-4o-mini-tts',label:'OpenAI Voice'});
     }else{
       const mp=managedProv();
       if(mp==='openrouter')add({kind:'managed-or',model:TTS_FREE,label:'S3 Pro'});
@@ -460,7 +464,7 @@
     }else if(cfg.kind==='managed-or'||cfg.kind==='managed-oai'){
       const b64=abToBase64(ab);
       const body=JSON.stringify({model:cfg.model,input_audio:{data:b64,format:fmt},language:'ru'});
-      res=await managedFetch('stt',cfg.model,body);
+      res=await managedFetch('stt',cfg.model,body,undefined,'',cfg.provider||'');
     }else if(cfg.kind==='direct-or'){
       const b64=abToBase64(ab);
       res=await fetch(cfg.base+'/audio/transcriptions',{
@@ -630,10 +634,10 @@
         }else if(cfg.kind==='managed-or'||cfg.kind==='managed-oai'){
           const p={model:cfg.model,input:text,response_format:'mp3'};
           if(isFish)p.voice=DEFAULT_FISH_VOICE;
-          res=await managedFetch('tts',cfg.model,JSON.stringify(p),signal);
+          res=await managedFetch('tts',cfg.model,JSON.stringify(p),signal,'',cfg.provider||'');
           if(res.status===400&&p.voice){
             delete p.voice;
-            res=await managedFetch('tts',cfg.model,JSON.stringify(p),signal);
+            res=await managedFetch('tts',cfg.model,JSON.stringify(p),signal,'',cfg.provider||'');
           }
         }else{
           res=await sendDirectOr(true);

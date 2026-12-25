@@ -745,13 +745,14 @@ function updateComposer(){
 function syncTopTier(){
   const el=$('#topTier');if(!el)return;
   const c=S.providers&&S.providers.managed,cr=c&&c.credits;
-  const isInf=!!(cr&&cr.unlimited);
+  const activeTier=typeof getActiveTier==='function'?getActiveTier():'basic';
+  const isInf=!!(cr&&cr.unlimited)||activeTier==='infinity';
   const show=isInf||isAvail('managed')||!!(cr&&cr.enabled);
   el.hidden=!show;
   if(!show){el.innerHTML='';return}
   const html=isInf
     ?(typeof infinityBadgeHtml==='function'?infinityBadgeHtml():'')
-    :(typeof tierBadgeHtml==='function'?tierBadgeHtml(getActiveTier(),'sz-top'):'');
+    :(typeof tierBadgeHtml==='function'?tierBadgeHtml(activeTier,'sz-top'):'');
   if(el.__h!==html){el.__h=html;el.innerHTML=html}
 }
 function renderTop(){
@@ -1401,7 +1402,7 @@ async function generate(opts){
     Object.assign(opts,chk);
   }
   while(chat.messages.length&&chat.messages[chat.messages.length-1].role==='assistant')chat.messages.pop();
-  const p=provOf(pid),c=S.providers[pid],mg=pid==='managed',caps=capsFor(pid,model);
+  const p=provOf(pid),c=S.providers[pid],mg=pid==='managed',useProxy=mg||isAdminServerProv(pid),proxyProv=mg?'':pid,caps=capsFor(pid,model);
   let activeHist=buildHist(chat.messages,new Set(lastUserMsg.attachments||[]));
   const msg={role:'assistant',content:'',model:chat.model};
   chat.messages.push(msg);
@@ -1414,7 +1415,7 @@ async function generate(opts){
     got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
   G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
   const signal=abort.signal;
-  const base=mg?'':(c.base||p.base).replace(/\/+$/,'');
+  const base=useProxy?'':(c.base||p.base).replace(/\/+$/,'');
   let uIn=0,uOut=0,got=false,completed=false,filtered=false,W=[];
   const push=d=>{if(g.stopped)return;msg.content+=d;paint();if(opts.onDelta){try{opts.onDelta(d)}catch(e){}}};
   try{
@@ -1500,7 +1501,7 @@ async function generate(opts){
         const body={model:model,input:input,tools:[{type:'web_search'}],stream:true};
         if(sysPrompt())body.instructions=sysPrompt();
         if(opts.voice&&!g.noVoiceFast&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning={effort:'low'};
-        const res=mg?await managedFetch('responses',model,JSON.stringify(body),signal,opts.voiceTurn)
+        const res=useProxy?await managedFetch('responses',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv)
           :await fetch(base+'/responses',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
@@ -1538,7 +1539,7 @@ async function generate(opts){
         });
         const body={model:model,inputs:inputs,tools:[{type:'web_search'}],store:false,stream:true};
         if(sysPrompt())body.instructions=sysPrompt();
-        const res=mg?await managedFetch('conversations',model,JSON.stringify(body),signal,opts.voiceTurn)
+        const res=useProxy?await managedFetch('conversations',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv)
           :await fetch(base+'/conversations',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json','Accept':'text/event-stream'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
@@ -1600,7 +1601,7 @@ async function generate(opts){
           if(p.id==='openrouter'||/openrouter\.ai/i.test(base))body.reasoning={effort:g.voiceReasoningLow?'low':'none',exclude:true};
           else if(p.id==='openai'&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning_effort='low';
         }
-        const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn)
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv)
           :await fetch(base+'/chat/completions',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
@@ -1644,7 +1645,7 @@ async function generate(opts){
         const body={model:model,max_tokens:Math.max(256,+S.maxTokens||4096),messages:wh,stream:true};
         if(sysPrompt())body.system=sysPrompt();
         if(activeWm==='anthropic')body.tools=[{type:'web_search_20250305',name:'web_search',max_uses:5}];
-        const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
           headers:{'Content-Type':'application/json','x-api-key':c.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
         await sse(res,j=>{
@@ -1677,7 +1678,7 @@ async function generate(opts){
           body.generationConfig.thinkingConfig={thinkingBudget:/pro/i.test(model)?128:0};
         }
         if(sysPrompt())body.systemInstruction={parts:[{text:sysPrompt()}]};
-        const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
           {method:'POST',signal:signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
         await sse(res,j=>{

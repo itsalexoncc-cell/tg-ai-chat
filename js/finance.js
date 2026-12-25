@@ -10,6 +10,18 @@ function renderFinTabs(){
   if(!el.firstChild)el.innerHTML=tabs.map(t=>'<button class="fin-tab" data-fin="tab" data-t="'+t[0]+'">'+t[1]+'</button>').join('');
   el.querySelectorAll('.fin-tab').forEach(b=>b.classList.toggle('on',b.dataset.t===FIN.tab));
 }
+const FIN_SWIPE={w:96,el:null,card:null,pid:null,sx:0,sy:0,base:0,tx:0,drag:false,locked:false,lastDragAt:0};
+function finSwipeCloseAll(except){
+  document.querySelectorAll('#fbBalPane .fin-u-swipe.sw-open').forEach(el=>{
+    if(el===except)return;
+    el.classList.remove('sw-open');
+    const c=el.querySelector('.fin-u');
+    if(c)c.style.transform='';
+  });
+}
+function finSwipeJustDragged(){
+  return Date.now()-(FIN_SWIPE.lastDragAt||0)<120;
+}
 function renderFinUsers(forceFade){
   const el=$('#fbBalPane');if(!el)return;
   const q=(FIN.q||'').trim().toLowerCase();
@@ -23,22 +35,88 @@ function renderFinUsers(forceFade){
       !list.length?'<div class="fb-empty">Пользователи не найдены.</div>':
       list.map(u=>{
         const nm=u.first_name||('ID '+u.user_id);
-        const isInf=!!Number(u.unlimited);
-        const sub=[u.username?'@'+String(u.username).replace(/^@/,''):'','ID '+u.user_id,u.has_managed?'промокод':'свой API'].filter(Boolean).join(' · ');
-        return '<div class="fin-u"><div class="fin-u-top"><div class="fin-u-who"><b>'+esc(nm)+'</b><small>'+esc(sub)+'</small></div>'+
-          '<div class="fin-u-bal">'+(isInf?'<span class="inf-sym" aria-label="Безлимит">∞</span>':fmtCr(u.balance))+'<small>потр. '+fmt(u.total_spent)+'</small></div></div>'+
-          '<div class="rc-acts">'+
-            '<button class="btn sm" data-fin="utx" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'">История</button>'+
-            '<button class="btn pri sm rc-ico" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="1" data-inf="'+(isInf?'1':'0')+'" aria-label="Начислить">'+ic('plus',15)+'</button>'+
-            '<button class="btn sm rc-ico" data-fin="adj" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" data-dir="-1" data-inf="'+(isInf?'1':'0')+'" aria-label="Списать">'+ic('minus',15)+'</button>'+
-            '<span class="rc-right">'+
-              '<button class="btn sm rc-ico rc-set" data-fin="umodels" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" aria-label="Настройки подключения">'+ic('set',15)+'</button>'+
-              '<button class="btn dan sm rc-del" data-fin="udel" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" aria-label="Удалить пользователя">'+ic('trash',15)+'</button>'+
-            '</span>'+
-          '</div></div>';
+        const isInf=!!Number(u.unlimited)||normTier(u.assigned_tier||u.tier)==='infinity';
+        const dispTier=isInf?'infinity':normTier(u.tier||(Number(u.balance)>0?(u.assigned_tier||'basic'):'free'));
+        const sub=[u.username?'@'+String(u.username).replace(/^@/,''):'','ID '+u.user_id,u.has_managed?'системный API':'свой API'].filter(Boolean).join(' · ');
+        return '<div class="fin-u-swipe" data-uid="'+esc(u.user_id)+'">'+
+          '<div class="fin-u-back">'+
+            '<button type="button" class="fin-u-delact" data-fin="udel" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" aria-label="Удалить пользователя">'+ic('trash',16)+'<span>Удалить</span></button>'+
+          '</div>'+
+          '<div class="fin-u">'+
+            '<div class="fin-u-top">'+
+              '<div class="fin-u-who">'+
+                '<div class="fin-u-name"><b>'+esc(nm)+'</b>'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(dispTier,'sz-xs'):'')+'</div>'+
+                '<small>'+esc(sub)+'</small>'+
+              '</div>'+
+              '<div class="fin-u-bal">'+(isInf?'<span class="inf-sym" aria-label="Безлимит">∞</span>':fmtCr(u.balance))+'<small>потр. '+fmt(u.total_spent)+'</small></div>'+
+            '</div>'+
+            '<div class="fin-u-foot">'+
+              '<button type="button" class="btn sm fin-u-setbtn" data-fin="usettings" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'">'+ic('set',14)+'<span>Настройки</span></button>'+
+            '</div>'+
+          '</div>'+
+        '</div>';
       }).join(''));
   setHtml(el,html,forceFade?'force':true);
 }
+(function initFinSwipe(){
+  const pane=$('#fbBalPane');if(!pane)return;
+  const reset=()=>{
+    if(FIN_SWIPE.el)FIN_SWIPE.el.classList.remove('sw-drag');
+    FIN_SWIPE.el=null;FIN_SWIPE.card=null;FIN_SWIPE.pid=null;FIN_SWIPE.drag=false;FIN_SWIPE.locked=false;
+  };
+  pane.addEventListener('pointerdown',e=>{
+    if(e.pointerType==='mouse'&&e.button!==0)return;
+    if(e.target.closest('.fin-u-delact'))return;
+    const sw=e.target.closest('.fin-u-swipe');
+    if(!sw){finSwipeCloseAll();return}
+    const card=sw.querySelector('.fin-u');if(!card)return;
+    FIN_SWIPE.el=sw;FIN_SWIPE.card=card;FIN_SWIPE.pid=e.pointerId;
+    FIN_SWIPE.sx=e.clientX;FIN_SWIPE.sy=e.clientY;
+    FIN_SWIPE.base=sw.classList.contains('sw-open')?-FIN_SWIPE.w:0;
+    FIN_SWIPE.tx=FIN_SWIPE.base;
+    FIN_SWIPE.drag=false;FIN_SWIPE.locked=false;
+  });
+  pane.addEventListener('pointermove',e=>{
+    if(!FIN_SWIPE.el||e.pointerId!==FIN_SWIPE.pid)return;
+    const dx=e.clientX-FIN_SWIPE.sx,dy=e.clientY-FIN_SWIPE.sy;
+    if(!FIN_SWIPE.locked){
+      if(Math.abs(dx)<8&&Math.abs(dy)<8)return;
+      if(Math.abs(dx)>Math.abs(dy)*1.15){
+        FIN_SWIPE.locked=true;FIN_SWIPE.drag=true;
+        finSwipeCloseAll(FIN_SWIPE.el);
+        FIN_SWIPE.el.classList.add('sw-drag');
+        try{pane.setPointerCapture(e.pointerId)}catch(_){}
+      }else{
+        reset();return;
+      }
+    }
+    if(!FIN_SWIPE.drag)return;
+    let nx=FIN_SWIPE.base+dx;
+    if(nx>0)nx=0;
+    if(nx<-FIN_SWIPE.w)nx=-FIN_SWIPE.w+(nx+FIN_SWIPE.w)*0.25;
+    FIN_SWIPE.tx=nx;
+    FIN_SWIPE.card.style.transform='translate3d('+nx.toFixed(1)+'px,0,0)';
+  });
+  const finish=e=>{
+    if(!FIN_SWIPE.el||e.pointerId!==FIN_SWIPE.pid)return;
+    const sw=FIN_SWIPE.el,card=FIN_SWIPE.card,wasDrag=FIN_SWIPE.drag,tx=FIN_SWIPE.tx;
+    try{if(pane.hasPointerCapture&&pane.hasPointerCapture(e.pointerId))pane.releasePointerCapture(e.pointerId)}catch(_){}
+    sw.classList.remove('sw-drag');
+    card.style.transform='';
+    if(wasDrag){
+      const open=tx<-FIN_SWIPE.w*0.42;
+      sw.classList.toggle('sw-open',open);
+      FIN_SWIPE.lastDragAt=Date.now();
+      if(open)hap();
+    }else if(sw.classList.contains('sw-open')&&!e.target.closest('.fin-u-delact')){
+      sw.classList.remove('sw-open');
+      FIN_SWIPE.lastDragAt=Date.now();
+    }
+    reset();
+  };
+  pane.addEventListener('pointerup',finish);
+  pane.addEventListener('pointercancel',finish);
+})();
 async function deleteFinUser(uid,name,btn){
   const nm=name||('ID '+uid);
   const ok=await dialog({
@@ -54,6 +132,9 @@ async function deleteFinUser(uid,name,btn){
     FIN.users=(FIN.users||[]).filter(u=>String(u.user_id)!==String(uid));
     FIN.ts.users=Date.now();
     FIN.ts.stats=0;
+    if(typeof UA!=='undefined'&&String(UA.uid)===String(uid)&&$('#userAdminPage')&&$('#userAdminPage').classList.contains('open')){
+      closeUserAdminPage();
+    }
     renderFinUsers();
     loadFin(true,'stats').catch(()=>{});
     if(user&&String(user.id)===String(uid)){
@@ -723,3 +804,505 @@ $('#finPage').addEventListener('click',async e=>{
     catch(err){showError(err,{where:'cloud',title:'Не удалось сбросить пакеты',noNav:true})}
   }
 });
+
+/* ---------- Страница настроек пользователя в админке (#userAdminPage) ---------- */
+const UA={
+  uid:'',
+  name:'',
+  user:null,
+  tx:[],
+  txLoaded:false,
+  managed:{
+    loaded:false,active:false,
+    provider:'openrouter',origProvider:'',
+    key:'',hasKey:false,useWorkerKey:false,keyHint:'',
+    base:'',origBase:'',
+    name:'',origName:'',
+    all:[],origAll:[],on:new Set(),origOn:new Set(),
+    filter:''
+  },
+  balAmount:'200000',
+  balReason:'',
+  balNotify:true,
+  manNotify:false
+};
+function uaFindUser(uid){
+  return (FIN.users||[]).find(x=>String(x.user_id)===String(uid))||null;
+}
+function uaManagedOrdered(){
+  const m=UA.managed;
+  return m.all.filter(x=>m.on.has(x)).concat(m.all.filter(x=>!m.on.has(x)));
+}
+function uaUpdModelCount(){
+  const h=$('#uaCnt');
+  if(h)h.textContent='выбрано '+UA.managed.on.size+' из '+UA.managed.all.length;
+}
+function uaReorderRows(){
+  const list=$('#uaManagedBox .mlist');if(!list)return;
+  const scroll=list.scrollTop,byM=new Map();
+  list.querySelectorAll('.mrow').forEach(r=>byM.set(r.dataset.m,r));
+  const frag=document.createDocumentFragment();
+  uaManagedOrdered().forEach(x=>{const r=byM.get(x);if(r)frag.appendChild(r)});
+  list.appendChild(frag);
+  list.scrollTop=scroll;
+}
+function uaSyncCredits(cr){
+  if(!cr)return;
+  const uid=String(UA.uid);
+  const isInf=!!cr.unlimited||normTier(cr.assigned_tier||cr.tier)==='infinity';
+  const patch={
+    balance:Math.max(0,Number(cr.balance)||0),
+    total_granted:Math.max(0,Number(cr.total_granted)||0),
+    total_spent:Math.max(0,Number(cr.total_spent)||0),
+    unlimited:isInf?1:0,
+    tier:normTier(cr.tier||(isInf?'infinity':(Number(cr.balance)>0?(cr.assigned_tier||'basic'):'free'))),
+    assigned_tier:normTier(cr.assigned_tier||(isInf?'infinity':cr.tier)),
+    free_active:!!cr.free_active,
+    free_daily_limit:Number(cr.free_daily_limit)||FREE_DAILY_LIMIT,
+    free_weekly_limit:Number(cr.free_weekly_limit)||FREE_WEEKLY_LIMIT,
+    free_daily_remaining:cr.free_daily_remaining!=null?Number(cr.free_daily_remaining):FREE_DAILY_LIMIT,
+    free_weekly_remaining:cr.free_weekly_remaining!=null?Number(cr.free_weekly_remaining):FREE_WEEKLY_LIMIT
+  };
+  UA.user=Object.assign({user_id:uid,first_name:UA.name},UA.user||{},patch);
+  const idx=(FIN.users||[]).findIndex(x=>String(x.user_id)===uid);
+  if(idx>=0)FIN.users[idx]=Object.assign({},FIN.users[idx],patch);
+  FIN.ts.users=Date.now();
+  renderFinUsers();
+  if(user&&String(user.id)===uid){
+    WAL.ts=0;
+    syncManaged().then(()=>{save();renderTop();if(typeof renderUsageSafe==='function')renderUsageSafe();if(typeof syncDrawerWal==='function')syncDrawerWal()}).catch(()=>{});
+    loadWallet(true).catch(()=>{});
+  }
+}
+function uaHeroHtml(){
+  const u=UA.user||{user_id:UA.uid,first_name:UA.name,balance:0,total_granted:0,total_spent:0,unlimited:0,tier:'free',assigned_tier:'free'};
+  const nm=u.first_name||UA.name||('ID '+UA.uid);
+  const isInf=!!Number(u.unlimited)||normTier(u.assigned_tier||u.tier)==='infinity';
+  const assigned=isInf?'infinity':normTier(u.assigned_tier||u.tier||'basic');
+  const dispTier=isInf?'infinity':normTier(u.tier||(Number(u.balance)>0?assigned:'free'));
+  const freeActive=!isInf&&(!!u.free_active||assigned==='free'||Number(u.balance)<=0);
+  const sub=[u.username?'@'+String(u.username).replace(/^@/,''):'','ID '+UA.uid,u.has_managed?'системный API':'свой API'].filter(Boolean).join(' · ');
+  const freeDayRem=u.free_daily_remaining!=null?Number(u.free_daily_remaining):FREE_DAILY_LIMIT;
+  const freeWeekRem=u.free_weekly_remaining!=null?Number(u.free_weekly_remaining):FREE_WEEKLY_LIMIT;
+  const freeDayLim=Number(u.free_daily_limit)||FREE_DAILY_LIMIT;
+  const freeWeekLim=Number(u.free_weekly_limit)||FREE_WEEKLY_LIMIT;
+  return '<div class="gb ua-hero">'+
+    '<div class="ua-hero-top">'+
+      '<div class="ua-hero-who"><b>'+esc(nm)+'</b><small>'+esc(sub)+'</small></div>'+
+      '<div class="ua-hero-tier">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(dispTier,'sz-sm'):esc(tierLabel(dispTier)))+'</div>'+
+    '</div>'+
+    '<div class="ua-hero-bal">'+(isInf?'<span class="inf-sym" aria-label="Безлимит">∞</span>':fmtCr(u.balance))+'<small>VEYRA Credits</small></div>'+
+    '<div class="ua-hero-meta"><span>Начислено: <b>'+fmtCr(u.total_granted||0)+'</b></span><span>Потрачено: <b>'+fmtCr(u.total_spent||0)+'</b></span></div>'+
+    (freeActive
+      ?'<div class="wal-free-box">'+
+          '<div class="wal-free-row"><span>Free сегодня</span><b>'+fmtCr(freeDayRem)+' / '+fmtCr(freeDayLim)+'</b></div>'+
+          '<div class="wal-free-row"><span>Free за неделю</span><b>'+fmtCr(freeWeekRem)+' / '+fmtCr(freeWeekLim)+'</b></div>'+
+        '</div>'
+      :'')+
+  '</div>';
+}
+function uaTiersHtml(){
+  const u=UA.user||{};
+  const isInf=!!Number(u.unlimited)||normTier(u.assigned_tier||u.tier)==='infinity';
+  const assigned=isInf?'infinity':normTier(u.assigned_tier||u.tier||'basic');
+  const fallbackNote=!isInf&&assigned!=='free'&&Number(u.balance||0)<=0
+    ?'<p class="hint" style="margin:8px 2px 0">Баланс равен 0 — сейчас у пользователя автоматически действуют лимиты тарифа Free (5 000 / день, 15 000 / нед.).</p>'
+    :'';
+  return '<div class="gb ua-sec">'+
+    '<div class="ua-tiers">'+
+      ALL_TIERS.map(t=>{
+        const on=assigned===t.id;
+        return '<button type="button" class="ua-tier-btn'+(on?' on':'')+(t.id==='infinity'?' inf':'')+'" data-ua="tier" data-tier="'+t.id+'" aria-pressed="'+on+'">'+
+          '<span class="ua-tier-hd">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(t.id,'sz-xs'):esc(t.title))+(t.id==='infinity'?'<span class="ua-tier-inf-t">Бесконечность</span>':'')+'</span>'+
+          '<small>'+esc(t.desc)+'</small>'+
+        '</button>';
+      }).join('')+
+    '</div>'+
+    fallbackNote+
+  '</div>';
+}
+function uaBalanceHtml(){
+  return '<div class="gb ua-sec">'+
+    '<label class="um-lbl" style="margin-top:4px">Сумма (VEYRA Credits)</label>'+
+    '<input id="uaBalAmt" inputmode="numeric" value="'+esc(UA.balAmount)+'" placeholder="Количество VEYRA Credits" autocomplete="off">'+
+    '<div class="fin-chips">'+[50000,200000,500000,1000000].map(v=>'<button type="button" class="fb-chip" data-ua="preset" data-v="'+v+'">+'+fmt(v)+'</button>').join('')+'</div>'+
+    '<label class="um-lbl">Комментарий</label>'+
+    '<input id="uaBalReason" maxlength="120" value="'+esc(UA.balReason)+'" placeholder="Необязательно" autocomplete="off">'+
+    '<label class="fb-anon" style="margin:8px 2px 12px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="uaBalNotify"'+(UA.balNotify?' checked':'')+'><span>Уведомить пользователя в боте при начислении</span></label>'+
+    '<div class="ua-bal-acts">'+
+      '<button type="button" class="btn pri" data-ua="grant">Начислить</button>'+
+      '<button type="button" class="btn dan" data-ua="debit">Списать</button>'+
+    '</div>'+
+    '<p class="hint" style="margin:8px 2px 0">Списания администратором и смена тарифов скрыты в кошельке пользователя.</p>'+
+  '</div>';
+}
+function uaManagedInnerHtml(){
+  const m=UA.managed;
+  if(!m.loaded)return skel([220]);
+  const pObj=PROV[m.provider]||PROV.openrouter;
+  const isCustom=!!(pObj&&pObj.custom);
+  const sameProv=m.active&&m.provider===m.origProvider;
+  const hasWorkerSec=typeof isAdminServerProv==='function'&&isAdminServerProv(m.provider);
+  const keyPh=sameProv&&m.hasKey&&!m.useWorkerKey
+    ?('Сохранён ('+(m.keyHint||'••••')+')')
+    :(hasWorkerSec?'Секрет Worker (оставьте пустым)':(isCustom?'если требуется':'Введите API-ключ'));
+  const showWorkerPill=hasWorkerSec&&!m.key.trim()&&(!sameProv||m.useWorkerKey||!m.hasKey);
+  const q=m.filter.trim().toLowerCase();
+  const rows=uaManagedOrdered().map(id=>
+    '<div class="mrow'+(m.on.has(id)?' on':'')+'" data-ua="mtog" data-m="'+esc(id)+'" role="checkbox" aria-checked="'+m.on.has(id)+'"'+(q&&id.toLowerCase().indexOf(q)<0?' hidden':'')+'>'+
+      '<span class="cb">'+ic('check',14)+'</span><span class="mt">'+esc(id)+'</span>'+
+      '<button type="button" class="mx" data-ua="mdel" data-m="'+esc(id)+'" aria-label="Убрать">'+ic('x',14)+'</button>'+
+    '</div>'
+  ).join('');
+  return '<div class="gb ua-sec">'+
+    '<div class="um-grid2">'+
+      '<div><label class="um-lbl">Провайдер</label><select id="uaProv">'+VISIBLE.map(p=>'<option value="'+p.id+'"'+(p.id===m.provider?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></div>'+
+      '<div><label class="um-lbl">Название</label><input id="uaName" maxlength="40" value="'+esc(m.name)+'" placeholder="Необязательно" autocomplete="off"></div>'+
+    '</div>'+
+    '<label class="um-lbl">API-ключ</label>'+
+    (showWorkerPill?'<div class="adm-sec-pill" style="margin:0 0 8px"><i></i><span>Будет использован секрет Worker · ключ можно не вводить</span></div>':'')+
+    '<div class="inw"><input type="password" id="uaKey" value="'+esc(m.key)+'" placeholder="'+esc(keyPh)+'" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="eye" data-ua="eye" aria-label="Показать ключ">'+ic('eye',18)+'</button></div>'+
+    '<label class="um-lbl">Base URL'+(isCustom?' (обязательно)':' (необязательно)')+'</label>'+
+    '<input id="uaBase" value="'+esc(m.base)+'" placeholder="'+esc((pObj&&pObj.base)||'https://example.com/v1')+'" autocomplete="off" autocapitalize="off" spellcheck="false">'+
+    '<div class="um-mhd"><span class="um-lbl" style="margin:0">Модели</span><small id="uaCnt">выбрано '+m.on.size+' из '+m.all.length+'</small></div>'+
+    '<div class="mbox" style="margin-top:0">'+
+      '<div class="mtop">'+
+        '<button type="button" class="btn mload" data-ua="mload" aria-label="Загрузить список моделей">'+ic('download',18)+'</button>'+
+        '<input id="uaNew" placeholder="Своя модель" autocapitalize="off" autocomplete="off" spellcheck="false">'+
+        '<button type="button" class="btn plus" data-ua="madd" aria-label="Добавить модель">'+ic('plus',20)+'</button>'+
+      '</div>'+
+      (m.all.length
+        ?'<div class="mfilter">'+ic('filter',16)+'<input id="uaFilter" value="'+esc(m.filter)+'" size="'+Math.max(6,m.filter.length+1)+'" placeholder="Фильтр" autocapitalize="off" autocomplete="off" spellcheck="false"></div><div class="mlist">'+rows+'</div>'
+        :'<div class="mempty">Список пуст. Нажмите значок загрузки или добавьте модель вручную.</div>')+
+    '</div>'+
+    '<label class="fb-anon um-ntf"><input type="checkbox" id="uaManNotify"'+(UA.manNotify?' checked':'')+'><span>Уведомить пользователя в боте</span></label>'+
+    '<button type="button" class="btn pri cn-b" data-ua="msave">Сохранить подключение</button>'+
+  '</div>';
+}
+function uaTxInnerHtml(){
+  if(!UA.txLoaded)return skel([120]);
+  return renderTxList(UA.tx,{adminDelete:true});
+}
+function renderUaHero(){
+  const el=$('#uaHeroBox');if(el)el.innerHTML=uaHeroHtml();
+  const te=$('#uaTierBox');if(te)te.innerHTML=uaTiersHtml();
+}
+function renderUaManaged(){
+  const el=$('#uaManagedBox');if(el)el.innerHTML=uaManagedInnerHtml();
+}
+function renderUaTx(preserveOpen){
+  const el=$('#uaTxBox');if(!el)return;
+  const openKeys=new Set();
+  if(preserveOpen){
+    el.querySelectorAll('.tx-grp.open .tx-gh .tx-l b').forEach(b=>openKeys.add(b.textContent));
+  }
+  el.innerHTML=uaTxInnerHtml();
+  if(openKeys.size){
+    el.querySelectorAll('.tx-grp').forEach(g=>{
+      const b=g.querySelector('.tx-gh .tx-l b');
+      if(b&&openKeys.has(b.textContent)){
+        g.classList.add('open');
+        const btn=g.querySelector('.tx-gh');if(btn)btn.setAttribute('aria-expanded','true');
+        const det=g.querySelector('.tx-gd');if(det)det.hidden=false;
+      }
+    });
+  }
+}
+function renderUserAdminPage(){
+  const body=$('#uaBody');if(!body)return;
+  const t=$('#uaTitle');
+  const nm=(UA.user&&UA.user.first_name)||UA.name||('ID '+UA.uid);
+  if(t)t.textContent=nm;
+  body.innerHTML=
+    '<div id="uaHeroBox">'+uaHeroHtml()+'</div>'+
+    '<h3>Тариф</h3>'+
+    '<div id="uaTierBox">'+uaTiersHtml()+'</div>'+
+    '<h3>Баланс</h3>'+
+    '<div id="uaBalBox">'+uaBalanceHtml()+'</div>'+
+    '<h3>Системная настройка</h3>'+
+    '<div id="uaManagedBox">'+uaManagedInnerHtml()+'</div>'+
+    '<h3>История операций</h3>'+
+    '<div id="uaTxBox">'+uaTxInnerHtml()+'</div>';
+}
+async function loadUserAdminData(silent){
+  const uid=UA.uid;if(!uid)return;
+  const rb=$('#uaRefresh');
+  if(rb&&!silent)rb.classList.add('spin');
+  try{
+    const [manRes,txRes]=await Promise.all([
+      upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/managed').catch(e=>({_err:e})),
+      upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/tx').catch(e=>({_err:e})),
+      (!silent||!UA.user)?loadFin(true,'users').catch(()=>{}):Promise.resolve()
+    ]);
+    if(UA.uid!==uid)return;
+    const freshU=uaFindUser(uid);
+    if(freshU)UA.user=Object.assign({},freshU);
+    if(manRes&&!manRes._err){
+      const m=UA.managed;
+      m.loaded=true;
+      m.active=!!manRes.active;
+      if(manRes.active){
+        m.provider=manRes.provider||'openrouter';
+        m.origProvider=m.provider;
+        m.hasKey=!!manRes.has_key;
+        m.useWorkerKey=!!manRes.use_worker_key;
+        m.keyHint=manRes.key_hint||'';
+        m.key='';
+        m.base=manRes.base||'';
+        m.origBase=m.base;
+        m.name=manRes.name||'';
+        m.origName=m.name;
+        const curM=Array.isArray(manRes.models)?manRes.models:[];
+        const defM=(PROV[m.provider]&&PROV[m.provider].models)||[];
+        m.all=Array.from(new Set(curM.concat(defM)));
+        m.origAll=m.all.slice();
+        m.on=new Set(curM);
+        m.origOn=new Set(curM);
+      }else{
+        m.provider='openrouter';m.origProvider='';
+        m.hasKey=false;m.useWorkerKey=false;m.keyHint='';m.key='';
+        m.base='';m.origBase='';m.name='';m.origName='';
+        m.all=((PROV.openrouter&&PROV.openrouter.models)||[]).slice();
+        m.origAll=m.all.slice();
+        m.on=new Set();m.origOn=new Set();
+      }
+    }else{
+      UA.managed.loaded=true;
+    }
+    if(txRes&&!txRes._err){
+      UA.tx=Array.isArray(txRes.items)?txRes.items:[];
+      UA.txLoaded=true;
+    }else{
+      UA.txLoaded=true;
+    }
+    const t=$('#uaTitle');
+    if(t&&UA.user&&UA.user.first_name)t.textContent=UA.user.first_name;
+    renderUaHero();
+    renderUaManaged();
+    renderUaTx(false);
+  }catch(err){
+    if(!silent)showError(err,{where:'cloud',title:'Не удалось загрузить настройки пользователя',noNav:true});
+  }finally{
+    if(rb)rb.classList.remove('spin');
+  }
+}
+function openUserAdminPage(uid,name){
+  if(!isAdmin||!uid)return;
+  finSwipeCloseAll();
+  const page=$('#userAdminPage');if(!page)return;
+  UA.uid=String(uid);
+  UA.name=name||('ID '+uid);
+  UA.user=uaFindUser(uid)?Object.assign({},uaFindUser(uid)):{user_id:UA.uid,first_name:UA.name,balance:0,total_granted:0,total_spent:0,unlimited:0,tier:'free',assigned_tier:'free'};
+  UA.tx=[];
+  UA.txLoaded=false;
+  UA.balAmount='200000';
+  UA.balReason='';
+  UA.balNotify=true;
+  UA.manNotify=false;
+  UA.managed={
+    loaded:false,active:false,
+    provider:'openrouter',origProvider:'',
+    key:'',hasKey:false,useWorkerKey:false,keyHint:'',
+    base:'',origBase:'',name:'',origName:'',
+    all:[],origAll:[],on:new Set(),origOn:new Set(),filter:''
+  };
+  if(!page.classList.contains('open')){
+    page.classList.add('open');
+    pushLayer(closeUserAdminPage);
+  }
+  const bd=$('#uaBody');if(bd)bd.scrollTop=0;
+  renderUserAdminPage();
+  loadUserAdminData(false);
+}
+function closeUserAdminPage(){
+  const page=$('#userAdminPage');
+  if(!page||!page.classList.contains('open'))return;
+  page.classList.remove('open');
+  popLayer(closeUserAdminPage);
+}
+(function initUserAdminPage(){
+  const page=$('#userAdminPage');if(!page)return;
+  const back=$('#uaBack'),ref=$('#uaRefresh');
+  if(back){back.innerHTML=ic('back',24);back.addEventListener('click',closeUserAdminPage)}
+  if(ref){ref.innerHTML=ic('refresh',20);ref.addEventListener('click',()=>{hap();loadUserAdminData(false)})}
+  const addCustomModel=()=>{
+    const ni=$('#uaNew'),v=ni?ni.value.trim():'';if(!v)return;
+    const m=UA.managed;
+    if(m.all.indexOf(v)<0)m.all.unshift(v);
+    m.on.add(v);
+    renderUaManaged();hap();
+  };
+  page.addEventListener('change',e=>{
+    const id=e.target.id;
+    if(id==='uaBalNotify'){UA.balNotify=!!e.target.checked;return}
+    if(id==='uaManNotify'){UA.manNotify=!!e.target.checked;return}
+    if(id!=='uaProv')return;
+    const m=UA.managed;
+    m.provider=e.target.value||'openrouter';
+    m.filter='';
+    if(m.active&&m.provider===m.origProvider){
+      m.base=m.origBase;m.name=m.origName;
+      m.all=m.origAll.slice();m.on=new Set(m.origOn);
+    }else{
+      m.base='';m.name='';
+      const defM=(PROV[m.provider]&&PROV[m.provider].models)||[];
+      m.all=defM.slice();m.on=new Set();
+    }
+    renderUaManaged();hap();
+  });
+  page.addEventListener('input',e=>{
+    const id=e.target.id;
+    if(id==='uaBalAmt'){UA.balAmount=e.target.value;return}
+    if(id==='uaBalReason'){UA.balReason=e.target.value;return}
+    if(id==='uaKey'){UA.managed.key=e.target.value;return}
+    if(id==='uaBase'){UA.managed.base=e.target.value;return}
+    if(id==='uaName'){UA.managed.name=e.target.value;return}
+    if(id!=='uaFilter')return;
+    UA.managed.filter=e.target.value;
+    e.target.size=Math.max(6,UA.managed.filter.length+1);
+    const q=UA.managed.filter.trim().toLowerCase();
+    page.querySelectorAll('#uaManagedBox .mrow').forEach(r=>{r.hidden=!!q&&r.dataset.m.toLowerCase().indexOf(q)<0});
+  });
+  page.addEventListener('keydown',e=>{
+    if(e.key==='Enter'&&e.target.id==='uaNew'){e.preventDefault();addCustomModel()}
+  });
+  page.addEventListener('click',async e=>{
+    const tgBtn=e.target.closest('[data-txg]');
+    if(tgBtn&&!e.target.closest('[data-ua]')){toggleTxGroup(tgBtn);return}
+    const b=e.target.closest('[data-ua]');if(!b)return;
+    const a=b.dataset.ua,uid=UA.uid;if(!uid)return;
+    if(a==='preset'){
+      UA.balAmount=String(b.dataset.v||'');
+      const i=$('#uaBalAmt');if(i)i.value=UA.balAmount;
+      hap();return;
+    }
+    if(a==='tier'){
+      const tier=normTier(b.dataset.tier);
+      b.disabled=true;
+      try{
+        const j=await upApi('POST','/admin/finance/users/'+encodeURIComponent(uid)+'/tier',{tier:tier});
+        if(j&&j.credits)uaSyncCredits(j.credits);
+        renderUaHero();
+        upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/tx').then(r=>{
+          if(UA.uid===uid&&r&&Array.isArray(r.items)){UA.tx=r.items;UA.txLoaded=true;renderUaTx(true)}
+        }).catch(()=>{});
+        hap('medium');toast('Тариф обновлён: '+tierLabel(tier));
+      }catch(err){
+        showError(err,{where:'cloud',title:'Не удалось применить тариф',noNav:true});
+      }finally{b.disabled=false}
+      return;
+    }
+    if(a==='grant'||a==='debit'){
+      const isAdd=a==='grant';
+      const rawAmt=Math.abs(parseInt(String(UA.balAmount||'').replace(/\s+/g,''))||0);
+      if(!rawAmt){infoBox('Укажите сумму','Введите количество VEYRA Credits.');return}
+      const delta=isAdd?rawAmt:-rawAmt;
+      const reason=String(UA.balReason||'').trim();
+      const notify=isAdd&&!!UA.balNotify;
+      b.disabled=true;
+      try{
+        const j=await upApi('POST','/admin/finance/users/'+encodeURIComponent(uid)+'/adjust',{amount:delta,reason:reason,notify:notify});
+        if(j&&j.credits)uaSyncCredits(j.credits);
+        FIN.ts.stats=0;loadFin(true,'stats').catch(()=>{});
+        renderUaHero();
+        upApi('GET','/admin/finance/users/'+encodeURIComponent(uid)+'/tx').then(r=>{
+          if(UA.uid===uid&&r&&Array.isArray(r.items)){UA.tx=r.items;UA.txLoaded=true;renderUaTx(true)}
+        }).catch(()=>{});
+        hap('medium');toast(isAdd?'Начислено +'+fmtCr(rawAmt)+' Cr':'Списано −'+fmtCr(rawAmt)+' Cr');
+      }catch(err){
+        showError(err,{where:'cloud',title:'Не удалось изменить баланс',noNav:true});
+      }finally{b.disabled=false}
+      return;
+    }
+    if(a==='eye'){
+      const i=$('#uaKey');if(i)i.type=i.type==='password'?'text':'password';
+      return;
+    }
+    if(a==='mtog'){
+      const id=b.dataset.m,m=UA.managed;
+      if(m.on.has(id))m.on.delete(id);else m.on.add(id);
+      b.classList.toggle('on',m.on.has(id));
+      b.setAttribute('aria-checked',String(m.on.has(id)));
+      uaReorderRows();uaUpdModelCount();hap();
+      return;
+    }
+    if(a==='mdel'){
+      const id=b.dataset.m,m=UA.managed;
+      m.all=m.all.filter(x=>x!==id);m.on.delete(id);
+      const row=b.closest('.mrow');if(row)row.remove();
+      uaUpdModelCount();hap();
+      return;
+    }
+    if(a==='madd'){addCustomModel();return}
+    if(a==='mload'){
+      const m=UA.managed,pObj=PROV[m.provider];
+      const sameProv=m.active&&m.provider===m.origProvider;
+      const keyVal=m.key.trim(),baseVal=m.base.trim();
+      const hasWorkerSec=typeof isAdminServerProv==='function'&&isAdminServerProv(m.provider);
+      if(pObj&&pObj.custom&&!/^https:\/\//i.test(baseVal)){infoBox('Укажите Base URL','Для endpoint укажите адрес сервиса, начинающийся с https://');return}
+      if(!keyVal&&!(sameProv&&m.hasKey)&&!hasWorkerSec&&!(pObj&&pObj.custom)){infoBox('Введите API-ключ','Укажите API-ключ выбранного провайдера, чтобы загрузить список моделей.');return}
+      b.disabled=true;b.innerHTML=ic('refresh',18);b.classList.add('spin');
+      try{
+        const j=await upApi('POST','/admin/finance/users/'+encodeURIComponent(uid)+'/managed/models',{provider:m.provider,key:keyVal,base:baseVal});
+        const loaded=Array.isArray(j.models)?j.models:[];
+        const extra=m.all.filter(x=>loaded.indexOf(x)<0);
+        m.all=Array.from(m.on).concat(loaded.filter(x=>!m.on.has(x)),extra.filter(x=>!m.on.has(x)));
+        renderUaManaged();toast('Загружено моделей: '+loaded.length);
+      }catch(err){
+        b.disabled=false;b.classList.remove('spin');b.innerHTML=ic('download',18);
+        showError(err,{where:'cloud',title:'Не удалось загрузить модели',noNav:true});
+      }
+      return;
+    }
+    if(a==='msave'){
+      const m=UA.managed,pObj=PROV[m.provider];
+      const sameProv=m.active&&m.provider===m.origProvider;
+      const keyVal=m.key.trim(),baseVal=m.base.trim(),nameVal=m.name.trim();
+      const hasWorkerSec=typeof isAdminServerProv==='function'&&isAdminServerProv(m.provider);
+      if(pObj&&pObj.custom&&!/^https:\/\//i.test(baseVal)){infoBox('Укажите Base URL','Для endpoint укажите адрес сервиса, начинающийся с https://');return}
+      if(!keyVal&&!(sameProv&&m.hasKey)&&!hasWorkerSec&&!(pObj&&pObj.custom)){infoBox('Введите API-ключ','Чтобы сменить провайдера или подключить его впервые, вставьте API-ключ.');return}
+      const models=uaManagedOrdered().filter(x=>m.on.has(x));
+      if(!models.length){infoBox('Выберите модели','Отметьте галочкой хотя бы одну модель, чтобы пользователь мог продолжать общение.');return}
+      b.disabled=true;b.textContent='Сохранение…';
+      try{
+        const j=await upApi('PUT','/admin/finance/users/'+encodeURIComponent(uid)+'/managed',{
+          provider:m.provider,key:keyVal,base:baseVal,name:nameVal,models:models,notify:!!UA.manNotify
+        });
+        m.active=true;m.origProvider=m.provider;m.key='';
+        m.hasKey=!!(j&&j.has_key);m.useWorkerKey=!!(j&&j.use_worker_key);m.keyHint=(j&&j.key_hint)||'';
+        m.origBase=m.base;m.origName=m.name;m.origAll=m.all.slice();m.origOn=new Set(models);
+        if(UA.user)UA.user.has_managed=1;
+        const uItem=uaFindUser(uid);if(uItem){uItem.has_managed=1;renderFinUsers()}
+        renderUaHero();renderUaManaged();
+        hap('medium');toast('Подключение сохранено ('+models.length+' мод.)');
+        if(user&&String(user.id)===uid){syncManaged().then(()=>{save();renderTop()}).catch(()=>{})}
+      }catch(err){
+        b.disabled=false;b.textContent='Сохранить подключение';
+        showError(err,{where:'cloud',title:'Не удалось сохранить настройки',noNav:true});
+      }
+      return;
+    }
+    if(a==='deltx'){
+      const txId=b.dataset.txid;if(!txId)return;
+      const ok=await dialog({
+        title:'Удалить запись из истории?',
+        text:'Эта запись будет удалена из истории операций пользователя. Текущий баланс при этом не изменится.',
+        ok:'Удалить',
+        danger:true
+      });
+      if(!ok)return;
+      b.disabled=true;
+      try{
+        await upApi('DELETE','/admin/finance/users/'+encodeURIComponent(uid)+'/tx/'+encodeURIComponent(txId));
+        UA.tx=(UA.tx||[]).filter(x=>String(x.id)!==String(txId));
+        renderUaTx(true);
+        if(user&&String(user.id)===uid){WAL.ts=0;loadWallet(true).catch(()=>{})}
+        hap('medium');toast('Запись удалена');
+      }catch(err){
+        b.disabled=false;
+        showError(err,{where:'cloud',title:'Не удалось удалить запись',noNav:true});
+      }
+    }
+  });
+})();
+

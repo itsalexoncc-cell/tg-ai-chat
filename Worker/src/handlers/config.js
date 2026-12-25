@@ -3,6 +3,7 @@ import {
   SYSTEM_PROMPT_KEY,
   SYSTEM_PROMPT_MAX
 } from "../config/constants.js";
+import { getConfiguredAdminProviders, getSecretStatusMap } from "../config/secrets.js";
 import { authUser } from "../core/auth.js";
 import { logErr, readJson, response } from "../core/http.js";
 import { ensureSchema } from "../db/schema.js";
@@ -25,7 +26,7 @@ export async function handleConfig(request, env, url) {
       const [row, seasonalTheme, voice] = await Promise.all([
         env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(SYSTEM_PROMPT_KEY).first(),
         getActiveSeasonalTheme(env),
-        getVoicePublicStatus(env)
+        getVoicePublicStatus(env, a.isAdmin)
       ]);
       const out = { system_prompt: row ? row.value : null, seasonal_theme: seasonalTheme, voice, admin: a.isAdmin };
       if (a.isAdmin) {
@@ -34,6 +35,8 @@ export async function handleConfig(request, env, url) {
         ).first();
         out.unread_feedback = fb ? Number(fb.n) || 0 : 0;
         out.admin_notify = await getAdminNotify(env);
+        out.admin_providers = getConfiguredAdminProviders(env);
+        out.admin_secrets = getSecretStatusMap(env);
       }
       return response(out);
     }

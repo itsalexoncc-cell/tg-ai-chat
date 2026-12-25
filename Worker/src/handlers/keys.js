@@ -1,3 +1,4 @@
+import { hasProviderSecret } from "../config/secrets.js";
 import { authUser } from "../core/auth.js";
 import { decryptKey, encryptKey } from "../core/crypto.js";
 import { logErr, readJson, response, validProvider } from "../core/http.js";
@@ -18,6 +19,8 @@ export async function handleKeys(request, env, url) {
         ).bind(userId).all();
         const keys = {};
         await Promise.all((results || []).map(async row => {
+          // Секреты Worker для админа никогда не передаются на клиент
+          if (a.isAdmin && hasProviderSecret(env, row.provider)) return;
           try {
             keys[row.provider] = await decryptKey(row.encrypted_key, row.iv, env.ENCRYPTION_SECRET);
           } catch {}
@@ -27,6 +30,10 @@ export async function handleKeys(request, env, url) {
 
       if (!validProvider(provider)) {
         return response({ error: "Invalid provider" }, 400);
+      }
+
+      if (a.isAdmin && hasProviderSecret(env, provider)) {
+        return response({ key: null, server_secret: true });
       }
 
       const row = await env.DB.prepare(
@@ -53,6 +60,10 @@ export async function handleKeys(request, env, url) {
 
       if (!validProvider(selectedProvider)) {
         return response({ error: "Invalid provider" }, 400);
+      }
+
+      if (a.isAdmin && hasProviderSecret(env, selectedProvider)) {
+        return response({ error: "Для этого провайдера у администратора используется серверный секрет Worker" }, 400);
       }
 
       if (typeof apiKey !== "string" || apiKey.length < 1 || apiKey.length > 10000) {

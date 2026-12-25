@@ -390,12 +390,19 @@ function qModelAdd(){
 }
 async function qLoadModels(){
   const pid=$('#qProv').value,p=PROV[pid],key=$('#qKey').value.trim();
+  const useAdminSec=!key&&isAdminServerProv(pid);
   const base=($('#qBase').value.trim()||p.base).replace(/\/+$/,'');
-  if(!base){infoBox('Сначала укажите адрес','Заполните поле Base URL, а затем загрузите список моделей.');return}
-  if(!key&&!p.custom){infoBox('Сначала введите ключ','Вставьте API-ключ, а затем загрузите список моделей.');return}
+  if(!useAdminSec&&!base){infoBox('Сначала укажите адрес','Заполните поле Base URL, а затем загрузите список моделей.');return}
+  if(!useAdminSec&&!key&&!p.custom){infoBox('Сначала введите ключ','Вставьте API-ключ, а затем загрузите список моделей.');return}
   try{
     let list=[];
-    if(p.type==='oai'){
+    if(useAdminSec){
+      const r=await managedFetch('models','',undefined,undefined,'',pid);
+      if(!r.ok)throw await apiErr(r);const j=await r.json();
+      list=p.type==='gemini'
+        ?(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).indexOf('generateContent')>=0).map(m=>m.name.replace(/^models\//,''))
+        :(j.data||[]).map(m=>m.id);
+    }else if(p.type==='oai'){
       const r=await fetch(base+'/models',{headers:key?{Authorization:'Bearer '+key}:{}});
       if(!r.ok)throw await apiErr(r);const j=await r.json();list=(j.data||[]).map(m=>m.id);
     }else if(p.type==='anthropic'){
@@ -706,8 +713,10 @@ $('#fbPageBody').addEventListener('change',e=>{if(e.target.id==='qProv'){QM.all=
 $('#fbPage').addEventListener('click',async e=>{
   const fbFin=e.target.closest('[data-fin]');
   if(fbFin){
+    if(typeof finSwipeJustDragged==='function'&&finSwipeJustDragged())return;
     const fa=fbFin.dataset.fin;
-    if(fa==='adj')openAdjustDialog(fbFin.dataset.uid,fbFin.dataset.nm,+fbFin.dataset.dir,fbFin.dataset.inf==='1');
+    if(fa==='usettings'&&typeof openUserAdminPage==='function')openUserAdminPage(fbFin.dataset.uid,fbFin.dataset.nm);
+    else if(fa==='adj')openAdjustDialog(fbFin.dataset.uid,fbFin.dataset.nm,+fbFin.dataset.dir,fbFin.dataset.inf==='1');
     else if(fa==='adjbyid')openAdjustDialog('','Пользователь по ID',1,false);
     else if(fa==='utx')openUserTxModal(fbFin.dataset.uid,fbFin.dataset.nm);
     else if(fa==='umodels')openUserModelsModal(fbFin.dataset.uid,fbFin.dataset.nm);

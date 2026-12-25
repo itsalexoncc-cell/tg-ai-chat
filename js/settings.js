@@ -123,7 +123,7 @@ document.addEventListener('touchend',e=>{
   const t=e.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy;
   if(Math.abs(dy)>70||Date.now()-st>700)return;
   if(V.open)return;
-  if(!dOpen&&!bootVisible()&&!$('#settings').classList.contains('open')&&!$('#upd').classList.contains('open')&&!$('#fbPage').classList.contains('open')&&!$('#wallet').classList.contains('open')&&!$('#finPage').classList.contains('open')&&!popOpen&&sx<44&&dx>70)openDrawer();
+  if(!dOpen&&!bootVisible()&&!$('#settings').classList.contains('open')&&!$('#upd').classList.contains('open')&&!$('#fbPage').classList.contains('open')&&!$('#wallet').classList.contains('open')&&!$('#finPage').classList.contains('open')&&!$('#userAdminPage').classList.contains('open')&&!$('#voicePage').classList.contains('open')&&!$('#relPage').classList.contains('open')&&!popOpen&&sx<44&&dx>70)openDrawer();
   else if(dOpen&&dx<-70)closeDrawer();
 },{passive:true});
 
@@ -382,6 +382,12 @@ function modelsHtml(p){
 /* тело карточки провайдера: поля ключа, адрес, список моделей */
 function pvBodyHtml(p){
   const c=S.providers[p.id];
+  if(isAdminServerProv(p.id)){
+    return '<div class="pvb">'+
+      '<div class="adm-sec-pill"><i></i><span>Используется секрет Cloudflare Worker · ключ не хранится в браузере</span></div>'+
+      modelsHtml(p)+
+      '<div class="btns"><button class="btn ghost sm" data-act="resetu">Сбросить счётчик</button></div></div>';
+  }
   return '<div class="pvb">'+
     (p.custom?'<label>Название (необязательно)</label><input data-f="name" maxlength="40" autocomplete="off" placeholder="Например: Together AI" value="'+esc(c.name||'')+'">':'')+
     '<div class="kl"><div class="kf"><label>API ключ</label><div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="'+(p.custom?'если требуется':'sk-…')+'"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div></div>'+
@@ -548,6 +554,7 @@ onSet('click',async e=>{
 });
 
 async function fetchBal(pid,silent){
+  if(isAdminServerProv(pid))return;
   const p=PROV[pid],c=S.providers[pid];if(!c.key||!p.balance)return;
   const base=(c.base||p.base).replace(/\/+$/,''),H={Authorization:'Bearer '+c.key};
   try{
@@ -571,13 +578,13 @@ async function fetchBal(pid,silent){
   renderUsage();
 }
 async function loadModels(pid){
-  const p=provOf(pid),c=S.providers[pid],mg=pid==='managed';
+  const p=provOf(pid),c=S.providers[pid],mg=pid==='managed',useProxy=mg||isAdminServerProv(pid),proxyProv=mg?'':pid;
   if(!isAvail(pid)){infoBox('Сначала подключите сервис',p.custom?'Укажите адрес сервиса (Base URL), а затем загрузите список моделей.':'Вставьте API-ключ, а затем загрузите список моделей.');return}
-  const base=mg?'':(c.base||p.base).replace(/\/+$/,'');
+  const base=useProxy?'':(c.base||p.base).replace(/\/+$/,'');
   try{
     let list=[];
-    if(mg){
-      const r=await managedFetch('models');
+    if(useProxy){
+      const r=await managedFetch('models','',undefined,undefined,'',proxyProv);
       if(!r.ok)throw await apiErr(r);const j=await r.json();
       list=p.type==='gemini'
         ?(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).indexOf('generateContent')>=0).map(m=>m.name.replace(/^models\//,''))
@@ -613,12 +620,14 @@ const WAL={
   openTier:'pro',
   tierTokens:{basic:TIER_DEFAULT_TOKENS,pro:TIER_DEFAULT_TOKENS,ultra:TIER_DEFAULT_TOKENS}
 };
+const HIDDEN_USER_TX=new Set(['admin_debit','admin_tier','admin_unlimited','admin_limited']);
 const TX_LBL={
   grant:'Промокод / бонус',
   purchase:'Покупка (Telegram Stars)',
   admin_grant:'Начисление админом',
   admin_debit:'Списание админом',
-  admin_unlimited:'Безлимитный доступ (∞)',
+  admin_tier:'Смена тарифа',
+  admin_unlimited:'Тариф Бесконечность (∞)',
   admin_limited:'Снятие безлимита',
   spend:'Запрос к ИИ'
 };
@@ -627,12 +636,16 @@ function txDesc(tx){
   if(tx.type==='spend'){
     const m=meta.model?String(meta.model).split('/').pop():'Модель';
     const io=(meta.in||meta.out)?(' · '+fmt(meta.in||0)+' / '+fmt(meta.out||0)+' ток.'):'';
-    return {t:m,s:fbDate(tx.created_at)+io};
+    return {t:m,s:fbDate(tx.created_at)+io+(meta.free?' · Free':'')};
   }
   if(tx.type==='purchase'){
-    const tObj=meta.tier?TIERS.find(x=>x.id===normTier(meta.tier)):null;
+    const tObj=meta.tier?TIERS.find(x=>x.id===normPaidTier(meta.tier)):null;
     const tPart=tObj?(' · '+tObj.title):'';
     return {t:TX_LBL[tx.type]+tPart+(meta.stars?' ('+meta.stars+' ★)':''),s:fbDate(tx.created_at)};
+  }
+  if(tx.type==='admin_tier'){
+    const tLbl=meta.tier?tierLabel(meta.tier):'';
+    return {t:'Тариф'+(tLbl?' → '+tLbl:''),s:fbDate(tx.created_at)+(meta.reason?' · '+meta.reason:'')};
   }
   if(tx.type==='grant'&&meta.code){
     return {t:'Промокод '+meta.code,s:fbDate(tx.created_at)};
@@ -648,10 +661,14 @@ function toggleTxGroup(btn){
   if(det)det.hidden=!open;
   hap();
 }
-function renderTxList(list){
-  if(!list||!list.length)return '<div class="hint" style="text-align:center;padding:18px 8px">Операций пока нет.</div>';
+function renderTxList(list,opts){
+  const adminDel=!!(opts&&opts.adminDelete);
+  const src=Array.isArray(list)
+    ?(adminDel?list:list.filter(tx=>tx&&!HIDDEN_USER_TX.has(tx.type)&&!(tx.type==='admin_grant'&&Number(tx.amount)<0)))
+    :[];
+  if(!src.length)return '<div class="hint" style="text-align:center;padding:18px 8px">Операций пока нет.</div>';
   const rows=[],groups=new Map();
-  list.forEach(tx=>{
+  src.forEach(tx=>{
     if(tx.type==='spend'){
       let meta={};try{meta=JSON.parse(tx.meta||'{}')||{}}catch(e){}
       const fullM=meta.model?String(meta.model):'Модель';
@@ -667,7 +684,7 @@ function renderTxList(list){
       const vCr=(Number(meta.voice_stt)||0)+(Number(meta.voice_tts)||0);
       g.credits+=amt;g.inTok+=inT;g.outTok+=outT;g.count++;
       if((Number(tx.created_at)||0)>g.ts)g.ts=Number(tx.created_at)||0;
-      g.items.push({amt:amt,inTok:inT,outTok:outT,vCr:vCr,bal:tx.balance_after,ts:tx.created_at});
+      g.items.push({id:tx.id,amt:amt,inTok:inT,outTok:outT,vCr:vCr,free:!!meta.free,bal:tx.balance_after,ts:tx.created_at});
     }else{
       rows.push({kind:'tx',tx:tx,ts:Number(tx.created_at)||0});
     }
@@ -681,10 +698,12 @@ function renderTxList(list){
         const ioParts=[];
         if(it.inTok||it.outTok)ioParts.push(fmt(it.inTok)+' / '+fmt(it.outTok)+' ток.');
         if(it.vCr>0)ioParts.push('голос +'+fmtCr(it.vCr));
+        if(it.free)ioParts.push('Free');
         const io=ioParts.join(' · ');
         const balTxt=Number(it.bal)<0?'∞':fmtCr(it.bal);
+        const delBtn=adminDel&&it.id?'<button type="button" class="tx-del sm" data-ua="deltx" data-txid="'+esc(it.id)+'" aria-label="Удалить запись">'+ic('trash',13)+'</button>':'';
         return '<div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+(io?'<small>'+esc(io)+'</small>':'')+'</div>'+
-          '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></div></div>';
+          '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></div>'+delBtn+'</div>';
       }).join('');
       return '<div class="tx-grp">'+
         '<button class="tx-gh" data-txg aria-expanded="false">'+
@@ -697,17 +716,24 @@ function renderTxList(list){
     }
     const tx=r.tx,d=txDesc(tx),amt=Number(tx.amount)||0,pos=amt>=0;
     const balTxt=Number(tx.balance_after)<0?'∞':fmtCr(tx.balance_after);
+    const delBtn=adminDel&&tx.id?'<button type="button" class="tx-del" data-ua="deltx" data-txid="'+esc(tx.id)+'" aria-label="Удалить запись">'+ic('trash',14)+'</button>':'';
+    if(tx.type==='admin_tier'){
+      let meta={};try{meta=JSON.parse(tx.meta||'{}')||{}}catch(e){}
+      const tk=normTier(meta.tier||'basic');
+      return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
+        '<div class="tx-r">'+tierBadgeHtml(tk,'sz-xs')+'<small>Остаток: '+balTxt+'</small></div>'+delBtn+'</div>';
+    }
     if(tx.type==='admin_unlimited'){
       return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
-        '<div class="tx-r"><b class="pos" style="font-size:19px;line-height:1">∞</b><small>Без ограничений</small></div></div>';
+        '<div class="tx-r"><b class="pos" style="font-size:19px;line-height:1">∞</b><small>Без ограничений</small></div>'+delBtn+'</div>';
     }
     if(tx.type==='admin_limited'){
       return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
-        '<div class="tx-r"><b class="neg">Лимит</b><small>Остаток: '+balTxt+'</small></div></div>';
+        '<div class="tx-r"><b class="neg">Лимит</b><small>Остаток: '+balTxt+'</small></div>'+delBtn+'</div>';
     }
     return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
       '<div class="tx-r"><b class="'+(pos?'pos':'neg')+'">'+(pos?'+':'−')+fmtCr(Math.abs(amt))+'</b>'+
-      '<small>Остаток: '+balTxt+'</small></div></div>';
+      '<small>Остаток: '+balTxt+'</small></div>'+delBtn+'</div>';
   }).join('')+'</div>';
 }
 async function resetManagedConn(btn){
@@ -734,7 +760,7 @@ async function resetManagedConn(btn){
   }
 }
 function renderTierAccordion(preview){
-  const openTier=preview?'pro':normTier(WAL.openTier||'pro');
+  const openTier=preview?'pro':normPaidTier(WAL.openTier||'pro');
   return '<div class="tier-list'+(preview?' preview':'')+'">'+TIERS.map(t=>{
     const isOpen=t.id===openTier;
     const tok=preview?TIER_DEFAULT_TOKENS:(WAL.tierTokens[t.id]||TIER_DEFAULT_TOKENS);
@@ -771,11 +797,25 @@ function renderTierAccordion(preview){
 function renderWallet(){
   const el=$('#walBody');if(!el)return;
   const d=WAL.data,c=S.providers.managed;
-  const cr=d||c.credits||{balance:0,total_granted:0,total_spent:0,unlimited:false,tier:'basic'};
-  const isInf=!!cr.unlimited;
-  const activeTier=normTier(cr.tier||getActiveTier());
+  const cr=d||c.credits||{balance:0,total_granted:0,total_spent:0,unlimited:false,tier:'free'};
+  const activeTier=normTier(cr.unlimited?'infinity':(cr.tier||getActiveTier()));
+  const isInf=!!cr.unlimited||activeTier==='infinity';
   const bal=Math.max(0,Number(cr.balance)||0),gr=Math.max(bal,Number(cr.total_granted)||0);
+  const freeActive=!isInf&&(!!cr.free_active||activeTier==='free'||bal<=0);
+  const freeDayLim=Number(cr.free_daily_limit)||FREE_DAILY_LIMIT;
+  const freeWeekLim=Number(cr.free_weekly_limit)||FREE_WEEKLY_LIMIT;
+  const freeDayRem=cr.free_daily_remaining!=null?Math.max(0,Number(cr.free_daily_remaining)||0):freeDayLim;
+  const freeWeekRem=cr.free_weekly_remaining!=null?Math.max(0,Number(cr.free_weekly_remaining)||0):freeWeekLim;
+  const freeExhausted=freeActive&&(freeDayRem<=0||freeWeekRem<=0);
   const pc=isInf?100:(gr>0?Math.min(100,bal/gr*100):0);
+
+  const freeBoxHtml=freeActive
+    ?'<div class="wal-free-box">'+
+        '<div class="wal-free-row"><span>Лимит Free на сегодня</span><b>'+fmtCr(freeDayRem)+' / '+fmtCr(freeDayLim)+'</b></div>'+
+        '<div class="wal-free-row"><span>Лимит Free на неделю</span><b>'+fmtCr(freeWeekRem)+' / '+fmtCr(freeWeekLim)+'</b></div>'+
+      '</div>'+
+      (freeExhausted?'<div class="wal-zero">Лимит тарифа Free исчерпан — пополните баланс или дождитесь обновления лимита.</div>':'')
+    :'';
 
   const quickHtml=
     '<h3>Быстрая настройка</h3><div class="gb"><label>Промокод или ссылка</label>'+
@@ -791,15 +831,15 @@ function renderWallet(){
       (!isInf?'<div class="wal-hero-tier">'+tierBadgeHtml(activeTier,'sz-hero')+'</div>':'')+
       '<div class="wal-lbl">Текущий баланс</div>'+
       '<div class="wal-num'+(isInf?' inf':'')+'">'+(isInf?'∞':fmtCr(bal))+'</div>'+
-      '<div class="wal-unit">'+(isInf?'VEYRA Credits · Безлимит':'VEYRA Credits')+'</div>'+
+      '<div class="wal-unit">'+(isInf?'VEYRA Credits · Бесконечность':'VEYRA Credits')+'</div>'+
       '<div class="wal-sub"><span>'+(isInf?'Лимит: без ограничений':'Начислено: '+fmtCr(cr.total_granted))+'</span><span>Потрачено: '+fmtCr(cr.total_spent)+'</span></div>'+
       (isInf||gr>0?'<div class="bar" style="margin-top:12px"><i class="'+(!isInf&&(pc<15||bal<=0)?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>':'')+
-      (!isInf&&bal<=0?'<div class="wal-zero">На балансе 0 кредитов — пополните баланс или примените промокод, чтобы отправлять запросы.</div>':'')+
+      freeBoxHtml+
     '</div>'+
     '<h3>Пополнить через Telegram Stars</h3>'+renderTierAccordion(false)+
     '<p class="hint">Кредиты зачисляются автоматически сразу после подтверждения оплаты в Telegram Stars.</p>'+
     quickHtml+
-    '<h3 id="walHistHead">История операций</h3>'+(WAL.loading&&!d?'<div class="hint" style="text-align:center">Загрузка истории…</div>':renderTxList(d&&d.transactions));
+    '<h3 id="walHistHead">История операций</h3>'+(WAL.loading&&!d?'<div class="hint" style="text-align:center">Загрузка истории…</div>':renderTxList(d&&d.transactions,{adminDelete:false}));
 
   if(WAL.scrollHist){
     WAL.scrollHist=false;
@@ -818,7 +858,22 @@ async function loadWallet(silent){
     try{
       const j=await cloudJson('GET','/credits');
       WAL.data=j;WAL.ts=Date.now();
-      S.providers.managed.credits={enabled:j.enabled,unlimited:!!j.unlimited,tier:normTier(j.tier),balance:j.balance,reserved:j.reserved,available:j.available,total_granted:j.total_granted,total_spent:j.total_spent};
+      S.providers.managed.credits={
+        enabled:j.enabled,
+        unlimited:!!j.unlimited,
+        tier:normTier(j.unlimited?'infinity':j.tier),
+        assigned_tier:normTier(j.assigned_tier||j.tier),
+        free_active:!!j.free_active,
+        free_daily_limit:Number(j.free_daily_limit)||FREE_DAILY_LIMIT,
+        free_weekly_limit:Number(j.free_weekly_limit)||FREE_WEEKLY_LIMIT,
+        free_daily_remaining:j.free_daily_remaining!=null?Number(j.free_daily_remaining):FREE_DAILY_LIMIT,
+        free_weekly_remaining:j.free_weekly_remaining!=null?Number(j.free_weekly_remaining):FREE_WEEKLY_LIMIT,
+        balance:j.balance,
+        reserved:j.reserved,
+        available:j.available,
+        total_granted:j.total_granted,
+        total_spent:j.total_spent
+      };
       if(Array.isArray(j.packages))S.walMeta={packages:j.packages};
       save();renderUsageSafe();syncDrawerWal();
     }catch(e){
@@ -883,13 +938,13 @@ async function processInvoice(payload,btn){
   if(btn)btn.disabled=false;
 }
 async function buyTier(tier,tokens,stars,btn){
-  await processInvoice({tier:normTier(tier),tokens:Number(tokens),stars:Number(stars)},btn);
+  await processInvoice({tier:normPaidTier(tier),tokens:Number(tokens),stars:Number(stars)},btn);
 }
 async function buyPackage(pkgId,btn){
   await processInvoice({package_id:pkgId},btn);
 }
 function setOpenTier(tierId){
-  const next=normTier(tierId);
+  const next=normPaidTier(tierId);
   if(WAL.openTier===next)return;
   WAL.openTier=next;
   const host=$('#walBody');
@@ -903,7 +958,7 @@ function setOpenTier(tierId){
   hap('light');
 }
 function syncTierSlider(input){
-  const tier=normTier(input.dataset.tierRange);
+  const tier=normPaidTier(input.dataset.tierRange);
   const prev=WAL.tierTokens[tier];
   const offer=calcTierOffer(tier,input.value);
   WAL.tierTokens[tier]=offer.tokens;
@@ -939,7 +994,7 @@ $('#walBody').addEventListener('click',async e=>{
   const a=b.dataset.w;
   if(a==='tier'){setOpenTier(b.dataset.tier)}
   else if(a==='buytier'){
-    const t=normTier(b.dataset.tier);
+    const t=normPaidTier(b.dataset.tier);
     const offer=calcTierOffer(t,WAL.tierTokens[t]);
     await buyTier(offer.tier,offer.tokens,offer.stars,b);
   }

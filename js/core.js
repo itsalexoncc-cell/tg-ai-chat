@@ -12,18 +12,31 @@ const TIER_MAX_TOKENS=5000000;
 const TIER_STEP_TOKENS=50000;
 const TIER_DEFAULT_TOKENS=1000000;
 const TIER_MAX_DISCOUNT=0.10;
+const FREE_DAILY_LIMIT=5000;
+const FREE_WEEKLY_LIMIT=15000;
 const TIERS=[
   {id:'basic',title:'Basic',desc:'Базовые модели',baseRate:6,minStars:24},
   {id:'pro',title:'Pro',desc:'Быстрые и стабильные модели',baseRate:15,minStars:60,badge:'Популярный'},
   {id:'ultra',title:'Ultra',desc:'Флагманские модели',baseRate:60,minStars:240}
 ];
+const ALL_TIERS=[
+  {id:'free',title:'Free',desc:'5 000 / день · 15 000 / нед.'},
+  {id:'basic',title:'Basic',desc:'Базовые модели'},
+  {id:'pro',title:'Pro',desc:'Быстрые и стабильные модели'},
+  {id:'ultra',title:'Ultra',desc:'Флагманские модели'},
+  {id:'infinity',title:'Бесконечность',desc:'Без ограничений',adminOnly:true}
+];
 const STAR_SVG='<svg class="tg-star" viewBox="0 0 24 24" aria-hidden="true"><path fill="#F5A800" d="M12 2.4c.55 0 1.05.31 1.29.81l2.33 4.86 5.34.72c.55.07 1.01.45 1.18.98.17.53.02 1.11-.39 1.49l-3.9 3.72.97 5.31c.1.55-.13 1.11-.58 1.43-.45.33-1.05.37-1.54.1L12 19.25l-4.7 2.57c-.49.27-1.09.23-1.54-.1-.45-.32-.68-.88-.58-1.43l.97-5.31-3.9-3.72c-.41-.38-.56-.96-.39-1.49.17-.53.63-.91 1.18-.98l5.34-.72 2.33-4.86c.24-.5.74-.81 1.29-.81Z"/><path fill="#FFE15A" d="M12 2.4c.55 0 1.05.31 1.29.81l2.33 4.86 5.34.72c.55.07 1.01.45 1.18.98.06.2.08.4.05.6-.44-.12-1.85-.28-4.55.34-4.18.96-6.95 3.12-8.88 5.29l-.97 5.31c-.07.37.02.74.22 1.04-.44-.08-.84-.36-1.02-.81-.09-.23-.12-.48-.07-.74l.97-5.31-3.9-3.72c-.41-.38-.56-.96-.39-1.49.17-.53.63-.91 1.18-.98l5.34-.72 2.33-4.86c.24-.5.74-.81 1.29-.81Z" opacity=".62"/></svg>';
 function normTier(t){
+  const k=String(t||'basic').trim().toLowerCase();
+  return k==='free'||k==='basic'||k==='pro'||k==='ultra'||k==='infinity'?k:'basic';
+}
+function normPaidTier(t){
   const k=String(t||'basic').trim().toLowerCase();
   return k==='pro'||k==='ultra'?k:'basic';
 }
 function calcTierOffer(tierId,rawTokens){
-  const t=TIERS.find(x=>x.id===normTier(tierId))||TIERS[1];
+  const t=TIERS.find(x=>x.id===normPaidTier(tierId))||TIERS[1];
   const n=Number(rawTokens);
   const clamped=Math.max(TIER_MIN_TOKENS,Math.min(TIER_MAX_TOKENS,Math.round((Number.isFinite(n)?n:TIER_DEFAULT_TOKENS)/TIER_STEP_TOKENS)*TIER_STEP_TOKENS));
   const steps=clamped/TIER_STEP_TOKENS;
@@ -35,17 +48,34 @@ function calcTierOffer(tierId,rawTokens){
 }
 function getActiveTier(){
   try{
-    if(typeof WAL==='object'&&WAL&&WAL.data&&WAL.data.tier)return normTier(WAL.data.tier);
-    if(typeof S==='object'&&S&&S.providers&&S.providers.managed&&S.providers.managed.credits&&S.providers.managed.credits.tier){
-      return normTier(S.providers.managed.credits.tier);
+    if(typeof isAdmin!=='undefined'&&isAdmin)return 'infinity';
+    if(typeof WAL==='object'&&WAL&&WAL.data){
+      if(WAL.data.unlimited||WAL.data.tier==='infinity')return 'infinity';
+      if(WAL.data.tier)return normTier(WAL.data.tier);
+    }
+    if(typeof S==='object'&&S&&S.providers&&S.providers.managed&&S.providers.managed.credits){
+      const cr=S.providers.managed.credits;
+      if(cr.unlimited||cr.tier==='infinity')return 'infinity';
+      if(cr.tier)return normTier(cr.tier);
     }
   }catch(e){}
   return 'basic';
 }
+function tierLabel(tier){
+  const k=normTier(tier);
+  const o=ALL_TIERS.find(x=>x.id===k);
+  return o?o.title:'Basic';
+}
 function tierBadgeHtml(tier,cls){
   const k=normTier(tier);
-  const label=k==='ultra'?'Ultra':(k==='pro'?'Pro':'Basic');
   const extra=cls?(' '+cls):'';
+  if(k==='infinity'){
+    return infinityBadgeHtml(cls);
+  }
+  if(k==='free'){
+    return '<span class="tier-word tier-free'+extra+'">Free</span>';
+  }
+  const label=k==='ultra'?'Ultra':(k==='pro'?'Pro':'Basic');
   if(k==='basic'){
     return '<span class="tier-word tier-basic'+extra+'">'+label+'</span>';
   }
@@ -68,7 +98,7 @@ function tierBadgeHtml(tier,cls){
 const INF_SVG='<svg class="inf-svg" viewBox="0 0 36 18" fill="none" aria-hidden="true"><path d="M9.5 14.2C6.4 14.2 4 11.9 4 9s2.4-5.2 5.5-5.2c3.2 0 5.7 2.5 8.5 5.2 2.8 2.7 5.3 5.2 8.5 5.2 3.1 0 5.5-2.3 5.5-5.2S29.6 3.8 26.5 3.8c-3.2 0-5.7 2.5-8.5 5.2-2.8 2.7-5.3 5.2-8.5 5.2Z" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function infinityBadgeHtml(cls){
   const extra=cls?(' '+cls):'';
-  return '<span class="tier-word tier-bh'+extra+'" aria-label="Безлимит">'+
+  return '<span class="tier-word tier-bh'+extra+'" aria-label="Бесконечность">'+
     '<span class="bh-shape-glow" aria-hidden="true">'+INF_SVG+'</span>'+
     '<span class="bh-core">'+INF_SVG+'</span>'+
   '</span>';
@@ -185,6 +215,7 @@ const APP_LINK='https://t.me/Ghataimodel_bot';   // если у Mini App ест�
 /* Базовый промпт: добавляется к каждому запросу у всех пользователей. Свой промпт из настроек дописывается после него. */
 const DEFAULT_SYSTEM='';   // по умолчанию базового промпта нет; его задаёт администратор на сервере
 let remoteSystem=null,isAdmin=false,unreadFeedback=0;   // базовый промпт с сервера, признак администратора и число новых отзывов
+let adminProviders=[],adminSecrets={};   // провайдеры с настроенными секретами Worker для админа (только ID, без ключей)
 let adminNotify={req:true,rev:true};
 let serverVoice={enabled:false,stt:false,tts:false,stt_label:'',tts_label:'',stt_credits:0,tts_per_100_credits:0};
 let voiceMode=false;
@@ -208,14 +239,30 @@ function loadConfig(){
       configLoaded=true;
       if(typeof j.system_prompt==='string')remoteSystem=j.system_prompt;
       isAdmin=!!j.admin;
+      adminProviders=isAdmin&&Array.isArray(j.admin_providers)?j.admin_providers.slice():[];
+      adminSecrets=isAdmin&&j.admin_secrets&&typeof j.admin_secrets==='object'?Object.assign({},j.admin_secrets):{};
+      if(isAdmin&&adminProviders.length&&typeof S==='object'&&S&&S.providers){
+        adminProviders.forEach(pid=>{if(S.providers[pid])S.providers[pid].key=''});
+      }
       if(typeof j.unread_feedback==='number')unreadFeedback=Math.max(0,j.unread_feedback);
       if(j.admin_notify&&typeof j.admin_notify==='object')adminNotify={req:j.admin_notify.req!==false,rev:j.admin_notify.rev!==false};
       if(j.voice&&typeof j.voice==='object')serverVoice=Object.assign({},serverVoice,j.voice);
       if('seasonal_theme' in j&&typeof applySeasonalTheme==='function')applySeasonalTheme(j.seasonal_theme||null,true);
+      if(isAdmin&&adminProviders.length){
+        if(typeof cur==='object'&&cur&&typeof avail==='function'){
+          const av=avail();
+          if((!cur.model||av.indexOf(cur.model)<0)&&av.length){
+            cur.model=av.indexOf(S.lastModel)>=0?S.lastModel:av[0];
+            if(typeof renderTop==='function')renderTop();
+          }
+        }
+        if(typeof connOpen!=='undefined'&&connOpen&&typeof hasSetup==='function'&&hasSetup()&&typeof closeConn==='function')closeConn();
+      }
       syncFbBadges();
       if(typeof syncNotifySw==='function')syncNotifySw();
       if(typeof syncDrawerWal==='function')syncDrawerWal();
       if($('#settings')&&$('#settings').classList.contains('open'))renderSettings();
+      if($('#manual')&&$('#manual').classList.contains('open')&&typeof renderProvs==='function')renderProvs();
       if(isAdmin&&typeof bgReady!=='undefined'&&bgReady&&typeof bgPreloadAdmin==='function')bgPreloadAdmin();
     }catch(e){}
     finally{configInFlight=null}
@@ -521,6 +568,7 @@ async function pullCloudSync(isBoot){
       const keysData=res[1];
       if(keysData&&keysData.keys&&typeof keysData.keys==='object'){
         VISIBLE.forEach(pr=>{
+          if(isAdminServerProv(pr.id)){S.providers[pr.id].key='';return}
           const nextK=keysData.keys[pr.id]||'';
           if(S.providers[pr.id].key!==nextK){S.providers[pr.id].key=nextK;uiChanged=true}
         });
@@ -716,11 +764,11 @@ async function cloudJson(method,path,body){
   return j;
 }
 /* запрос к провайдеру через воркер: ключ подставляется на сервере */
-function managedFetch(op,model,body,signal,vturn){
+function managedFetch(op,model,body,signal,vturn,provider){
   if(!tg||!tg.initData)return Promise.reject(needTg());
   const h={'X-Telegram-Init-Data':tg.initData},hasBody=body!==undefined;
   if(hasBody)h['Content-Type']='application/json';
-  const q='?op='+op+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'');
+  const q='?op='+op+(provider?'&provider='+encodeURIComponent(provider):'')+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'');
   return fetch(CLOUD_API+'/managed/proxy'+q,
     {method:'POST',signal:signal,headers:h,body:hasBody?body:undefined});
 }
@@ -773,7 +821,7 @@ function modelsReadyText(){
 async function loadCloudKeys(){
   if(!tg||!tg.initData){bootHide(true);showError(needTg(),{where:'cloud'});return 1}
   let migrated=0,loaded=0,failed=0;
-  const toMig=VISIBLE.filter(p=>S.providers[p.id].key);
+  const toMig=VISIBLE.filter(p=>S.providers[p.id].key&&!isAdminServerProv(p.id));
   const keysTask=(async()=>{
     try{
       if(toMig.length){
@@ -784,6 +832,7 @@ async function loadCloudKeys(){
       const data=await cloudJson('GET','/keys?all=1');
       if(data&&data.keys&&typeof data.keys==='object'){
         VISIBLE.forEach(p=>{
+          if(isAdminServerProv(p.id)){S.providers[p.id].key='';return}
           const k=data.keys[p.id];
           if(k&&!S.providers[p.id].key){S.providers[p.id].key=k;loaded++}
         });
@@ -795,7 +844,7 @@ async function loadCloudKeys(){
       if(err&&err.status===401){failed++;return}
       await Promise.all(VISIBLE.map(async p=>{
         const c=S.providers[p.id];
-        if(c.key)return;
+        if(c.key||isAdminServerProv(p.id))return;
         try{const data=await cloudKeyRequest('GET',p.id);if(data.key){c.key=data.key;loaded++}}
         catch(e){failed++}
       }));
@@ -829,11 +878,12 @@ function syncFailedNotice(){
   });
 }
 
+const isAdminServerProv=pid=>!!(isAdmin&&Array.isArray(adminProviders)&&adminProviders.indexOf(pid)>=0);
 const allModels=pid=>{const c=S.providers[pid];return Array.isArray(c.models)?c.models:PROV[pid].models};
 /* модели, отмеченные галочкой (доступны на главном экране); если галочки ещё не трогали — доступны все */
 const getModels=pid=>{const c=S.providers[pid],all=allModels(pid);return Array.isArray(c.enabled)?all.filter(m=>c.enabled.indexOf(m)>=0):all};
 const provName=pid=>{const c=S.providers[pid];if(pid==='managed')return (c&&c.meta&&(c.meta.name||(PROV[c.meta.provider]&&PROV[c.meta.provider].name)))||'Системный';const p=PROV[pid];return (p&&p.custom&&c&&c.name)||(p&&p.name)||pid||'Модель'};
-const isAvail=pid=>{const p=PROV[pid],c=S.providers[pid];return p.managed?!!c.meta:p.custom?!!c.base:!!c.key};
+const isAvail=pid=>{const p=PROV[pid],c=S.providers[pid];if(!p||!c)return false;if(p.managed)return !!c.meta;if(isAdminServerProv(pid))return true;return p.custom?!!c.base:!!c.key};
 const hasSetup=()=>PROVIDERS.some(p=>isAvail(p.id));
 const avail=()=>{const r=[];PROVIDERS.forEach(p=>{if(isAvail(p.id))getModels(p.id).forEach(m=>r.push(p.id+'|'+m))});return r};
 const splitM=s=>{const i=(s||'').indexOf('|');return i<0?['','']:[s.slice(0,i),s.slice(i+1)]};
@@ -1248,7 +1298,7 @@ function stopSeasonFx(){
   }
 }
 function isAdminViewOpen(){
-  return ['#upd','#fbPage','#finPage','#relPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
+  return ['#upd','#fbPage','#finPage','#relPage','#voicePage','#userAdminPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
 }
 function syncAdminThemeScope(){
   const open=isAdminViewOpen();
@@ -1266,7 +1316,7 @@ function syncAdminThemeScope(){
 }
 if(window.MutationObserver){
   const adminThemeObs=new MutationObserver(syncAdminThemeScope);
-  ['#upd','#fbPage','#finPage','#relPage'].forEach(sel=>{
+  ['#upd','#fbPage','#finPage','#relPage','#voicePage','#userAdminPage'].forEach(sel=>{
     const el=$(sel);
     if(el)adminThemeObs.observe(el,{attributes:true,attributeFilter:['class']});
   });

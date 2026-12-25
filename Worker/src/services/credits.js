@@ -1,34 +1,156 @@
-import { HOLD_AMOUNT, STALE_HOLD_MS } from "../config/constants.js";
+import {
+  FREE_DAILY_LIMIT,
+  FREE_WEEKLY_LIMIT,
+  HOLD_AMOUNT,
+  STALE_HOLD_MS,
+  VALID_TIERS
+} from "../config/constants.js";
 import { logErr } from "../core/http.js";
 import { getProviderWallet } from "./billingConfig.js";
 
-export async function getUserCredits(env, userId, managedData) {
+export function normTierId(raw, fallback = "basic") {
+  const k = String(raw || "").trim().toLowerCase();
+  return VALID_TIERS.has(k) ? k : fallback;
+}
+
+export function getUtcDayKey(ts = Date.now()) {
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+export function getUtcWeekKey(ts = Date.now()) {
+  const d = new Date(ts);
+  const day = d.getUTCDay() || 7;
+  const thu = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 4 - day));
+  const yearStart = new Date(Date.UTC(thu.getUTCFullYear(), 0, 1));
+  const week = Math.ceil((((thu - yearStart) / 86400000) + 1) / 7);
+  return `${thu.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+}
+
+export function computeFreeQuota(row, now = Date.now()) {
+  const dayKey = getUtcDayKey(now);
+  const weekKey = getUtcWeekKey(now);
+  const daySpent = (row && String(row.free_day_key || "") === dayKey)
+    ? Math.max(0, Number(row.free_day_spent) || 0)
+    : 0;
+  const weekSpent = (row && String(row.free_week_key || "") === weekKey)
+    ? Math.max(0, Number(row.free_week_spent) || 0)
+    : 0;
+  const dailyRemaining = Math.max(0, FREE_DAILY_LIMIT - daySpent);
+  const weeklyRemaining = Math.max(0, FREE_WEEKLY_LIMIT - weekSpent);
+  return {
+    dayKey,
+    weekKey,
+    daySpent,
+    weekSpent,
+    dailyRemaining,
+    weeklyRemaining,
+    available: Math.min(dailyRemaining, weeklyRemaining)
+  };
+}
+
+export async function getUserCredits(env, userId, managedData, isAdmin = false) {
+  const now = Date.now();
   const row = await env.DB.prepare(
-    "SELECT balance, reserved, total_granted, total_spent, COALESCE(unlimited, 0) AS unlimited, COALESCE(NULLIF(tier, ''), 'basic') AS tier, updated_at FROM user_balances WHERE telegram_user_id = ?"
+    "SELECT balance, reserved, total_granted, total_spent, COALESCE(unlimited, 0) AS unlimited, COALESCE(NULLIF(tier, ''), 'basic') AS tier, COALESCE(free_day_key, '') AS free_day_key, COALESCE(free_day_spent, 0) AS free_day_spent, COALESCE(free_week_key, '') AS free_week_key, COALESCE(free_week_spent, 0) AS free_week_spent, updated_at FROM user_balances WHERE telegram_user_id = ?"
   ).bind(userId).first();
+
+  if (isAdmin) {
+    const fq = computeFreeQuota(row, now);
+    return {
+      enabled: true,
+      unlimited: true,
+      admin: true,
+      tier: "infinity",
+      assigned_tier: "infinity",
+      free_active: false,
+      free_daily_limit: FREE_DAILY_LIMIT,
+      free_weekly_limit: FREE_WEEKLY_LIMIT,
+      free_daily_spent: fq.daySpent,
+      free_weekly_spent: fq.weekSpent,
+      free_daily_remaining: fq.dailyRemaining,
+      free_weekly_remaining: fq.weeklyRemaining,
+      balance: row ? Math.max(0, Number(row.balance) || 0) : 0,
+      reserved: 0,
+      available: 0,
+      total_granted: row ? Math.max(0, Number(row.total_granted) || 0) : 0,
+      total_spent: row ? Math.max(0, Number(row.total_spent) || 0) : 0
+    };
+  }
+
   if (row) {
-    const unlimited = Number(row.unlimited) === 1;
-    const stale = Number(row.reserved) > 0 && Date.now() - Number(row.updated_at || 0) > STALE_HOLD_MS;
+    const rawTier = normTierId(row.tier, "basic");
+    const unlimited = Number(row.unlimited) === 1 || rawTier === "infinity";
+    const assignedTier = unlimited ? "infinity" : rawTier;
+    const stale = Number(row.reserved) > 0 && now - Number(row.updated_at || 0) > STALE_HOLD_MS;
     const reserved = unlimited || stale ? 0 : Math.max(0, Number(row.reserved) || 0);
     const balance = Math.max(0, Number(row.balance) || 0);
-    const rawTier = String(row.tier || "basic").toLowerCase();
-    const tier = (rawTier === "pro" || rawTier === "ultra") ? rawTier : "basic";
+    const fq = computeFreeQuota(row, now);
+    const freeActive = !unlimited && (assignedTier === "free" || balance <= 0);
+    const effectiveTier = unlimited ? "infinity" : (freeActive ? "free" : assignedTier);
+    const available = unlimited
+      ? 0
+      : (freeActive ? Math.max(0, fq.available - reserved) : Math.max(0, balance - reserved));
+
     return {
       enabled: true,
       unlimited,
-      tier,
+      tier: effectiveTier,
+      assigned_tier: assignedTier,
+      free_active: freeActive,
+      free_daily_limit: FREE_DAILY_LIMIT,
+      free_weekly_limit: FREE_WEEKLY_LIMIT,
+      free_daily_spent: fq.daySpent,
+      free_weekly_spent: fq.weekSpent,
+      free_daily_remaining: fq.dailyRemaining,
+      free_weekly_remaining: fq.weeklyRemaining,
       balance,
       reserved,
-      available: unlimited ? 0 : Math.max(0, balance - reserved),
+      available,
       total_granted: Math.max(0, Number(row.total_granted) || 0),
       total_spent: Math.max(0, Number(row.total_spent) || 0)
     };
   }
+
   const initCr = managedData ? Math.max(0, Number(managedData.initial_credits != null ? managedData.initial_credits : managedData.limit) || 0) : 0;
   if (managedData) {
-    return { enabled: true, unlimited: false, tier: "basic", balance: initCr, reserved: 0, available: initCr, total_granted: initCr, total_spent: 0 };
+    const freeActive = initCr <= 0;
+    return {
+      enabled: true,
+      unlimited: false,
+      tier: freeActive ? "free" : "basic",
+      assigned_tier: freeActive ? "free" : "basic",
+      free_active: freeActive,
+      free_daily_limit: FREE_DAILY_LIMIT,
+      free_weekly_limit: FREE_WEEKLY_LIMIT,
+      free_daily_spent: 0,
+      free_weekly_spent: 0,
+      free_daily_remaining: FREE_DAILY_LIMIT,
+      free_weekly_remaining: FREE_WEEKLY_LIMIT,
+      balance: initCr,
+      reserved: 0,
+      available: freeActive ? FREE_DAILY_LIMIT : initCr,
+      total_granted: initCr,
+      total_spent: 0
+    };
   }
-  return { enabled: false, unlimited: false, tier: "basic", balance: 0, reserved: 0, available: 0, total_granted: 0, total_spent: 0 };
+  return {
+    enabled: false,
+    unlimited: false,
+    tier: "free",
+    assigned_tier: "free",
+    free_active: true,
+    free_daily_limit: FREE_DAILY_LIMIT,
+    free_weekly_limit: FREE_WEEKLY_LIMIT,
+    free_daily_spent: 0,
+    free_weekly_spent: 0,
+    free_daily_remaining: FREE_DAILY_LIMIT,
+    free_weekly_remaining: FREE_WEEKLY_LIMIT,
+    balance: 0,
+    reserved: 0,
+    available: 0,
+    total_granted: 0,
+    total_spent: 0
+  };
 }
 
 export async function grantUserCredits(env, userId, amount, type, metaObj) {
@@ -52,17 +174,64 @@ export async function grantUserCredits(env, userId, amount, type, metaObj) {
   return await getUserCredits(env, userId, null);
 }
 
+export async function setUserTier(env, userId, rawTier, metaObj) {
+  const tier = normTierId(rawTier, "");
+  if (!tier) return null;
+  const flag = tier === "infinity" ? 1 : 0;
+  const now = Date.now();
+  const prevRow = await env.DB.prepare(
+    "SELECT balance, COALESCE(unlimited, 0) AS unlimited, COALESCE(NULLIF(tier, ''), 'basic') AS tier FROM user_balances WHERE telegram_user_id = ?"
+  ).bind(userId).first();
+  const prevTier = prevRow
+    ? (Number(prevRow.unlimited) === 1 ? "infinity" : normTierId(prevRow.tier, "basic"))
+    : "basic";
+
+  await env.DB.prepare(`
+    INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at)
+    VALUES (?, 0, 0, 0, 0, ?, ?, ?)
+    ON CONFLICT(telegram_user_id) DO UPDATE SET
+      unlimited = excluded.unlimited,
+      tier = excluded.tier,
+      reserved = CASE WHEN excluded.unlimited = 1 THEN 0 ELSE reserved END,
+      updated_at = excluded.updated_at
+  `).bind(userId, flag, tier, now).run();
+
+  const row = await env.DB.prepare(
+    "SELECT balance FROM user_balances WHERE telegram_user_id = ?"
+  ).bind(userId).first();
+  const balAfter = flag ? -1 : (row ? Math.max(0, Number(row.balance) || 0) : 0);
+
+  await env.DB.prepare(
+    "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'admin_tier', 0, ?, ?, ?)"
+  ).bind(
+    crypto.randomUUID(),
+    userId,
+    balAfter,
+    JSON.stringify(Object.assign({}, metaObj || {}, { tier, prev_tier: prevTier, unlimited: !!flag })),
+    now
+  ).run();
+
+  return await getUserCredits(env, userId, null);
+}
+
 export async function setUserUnlimited(env, userId, unlimited, metaObj) {
   const flag = unlimited ? 1 : 0;
   const now = Date.now();
+  const prevRow = await env.DB.prepare(
+    "SELECT COALESCE(NULLIF(tier, ''), 'basic') AS tier FROM user_balances WHERE telegram_user_id = ?"
+  ).bind(userId).first();
+  const fallbackTier = (prevRow && prevRow.tier && prevRow.tier !== "infinity") ? normTierId(prevRow.tier, "basic") : "basic";
+  const nextTier = flag ? "infinity" : fallbackTier;
+
   await env.DB.prepare(`
-    INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at)
-    VALUES (?, 0, 0, 0, 0, ?, ?)
+    INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at)
+    VALUES (?, 0, 0, 0, 0, ?, ?, ?)
     ON CONFLICT(telegram_user_id) DO UPDATE SET
       unlimited = excluded.unlimited,
+      tier = excluded.tier,
       reserved = CASE WHEN excluded.unlimited = 1 THEN 0 ELSE reserved END,
       updated_at = excluded.updated_at
-  `).bind(userId, flag, now).run();
+  `).bind(userId, flag, nextTier, now).run();
 
   const row = await env.DB.prepare(
     "SELECT balance FROM user_balances WHERE telegram_user_id = ?"
@@ -76,7 +245,7 @@ export async function setUserUnlimited(env, userId, unlimited, metaObj) {
     userId,
     flag ? "admin_unlimited" : "admin_limited",
     balAfter,
-    JSON.stringify(Object.assign({}, metaObj || {}, { unlimited: !!flag })),
+    JSON.stringify(Object.assign({}, metaObj || {}, { unlimited: !!flag, tier: nextTier })),
     now
   ).run();
 
@@ -93,7 +262,7 @@ export async function adjustUserCredits(env, userId, delta, type, metaObj) {
   const curBal = row ? Math.max(0, Number(row.balance) || 0) : 0;
   const newBal = Math.max(0, curBal + d);
   const actualDelta = newBal - curBal;
-  const keepUnlimited = row && Number(row.unlimited) === 1 && d > 0 ? 1 : 0;
+  const keepUnlimited = row && Number(row.unlimited) === 1 ? 1 : 0;
 
   if (!row) {
     await env.DB.prepare(
@@ -113,26 +282,28 @@ export async function adjustUserCredits(env, userId, delta, type, metaObj) {
   return await getUserCredits(env, userId, null);
 }
 
-export async function reserveCredits(env, userId, managedData, want, minNeeded) {
+export async function reserveCredits(env, userId, managedData, want, minNeeded, isAdmin = false) {
+  if (isAdmin) {
+    return { enabled: false, unlimited: true, freeMode: false, insufficient: false, balance: 0, hold: 0, available: Number.MAX_SAFE_INTEGER };
+  }
   const now = Date.now();
-  let row = await env.DB.prepare(
-    "SELECT balance, reserved, COALESCE(unlimited, 0) AS unlimited, updated_at FROM user_balances WHERE telegram_user_id = ?"
-  ).bind(userId).first();
+  const selSql = "SELECT balance, reserved, COALESCE(unlimited, 0) AS unlimited, COALESCE(NULLIF(tier, ''), 'basic') AS tier, COALESCE(free_day_key, '') AS free_day_key, COALESCE(free_day_spent, 0) AS free_day_spent, COALESCE(free_week_key, '') AS free_week_key, COALESCE(free_week_spent, 0) AS free_week_spent, updated_at FROM user_balances WHERE telegram_user_id = ?";
+  let row = await env.DB.prepare(selSql).bind(userId).first();
 
   if (!row) {
-    const initCr = Math.max(0, Number(managedData.initial_credits != null ? managedData.initial_credits : managedData.limit) || 0);
+    const initCr = managedData ? Math.max(0, Number(managedData.initial_credits != null ? managedData.initial_credits : managedData.limit) || 0) : 0;
+    const initTier = initCr > 0 ? "basic" : "free";
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at) VALUES (?, ?, 0, ?, 0, 0, ?)"
-    ).bind(userId, initCr, initCr, now).run();
-    row = await env.DB.prepare(
-      "SELECT balance, reserved, COALESCE(unlimited, 0) AS unlimited, updated_at FROM user_balances WHERE telegram_user_id = ?"
-    ).bind(userId).first();
+      "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at) VALUES (?, ?, 0, ?, 0, 0, ?, ?)"
+    ).bind(userId, initCr, initCr, initTier, now).run();
+    row = await env.DB.prepare(selSql).bind(userId).first();
   }
-  if (!row) return { enabled: true, unlimited: false, insufficient: true, balance: 0, hold: 0 };
+  if (!row) return { enabled: true, unlimited: false, freeMode: false, insufficient: true, balance: 0, hold: 0 };
 
-  // безлимитный режим: никаких ограничений и списаний с баланса
-  if (Number(row.unlimited) === 1) {
-    return { enabled: true, unlimited: true, insufficient: false, balance: 0, hold: 0, available: Number.MAX_SAFE_INTEGER };
+  const rawTier = normTierId(row.tier, "basic");
+  // безлимитный режим («Бесконечность»): никаких ограничений и списаний с баланса
+  if (Number(row.unlimited) === 1 || rawTier === "infinity") {
+    return { enabled: true, unlimited: true, freeMode: false, insufficient: false, balance: 0, hold: 0, available: Number.MAX_SAFE_INTEGER };
   }
 
   // сбрасываем зависший резерв, если предыдущий поток оборвался аварийно
@@ -142,11 +313,70 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded) 
   }
 
   const balance = Math.max(0, Number(row.balance) || 0);
-  const avail = balance - Math.max(0, Number(row.reserved) || 0);
-  if (balance <= 0 || avail <= 0) return { enabled: true, unlimited: false, insufficient: true, balance, hold: 0 };
+  const reserved = Math.max(0, Number(row.reserved) || 0);
+
+  // Режим Free: действует для пользователей с тарифом Free или когда платный баланс закончился (<= 0)
+  if (rawTier === "free" || balance <= 0) {
+    const fq = computeFreeQuota(row, now);
+    const avail = Math.max(0, fq.available - reserved);
+    if (avail <= 0 || (minNeeded > 0 && avail < minNeeded)) {
+      return {
+        enabled: true,
+        unlimited: false,
+        freeMode: true,
+        insufficient: true,
+        balance,
+        hold: 0,
+        free_daily_remaining: fq.dailyRemaining,
+        free_weekly_remaining: fq.weeklyRemaining,
+        free_daily_limit: FREE_DAILY_LIMIT,
+        free_weekly_limit: FREE_WEEKLY_LIMIT
+      };
+    }
+    const hold = Math.min(Math.max(HOLD_AMOUNT, Number(want) || 0), Math.max(1, avail));
+    const claim = await env.DB.prepare(`
+      UPDATE user_balances
+      SET free_day_key = ?,
+          free_day_spent = CASE WHEN free_day_key = ? THEN free_day_spent ELSE 0 END,
+          free_week_key = ?,
+          free_week_spent = CASE WHEN free_week_key = ? THEN free_week_spent ELSE 0 END,
+          reserved = reserved + ?,
+          updated_at = ?
+      WHERE telegram_user_id = ?
+        AND (? - (CASE WHEN free_day_key = ? THEN free_day_spent ELSE 0 END) - reserved) >= ?
+        AND (? - (CASE WHEN free_week_key = ? THEN free_week_spent ELSE 0 END) - reserved) >= ?
+    `).bind(
+      fq.dayKey, fq.dayKey,
+      fq.weekKey, fq.weekKey,
+      hold, now, userId,
+      FREE_DAILY_LIMIT, fq.dayKey, hold,
+      FREE_WEEKLY_LIMIT, fq.weekKey, hold
+    ).run();
+
+    if (!claim.meta || !claim.meta.changes) {
+      const fresh = await env.DB.prepare(selSql).bind(userId).first();
+      const fq2 = computeFreeQuota(fresh, now);
+      return {
+        enabled: true,
+        unlimited: false,
+        freeMode: true,
+        insufficient: true,
+        balance: fresh ? Math.max(0, Number(fresh.balance) || 0) : 0,
+        hold: 0,
+        free_daily_remaining: fq2.dailyRemaining,
+        free_weekly_remaining: fq2.weeklyRemaining,
+        free_daily_limit: FREE_DAILY_LIMIT,
+        free_weekly_limit: FREE_WEEKLY_LIMIT
+      };
+    }
+    return { enabled: true, unlimited: false, freeMode: true, insufficient: false, balance, hold, available: avail };
+  }
+
+  const avail = balance - reserved;
+  if (avail <= 0) return { enabled: true, unlimited: false, freeMode: false, insufficient: true, balance, hold: 0 };
 
   // не хватает даже на вход запроса — отказываем заранее, а не уходим в минус за счёт владельца ключа
-  if (minNeeded > 0 && avail < minNeeded) return { enabled: true, unlimited: false, insufficient: true, balance, hold: 0 };
+  if (minNeeded > 0 && avail < minNeeded) return { enabled: true, unlimited: false, freeMode: false, insufficient: true, balance, hold: 0 };
   const hold = Math.min(Math.max(HOLD_AMOUNT, Number(want) || 0), Math.max(1, avail));
   const claim = await env.DB.prepare(
     "UPDATE user_balances SET reserved = reserved + ?, updated_at = ? WHERE telegram_user_id = ? AND (balance - reserved) >= ?"
@@ -154,9 +384,9 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded) 
 
   if (!claim.meta || !claim.meta.changes) {
     const fresh = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
-    return { enabled: true, unlimited: false, insufficient: true, balance: fresh ? Math.max(0, Number(fresh.balance) || 0) : 0, hold: 0 };
+    return { enabled: true, unlimited: false, freeMode: false, insufficient: true, balance: fresh ? Math.max(0, Number(fresh.balance) || 0) : 0, hold: 0 };
   }
-  return { enabled: true, unlimited: false, insufficient: false, balance, hold, available: avail };
+  return { enabled: true, unlimited: false, freeMode: false, insufficient: false, balance, hold, available: avail };
 }
 
 export async function releaseHold(env, userId, hold) {
@@ -246,7 +476,7 @@ export async function recordTurnSpendTx(env, { userId, turnId, credits, balAfter
   ).bind(credits, balAfter, JSON.stringify(nextMeta), now, now, txId).run();
 }
 
-export async function settleUsage(env, { userId, hold, unlimited, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status, voiceTurn }) {
+export async function settleUsage(env, { userId, hold, unlimited, freeMode, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status, voiceTurn }) {
   try {
     let inTok = Math.max(0, Math.round(Number(promptTokens) || 0));
     let outTok = Math.max(0, Math.round(Number(completionTokens) || 0));
@@ -270,6 +500,26 @@ export async function settleUsage(env, { userId, hold, unlimited, provider, mode
       await env.DB.prepare(
         "UPDATE user_balances SET reserved = 0, total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
       ).bind(credits, now, userId).run();
+    } else if (freeMode) {
+      const dayKey = getUtcDayKey(now);
+      const weekKey = getUtcWeekKey(now);
+      await env.DB.prepare(`
+        UPDATE user_balances
+        SET free_day_key = ?,
+            free_day_spent = CASE WHEN free_day_key = ? THEN free_day_spent + ? ELSE ? END,
+            free_week_key = ?,
+            free_week_spent = CASE WHEN free_week_key = ? THEN free_week_spent + ? ELSE ? END,
+            reserved = MAX(0, reserved - ?),
+            total_spent = total_spent + ?,
+            updated_at = ?
+        WHERE telegram_user_id = ?
+      `).bind(dayKey, dayKey, credits, credits, weekKey, weekKey, credits, credits, Math.max(0, hold || 0), credits, now, userId).run();
+
+      const row = await env.DB.prepare(
+        "SELECT balance, free_day_key, free_day_spent, free_week_key, free_week_spent FROM user_balances WHERE telegram_user_id = ?"
+      ).bind(userId).first();
+      const fq = computeFreeQuota(row, now);
+      balAfter = fq.available;
     } else {
       await env.DB.prepare(
         "UPDATE user_balances SET balance = MAX(0, balance - ?), reserved = MAX(0, reserved - ?), total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
@@ -290,7 +540,7 @@ export async function settleUsage(env, { userId, hold, unlimited, provider, mode
       balAfter,
       unlimited,
       now,
-      part: { kind: "llm", provider, model, in: inTok, out: outTok }
+      part: Object.assign({ kind: "llm", provider, model, in: inTok, out: outTok }, freeMode ? { free: true } : {})
     });
   } catch (e) {
     logErr("settleUsage", e);

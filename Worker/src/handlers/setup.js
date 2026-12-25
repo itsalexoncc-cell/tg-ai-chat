@@ -1,4 +1,5 @@
 import { getAppUrl } from "../config/constants.js";
+import { hasProviderSecret } from "../config/secrets.js";
 import { authUser } from "../core/auth.js";
 import { decryptKey, encryptKey } from "../core/crypto.js";
 import { escHtml } from "../core/html.js";
@@ -19,15 +20,19 @@ export async function handleSetup(request, env, url, ctx) {
     const p = url.pathname, m = request.method;
 
     // баланс, пакеты и история операций VEYRA Credits текущего пользователя
+    // Списания администратором и смена тарифов НИКОГДА не возвращаются в кошелёк пользователя
     if (p === "/credits" && m === "GET") {
       const [d, txRes, allPkgs] = await Promise.all([
         loadManaged(env, a.userId),
         env.DB.prepare(
-          "SELECT id, type, amount, balance_after, meta, created_at FROM credit_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 200"
+          "SELECT id, type, amount, balance_after, meta, created_at FROM credit_transactions " +
+          "WHERE user_id = ? AND type NOT IN ('admin_debit', 'admin_tier', 'admin_unlimited', 'admin_limited') " +
+          "AND NOT (type = 'admin_grant' AND amount < 0) " +
+          "ORDER BY created_at DESC LIMIT 200"
         ).bind(a.userId).all(),
         getPackages(env)
       ]);
-      const credits = await getUserCredits(env, a.userId, d);
+      const credits = await getUserCredits(env, a.userId, d, a.isAdmin);
       const pkgs = allPkgs.filter(x => x.active !== false);
       return response(Object.assign(credits, { transactions: txRes.results, packages: pkgs }));
     }
@@ -99,10 +104,10 @@ export async function handleSetup(request, env, url, ctx) {
         } else {
           if (first) {
             await env.DB.prepare(
-              "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at) VALUES (?, 0, 0, 0, 0, 0, ?)"
+              "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at) VALUES (?, 0, 0, 0, 0, 0, 'free', ?)"
             ).bind(a.userId, Date.now()).run();
           }
-          credits = await getUserCredits(env, a.userId, d);
+          credits = await getUserCredits(env, a.userId, d, a.isAdmin);
         }
         return response(Object.assign(managedMeta(d), { credits }));
       } catch (err) {
@@ -123,7 +128,7 @@ export async function handleSetup(request, env, url, ctx) {
     // статус системного подключения (без ключа и адреса) + баланс VEYRA Credits
     if (p === "/managed" && m === "GET") {
       const d = await loadManaged(env, a.userId);
-      const credits = await getUserCredits(env, a.userId, d);
+      const credits = await getUserCredits(env, a.userId, d, a.isAdmin);
       return response(d ? Object.assign({ active: true, credits }, managedMeta(d)) : { active: false, credits });
     }
 
@@ -134,7 +139,7 @@ export async function handleSetup(request, env, url, ctx) {
     }
 
     // проксирование запроса к провайдеру: ключ подставляется на сервере, кредиты контролируются здесь же
-    if (p === "/managed/proxy" && m === "POST") return await managedProxy(request, env, a.userId, url, ctx);
+    if (p === "/managed/proxy" && m === "POST") return await managedProxy(request, env, a.userId, url, ctx, a.isAdmin);
 
     if (!a.isAdmin) return response({ error: "Forbidden" }, 403);
 
@@ -144,10 +149,12 @@ export async function handleSetup(request, env, url, ctx) {
       if (!validProvider(b.provider)) return response({ error: "Неверный провайдер" }, 400);
       const key = typeof b.key === "string" ? b.key.trim() : "";
       if (key.length > 10000) return response({ error: "Ключ слишком длинный" }, 400);
+      const useWorkerKey = !key && hasProviderSecret(env, b.provider);
       const initialCredits = Math.max(0, parseInt(b.initial_credits != null ? b.initial_credits : b.limit) || 0);
       const payload = {
         provider: b.provider,
         key,
+        use_worker_key: useWorkerKey,
         base: typeof b.base === "string" ? b.base.trim().slice(0, 300) : "",
         name: typeof b.name === "string" ? b.name.trim().slice(0, 40) : "",
         limit: initialCredits,

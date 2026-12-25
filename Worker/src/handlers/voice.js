@@ -1,10 +1,18 @@
 import { ALLOWED_ORIGIN, CORS_METHODS } from "../config/constants.js";
+import { getProviderSecret, hasProviderSecret } from "../config/secrets.js";
 import { authUser } from "../core/auth.js";
 import { decoder, logErr, readJson, readLimited, response } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
 import { loadManaged } from "../services/managed.js";
-import { normVoiceTurn, recordTurnSpendTx } from "../services/credits.js";
+import {
+  computeFreeQuota,
+  getUtcDayKey,
+  getUtcWeekKey,
+  normTierId,
+  normVoiceTurn,
+  recordTurnSpendTx
+} from "../services/credits.js";
 
 function cleanSttText(raw) {
   return String(raw || "").replace(/<\|[^|<>]{1,64}\|>/g, " ").replace(/\s+/g, " ").trim();
@@ -81,11 +89,12 @@ export async function getVoiceConfig(env, force) {
   return cfg;
 }
 
-export async function getVoicePublicStatus(env) {
+export async function getVoicePublicStatus(env, isAdmin = false) {
   const cfg = await getVoiceConfig(env);
-  const hasDg = !!(env.VOICE_DEEPGRAM_KEY && String(env.VOICE_DEEPGRAM_KEY).trim());
-  const hasGroq = !!(env.VOICE_GROQ_KEY && String(env.VOICE_GROQ_KEY).trim());
-  const hasOr = !!(env.VOICE_OPENROUTER_KEY && String(env.VOICE_OPENROUTER_KEY).trim());
+  const hasDg = hasProviderSecret(env, "deepgram");
+  const hasGroq = hasProviderSecret(env, "groq");
+  const hasOr = hasProviderSecret(env, "openrouter");
+  const effEnabled = cfg.enabled || !!isAdmin;
   const sttLabel = (cfg.stt_model === "deepgram:nova-3" || (cfg.stt_model === "auto" && hasDg))
     ? "Deepgram Nova-3"
     : (hasGroq ? "Groq Whisper" : (hasOr ? "Transcribe 2 Pro" : ""));
@@ -93,13 +102,13 @@ export async function getVoicePublicStatus(env) {
     ? "Deepgram Flux"
     : (hasOr ? "S3 Pro" : "");
   return {
-    enabled: cfg.enabled,
-    stt: cfg.enabled && (hasDg || hasGroq || hasOr),
-    tts: cfg.enabled && (hasDg || hasOr),
+    enabled: effEnabled,
+    stt: effEnabled && (hasDg || hasGroq || hasOr),
+    tts: effEnabled && (hasDg || hasOr),
     stt_label: sttLabel,
     tts_label: ttsLabel,
-    stt_credits: calcSttCredits(cfg),
-    tts_per_100_credits: calcTtsCredits(cfg, 100)
+    stt_credits: isAdmin ? 0 : calcSttCredits(cfg),
+    tts_per_100_credits: isAdmin ? 0 : calcTtsCredits(cfg, 100)
   };
 }
 
@@ -122,31 +131,36 @@ function b64ToUint8(b64) {
 }
 
 async function checkCreditsForVoice(env, userId, need, isAdmin) {
-  if (isAdmin) return { ok: true, unlimited: true, balance: 0, freeAdmin: true };
-  if (need <= 0) return { ok: true, unlimited: false, balance: 0 };
-  let row = await env.DB.prepare(
-    "SELECT balance, reserved, COALESCE(unlimited, 0) AS unlimited FROM user_balances WHERE telegram_user_id = ?"
-  ).bind(userId).first();
+  if (isAdmin) return { ok: true, unlimited: true, freeMode: false, balance: 0, freeAdmin: true };
+  if (need <= 0) return { ok: true, unlimited: false, freeMode: false, balance: 0 };
+  const selSql = "SELECT balance, reserved, COALESCE(unlimited, 0) AS unlimited, COALESCE(NULLIF(tier, ''), 'basic') AS tier, COALESCE(free_day_key, '') AS free_day_key, COALESCE(free_day_spent, 0) AS free_day_spent, COALESCE(free_week_key, '') AS free_week_key, COALESCE(free_week_spent, 0) AS free_week_spent FROM user_balances WHERE telegram_user_id = ?";
+  let row = await env.DB.prepare(selSql).bind(userId).first();
   if (!row) {
     const md = await loadManaged(env, userId);
     if (md) {
       const initCr = Math.max(0, Number(md.initial_credits != null ? md.initial_credits : md.limit) || 0);
+      const initTier = initCr > 0 ? "basic" : "free";
       await env.DB.prepare(
-        "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at) VALUES (?, ?, 0, ?, 0, 0, ?)"
-      ).bind(userId, initCr, initCr, Date.now()).run();
-      row = await env.DB.prepare(
-        "SELECT balance, reserved, COALESCE(unlimited, 0) AS unlimited FROM user_balances WHERE telegram_user_id = ?"
-      ).bind(userId).first();
+        "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at) VALUES (?, ?, 0, ?, 0, 0, ?, ?)"
+      ).bind(userId, initCr, initCr, initTier, Date.now()).run();
+      row = await env.DB.prepare(selSql).bind(userId).first();
     }
   }
-  if (!row) return { ok: false, unlimited: false, balance: 0 };
-  if (Number(row.unlimited) === 1) return { ok: true, unlimited: true, balance: 0 };
+  if (!row) return { ok: false, unlimited: false, freeMode: false, balance: 0 };
+  const rawTier = normTierId(row.tier, "basic");
+  if (Number(row.unlimited) === 1 || rawTier === "infinity") return { ok: true, unlimited: true, freeMode: false, balance: 0 };
   const bal = Math.max(0, Number(row.balance) || 0);
-  const avail = bal - Math.max(0, Number(row.reserved) || 0);
-  return { ok: avail >= need, unlimited: false, balance: bal };
+  const res = Math.max(0, Number(row.reserved) || 0);
+  if (rawTier === "free" || bal <= 0) {
+    const fq = computeFreeQuota(row, Date.now());
+    const avail = Math.max(0, fq.available - res);
+    return { ok: avail >= need, unlimited: false, freeMode: true, balance: bal };
+  }
+  const avail = bal - res;
+  return { ok: avail >= need, unlimited: false, freeMode: false, balance: bal };
 }
 
-async function chargeVoiceCredits(env, userId, credits, unlimited, info) {
+async function chargeVoiceCredits(env, userId, credits, unlimited, freeMode, info) {
   if (credits <= 0) return;
   const now = Date.now();
   try {
@@ -155,6 +169,23 @@ async function chargeVoiceCredits(env, userId, credits, unlimited, info) {
       await env.DB.prepare(
         "UPDATE user_balances SET total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
       ).bind(credits, now, userId).run();
+    } else if (freeMode) {
+      const dayKey = getUtcDayKey(now);
+      const weekKey = getUtcWeekKey(now);
+      await env.DB.prepare(`
+        UPDATE user_balances
+        SET free_day_key = ?,
+            free_day_spent = CASE WHEN free_day_key = ? THEN free_day_spent + ? ELSE ? END,
+            free_week_key = ?,
+            free_week_spent = CASE WHEN free_week_key = ? THEN free_week_spent + ? ELSE ? END,
+            total_spent = total_spent + ?,
+            updated_at = ?
+        WHERE telegram_user_id = ?
+      `).bind(dayKey, dayKey, credits, credits, weekKey, weekKey, credits, credits, credits, now, userId).run();
+      const row = await env.DB.prepare(
+        "SELECT free_day_key, free_day_spent, free_week_key, free_week_spent FROM user_balances WHERE telegram_user_id = ?"
+      ).bind(userId).first();
+      balAfter = computeFreeQuota(row, now).available;
     } else {
       await env.DB.prepare(
         "UPDATE user_balances SET balance = MAX(0, balance - ?), total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
@@ -173,7 +204,7 @@ async function chargeVoiceCredits(env, userId, credits, unlimited, info) {
       balAfter,
       unlimited,
       now,
-      part: Object.assign({ kind: info.kind, voice: info.kind, provider: info.provider, model: info.model }, info.meta || {})
+      part: Object.assign({ kind: info.kind, voice: info.kind, provider: info.provider, model: info.model }, freeMode ? { free: true } : {}, info.meta || {})
     });
   } catch (e) {
     logErr("voice_charge", e);
@@ -190,9 +221,9 @@ export async function handleVoice(request, env, url, ctx) {
     if (url.pathname === "/admin/voice-config") {
       if (!a.isAdmin) return response({ error: "Forbidden" }, 403);
       const keys = {
-        deepgram: !!(env.VOICE_DEEPGRAM_KEY && String(env.VOICE_DEEPGRAM_KEY).trim()),
-        groq: !!(env.VOICE_GROQ_KEY && String(env.VOICE_GROQ_KEY).trim()),
-        openrouter: !!(env.VOICE_OPENROUTER_KEY && String(env.VOICE_OPENROUTER_KEY).trim())
+        deepgram: hasProviderSecret(env, "deepgram"),
+        groq: hasProviderSecret(env, "groq"),
+        openrouter: hasProviderSecret(env, "openrouter")
       };
       if (request.method === "GET") {
         const cfg = await getVoiceConfig(env, true);
@@ -217,16 +248,16 @@ export async function handleVoice(request, env, url, ctx) {
     if (request.method !== "POST") return response({ error: "Method not allowed" }, 405);
 
     const cfg = await getVoiceConfig(env);
-    if (!cfg.enabled) {
+    if (!cfg.enabled && !a.isAdmin) {
       return response({ error: "Серверный голосовой режим отключён администратором", code: "disabled" }, 403);
     }
-    if (await rateLimited(env, "voice:" + a.userId)) {
+    if (!a.isAdmin && await rateLimited(env, "voice:" + a.userId)) {
       return response({ error: "Слишком много голосовых запросов. Подождите немного.", code: "rate" }, 429);
     }
 
-    const dgKey = String(env.VOICE_DEEPGRAM_KEY || "").trim();
-    const groqKey = String(env.VOICE_GROQ_KEY || "").trim();
-    const orKey = String(env.VOICE_OPENROUTER_KEY || "").trim();
+    const dgKey = getProviderSecret(env, "deepgram");
+    const groqKey = getProviderSecret(env, "groq");
+    const orKey = getProviderSecret(env, "openrouter");
     const mimeMap = { wav: "audio/wav", mp3: "audio/mpeg", webm: "audio/webm", ogg: "audio/ogg", m4a: "audio/mp4" };
 
     /* ---------- POST /voice/stt ---------- */
@@ -248,7 +279,9 @@ export async function handleVoice(request, env, url, ctx) {
       const chk = await checkCreditsForVoice(env, a.userId, cost, a.isAdmin);
       if (!chk.ok) {
         return response({
-          error: "Недостаточно VEYRA Credits для голосового режима. Пополните баланс или добавьте свой API-ключ Groq / OpenRouter.",
+          error: chk.freeMode
+            ? "Исчерпан лимит тарифа Free для голосового режима. Пополните баланс или добавьте свой API-ключ."
+            : "Недостаточно VEYRA Credits для голосового режима. Пополните баланс или добавьте свой API-ключ Groq / OpenRouter.",
           code: "no_credits",
           balance: chk.balance
         }, 402);
@@ -259,7 +292,7 @@ export async function handleVoice(request, env, url, ctx) {
 
       /* --- Deepgram Nova-3 STT --- */
       if (wantDg) {
-        if (!dgKey) return response({ error: "Ключ VOICE_DEEPGRAM_KEY не задан", code: "not_configured" }, 503);
+        if (!dgKey) return response({ error: "Ключ DEEPGRAM_API_KEY не задан", code: "not_configured" }, 503);
         let bytes;
         try { bytes = b64ToUint8(audioData); } catch {
           return response({ error: "Некорректные аудиоданные", code: "bad_request" }, 400);
@@ -288,7 +321,7 @@ export async function handleVoice(request, env, url, ctx) {
           transcript = cleanSttText((j && j.results && j.results.channels && j.results.channels[0] && j.results.channels[0].alternatives && j.results.channels[0].alternatives[0] && j.results.channels[0].alternatives[0].transcript) || "");
         } catch {}
         if (cost > 0 && !chk.freeAdmin) {
-          const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
+          const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, chk.freeMode, {
             kind: "stt",
             turnId,
             provider: "voice-deepgram",
@@ -319,7 +352,7 @@ export async function handleVoice(request, env, url, ctx) {
         target = "https://api.groq.com/openai/v1/audio/transcriptions";
         init = { method: "POST", headers: { Authorization: "Bearer " + groqKey }, body: form };
       } else {
-        if (!orKey) return response({ error: "Ключ VOICE_OPENROUTER_KEY не задан", code: "not_configured" }, 503);
+        if (!orKey) return response({ error: "Ключ OPENROUTER_API_KEY не задан", code: "not_configured" }, 503);
         modelName = (cfg.stt_model === "auto" || /^whisper|^deepgram:/i.test(cfg.stt_model)) ? "fish-audio/transcribe-2-pro:free" : cfg.stt_model;
         providerName = "voice-openrouter";
         const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
@@ -334,7 +367,7 @@ export async function handleVoice(request, env, url, ctx) {
       }
 
       if (up.ok && cost > 0 && !chk.freeAdmin) {
-        const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
+        const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, chk.freeMode, {
           kind: "stt",
           turnId,
           provider: providerName,
@@ -399,7 +432,9 @@ export async function handleVoice(request, env, url, ctx) {
       const chk = await checkCreditsForVoice(env, a.userId, cost, a.isAdmin);
       if (!chk.ok) {
         return response({
-          error: "Недостаточно VEYRA Credits для озвучки. Пополните баланс или добавьте свой ключ OpenRouter.",
+          error: chk.freeMode
+            ? "Исчерпан лимит тарифа Free для озвучки. Пополните баланс или добавьте свой ключ OpenRouter."
+            : "Недостаточно VEYRA Credits для озвучки. Пополните баланс или добавьте свой ключ OpenRouter.",
           code: "no_credits",
           balance: chk.balance
         }, 402);
@@ -409,7 +444,7 @@ export async function handleVoice(request, env, url, ctx) {
 
       /* --- Deepgram Flux TTS (/v2/speak) --- */
       if (wantDgTts) {
-        if (!dgKey) return response({ error: "Ключ VOICE_DEEPGRAM_KEY не задан", code: "not_configured" }, 503);
+        if (!dgKey) return response({ error: "Ключ DEEPGRAM_API_KEY не задан", code: "not_configured" }, 503);
         const dgModel = cfg.dg_voice || DEFAULT_DG_VOICE;
         let up;
         try {
@@ -426,7 +461,7 @@ export async function handleVoice(request, env, url, ctx) {
         }
 
         if (up.ok && cost > 0 && !chk.freeAdmin) {
-          const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
+          const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, chk.freeMode, {
             kind: "tts",
             turnId,
             provider: "voice-deepgram",
@@ -453,7 +488,7 @@ export async function handleVoice(request, env, url, ctx) {
       }
 
       /* --- OpenRouter Fish Audio TTS --- */
-      if (!orKey) return response({ error: "Ключ VOICE_OPENROUTER_KEY не задан", code: "not_configured" }, 503);
+      if (!orKey) return response({ error: "Ключ OPENROUTER_API_KEY не задан", code: "not_configured" }, 503);
       const modelName = (!cfg.tts_model || cfg.tts_model === "auto" || cfg.tts_model === "deepgram:flux")
         ? "fish-audio/s3-pro:free"
         : cfg.tts_model;
@@ -487,7 +522,7 @@ export async function handleVoice(request, env, url, ctx) {
       }
 
       if (up.ok && cost > 0 && !chk.freeAdmin) {
-        const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, {
+        const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, chk.freeMode, {
           kind: "tts",
           turnId,
           provider: "voice-openrouter",

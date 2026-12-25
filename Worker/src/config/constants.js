@@ -74,6 +74,18 @@ export const TIER_MAX_TOKENS = 5000000;
 export const TIER_STEP_TOKENS = 50000;
 export const TIER_MAX_DISCOUNT = 0.10;
 
+export const FREE_DAILY_LIMIT = 5000;
+export const FREE_WEEKLY_LIMIT = 15000;
+export const VALID_TIERS = new Set(["free", "basic", "pro", "ultra", "infinity"]);
+export const ALL_TIERS = {
+  free:     { id: "free",     title: "Free",          dailyLimit: FREE_DAILY_LIMIT, weeklyLimit: FREE_WEEKLY_LIMIT },
+  basic:    { id: "basic",    title: "Basic",         baseRate: 6 },
+  pro:      { id: "pro",      title: "Pro",           baseRate: 15 },
+  ultra:    { id: "ultra",    title: "Ultra",         baseRate: 60 },
+  infinity: { id: "infinity", title: "Бесконечность", adminOnly: true }
+};
+export const HIDDEN_WALLET_TX_TYPES = ["admin_debit", "admin_tier", "admin_unlimited", "admin_limited"];
+
 export const CREDIT_TIERS = {
   basic: { id: "basic", title: "Basic", baseRate: 6 },
   pro: { id: "pro", title: "Pro", baseRate: 15 },

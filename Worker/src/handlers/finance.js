@@ -1,11 +1,15 @@
 import {
   DEFAULT_PACKAGES,
+  FREE_DAILY_LIMIT,
+  FREE_WEEKLY_LIMIT,
   PACKAGES_CONFIG_KEY,
   PROVIDER_WALLET_KEY,
   STAR_USD_RATE_KEY,
+  VALID_TIERS,
   getAppUrl
 } from "../config/constants.js";
 import { PROVIDER_META } from "../config/providers.js";
+import { getProviderSecret, hasProviderSecret } from "../config/secrets.js";
 import { authUser } from "../core/auth.js";
 import { encryptKey } from "../core/crypto.js";
 import { escHtml } from "../core/html.js";
@@ -17,7 +21,13 @@ import {
   getStarUsdRate,
   sanitizePackages
 } from "../services/billingConfig.js";
-import { adjustUserCredits, setUserUnlimited } from "../services/credits.js";
+import {
+  adjustUserCredits,
+  computeFreeQuota,
+  normTierId,
+  setUserTier,
+  setUserUnlimited
+} from "../services/credits.js";
 import { loadManaged, managedMeta } from "../services/managed.js";
 import { tgCall } from "../services/telegram.js";
 
@@ -91,27 +101,65 @@ export async function handleFinance(request, env, url) {
       };
     };
 
-    const queryUsers = () => env.DB.prepare(`
-      SELECT
-        u.telegram_user_id AS user_id,
-        u.first_name,
-        u.username,
-        COALESCE(b.balance, 0) AS balance,
-        COALESCE(b.reserved, 0) AS reserved,
-        COALESCE(b.total_granted, 0) AS total_granted,
-        COALESCE(b.total_spent, 0) AS total_spent,
-        COALESCE(b.unlimited, 0) AS unlimited,
-        CASE WHEN b.telegram_user_id IS NOT NULL THEN 1 ELSE 0 END AS has_wallet,
-        CASE WHEN m.telegram_user_id IS NOT NULL THEN 1 ELSE 0 END AS has_managed,
-        m.code AS managed_code,
-        COALESCE(b.updated_at, 0) AS updated_at
-      FROM users u
-      LEFT JOIN user_balances b ON b.telegram_user_id = u.telegram_user_id
-      LEFT JOIN user_managed m ON m.telegram_user_id = u.telegram_user_id
-      WHERE b.telegram_user_id IS NOT NULL OR m.telegram_user_id IS NOT NULL
-      ORDER BY COALESCE(b.unlimited, 0) DESC, has_wallet DESC, has_managed DESC, balance DESC, u.last_seen DESC
-      LIMIT 200
-    `).all();
+    const queryUsers = async () => {
+      const res = await env.DB.prepare(`
+        SELECT
+          u.telegram_user_id AS user_id,
+          u.first_name,
+          u.username,
+          COALESCE(b.balance, 0) AS balance,
+          COALESCE(b.reserved, 0) AS reserved,
+          COALESCE(b.total_granted, 0) AS total_granted,
+          COALESCE(b.total_spent, 0) AS total_spent,
+          COALESCE(b.unlimited, 0) AS unlimited,
+          COALESCE(NULLIF(b.tier, ''), 'basic') AS tier,
+          COALESCE(b.free_day_key, '') AS free_day_key,
+          COALESCE(b.free_day_spent, 0) AS free_day_spent,
+          COALESCE(b.free_week_key, '') AS free_week_key,
+          COALESCE(b.free_week_spent, 0) AS free_week_spent,
+          CASE WHEN b.telegram_user_id IS NOT NULL THEN 1 ELSE 0 END AS has_wallet,
+          CASE WHEN m.telegram_user_id IS NOT NULL THEN 1 ELSE 0 END AS has_managed,
+          m.code AS managed_code,
+          COALESCE(b.updated_at, 0) AS updated_at
+        FROM users u
+        LEFT JOIN user_balances b ON b.telegram_user_id = u.telegram_user_id
+        LEFT JOIN user_managed m ON m.telegram_user_id = u.telegram_user_id
+        WHERE b.telegram_user_id IS NOT NULL OR m.telegram_user_id IS NOT NULL
+        ORDER BY COALESCE(b.unlimited, 0) DESC, has_wallet DESC, has_managed DESC, balance DESC, u.last_seen DESC
+        LIMIT 200
+      `).all();
+      const now = Date.now();
+      const results = (res.results || []).map(r => {
+        const rawTier = normTierId(r.tier, "basic");
+        const isInf = Number(r.unlimited) === 1 || rawTier === "infinity";
+        const bal = Math.max(0, Number(r.balance) || 0);
+        const assignedTier = isInf ? "infinity" : rawTier;
+        const freeActive = !isInf && (assignedTier === "free" || bal <= 0);
+        const fq = computeFreeQuota(r, now);
+        return {
+          user_id: r.user_id,
+          first_name: r.first_name,
+          username: r.username,
+          balance: bal,
+          reserved: Math.max(0, Number(r.reserved) || 0),
+          total_granted: Math.max(0, Number(r.total_granted) || 0),
+          total_spent: Math.max(0, Number(r.total_spent) || 0),
+          unlimited: isInf ? 1 : 0,
+          tier: isInf ? "infinity" : (freeActive ? "free" : assignedTier),
+          assigned_tier: assignedTier,
+          free_active: freeActive,
+          free_daily_limit: FREE_DAILY_LIMIT,
+          free_weekly_limit: FREE_WEEKLY_LIMIT,
+          free_daily_remaining: fq.dailyRemaining,
+          free_weekly_remaining: fq.weeklyRemaining,
+          has_wallet: r.has_wallet,
+          has_managed: r.has_managed,
+          managed_code: r.managed_code,
+          updated_at: r.updated_at
+        };
+      });
+      return { results };
+    };
 
     const queryPayments = (payDays) => {
       const since = payDays > 0 ? Date.now() - payDays * 86400000 : 0;
@@ -221,6 +269,35 @@ export async function handleFinance(request, env, url) {
       return response({ items: results });
     }
 
+    // Удаление отдельной записи из истории операций пользователя
+    const mdeltx = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/tx\/([^/]+)$/);
+    if (mdeltx && m === "DELETE") {
+      const uid = mdeltx[1];
+      let txId = "";
+      try { txId = decodeURIComponent(mdeltx[2]).trim(); } catch { txId = mdeltx[2].trim(); }
+      if (!txId || txId.length > 160) return response({ error: "Некорректный ID записи" }, 400);
+      const r = await env.DB.prepare(
+        "DELETE FROM credit_transactions WHERE id = ? AND user_id = ?"
+      ).bind(txId, uid).run();
+      return response({ ok: true, deleted: !!(r.meta && r.meta.changes) });
+    }
+
+    // Применение одного из 5 тарифов (free / basic / pro / ultra / infinity) пользователю (только администратор)
+    const mtier = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/tier$/);
+    if (mtier && m === "POST") {
+      const uid = mtier[1];
+      let body = {};
+      try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
+      const rawTier = String(body.tier || "").trim().toLowerCase();
+      if (!VALID_TIERS.has(rawTier)) {
+        return response({ error: "Некорректный тариф (доступны: free, basic, pro, ultra, infinity)" }, 400);
+      }
+      const reason = String(body.reason || "").trim().slice(0, 120);
+      await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_user_id) VALUES (?)").bind(uid).run();
+      const credits = await setUserTier(env, uid, rawTier, { reason, by: a.userId });
+      return response({ ok: true, credits });
+    }
+
     // Ручное начисление / списание кредитов или установка безлимита (∞) пользователю
     const madj = p.match(/^\/admin\/finance\/users\/(\d{3,20})\/adjust$/);
     if (madj && m === "POST") {
@@ -292,7 +369,12 @@ export async function handleFinance(request, env, url) {
       const uid = mman[1];
       const d = await loadManaged(env, uid);
       if (!d) return response({ active: false });
-      return response(Object.assign({ active: true, base: d.base || "", has_key: !!d.key, key_hint: maskKey(d.key) }, managedMeta(d)));
+      const workerSec = hasProviderSecret(env, d.provider);
+      const useWorkerKey = !!(d.use_worker_key || (!d.key && workerSec));
+      return response(Object.assign(
+        { active: true, base: d.base || "", has_key: !!d.key || useWorkerKey, use_worker_key: useWorkerKey, key_hint: d.key ? maskKey(d.key) : (useWorkerKey ? "Секрет Worker" : "") },
+        managedMeta(d)
+      ));
     }
 
     // Загрузка списка моделей напрямую от провайдера (GET — по сохранённому, POST — с учётом выбранного провайдера/ключа/Base URL)
@@ -309,9 +391,12 @@ export async function handleFinance(request, env, url) {
       const sameProv = !!(d && d.provider === prov);
       const meta = PROVIDER_META[prov] || { type: "oai", base: "" };
       const rawKey = (m === "POST" && typeof body.key === "string") ? body.key.trim() : "";
-      const useKey = rawKey || (sameProv ? (d.key || "") : "");
+      const savedKey = sameProv ? (d.key || "") : "";
+      const workerKey = (!rawKey && !savedKey) ? getProviderSecret(env, prov) : "";
+      const useKey = rawKey || savedKey || workerKey;
       const rawBase = (m === "POST" && typeof body.base === "string") ? body.base.trim().slice(0, 300) : "";
-      const base = String(rawBase || (sameProv ? (d.base || "") : "") || meta.base || "").replace(/\/+$/, "");
+      // Если используется серверный секрет Worker — всегда обращаемся только к официальному meta.base
+      const base = String((workerKey ? meta.base : (rawBase || (sameProv ? (d.base || "") : "") || meta.base)) || "").replace(/\/+$/, "");
       if (!/^https:\/\//i.test(base)) return response({ error: "Укажите корректный Base URL (https://…)" }, 400);
       if (!useKey && !/^custom\d*$/.test(prov)) return response({ error: "Введите API-ключ для загрузки моделей" }, 400);
 
@@ -323,8 +408,13 @@ export async function handleFinance(request, env, url) {
         target = base + "/models?pageSize=200";
         init = { method: "GET", headers: { "x-goog-api-key": useKey } };
       } else {
+        const headers = useKey ? { Authorization: "Bearer " + useKey } : {};
+        if (prov === "openrouter" && env.APP_URL) {
+          headers["HTTP-Referer"] = env.APP_URL;
+          headers["X-Title"] = "AI Chat";
+        }
         target = base + "/models";
-        init = { method: "GET", headers: useKey ? { Authorization: "Bearer " + useKey } : {} };
+        init = { method: "GET", headers };
       }
 
       let up;
@@ -360,7 +450,8 @@ export async function handleFinance(request, env, url) {
       const rawKey = typeof body.key === "string" ? body.key.trim() : "";
       if (rawKey.length > 10000) return response({ error: "Ключ слишком длинный" }, 400);
       const key = rawKey || (sameProv ? (d.key || "") : "");
-      if (!key && !/^custom\d*$/.test(provider)) {
+      const useWorkerKey = !key && hasProviderSecret(env, provider);
+      if (!key && !useWorkerKey && !/^custom\d*$/.test(provider)) {
         return response({ error: "Введите API-ключ для выбранного провайдера" }, 400);
       }
 
@@ -368,7 +459,7 @@ export async function handleFinance(request, env, url) {
       const rawBase = typeof body.base === "string"
         ? body.base.trim().slice(0, 300)
         : (sameProv && body.base === undefined ? (d.base || "") : "");
-      const effBase = String(rawBase || meta.base || "").replace(/\/+$/, "");
+      const effBase = String((useWorkerKey ? meta.base : (rawBase || meta.base)) || "").replace(/\/+$/, "");
       if (!/^https:\/\//i.test(effBase)) {
         return response({ error: "Укажите корректный Base URL (https://…)" }, 400);
       }
@@ -389,7 +480,8 @@ export async function handleFinance(request, env, url) {
       const next = Object.assign({}, d || {}, {
         provider,
         key,
-        base: rawBase,
+        use_worker_key: useWorkerKey,
+        base: useWorkerKey ? "" : rawBase,
         name,
         billing: true,
         models
@@ -398,7 +490,7 @@ export async function handleFinance(request, env, url) {
       const now = Date.now();
       await env.DB.batch([
         env.DB.prepare("INSERT OR IGNORE INTO users (telegram_user_id) VALUES (?)").bind(uid),
-        env.DB.prepare("INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at) VALUES (?, 0, 0, 0, 0, 0, ?)").bind(uid, now),
+        env.DB.prepare("INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at) VALUES (?, 0, 0, 0, 0, 0, 'free', ?)").bind(uid, now),
         env.DB.prepare(`
           INSERT INTO user_managed (telegram_user_id, code, payload, iv, updated_at)
           VALUES (?, ?, ?, ?, ?)
@@ -419,7 +511,10 @@ export async function handleFinance(request, env, url) {
         } catch {}
       }
 
-      return response(Object.assign({ ok: true, active: true, base: next.base || "", has_key: !!next.key, key_hint: maskKey(next.key) }, managedMeta(next)));
+      return response(Object.assign(
+        { ok: true, active: true, base: next.base || "", has_key: !!next.key || useWorkerKey, use_worker_key: useWorkerKey, key_hint: next.key ? maskKey(next.key) : (useWorkerKey ? "Секрет Worker" : "") },
+        managedMeta(next)
+      ));
     }
 
     // Пакеты пополнения

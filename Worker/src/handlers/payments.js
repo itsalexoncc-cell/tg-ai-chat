@@ -168,7 +168,7 @@ export async function handlePayments(request, env, url) {
       ).bind(pid, a.userId).first();
       if (!row) return response({ error: "Платёж не найден" }, 404);
       const d = await loadManaged(env, a.userId);
-      const credits = await getUserCredits(env, a.userId, d);
+      const credits = await getUserCredits(env, a.userId, d, a.isAdmin);
       return response({ status: row.status, added: row.credits, stars: row.stars, tier: row.tier || null, paid_at: row.paid_at, credits });
     }
 

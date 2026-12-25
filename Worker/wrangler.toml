@@ -1,6 +1,8 @@
 # Конфигурация Cloudflare Worker (Cloudflare Workers Git Integration, Root directory: Worker/)
 # Замените плейсхолдеры <...> реальными значениями вашей базы D1 в Cloudflare.
-# Секреты (TELEGRAM_BOT_TOKEN, ENCRYPTION_SECRET, WEBHOOK_SECRET, GITHUB_TOKEN)
+# Секреты (TELEGRAM_BOT_TOKEN, ENCRYPTION_SECRET, WEBHOOK_SECRET, GITHUB_TOKEN,
+# OPENROUTER_API_KEY, GROQ_API_KEY, DEEPGRAM_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY,
+# GEMINI_API_KEY, DEEPSEEK_API_KEY, XAI_API_KEY, MISTRAL_API_KEY)
 # НЕ хранятся в этом файле — задавайте их через Cloudflare Dashboard или `wrangler secret put`.
 
 name = "tg-ai-chat-dev"
