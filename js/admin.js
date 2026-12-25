@@ -1116,11 +1116,14 @@ const VA={
   warnings:{bySlot:{},issues:[]},
   sync:{last_sync_at:0,counts:{},providers:{}},
   lastSlot:{},
+  dirty:false,
+  saving:false,
   catOpen:false,
   catType:'all',
   catQuery:'',
   catShowAll:false
 };
+function markVaDirty(){VA.dirty=true}
 const VA_DEF_VOICE='6d23d3209d6849e0b24ddae6f734afe9';
 const VA_DEF_DG_VOICE='flux-olga-ru';
 const VA_MULTS=[0,0.5,1,1.5,2,3];
@@ -1426,6 +1429,7 @@ function renderVoiceAdmin(){
     inp.addEventListener('input',()=>{
       if(!VA.cfg)return;
       VA.cfg.tier_multipliers[inp.dataset.cftier]=Math.max(0,Number(inp.value)||0);
+      markVaDirty();
     });
   });
   box.querySelectorAll('[data-cfmaxp]').forEach(inp=>{
@@ -1434,9 +1438,10 @@ function renderVoiceAdmin(){
       const sid=inp.dataset.cfmaxp;
       const slObj=VA.cfg.slots[sid]||(VA.cfg.slots[sid]={mode:'auto',model:'auto',fallback:'',max_price:null});
       const raw=inp.value.trim();
-      if(!raw){slObj.max_price=null;return}
+      if(!raw){slObj.max_price=null;markVaDirty();return}
       const n=Number(raw);
       slObj.max_price=(Number.isFinite(n)&&n>0)?Math.min(1000,n):null;
+      markVaDirty();
     });
   });
   const syncImgFields=()=>{
@@ -1444,6 +1449,7 @@ function renderVoiceAdmin(){
     const b=Math.max(0,Math.round(Number($('#cfImgBase').value)||0));
     const m=Math.max(0,Number($('#cfImgMult').value)||0);
     VA.cfg.image_billing.base_credits=b;VA.cfg.image_billing.multiplier=m;
+    markVaDirty();
     const p=$('#cfImgPrev');
     if(p)p.innerHTML='Списание за 1 изображение: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' кр.</b>';
   };
@@ -1456,6 +1462,7 @@ function renderVoiceAdmin(){
       else if(sel==='#cfSrMult')VA.cfg.search.multiplier=Math.max(0,Number(el.value)||0);
       else if(sel==='#cfSrMaxTok')VA.cfg.search.max_tokens=Math.max(400,Math.min(12000,Math.round(Number(el.value)||2400)));
       else VA.cfg.search.max_results=Math.max(1,Math.min(15,Math.round(Number(el.value)||6)));
+      markVaDirty();
     });
   });
   ['#cfGuardMax','#cfGuardPat'].forEach(sel=>{
@@ -1465,6 +1472,7 @@ function renderVoiceAdmin(){
       VA.cfg.guardrails=VA.cfg.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
       if(sel==='#cfGuardMax')VA.cfg.guardrails.max_chars=Math.max(2000,Math.min(200000,Math.round(Number(el.value)||32000)));
       else VA.cfg.guardrails.blocked_patterns=el.value.trim();
+      markVaDirty();
     });
   });
 }
@@ -1714,9 +1722,12 @@ function openModelPickerModal(slotId,field){
       const id=b.dataset.id||'';
       if(isSearch){
         if(isFb)VA.cfg.search.fallback=id;
-        else VA.cfg.search.provider=id||'auto';
+        else{
+          VA.cfg.search.provider=id||'auto';
+          VA.cfg.search.mode=(!id||id==='auto')?'auto':'manual';
+        }
       }else{
-        const slObj=VA.cfg.slots[slotId]||(VA.cfg.slots[slotId]={mode:'auto',model:'auto',fallback:''});
+        const slObj=VA.cfg.slots[slotId]||(VA.cfg.slots[slotId]={mode:'auto',model:'auto',fallback:'',max_price:null});
         if(isFb){
           slObj.fallback=id;
         }else if(!id||id==='auto'){
@@ -1725,6 +1736,7 @@ function openModelPickerModal(slotId,field){
           slObj.mode='manual';slObj.model=id;VA.lastSlot[slotId]=id;
         }
       }
+      markVaDirty();
       close();hap();renderCfAll();
     }
   };
@@ -1851,8 +1863,9 @@ async function syncCatalogAdmin(btn){
   }
 }
 
-async function loadVoiceAdmin(silent){
-  if(!isAdmin||VA.loading)return;
+async function loadVoiceAdmin(silent,force){
+  if(!isAdmin||VA.loading||VA.saving)return;
+  if(VA.dirty&&!force)return;
   VA.loading=true;
   const rf=$('#voiceRefresh'),rf2=$('#voiceCfgRefresh');
   if(rf)rf.classList.add('spin');
@@ -1860,7 +1873,11 @@ async function loadVoiceAdmin(silent){
   if(!VA.cfg)renderCfAll();
   try{
     const j=await upApi('GET','/admin/coefficients');
-    VA.cfg=j.config||null;
+    // Не перезаписываем локальные несохранённые правки пользователя, если они появились пока шёл запрос
+    if(!VA.dirty||force){
+      VA.cfg=j.config||null;
+      VA.dirty=false;
+    }
     VA.keys=j.keys||{};
     VA.models=Array.isArray(j.models)?j.models:[];
     VA.sync=j.sync||{last_sync_at:0,counts:{},providers:{}};
@@ -1882,14 +1899,30 @@ async function loadVoiceAdmin(silent){
 }
 
 async function saveVoiceAdmin(btn){
-  if(!VA.cfg)return;
+  if(!VA.cfg||VA.saving)return;
+  VA.saving=true;
   const payload=JSON.parse(JSON.stringify(VA.cfg));
+  payload.tier_multipliers=payload.tier_multipliers||{};
+  document.querySelectorAll('#voicePageBody [data-cftier]').forEach(inp=>{
+    const v=Number(inp.value);
+    if(Number.isFinite(v)&&v>=0)payload.tier_multipliers[inp.dataset.cftier]=v;
+  });
+  payload.slots=payload.slots||{};
+  document.querySelectorAll('#voicePageBody [data-cfmaxp]').forEach(inp=>{
+    const sid=inp.dataset.cfmaxp;
+    const slObj=payload.slots[sid]||(payload.slots[sid]={mode:'auto',model:'auto',fallback:'',max_price:null});
+    const raw=inp.value.trim();
+    if(!raw){slObj.max_price=null}
+    else{const n=Number(raw);slObj.max_price=(Number.isFinite(n)&&n>0)?Math.min(1000,n):null}
+  });
   if($('#vaSttBase'))payload.voice.stt_base=Math.max(0,Math.round(Number($('#vaSttBase').value)||0));
   if($('#vaTtsBase'))payload.voice.tts_per_100=Math.max(0,Math.round(Number($('#vaTtsBase').value)||0));
   if($('#vaMult'))payload.voice.multiplier=Math.max(0,Number($('#vaMult').value)||0);
   if($('#vaVoiceId'))payload.voice.voice_id=$('#vaVoiceId').value.trim();
   if($('#cfImgBase'))payload.image_billing.base_credits=Math.max(0,Math.round(Number($('#cfImgBase').value)||0));
   if($('#cfImgMult'))payload.image_billing.multiplier=Math.max(0,Number($('#cfImgMult').value)||0);
+  payload.search=payload.search||{};
+  payload.search.mode=(!payload.search.provider||payload.search.provider==='auto')?'auto':'manual';
   if($('#cfSrBase'))payload.search.base_credits=Math.max(0,Math.round(Number($('#cfSrBase').value)||0));
   if($('#cfSrMult'))payload.search.multiplier=Math.max(0,Number($('#cfSrMult').value)||0);
   if($('#cfSrMax'))payload.search.max_results=Math.max(1,Math.min(15,Math.round(Number($('#cfSrMax').value)||6)));
@@ -1904,6 +1937,8 @@ async function saveVoiceAdmin(btn){
     const j=await upApi('PUT','/admin/coefficients',payload);
     VA.cfg=j.config||payload;
     VA.keys=j.keys||VA.keys;
+    VA.dirty=false;
+    VA.loaded=true;
     if(typeof serverVoice==='object'&&serverVoice&&VA.cfg.voice){
       const vc=VA.cfg.voice;
       serverVoice.enabled=vc.enabled;
@@ -1918,6 +1953,7 @@ async function saveVoiceAdmin(btn){
   }catch(e){
     toast('Ошибка сохранения: '+(e&&e.message?e.message:'сбой'));
   }finally{
+    VA.saving=false;
     btns.forEach(b=>{b.disabled=false;b.textContent='Сохранить'});
   }
 }
@@ -1930,7 +1966,7 @@ function openVoicePage(){
     pushLayer(closeVoicePage);
   }
   try{renderVoiceAdmin()}catch(e){console.error(e)}
-  loadVoiceAdmin(false);
+  if(!VA.loaded)loadVoiceAdmin(false,false);
 }
 function closeVoicePage(){
   const pg=$('#voicePage');if(!pg||!pg.classList.contains('open'))return;
@@ -1945,7 +1981,7 @@ function openVoiceCfgPage(){
     pushLayer(closeVoiceCfgPage);
   }
   try{renderVoiceCfgPage()}catch(e){console.error(e)}
-  if(!VA.loaded)loadVoiceAdmin(false);
+  if(!VA.loaded)loadVoiceAdmin(false,false);
 }
 function closeVoiceCfgPage(){
   const pg=$('#voiceCfgPage');if(!pg||!pg.classList.contains('open'))return;
@@ -1960,7 +1996,7 @@ function openCatalogPage(){
     pushLayer(closeCatalogPage);
   }
   try{renderCatalogPage()}catch(e){console.error(e)}
-  if(!VA.loaded)loadVoiceAdmin(false);
+  if(!VA.loaded)loadVoiceAdmin(false,false);
 }
 function closeCatalogPage(){
   const pg=$('#catalogPage');if(!pg||!pg.classList.contains('open'))return;
@@ -1971,14 +2007,14 @@ function closeCatalogPage(){
 const _vBack=$('#voiceBack');
 if(_vBack){_vBack.innerHTML=ic('back',24);_vBack.addEventListener('click',closeVoicePage)}
 const _vRef=$('#voiceRefresh');
-if(_vRef){_vRef.innerHTML=ic('refresh',20);_vRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false)})}
+if(_vRef){_vRef.innerHTML=ic('refresh',20);_vRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false,true)})}
 const _vSave=$('#voiceSave');
 if(_vSave){_vSave.addEventListener('click',()=>{hap();saveVoiceAdmin(_vSave)})}
 
 const _vcBack=$('#voiceCfgBack');
 if(_vcBack){_vcBack.innerHTML=ic('back',24);_vcBack.addEventListener('click',closeVoiceCfgPage)}
 const _vcRef=$('#voiceCfgRefresh');
-if(_vcRef){_vcRef.innerHTML=ic('refresh',20);_vcRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false)})}
+if(_vcRef){_vcRef.innerHTML=ic('refresh',20);_vcRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false,true)})}
 const _vcSave=$('#voiceCfgSave');
 if(_vcSave){_vcSave.addEventListener('click',()=>{hap();saveVoiceAdmin(_vcSave)})}
 
@@ -1999,36 +2035,36 @@ function handleCfClick(e){
     if(act==='classmode'){
       VA.cfg.routing=VA.cfg.routing||{};
       VA.cfg.routing.classifier_mode=cf.dataset.v==='local'?'local':'hybrid';
-      hap();renderCfAll();return;
+      markVaDirty();hap();renderCfAll();return;
     }
     if(act==='freefbtog'){
       VA.cfg.routing=VA.cfg.routing||{};
       VA.cfg.routing.allow_free_fallback=VA.cfg.routing.allow_free_fallback===false;
-      hap();renderCfAll();return;
+      markVaDirty();hap();renderCfAll();return;
     }
     if(act==='guardtog'){
       VA.cfg.guardrails=VA.cfg.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
       VA.cfg.guardrails.enabled=!VA.cfg.guardrails.enabled;
-      hap();renderCfAll();return;
+      markVaDirty();hap();renderCfAll();return;
     }
     if(act==='slotauto'){
       const sid=cf.dataset.slot;
-      const slObj=VA.cfg.slots[sid]||(VA.cfg.slots[sid]={mode:'auto',model:'auto',fallback:''});
+      const slObj=VA.cfg.slots[sid]||(VA.cfg.slots[sid]={mode:'auto',model:'auto',fallback:'',max_price:null});
       if(slObj.mode==='auto'||slObj.model==='auto'){
         const def=CF_SLOTS.find(x=>x.id===sid);
         const pick=VA.lastSlot[sid]||slObj.fallback||((VA.models||[]).find(m=>def&&def.types.indexOf(m.type)>=0&&m.status!=='deprecated')||{}).id||'';
-        if(pick){slObj.mode='manual';slObj.model=pick;VA.lastSlot[sid]=pick;hap();renderCfAll()}
+        if(pick){slObj.mode='manual';slObj.model=pick;VA.lastSlot[sid]=pick;markVaDirty();hap();renderCfAll()}
         else{openModelPickerModal(sid,'model')}
       }else{
         VA.lastSlot[sid]=slObj.model;
         slObj.mode='auto';slObj.model='auto';
-        hap();renderCfAll();
+        markVaDirty();hap();renderCfAll();
       }
       return;
     }
     if(act==='pick'){hap();openModelPickerModal(cf.dataset.slot,'model');return}
     if(act==='pickfb'){hap();openModelPickerModal(cf.dataset.slot,'fallback');return}
-    if(act==='searchtog'){VA.cfg.search.enabled=!VA.cfg.search.enabled;hap();renderCfAll();return}
+    if(act==='searchtog'){VA.cfg.search.enabled=!VA.cfg.search.enabled;markVaDirty();hap();renderCfAll();return}
     if(act==='cattype'){VA.catType=cf.dataset.t||'all';VA.catShowAll=false;hap();renderCatalogPage();return}
     if(act==='catmore'){VA.catShowAll=true;hap();renderCatalogPage();return}
     if(act==='addmodel'){hap();openCatalogModelModal(null,cf.dataset.type||'stt');return}
@@ -2040,11 +2076,11 @@ function handleCfClick(e){
   }
   const b=e.target.closest('[data-va]');if(!b)return;
   const a=b.dataset.va;
-  if(a==='tog'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.enabled=!VA.cfg.voice.enabled;hap();renderCfAll()}}
-  else if(a==='mult'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.multiplier=Number(b.dataset.v)||0;hap();renderCfAll()}}
-  else if(a==='dgv'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.dg_voice=b.dataset.v||VA_DEF_DG_VOICE;hap();renderCfAll()}}
-  else if(a==='fishv'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.voice_id=b.dataset.v||VA_DEF_VOICE;hap();renderCfAll()}}
-  else if(a==='defvoice'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.voice_id=VA_DEF_VOICE;hap();renderCfAll()}}
+  if(a==='tog'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.enabled=!VA.cfg.voice.enabled;markVaDirty();hap();renderCfAll()}}
+  else if(a==='mult'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.multiplier=Number(b.dataset.v)||0;markVaDirty();hap();renderCfAll()}}
+  else if(a==='dgv'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.dg_voice=b.dataset.v||VA_DEF_DG_VOICE;markVaDirty();hap();renderCfAll()}}
+  else if(a==='fishv'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.voice_id=b.dataset.v||VA_DEF_VOICE;markVaDirty();hap();renderCfAll()}}
+  else if(a==='defvoice'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.voice_id=VA_DEF_VOICE;markVaDirty();hap();renderCfAll()}}
   else if(a==='save'){hap();saveVoiceAdmin(b)}
 }
 ['#voicePageBody','#voiceCfgBody','#catBody'].forEach(sel=>{

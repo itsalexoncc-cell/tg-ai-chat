@@ -222,10 +222,13 @@ export function normCoeffConfig(raw, legacyVoice) {
     multiplier: round2(clampNum(rib.multiplier, DEFAULT_COEFF_CFG.image_billing.multiplier, 0, 100))
   };
 
+  const sProv = cleanModelId(rsr.provider, 120) || "auto";
+  const sMode = sProv === "auto" ? "auto" : (rsr.mode === "auto" ? "auto" : "manual");
   const search = {
     enabled: !!rsr.enabled,
-    provider: cleanModelId(rsr.provider, 80) || "auto",
-    fallback: cleanModelId(rsr.fallback, 80) || "",
+    mode: sMode,
+    provider: sProv,
+    fallback: cleanModelId(rsr.fallback, 120) || "",
     base_credits: Math.round(clampNum(rsr.base_credits, DEFAULT_COEFF_CFG.search.base_credits, 0, 100000)),
     multiplier: round2(clampNum(rsr.multiplier, DEFAULT_COEFF_CFG.search.multiplier, 0, 100)),
     max_results: Math.round(clampNum(rsr.max_results, DEFAULT_COEFF_CFG.search.max_results, 1, 20)),
@@ -269,15 +272,11 @@ export function normCoeffConfig(raw, legacyVoice) {
   return { tier_multipliers, voice, image_billing, search, routing, guardrails, slots };
 }
 
-let _coeffCache = { ts: 0, val: null };
+export function invalidateCoeffCache() {}
 
-export function invalidateCoeffCache() {
-  _coeffCache = { ts: 0, val: null };
-}
-
-export async function getCoefficientsConfig(env, force = false) {
-  const now = Date.now();
-  if (!force && _coeffCache.val && now - _coeffCache.ts < 30000) return _coeffCache.val;
+/* Всегда читаем актуальную конфигурацию напрямую из D1, чтобы правки админа мгновенно
+   применялись во всех изолятах Cloudflare Worker без 30-секундного устаревшего кеша. */
+export async function getCoefficientsConfig(env) {
   let coeffRaw = null;
   let voiceRaw = null;
   try {
@@ -293,9 +292,7 @@ export async function getCoefficientsConfig(env, force = false) {
   } catch (e) {
     logErr("coeff_read", e);
   }
-  const cfg = normCoeffConfig(coeffRaw, voiceRaw);
-  _coeffCache = { ts: now, val: cfg };
-  return cfg;
+  return normCoeffConfig(coeffRaw, voiceRaw);
 }
 
 export async function getTierTextMultiplier(env, tierId) {
@@ -307,7 +304,13 @@ export async function getTierTextMultiplier(env, tierId) {
 }
 
 export async function saveCoefficientsConfig(env, raw) {
-  const prev = await getCoefficientsConfig(env, true);
+  const prev = await getCoefficientsConfig(env);
+  const mergedSlots = {};
+  for (const def of SLOT_DEFS) {
+    const prevSl = (prev.slots && prev.slots[def.id]) || {};
+    const rawSl = (raw && raw.slots && raw.slots[def.id]) || {};
+    mergedSlots[def.id] = Object.assign({}, prevSl, rawSl);
+  }
   const merged = Object.assign({}, prev, raw || {}, {
     tier_multipliers: Object.assign({}, prev.tier_multipliers, (raw && raw.tier_multipliers) || {}),
     voice: Object.assign({}, prev.voice, (raw && raw.voice) || {}),
@@ -315,7 +318,7 @@ export async function saveCoefficientsConfig(env, raw) {
     search: Object.assign({}, prev.search, (raw && raw.search) || {}),
     routing: Object.assign({}, prev.routing, (raw && raw.routing) || {}),
     guardrails: Object.assign({}, prev.guardrails, (raw && raw.guardrails) || {}),
-    slots: Object.assign({}, prev.slots, (raw && raw.slots) || {})
+    slots: mergedSlots
   });
   const cfg = normCoeffConfig(merged, null);
 
@@ -344,7 +347,6 @@ export async function saveCoefficientsConfig(env, raw) {
     `).bind(VOICE_CFG_KEY, JSON.stringify(voiceMirror))
   ]);
 
-  _coeffCache = { ts: Date.now(), val: cfg };
   return cfg;
 }
 

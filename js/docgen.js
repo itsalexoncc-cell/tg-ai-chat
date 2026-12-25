@@ -22,24 +22,39 @@
   function buildDocSystemPrompt(preferredFormat) {
     const fmt = DOC_FORMATS[preferredFormat] ? preferredFormat : "docx";
     return [
-      "Ты — профессиональный составитель официальных и деловых документов.",
-      "Верни ТОЛЬКО валидный JSON без markdown-разметки, без пояснений до или после JSON.",
+      "Ты — опытный юрист и специалист по официальному делопроизводству (ГОСТ Р 7.0.97-2016).",
+      "Подготовь ПОЛНОЦЕННЫЙ, юридически и стилистически безупречный официальный документ, готовый к печати и подаче сразу после подстановки личных данных.",
+      "Верни ТОЛЬКО валидный JSON без markdown-разметки (без ```json), без пояснений до или после JSON.",
+      "Внутри текстовых полей JSON НЕ используй markdown-символы (**, __, ##, `).",
       "Схема JSON:",
       "{",
       '  "filename": "latinskoe_imya_fayla_bez_rasshireniya",',
       '  "format": "' + fmt + '",',
-      '  "title": "ЗАГОЛОВОК ДОКУМЕНТА (например, ЗАЯВЛЕНИЕ / ЖАЛОБА / ДОГОВОР)",',
-      '  "subtitle": "Необязательный подзаголовок",',
-      '  "header_right": ["Строка 1 шапки (кому)", "Строка 2 шапки", "от ФИО / заявителя"],',
-      '  "city": "г. Москва (если уместно, иначе пустая строка)",',
-      '  "date": "ДД.ММ.ГГГГ (если уместно, иначе пустая строка)",',
-      '  "sections": [',
-      '    { "heading": "Необязательный подзаголовок раздела", "paragraphs": ["Абзац 1", "Абзац 2"], "bullets": ["Пункт списка (если нужен)"] }',
+      '  "header_right": [',
+      '    "Кому: [должность / наименование органа или организации]",',
+      '    "[адрес организации, если уместно]",',
+      '    "от [ФИО заявителя]",',
+      '    "адрес: [почтовый адрес]",',
+      '    "тел.: [телефон], e-mail: [почта]"',
       "  ],",
-      '  "signature": { "role": "Заявитель", "name": "ФИО / Подпись", "date": "" },',
-      '  "summary": "Краткое 1-2 предложения для чата о том, какой документ подготовлен."',
+      '  "city": "г. [Город] (если уместно для типа документа, иначе пустая строка)",',
+      '  "date": "«___» __________ 202__ г. (или конкретная дата, если указана пользователем)",',
+      '  "title": "ЗАЯВЛЕНИЕ",',
+      '  "subtitle": "о ... (краткий предмет документа, если уместно)",',
+      '  "sections": [',
+      '    { "heading": "", "paragraphs": ["Развёрнутый абзац с изложением фактических обстоятельств, дат, сумм и сути ситуации."], "bullets": [] },',
+      '    { "heading": "", "paragraphs": ["Правовое обоснование с корректными ссылками на действующие нормы законодательства РФ (если уместно для данного вида документа)."], "bullets": [] },',
+      '    { "heading": "ПРОШУ:", "paragraphs": [], "bullets": ["1. Конкретное требование со сроком исполнения.", "2. Уведомить о результатах рассмотрения письменно в установленный законом срок."] }',
+      "  ],",
+      '  "attachments": ["1. Копия документа, подтверждающего обстоятельства (при необходимости)"],',
+      '  "signature": { "role": "Заявитель", "name": "[И.О. Фамилия]", "date": "«___» __________ 202__ г." },',
+      '  "summary": "Кратко (1–2 предложения) для чата: какой документ подготовлен и какие поля в [квадратных скобках] нужно заполнить перед подачей."',
       "}",
-      "Требования: грамотный официальный стиль, корректная структура, все реквизиты аккуратно заполнены (если пользователь не указал конкретные данные — используй аккуратные плейсхолдеры вроде [ФИО], [Адрес])."
+      "Обязательные требования к качеству:",
+      "1. Не пиши шаблонные отписки из 2–3 коротких предложений: раскрой фактическую часть, обоснование и конкретные требования подробно, убедительно и грамотным официально-деловым языком.",
+      "2. Все данные, которые указал пользователь, включи точно без искажений; недостающие реквизиты оформи единообразно в квадратных скобках [ФИО], [Дата], [Сумма].",
+      "3. Ссылайся только на реально существующие нормы права (ТК РФ, ГК РФ, ЗоЗПП, ЖК РФ, КоАП РФ и т. п.) и только если уверен в номере статьи — иначе формулируй правовую позицию корректно без выдуманных номеров статей.",
+      "4. Не дублируй заголовок и шапку внутри sections."
     ].join("\n");
   }
 
@@ -53,47 +68,60 @@
     return s || fallback || "document";
   }
 
+  function cleanDocLine(s) {
+    return String(s || "")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/__([^_]+)__/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/^#{1,6}\s+/, "")
+      .trim();
+  }
+
   function normDocObject(obj, fallbackPrompt, forcedFormat) {
     const d = (obj && typeof obj === "object") ? obj : {};
     const fmt = DOC_FORMATS[forcedFormat] ? forcedFormat : (DOC_FORMATS[String(d.format || "").toLowerCase()] ? String(d.format).toLowerCase() : detectDocFormat(fallbackPrompt));
     const headerRight = Array.isArray(d.header_right)
-      ? d.header_right.map(x => String(x || "").trim()).filter(Boolean)
-      : (typeof d.header_right === "string" ? d.header_right.split(/\n+/).map(x => x.trim()).filter(Boolean) : []);
+      ? d.header_right.map(x => cleanDocLine(x)).filter(Boolean)
+      : (typeof d.header_right === "string" ? d.header_right.split(/\n+/).map(x => cleanDocLine(x)).filter(Boolean) : []);
     let sections = [];
     if (Array.isArray(d.sections) && d.sections.length) {
       sections = d.sections.map(sec => {
-        if (!sec || typeof sec !== "object") return { heading: "", paragraphs: [String(sec || "")], bullets: [] };
+        if (!sec || typeof sec !== "object") return { heading: "", paragraphs: [cleanDocLine(sec)], bullets: [] };
         const paragraphs = Array.isArray(sec.paragraphs)
-          ? sec.paragraphs.map(p => String(p || "").trim()).filter(Boolean)
-          : (typeof sec.text === "string" ? sec.text.split(/\n{2,}/).map(p => p.trim()).filter(Boolean) : []);
+          ? sec.paragraphs.map(p => cleanDocLine(p)).filter(Boolean)
+          : (typeof sec.text === "string" ? sec.text.split(/\n{2,}/).map(p => cleanDocLine(p)).filter(Boolean) : []);
         const bullets = Array.isArray(sec.bullets)
-          ? sec.bullets.map(b => String(b || "").trim()).filter(Boolean)
+          ? sec.bullets.map(b => cleanDocLine(b)).filter(Boolean)
           : [];
         return {
-          heading: String(sec.heading || "").trim(),
+          heading: cleanDocLine(sec.heading || ""),
           paragraphs,
           bullets
         };
       }).filter(s => s.heading || s.paragraphs.length || s.bullets.length);
     }
+    const attachments = Array.isArray(d.attachments)
+      ? d.attachments.map(x => cleanDocLine(x)).filter(Boolean)
+      : (typeof d.attachments === "string" ? d.attachments.split(/\n+/).map(x => cleanDocLine(x)).filter(Boolean) : []);
     const sigRaw = d.signature && typeof d.signature === "object" ? d.signature : null;
     const signature = sigRaw ? {
-      role: String(sigRaw.role || "").trim(),
-      name: String(sigRaw.name || "").trim(),
-      date: String(sigRaw.date || "").trim()
+      role: cleanDocLine(sigRaw.role || ""),
+      name: cleanDocLine(sigRaw.name || ""),
+      date: cleanDocLine(sigRaw.date || "")
     } : null;
 
     return {
       filename: sanitizeFilename(d.filename || d.title, "document"),
       format: fmt,
-      title: String(d.title || "ДОКУМЕНТ").trim(),
-      subtitle: String(d.subtitle || "").trim(),
+      title: cleanDocLine(d.title || "ДОКУМЕНТ") || "ДОКУМЕНТ",
+      subtitle: cleanDocLine(d.subtitle || ""),
       header_right: headerRight,
-      city: String(d.city || "").trim(),
-      date: String(d.date || "").trim(),
+      city: cleanDocLine(d.city || ""),
+      date: cleanDocLine(d.date || ""),
       sections,
+      attachments,
       signature: signature && (signature.role || signature.name || signature.date) ? signature : null,
-      summary: String(d.summary || "").trim()
+      summary: cleanDocLine(d.summary || "")
     };
   }
 
@@ -116,9 +144,9 @@
     }
 
     // Fallback: если модель вернула обычный текст без JSON
-    const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    const title = lines.length ? lines[0].replace(/^#+\s*/, "").slice(0, 120) : "ДОКУМЕНТ";
-    const body = lines.length > 1 ? lines.slice(1) : [raw || String(fallbackPrompt || "Документ")];
+    const lines = raw.split(/\r?\n/).map(l => cleanDocLine(l)).filter(Boolean);
+    const title = lines.length ? lines[0].slice(0, 120) : "ДОКУМЕНТ";
+    const body = lines.length > 1 ? lines.slice(1) : [cleanDocLine(raw || fallbackPrompt || "Документ")];
     return normDocObject({
       filename: "document",
       title,
@@ -234,11 +262,12 @@
       .replace(/'/g, "&apos;");
   }
 
-  /* ---------- .TXT ---------- */
-  function buildTxtBytes(doc) {
+  /* ---------- Чистый читаемый текст (для просмотра, копирования и .TXT) ---------- */
+  function buildReadableText(docObj) {
+    const doc = normDocObject(docObj, "");
     const lines = [];
     if (doc.header_right.length) {
-      for (const h of doc.header_right) lines.push("                                        " + h);
+      for (const h of doc.header_right) lines.push(h);
       lines.push("");
     }
     if (doc.city || doc.date) {
@@ -253,69 +282,91 @@
         lines.push(sec.heading);
       }
       for (const p of sec.paragraphs) {
-        lines.push("    " + p);
+        lines.push(p);
         lines.push("");
       }
       for (const b of sec.bullets) {
-        lines.push("  • " + b);
+        const prefix = /^\d+[.)]\s+/.test(b) ? "" : "• ";
+        lines.push(prefix + b);
       }
       if (sec.bullets.length) lines.push("");
     }
-    if (doc.signature) {
+    if (doc.attachments && doc.attachments.length) {
+      lines.push("Приложения:");
+      for (const att of doc.attachments) {
+        const prefix = /^\d+[.)]\s+/.test(att) ? "" : "• ";
+        lines.push(prefix + att);
+      }
       lines.push("");
-      const sigParts = [doc.signature.role, doc.signature.name, doc.signature.date].filter(Boolean);
-      lines.push(sigParts.join("  /  "));
     }
-    return utf8(lines.join("\n").trim() + "\n");
+    if (doc.signature) {
+      const sigParts = [doc.signature.role, doc.signature.name, doc.signature.date].filter(Boolean);
+      if (sigParts.length) lines.push(sigParts.join("  /  "));
+    }
+    return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   }
 
-  /* ---------- .DOCX (OpenXML) ---------- */
+  function buildTxtBytes(doc) {
+    return utf8(buildReadableText(doc) + "\n");
+  }
+
+  /* ---------- .DOCX (OpenXML по ГОСТ Р 7.0.97-2016: Times New Roman 14pt, поля 30/15/20/20 мм) ---------- */
   function docxPara(text, opts) {
     const o = opts || {};
     const align = o.align ? `<w:jc w:val="${o.align}"/>` : "";
     const spBefore = o.before != null ? ` w:before="${o.before}"` : "";
     const spAfter = o.after != null ? ` w:after="${o.after}"` : ' w:after="120"';
-    const line = ` w:line="276" w:lineRule="auto"`;
+    const line = ` w:line="${o.line || 276}" w:lineRule="auto"`;
     const ind = o.indentLeft ? `<w:ind w:left="${o.indentLeft}"/>` : (o.firstLine ? `<w:ind w:firstLine="${o.firstLine}"/>` : "");
     const pPr = `<w:pPr>${align}<w:spacing${spBefore}${spAfter}${line}/>${ind}</w:pPr>`;
-    const sz = o.size || 24; // 12pt = 24 half-points
+    const sz = o.size || 28; // 14pt = 28 half-points
     const bold = o.bold ? "<w:b/>" : "";
     const color = o.color ? `<w:color w:val="${o.color}"/>` : "";
     const rPr = `<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>${bold}${color}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr>`;
     return `<w:p>${pPr}<w:r>${rPr}<w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r></w:p>`;
   }
 
-  function buildDocxBytes(doc) {
+  function buildDocxBytes(docObj) {
+    const doc = normDocObject(docObj, "");
     const body = [];
     if (doc.header_right.length) {
       for (const h of doc.header_right) {
-        body.push(docxPara(h, { align: "right", indentLeft: 4500, after: 40, size: 22 }));
+        body.push(docxPara(h, { align: "right", indentLeft: 4536, after: 40, size: 26, line: 240 }));
       }
-      body.push(docxPara("", { after: 180 }));
+      body.push(docxPara("", { after: 200 }));
     }
     if (doc.city || doc.date) {
-      body.push(docxPara([doc.city, doc.date].filter(Boolean).join("    "), { align: "left", after: 180, size: 22, color: "444444" }));
+      body.push(docxPara([doc.city, doc.date].filter(Boolean).join("    "), { align: "left", after: 200, size: 26, color: "333333" }));
     }
-    body.push(docxPara(doc.title, { align: "center", bold: true, size: 28, before: 120, after: doc.subtitle ? 60 : 200 }));
+    body.push(docxPara(doc.title, { align: "center", bold: true, size: 28, before: 120, after: doc.subtitle ? 60 : 220 }));
     if (doc.subtitle) {
-      body.push(docxPara(doc.subtitle, { align: "center", size: 22, color: "555555", after: 200 }));
+      body.push(docxPara(doc.subtitle, { align: "center", size: 26, color: "333333", after: 220 }));
     }
     for (const sec of doc.sections) {
       if (sec.heading) {
-        body.push(docxPara(sec.heading, { align: "left", bold: true, size: 24, before: 160, after: 80 }));
+        const isCenterHeading = /^(ПРОШУ|ТРЕБУЮ|ЗАЯВЛЯЮ):?$/i.test(sec.heading);
+        body.push(docxPara(sec.heading, { align: isCenterHeading ? "center" : "left", bold: true, size: 28, before: 180, after: 100 }));
       }
       for (const p of sec.paragraphs) {
-        body.push(docxPara(p, { align: "both", firstLine: 708, after: 120, size: 24 }));
+        body.push(docxPara(p, { align: "both", firstLine: 709, after: 120, size: 28 }));
       }
       for (const b of sec.bullets) {
-        body.push(docxPara("•  " + b, { align: "both", indentLeft: 708, after: 80, size: 24 }));
+        const lineTxt = /^\d+[.)]\s+/.test(b) ? b : ("•  " + b);
+        body.push(docxPara(lineTxt, { align: "both", indentLeft: 709, after: 80, size: 28 }));
+      }
+    }
+    if (doc.attachments && doc.attachments.length) {
+      body.push(docxPara("Приложения:", { align: "left", bold: true, size: 26, before: 180, after: 80 }));
+      for (const att of doc.attachments) {
+        const lineTxt = /^\d+[.)]\s+/.test(att) ? att : ("•  " + att);
+        body.push(docxPara(lineTxt, { align: "left", indentLeft: 420, after: 60, size: 26 }));
       }
     }
     if (doc.signature) {
-      body.push(docxPara("", { after: 200 }));
-      const left = [doc.signature.role, doc.signature.date].filter(Boolean).join(" • ");
-      const right = doc.signature.name ? "__________________  " + doc.signature.name : "__________________";
-      body.push(docxPara(left ? (left + "        " + right) : right, { align: "right", after: 80, size: 22 }));
+      body.push(docxPara("", { after: 240 }));
+      const left = [doc.signature.date || doc.date, doc.signature.role].filter(Boolean).join("   ");
+      const right = doc.signature.name ? "__________________  / " + doc.signature.name + " /" : "__________________";
+      body.push(docxPara(left ? (left + "        " + right) : right, { align: "right", after: 80, size: 26 }));
     }
 
     const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -329,11 +380,34 @@
   </w:body>
 </w:document>`;
 
+    const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:docDefaults>
+    <w:rPrDefault>
+      <w:rPr>
+        <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>
+        <w:sz w:val="28"/>
+        <w:szCs w:val="28"/>
+        <w:lang w:val="ru-RU"/>
+      </w:rPr>
+    </w:rPrDefault>
+  </w:docDefaults>
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+  </w:style>
+</w:styles>`;
+
+    const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
     const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 </Types>`;
 
     const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -344,7 +418,9 @@
     return buildZip([
       { name: "[Content_Types].xml", data: contentTypes },
       { name: "_rels/.rels", data: rels },
-      { name: "word/document.xml", data: documentXml }
+      { name: "word/document.xml", data: documentXml },
+      { name: "word/styles.xml", data: stylesXml },
+      { name: "word/_rels/document.xml.rels", data: docRels }
     ]);
   }
 
@@ -470,7 +546,8 @@
         y += 14;
       }
       for (const b of sec.bullets) {
-        const lines = wrapCanvasText(ctx, "•  " + b, maxW - 40);
+        const prefix = /^\d+[.)]\s+/.test(b) ? "" : "•  ";
+        const lines = wrapCanvasText(ctx, prefix + b, maxW - 40);
         for (const ln of lines) {
           ensureSpace(38);
           ctx.fillText(ln, mLeft + 40, y);
@@ -480,13 +557,33 @@
       }
     }
 
+    if (doc.attachments && doc.attachments.length) {
+      y += 18;
+      ensureSpace(44);
+      ctx.font = "bold 26px Georgia, 'Times New Roman', serif";
+      ctx.fillStyle = "#111111";
+      ctx.fillText("Приложения:", mLeft, y);
+      y += 36;
+      ctx.font = "24px Georgia, 'Times New Roman', serif";
+      for (const att of doc.attachments) {
+        const prefix = /^\d+[.)]\s+/.test(att) ? "" : "•  ";
+        const lines = wrapCanvasText(ctx, prefix + att, maxW - 30);
+        for (const ln of lines) {
+          ensureSpace(34);
+          ctx.fillText(ln, mLeft + 30, y);
+          y += 32;
+        }
+        y += 6;
+      }
+    }
+
     if (doc.signature) {
       y += 40;
       ensureSpace(60);
       ctx.font = "26px Georgia, 'Times New Roman', serif";
       ctx.fillStyle = "#111111";
-      const left = [doc.signature.role, doc.signature.date].filter(Boolean).join(" • ");
-      const right = doc.signature.name ? "________________  " + doc.signature.name : "________________";
+      const left = [doc.signature.date || doc.date, doc.signature.role].filter(Boolean).join(" • ");
+      const right = doc.signature.name ? "________________  / " + doc.signature.name + " /" : "________________";
       if (left) ctx.fillText(left, mLeft, y);
       const rw = ctx.measureText(right).width;
       ctx.fillText(right, W - mRight - rw, y);
@@ -586,14 +683,16 @@
     return utf8(pdf);
   }
 
-  function buildPdfBytes(doc) {
+  function buildPdfBytes(docObj) {
+    const doc = normDocObject(docObj, "");
     const jpegs = renderDocPagesToJpeg(doc);
     if (jpegs.length) return packJpegsIntoPdf(jpegs);
     return buildFallbackTextPdf(doc);
   }
 
   /* ---------- .PAGES (Apple Pages '09 ZIP package with index.xml + QuickLook/Preview.pdf) ---------- */
-  function buildPagesBytes(doc) {
+  function buildPagesBytes(docObj) {
+    const doc = normDocObject(docObj, "");
     const paras = [];
     for (const h of doc.header_right) paras.push(`<sf:p sf:style="SFWPParagraphStyle-Right">${xmlEsc(h)}<sf:br/></sf:p>`);
     if (doc.city || doc.date) paras.push(`<sf:p sf:style="SFWPParagraphStyle-Normal">${xmlEsc([doc.city, doc.date].filter(Boolean).join(" — "))}<sf:br/></sf:p>`);
@@ -602,7 +701,17 @@
     for (const sec of doc.sections) {
       if (sec.heading) paras.push(`<sf:p sf:style="SFWPParagraphStyle-Heading">${xmlEsc(sec.heading)}<sf:br/></sf:p>`);
       for (const p of sec.paragraphs) paras.push(`<sf:p sf:style="SFWPParagraphStyle-Normal">${xmlEsc(p)}<sf:br/></sf:p>`);
-      for (const b of sec.bullets) paras.push(`<sf:p sf:style="SFWPParagraphStyle-Normal">• ${xmlEsc(b)}<sf:br/></sf:p>`);
+      for (const b of sec.bullets) {
+        const prefix = /^\d+[.)]\s+/.test(b) ? "" : "• ";
+        paras.push(`<sf:p sf:style="SFWPParagraphStyle-Normal">${xmlEsc(prefix + b)}<sf:br/></sf:p>`);
+      }
+    }
+    if (doc.attachments && doc.attachments.length) {
+      paras.push(`<sf:p sf:style="SFWPParagraphStyle-Heading">Приложения:<sf:br/></sf:p>`);
+      for (const att of doc.attachments) {
+        const prefix = /^\d+[.)]\s+/.test(att) ? "" : "• ";
+        paras.push(`<sf:p sf:style="SFWPParagraphStyle-Normal">${xmlEsc(prefix + att)}<sf:br/></sf:p>`);
+      }
     }
     if (doc.signature) {
       const sig = [doc.signature.role, doc.signature.name, doc.signature.date].filter(Boolean).join(" / ");
@@ -642,7 +751,8 @@
 
     const name = sanitizeFilename(doc.filename, "document") + "." + meta.ext;
     const blob = typeof Blob !== "undefined" ? new Blob([bytes], { type: meta.mime }) : null;
-    return { bytes, blob, mime: meta.mime, name, format: fmt, doc };
+    const readableText = buildReadableText(doc);
+    return { bytes, blob, mime: meta.mime, name, format: fmt, doc, readableText };
   }
 
   root.DocGen = {
@@ -650,6 +760,7 @@
     detectDocFormat,
     buildDocSystemPrompt,
     parseDocJson,
+    buildReadableText,
     buildTxtBytes,
     buildDocxBytes,
     buildPdfBytes,

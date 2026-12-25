@@ -9,7 +9,7 @@ import { getCoefficientsConfig, listCatalogModels } from "../services/catalog.js
 import { chargeFixedCredits, getUserCredits, normTierId } from "../services/credits.js";
 import { runPreflightGuardrails } from "../services/guardrails.js";
 import { loadManaged } from "../services/managed.js";
-import { checkProFeatureAccess, decideSystemRoute, pickModelForSlot } from "../services/routing.js";
+import { buildImageCandidates, checkProFeatureAccess, decideSystemRoute } from "../services/routing.js";
 import { SEARCH_PROVIDERS, runWebSearchGateway } from "../services/search.js";
 
 const STT_MAX_BODY = 10 * 1024 * 1024;
@@ -83,6 +83,34 @@ function extractGeneratedImages(provider, j) {
   return { images, text: texts.join("\n").trim() };
 }
 
+async function readUpstreamError(res, fallback) {
+  try {
+    const txt = await res.text();
+    if (!txt) return fallback;
+    try {
+      const j = JSON.parse(txt);
+      const msg = (j && j.error && (j.error.message || j.error.raw)) || j.message || j.error;
+      if (typeof msg === "string" && msg.trim()) return msg.trim().slice(0, 320);
+    } catch {}
+    return txt.trim().slice(0, 240);
+  } catch {
+    return fallback;
+  }
+}
+
+function preferredOpenRouterImageModalities(modelId, outputModalities) {
+  if (Array.isArray(outputModalities) && outputModalities.length) {
+    const hasImg = outputModalities.includes("image");
+    const hasTxt = outputModalities.includes("text");
+    if (hasImg && !hasTxt) return [["image"], ["image", "text"]];
+    if (hasImg && hasTxt) return [["image", "text"], ["image"]];
+  }
+  if (/(?:flux|imagen|seedream|recraft|ideogram|riverflow|stable-diffusion|sdxl|dall-e)/i.test(String(modelId || ""))) {
+    return [["image"], ["image", "text"]];
+  }
+  return [["image", "text"], ["image"]];
+}
+
 async function loadUserByokKey(env, userId, provider, inlineKey) {
   const k = typeof inlineKey === "string" ? inlineKey.trim() : "";
   if (k) return k;
@@ -111,7 +139,8 @@ export async function handleRouting(request, env, url) {
       const body = await readJson(request);
       if (!body) return response({ error: "Некорректный формат запроса" }, 400);
       const text = typeof body.text === "string" ? body.text : "";
-      const res = await decideSystemRoute(env, { userId: a.userId, isAdmin: a.isAdmin, text });
+      const forceIntent = typeof body.force_intent === "string" ? body.force_intent.trim() : "";
+      const res = await decideSystemRoute(env, { userId: a.userId, isAdmin: a.isAdmin, text, forceIntent });
       if (!res.ok) {
         return response({ error: res.error, code: res.code }, res.status || 400);
       }
@@ -377,66 +406,149 @@ export async function handleRouting(request, env, url) {
         return response({ error: "На сервере не настроен провайдер генерации изображений", code: "not_configured" }, 503);
       }
 
-      const picked = pickModelForSlot(env, cfg, catModels, "image", tier);
-      if (picked && picked.error) {
-        return response({ error: picked.error, code: picked.code || "no_model_within_price_limit" }, 400);
+      const built = buildImageCandidates(env, cfg, catModels, tier);
+      if (built && built.error) {
+        return response({ error: built.error, code: built.code || "no_model_within_price_limit" }, 400);
       }
-      const reqProv = (picked && picked.provider) || (orKey ? "openrouter" : (gemKey ? "gemini" : "openai"));
-      const reqModel = (picked && picked.model) || "google/gemini-2.5-flash-image";
-      const maxPrice = picked && picked.max_price != null ? picked.max_price : null;
+      const candidates = (built && Array.isArray(built.candidates) && built.candidates.length)
+        ? built.candidates
+        : (orKey
+          ? [{ provider: "openrouter", model: "google/gemini-2.5-flash-image", output_modalities: ["image", "text"] }]
+          : (gemKey
+            ? [{ provider: "gemini", model: "gemini-2.5-flash-image", output_modalities: null }]
+            : [{ provider: "openai", model: "gpt-image-1", output_modalities: null }]));
 
       let usedProv = "";
       let usedModel = "";
-      let rawJson = null;
+      let extracted = { images: [], text: "" };
+      let lastStatus = 502;
+      let lastErr = "Не удалось сгенерировать изображение";
+      let lastModel = candidates[0] ? candidates[0].model : "";
 
-      if (orKey && (reqProv === "openrouter" || reqModel.includes("/") || (!gemKey && !oaiKey))) {
-        usedProv = "openrouter";
-        usedModel = reqModel.includes("/") ? reqModel : "google/gemini-2.5-flash-image";
-        const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
-        if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
-        const orBody = {
-          model: usedModel,
-          modalities: ["image", "text"],
-          messages: [{ role: "user", content: prompt }]
-        };
-        if (maxPrice != null && maxPrice > 0) {
-          orBody.provider = { max_price: { prompt: maxPrice, completion: maxPrice } };
+      for (const cand of candidates) {
+        const prov = cand.provider;
+        const mdl = cand.model;
+        lastModel = mdl;
+
+        if (prov === "openrouter" && orKey) {
+          const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
+          if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
+          const modPlans = preferredOpenRouterImageModalities(mdl, cand.output_modalities);
+          let okJson = null;
+          for (let mi = 0; mi < modPlans.length; mi++) {
+            const orBody = {
+              model: mdl,
+              modalities: modPlans[mi],
+              messages: [{ role: "user", content: prompt }]
+            };
+            let up;
+            try {
+              up = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+                method: "POST",
+                headers,
+                body: JSON.stringify(orBody)
+              });
+            } catch {
+              lastStatus = 502;
+              lastErr = "Нет ответа от OpenRouter при генерации изображения";
+              break;
+            }
+            if (up.ok) {
+              try { okJson = await up.json(); } catch { okJson = null; }
+              break;
+            }
+            lastStatus = up.status;
+            lastErr = await readUpstreamError(up, "Ошибка генерации изображения (" + up.status + ")");
+            // Повторяем с другим modalities только при 400/404 (например, модель image-only не принимает ["image", "text"])
+            if (up.status !== 400 && up.status !== 404) break;
+          }
+          if (okJson) {
+            const ex = extractGeneratedImages("openrouter", okJson);
+            if (ex.images.length) {
+              usedProv = "openrouter";
+              usedModel = mdl;
+              extracted = ex;
+              break;
+            }
+            lastStatus = 502;
+            lastErr = ex.text
+              ? ("Модель " + mdl + " ответила текстом вместо изображения: " + ex.text.slice(0, 160))
+              : ("Модель " + mdl + " не вернула изображение");
+          }
+        } else if (prov === "gemini" && gemKey) {
+          const gModel = /^gemini/i.test(mdl) ? mdl : "gemini-2.5-flash-image";
+          let up;
+          try {
+            up = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(gModel) + ":generateContent", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-goog-api-key": gemKey },
+              body: JSON.stringify({
+                contents: [{ role: "user", parts: [{ text: prompt }] }],
+                generationConfig: { responseModalities: ["IMAGE", "TEXT"] }
+              })
+            });
+          } catch {
+            lastStatus = 502;
+            lastErr = "Нет ответа от Google Gemini при генерации изображения";
+            continue;
+          }
+          if (!up.ok) {
+            lastStatus = up.status;
+            lastErr = await readUpstreamError(up, "Ошибка Gemini Image (" + up.status + ")");
+            continue;
+          }
+          let j = null;
+          try { j = await up.json(); } catch {}
+          const ex = extractGeneratedImages("gemini", j);
+          if (ex.images.length) {
+            usedProv = "gemini";
+            usedModel = gModel;
+            extracted = ex;
+            break;
+          }
+          lastStatus = 502;
+          lastErr = "Модель " + gModel + " не вернула изображение";
+        } else if (prov === "openai" && oaiKey) {
+          const oModel = /^gpt-image|dall-e/i.test(mdl) ? mdl : "gpt-image-1";
+          let up;
+          try {
+            up = await fetch("https://api.openai.com/v1/images/generations", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + oaiKey },
+              body: JSON.stringify({ model: oModel, prompt, n: 1, size: "1024x1024" })
+            });
+          } catch {
+            lastStatus = 502;
+            lastErr = "Нет ответа от OpenAI при генерации изображения";
+            continue;
+          }
+          if (!up.ok) {
+            lastStatus = up.status;
+            lastErr = await readUpstreamError(up, "Ошибка OpenAI Image (" + up.status + ")");
+            continue;
+          }
+          let j = null;
+          try { j = await up.json(); } catch {}
+          const ex = extractGeneratedImages("openai", j);
+          if (ex.images.length) {
+            usedProv = "openai";
+            usedModel = oModel;
+            extracted = ex;
+            break;
+          }
+          lastStatus = 502;
+          lastErr = "Модель " + oModel + " не вернула изображение";
         }
-        const up = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-          method: "POST",
-          headers,
-          body: JSON.stringify(orBody)
-        });
-        if (!up.ok) return response({ error: "Ошибка генерации изображения (" + up.status + ")", code: "upstream" }, up.status);
-        rawJson = await up.json();
-      } else if (gemKey && (reqProv === "gemini" || /^gemini/i.test(reqModel) || !oaiKey)) {
-        usedProv = "gemini";
-        usedModel = /^gemini/i.test(reqModel) ? reqModel : "gemini-2.5-flash-image";
-        const up = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(usedModel) + ":generateContent", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": gemKey },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { responseModalities: ["IMAGE", "TEXT"] }
-          })
-        });
-        if (!up.ok) return response({ error: "Ошибка генерации изображения (" + up.status + ")", code: "upstream" }, up.status);
-        rawJson = await up.json();
-      } else if (oaiKey) {
-        usedProv = "openai";
-        usedModel = /^gpt-image|dall-e/i.test(reqModel) ? reqModel : "gpt-image-1";
-        const up = await fetch("https://api.openai.com/v1/images/generations", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + oaiKey },
-          body: JSON.stringify({ model: usedModel, prompt, n: 1, size: "1024x1024" })
-        });
-        if (!up.ok) return response({ error: "Ошибка генерации изображения (" + up.status + ")", code: "upstream" }, up.status);
-        rawJson = await up.json();
-      } else {
-        return response({ error: "Провайдер изображений недоступен", code: "not_configured" }, 503);
       }
 
-      const extracted = extractGeneratedImages(usedProv, rawJson);
+      if (!usedProv || !extracted.images.length) {
+        return response({
+          error: lastErr + (lastModel ? " (" + lastModel + ")" : ""),
+          code: lastStatus === 429 ? "rate" : "upstream",
+          model: lastModel
+        }, lastStatus >= 400 && lastStatus < 600 ? lastStatus : 502);
+      }
+
       const billed = await chargeFixedCredits(env, a.userId, managed, imgCost, {
         kind: "image_generation",
         provider: usedProv,

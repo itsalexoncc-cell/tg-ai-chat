@@ -979,7 +979,8 @@ async function downloadAtt(a,anchor,mode){
   return saveFlow(b,hasTxt?a.name:dlName(a),anchor,mode);
 }
 async function getAttReadableText(a){
-  if(kindOf(a)==='pdf'){
+  const k=kindOf(a);
+  if(k==='pdf'){
     const cached=await fileGet(txtKey(a.id));
     if(cached)return {text:await blobText(cached)};
     toast('Извлекаем текст из PDF…');
@@ -989,6 +990,16 @@ async function getAttReadableText(a){
       if(r.isScan)return {scan:true};
       return {text:r.text||''};
     }catch(e){return {error:true}}
+  }
+  if(k==='doc'){
+    const cached=await fileGet(txtKey(a.id));
+    if(cached)return {text:await blobText(cached)};
+    const pm=typeof findAttMsg==='function'?findAttMsg(a.id):null;
+    if(pm&&pm.docData&&window.DocGen&&typeof DocGen.buildReadableText==='function'){
+      const txt=DocGen.buildReadableText(pm.docData);
+      if(txt)return {text:txt};
+    }
+    return {binary:true};
   }
   const tb=await fileGetTextBlob(a);
   if(!tb)return {missing:true};
@@ -1015,7 +1026,13 @@ async function openFileSheet(id,anchor){
   const k=kindOf(a);
   const items=[{id:'dl',icon:'download',label:'Скачать'}];
   if(tg&&tg.initData)items.push({id:'bot',icon:'send',label:'Прислать в чат с ботом'});
-  if(k==='text'||k==='pdf'){
+  let canViewText=(k==='text'||k==='pdf');
+  if(k==='doc'){
+    const cached=await fileGet(txtKey(a.id));
+    const pm=typeof findAttMsg==='function'?findAttMsg(a.id):null;
+    canViewText=!!(cached||(pm&&pm.docData&&window.DocGen&&typeof DocGen.buildReadableText==='function'));
+  }
+  if(canViewText){
     items.push({id:'view',icon:'file',label:'Посмотреть текст'});
     items.push({id:'copy',icon:'copy',label:'Скопировать текст'});
   }
@@ -1026,7 +1043,7 @@ async function openFileSheet(id,anchor){
     const r=await getAttReadableText(a);
     if(r.missing){await infoBox('Файл недоступен','«'+a.name+'» больше не хранится на этом устройстве.');return}
     if(r.scan){await infoBox('В PDF нет текстового слоя','«'+a.name+'» состоит из отсканированных страниц — извлечь текст напрямую не получилось.');return}
-    if(r.error){await infoBox('Не удалось извлечь текст','Не удалось прочитать текст из «'+a.name+'».');return}
+    if(r.binary||r.error){await infoBox('Просмотр текста недоступен','Скачайте файл «'+a.name+'», чтобы открыть его в редакторе документов.');return}
     if(!r.text){toast('Текст не найден');return}
     if(v==='copy')copyText(r.text);
     else await showFileTextModal(a.name,r.text);
@@ -1074,18 +1091,25 @@ function addOutFile(g,mime,b64,customName){
   if(!ext)return;
   const blob=b64ToBlob(b64,mime),id=uid(),msg=g.msg;
   const n=(msg.files||[]).length+1,img=baseMime.indexOf('image/')===0;
-  const a={id:id,name:customName||((img?'image':'file')+'-'+n+'.'+ext),type:mime,kind:img?'image':(isPdf(baseMime)?'pdf':'text'),size:blob.size};
+  const fname=customName||((img?'image':'file')+'-'+n+'.'+ext);
+  const kind=img?'image':(isPdf(baseMime)?'pdf':(isBinaryDoc({name:fname,type:baseMime})?'doc':'text'));
+  const a={id:id,name:fname,type:mime,kind:kind,size:blob.size};
   (msg.files||(msg.files=[])).push(a);
   g.saves.push(fileSave(id,blob));
 }
-function addOutBlob(g,blob,name,mime){
+function addOutBlob(g,blob,name,mime,readableText){
   if(!blob)return;
   const id=uid(),msg=g.msg;
+  const fname=name||'document.docx';
   const m=String(mime||blob.type||'application/octet-stream').toLowerCase();
   const baseMime=m.split(';')[0].trim();
-  const a={id:id,name:name||'document.docx',type:m,kind:isPdf(baseMime)?'pdf':'text',size:blob.size};
+  const kind=isPdf(baseMime)?'pdf':(isBinaryDoc({name:fname,type:baseMime})?'doc':'text');
+  const a={id:id,name:fname,type:m,kind:kind,size:blob.size};
   (msg.files||(msg.files=[])).push(a);
   g.saves.push(fileSave(id,blob));
+  if(typeof readableText==='string'&&readableText.trim()){
+    g.saves.push(fileSaveText(id,readableText));
+  }
 }
 
 function dictate(){
@@ -1171,7 +1195,7 @@ async function wireHist(hist,o){
     for(const a of atts){
       const isLastAtt=m.lastAttSet?m.lastAttSet.has(a):(i===lastU);
       const k=kindOf(a);
-      if(k==='text'){
+      if(k==='text'||k==='doc'){
         const tb=await fileGetTextBlob(a);
         if(!tb){missing.push({name:a.name,last:isLastAtt});notes.push('[Файл «'+a.name+'» недоступен]');continue}
         textAtts.push({name:a.name,format:a.from||'text',content:await blobText(tb),last:isLastAtt});
@@ -1512,31 +1536,37 @@ async function generate(opts){
     };
 
     if(isSysAuto){
-      // Уровень 1: Системная маршрутизация Decisions (ТОЛЬКО подписка / админ)
-      const dec=await cloudJson('POST','/route/decide',{text:lastText});
-      if(signal.aborted)return;
-      const decIntents=Array.isArray(dec.intents)?dec.intents:[];
-      if(!explicitTool&&!opts.allowTextFallback&&!opts.voice){
-        if(decIntents.indexOf('generate_image')>=0)wantImg=true;
-        if(decIntents.indexOf('generate_document')>=0)wantDoc=true;
-        if(decIntents.indexOf('web_search')>=0)wantWeb=true;
-      }
-      if(dec.route&&dec.route.model){
-        const rProv=dec.route.provider||'';
-        model=dec.route.model;
-        proxyProv=rProv;
-        if(rProv&&PROV[rProv])p=PROV[rProv];
-        caps=capsFor(rProv||'managed',model);
-        g.model=model;
-        g.routed=true;
-        g.maxPrice=(dec.route.max_price!=null&&Number(dec.route.max_price)>0)?Number(dec.route.max_price):null;
-        msg.model=(rProv||'managed')+'|'+model;
+      // Если пользователь явно нажал кнопку «Изображение», не гоняем текстовый классификатор
+      if(explicitTool==='img'){
+        wantImg=true;
       }else{
-        const fb=avail().find(x=>x!=='managed|auto'&&(x.indexOf('managed|')===0||(isAdmin&&isAdminServerProv(splitM(x)[0]))));
-        if(fb){
-          const fpm=splitM(fb);
-          pid=fpm[0];model=fpm[1];p=provOf(pid);c=S.providers[pid];mg=pid==='managed';useProxy=mg||isAdminServerProv(pid);proxyProv=mg?'':pid;caps=capsFor(pid,model);
-          g.pid=pid;g.model=model;msg.model=fb;
+        // Уровень 1: Системная маршрутизация Decisions (ТОЛЬКО подписка / админ)
+        const forceIntent=explicitTool==='doc'?'generate_document':(explicitTool==='web'?'web_search':'');
+        const dec=await cloudJson('POST','/route/decide',forceIntent?{text:lastText,force_intent:forceIntent}:{text:lastText});
+        if(signal.aborted)return;
+        const decIntents=Array.isArray(dec.intents)?dec.intents:[];
+        if(!explicitTool&&!opts.allowTextFallback&&!opts.voice){
+          if(decIntents.indexOf('generate_image')>=0)wantImg=true;
+          if(decIntents.indexOf('generate_document')>=0)wantDoc=true;
+          if(decIntents.indexOf('web_search')>=0)wantWeb=true;
+        }
+        if(dec.route&&dec.route.model){
+          const rProv=dec.route.provider||'';
+          model=dec.route.model;
+          proxyProv=rProv;
+          if(rProv&&PROV[rProv])p=PROV[rProv];
+          caps=capsFor(rProv||'managed',model);
+          g.model=model;
+          g.routed=true;
+          g.maxPrice=(dec.route.max_price!=null&&Number(dec.route.max_price)>0)?Number(dec.route.max_price):null;
+          msg.model=(rProv||'managed')+'|'+model;
+        }else{
+          const fb=avail().find(x=>x!=='managed|auto'&&(x.indexOf('managed|')===0||(isAdmin&&isAdminServerProv(splitM(x)[0]))));
+          if(fb){
+            const fpm=splitM(fb);
+            pid=fpm[0];model=fpm[1];p=provOf(pid);c=S.providers[pid];mg=pid==='managed';useProxy=mg||isAdminServerProv(pid);proxyProv=mg?'':pid;caps=capsFor(pid,model);
+            g.pid=pid;g.model=model;msg.model=fb;
+          }
         }
       }
     }else if(!useProxy&&S.byokRouting&&S.byokRouting.enabled&&!opts.voice){
@@ -1578,6 +1608,8 @@ async function generate(opts){
           wantImg=false;
         }else{
           g.sysImgGen=true;
+          g.model='image';
+          msg.model='managed|image';
           setGenStatus(g,'imggen');
         }
       }else{
@@ -1606,7 +1638,7 @@ async function generate(opts){
       }
     }
 
-    /* ---------- Обработка интента: Единый поисковый шлюз (Exa / Tavily / Brave / Serper) ---------- */
+    /* ---------- Обработка интента: Единый поисковый шлюз ---------- */
     if(wantWeb&&!wantImg&&!opts.noWeb){
       if(useProxy&&!hasProAccess()){
         if(explicitTool==='web'){
@@ -1619,7 +1651,7 @@ async function generate(opts){
         if(!Object.keys(sKeys).length){
           if(explicitTool==='web'){
             const a=await notice({icon:'info',title:'Нужен API-ключ поиска или Pro / Ultra',
-              text:'Вставьте ключ Exa, Tavily, Brave Search или Serper в Профиле («Ручная настройка API») — поиск заработает автоматически. Либо перейдите на Pro / Ultra.',
+              text:'Вставьте ключ Exa, Tavily, Brave Search, Serper, OpenRouter, Google Gemini или OpenAI в Профиле («Ручная настройка API») — поиск заработает автоматически. Либо перейдите на Pro / Ultra.',
               actions:[{id:'settings',label:'Открыть настройки',kind:'pri'},{id:'switch_sub',label:'Перейти на подписку'},{id:'textonly',label:'Ответить без поиска',kind:'ghost'}],
               dismiss:'cancel',keepActions:true});
             if(a==='settings'){g.cancelled=true;setTimeout(openSettings,60);return}
@@ -1636,10 +1668,12 @@ async function generate(opts){
             ?await cloudJson('POST','/search/web',{query:lastText})
             :await cloudJson('POST','/byok/search',{query:lastText,keys:(typeof byokSearchKeys==='function'?byokSearchKeys():{})});
           if(signal.aborted)return;
-          if(sr&&Array.isArray(sr.results)&&sr.results.length){
-            sr.results.forEach(item=>{if(item&&item.url)addSource(g,item.url,item.title)});
+          if(sr){
+            if(Array.isArray(sr.results)&&sr.results.length){
+              sr.results.forEach(item=>{if(item&&item.url)addSource(g,item.url,item.title)});
+            }
             if(sr.context_text){
-              g.searchContext='[Актуальные результаты поиска в сети ('+(sr.provider||'web')+'):]\n'+sr.context_text+'\n\n[Инструкция: опирайся на эти факты и указывай ссылки на источники там, где это уместно.]';
+              g.searchContext='[Актуальные результаты поиска в сети ('+(sr.model||sr.provider||'web')+'):]\n'+sr.context_text+'\n\n[Инструкция: опирайся на эти актуальные факты при ответе и указывай ссылки на источники там, где это уместно.]';
             }
           }
         }catch(se){
@@ -1879,7 +1913,8 @@ async function generate(opts){
         const docObj=DocGen.parseDocJson(g.docBuffer,lastText,g.docFormat);
         const built=DocGen.generateDocFile(docObj,g.docFormat);
         if(built&&built.blob){
-          addOutBlob(g,built.blob,built.name,built.mime);
+          const cleanTxt=built.readableText||(typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(docObj):'');
+          addOutBlob(g,built.blob,built.name,built.mime,cleanTxt);
           msg.docData=docObj;
         }
         const summary=docObj.summary||('Документ «'+docObj.title+'» сформирован в формате '+String(g.docFormat||'docx').toUpperCase()+'. Нажмите на файл ниже для скачивания или выберите другой формат.');

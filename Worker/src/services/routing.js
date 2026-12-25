@@ -48,7 +48,7 @@ export function isDynamicPriceModel(m) {
   return !!(m.meta && m.meta.dynamic_price);
 }
 
-export function isModelWithinMaxPrice(m, maxPrice) {
+export function isModelWithinMaxPrice(m, maxPrice, slotId = "") {
   if (maxPrice == null || !Number.isFinite(Number(maxPrice)) || Number(maxPrice) <= 0) return true;
   if (!m) return false;
   if (m.is_free) return true;
@@ -58,6 +58,12 @@ export function isModelWithinMaxPrice(m, maxPrice) {
   const po = Number(m.price_output) || 0;
   if (m.price_unit === "1m_tokens") {
     if (pi <= 0 && po <= 0) return false; // неизвестная платная цена — не допускаем при строгом лимите
+    // Для image-слота max_price задаётся в $ за 1 картинку; если API вернул цену в $/1M токенов,
+    // оцениваем стоимость 1 генерации (~500 prompt + ~1500 output токенов)
+    if (slotId === "image" || m.type === "image") {
+      const estPerImg = (pi * 500 + po * 1500) / 1e6;
+      return estPerImg <= lim;
+    }
     return pi <= lim && po <= lim;
   }
   if (pi <= 0) return false;
@@ -175,16 +181,23 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
     const hit = byId.get(mid);
     if (!hit || hit.status === "deprecated") return null;
     if (!hasProviderSecret(env, hit.provider)) return null;
-    if (enforcePrice && !isModelWithinMaxPrice(hit, maxPrice)) return null;
+    if (enforcePrice && !isModelWithinMaxPrice(hit, maxPrice, slotId)) return null;
     return hit;
   };
 
   // 1. Ручной выбор админа в слоте
   if (sl.mode === "manual") {
     const primary = usable(sl.model, false);
-    if (primary) return { provider: primary.provider, model: primary.id, fallback_used: false, max_price: maxPrice };
+    if (primary) return { provider: primary.provider, model: primary.id, fallback_used: false, max_price: maxPrice, meta: primary.meta || {} };
+    // Если админ ввёл валидный model ID (например новый slug OpenRouter), которого ещё нет в каталоге
+    if (sl.model && sl.model !== "auto") {
+      const inferProv = sl.model.includes("/") ? "openrouter" : (/^gemini/i.test(sl.model) ? "gemini" : (/^(gpt-|dall-e|o1|o3|o4)/i.test(sl.model) ? "openai" : ""));
+      if (inferProv && hasProviderSecret(env, inferProv)) {
+        return { provider: inferProv, model: sl.model, fallback_used: false, max_price: maxPrice, meta: {} };
+      }
+    }
     const fb = usable(sl.fallback, false);
-    if (fb) return { provider: fb.provider, model: fb.id, fallback_used: true, max_price: maxPrice };
+    if (fb) return { provider: fb.provider, model: fb.id, fallback_used: true, max_price: maxPrice, meta: fb.meta || {} };
   }
 
   // 2. Режим «Авто»: отфильтровываем модели, превышающие max_price, и исключаем динамические роутеры (-1) из сортировки по цене
@@ -195,9 +208,17 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
       m.status !== "deprecated" &&
       !isDynamicPriceModel(m) &&
       hasProviderSecret(env, m.provider) &&
-      isModelWithinMaxPrice(m, maxPrice)
+      isModelWithinMaxPrice(m, maxPrice, slotId)
     )
-    .sort((a, b) => (Number(a.price_sort) || 0) - (Number(b.price_sort) || 0) || a.id.localeCompare(b.id));
+    .sort((a, b) => {
+      // Для слота изображений живые модели из API/manual всегда приоритетнее статических seed-заглушек
+      if (slotId === "image") {
+        const aLive = a.source && a.source !== "seed" ? 0 : 1;
+        const bLive = b.source && b.source !== "seed" ? 0 : 1;
+        if (aLive !== bLive) return aLive - bLive;
+      }
+      return (Number(a.price_sort) || 0) - (Number(b.price_sort) || 0) || a.id.localeCompare(b.id);
+    });
 
   const paidPool = activePool.filter(m => !m.is_free);
   const freePool = activePool.filter(m => !!m.is_free);
@@ -207,27 +228,43 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
     simple_chat:    tier === "free" ? ["openrouter/free", "meta-llama/llama-3.3-70b-instruct:free", "google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"] : ["google/gemini-2.5-flash", "openai/gpt-4o-mini", "google/gemini-2.5-flash-lite", "gemini-2.5-flash"],
     coding:         tier === "free" ? ["qwen/qwen3-coder:free", "openrouter/free", "deepseek/deepseek-chat-v3-0324"] : ["anthropic/claude-sonnet-4", "openai/gpt-4.1", "deepseek/deepseek-chat-v3-0324", "gemini-2.5-pro"],
     deep_reasoning: tier === "free" ? ["openrouter/free", "deepseek/deepseek-r1", "google/gemini-2.5-flash"] : ["deepseek/deepseek-r1", "google/gemini-2.5-pro", "anthropic/claude-sonnet-4", "gemini-2.5-pro"],
-    image:          ["google/gemini-2.5-flash-image", "google/gemini-3.1-flash-image", "openai/gpt-image-1", "gemini-2.5-flash-image", "gpt-image-1-mini"]
+    image:          ["google/gemini-2.5-flash-image", "google/gemini-2.5-flash-image-preview", "google/gemini-3.1-flash-image-preview", "black-forest-labs/flux.2-flex", "openai/gpt-5-image-mini", "openai/gpt-image-1", "gemini-2.5-flash-image", "gpt-image-1-mini"]
   };
   const prefs = prefBySlot[slotId] || [];
+  // Для слота изображений сначала ищем среди живых моделей (подтверждённых синхронизацией API), затем среди seed
+  if (slotId === "image") {
+    const hasLiveImg = activePool.some(m => m.source && m.source !== "seed");
+    if (hasLiveImg) {
+      for (const id of prefs) {
+        const hit = usable(id, true);
+        if (hit && hit.source && hit.source !== "seed" && !isDynamicPriceModel(hit)) {
+          return { provider: hit.provider, model: hit.id, fallback_used: false, max_price: maxPrice, meta: hit.meta || {} };
+        }
+      }
+      const livePaid = paidPool.filter(m => m.source && m.source !== "seed");
+      if (livePaid.length) {
+        return { provider: livePaid[0].provider, model: livePaid[0].id, fallback_used: false, max_price: maxPrice, meta: livePaid[0].meta || {} };
+      }
+    }
+  }
   for (const id of prefs) {
     const hit = usable(id, true);
     if (hit && !isDynamicPriceModel(hit)) {
-      return { provider: hit.provider, model: hit.id, fallback_used: false, max_price: maxPrice };
+      return { provider: hit.provider, model: hit.id, fallback_used: false, max_price: maxPrice, meta: hit.meta || {} };
     }
   }
 
   const fb = usable(sl.fallback, true);
   if (fb && !isDynamicPriceModel(fb)) {
-    return { provider: fb.provider, model: fb.id, fallback_used: true, max_price: maxPrice };
+    return { provider: fb.provider, model: fb.id, fallback_used: true, max_price: maxPrice, meta: fb.meta || {} };
   }
 
   // Если есть платные модели, укладывающиеся в лимит max_price
   if (paidPool.length && tier !== "free") {
-    const pick = slotId === "simple_chat"
+    const pick = (slotId === "simple_chat" || slotId === "image")
       ? paidPool[0]
       : paidPool[Math.min(paidPool.length - 1, Math.floor(paidPool.length / 2))];
-    return { provider: pick.provider, model: pick.id, fallback_used: false, max_price: maxPrice };
+    return { provider: pick.provider, model: pick.id, fallback_used: false, max_price: maxPrice, meta: pick.meta || {} };
   }
 
   // Ни одна платная модель не попала в заданный лимит (или тариф Free):
@@ -238,15 +275,15 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
     };
   }
 
-  // Резервная бесплатная модель (openrouter/free в приоритете для текста)
+  // Резервная бесплатная модель (openrouter/free в приоритете ТОЛЬКО для текста, никогда для image)
   if (slotId !== "image" && hasProviderSecret(env, "openrouter")) {
     const orFree = usable("openrouter/free", false);
     if (orFree) {
-      return { provider: "openrouter", model: "openrouter/free", fallback_used: true, free_fallback: true, max_price: maxPrice };
+      return { provider: "openrouter", model: "openrouter/free", fallback_used: true, free_fallback: true, max_price: maxPrice, meta: orFree.meta || {} };
     }
   }
   if (freePool.length) {
-    return { provider: freePool[0].provider, model: freePool[0].id, fallback_used: true, free_fallback: true, max_price: maxPrice };
+    return { provider: freePool[0].provider, model: freePool[0].id, fallback_used: true, free_fallback: true, max_price: maxPrice, meta: freePool[0].meta || {} };
   }
 
   if (maxPrice != null) {
@@ -287,7 +324,67 @@ export function checkProFeatureAccess({ isAdmin, hasManaged, tier, intent }) {
   };
 }
 
-export async function decideSystemRoute(env, { userId, isAdmin, text }) {
+/* Собирает дедуплицированный каскад кандидатов для генерации изображений:
+   primary (из pickModelForSlot) -> slot.fallback -> (в режиме auto) живые модели каталога -> seed-модели. */
+export function buildImageCandidates(env, cfg, models, tier) {
+  const sl = (cfg && cfg.slots && cfg.slots.image) || { mode: "auto", model: "auto", fallback: "", max_price: null };
+  const maxPrice = sl.max_price != null && Number(sl.max_price) > 0 ? Number(sl.max_price) : null;
+  const byId = new Map();
+  for (const m of (models || [])) byId.set(m.id, m);
+
+  const out = [];
+  const seen = new Set();
+  const push = (provider, model, meta) => {
+    if (!provider || !model || model === "auto" || model === "openrouter/free") return;
+    if (!hasProviderSecret(env, provider)) return;
+    const key = provider + "|" + model;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const cat = byId.get(model);
+    const mergedMeta = (meta && Object.keys(meta).length) ? meta : ((cat && cat.meta) || {});
+    const outMod = Array.isArray(mergedMeta.output_modalities) ? mergedMeta.output_modalities : null;
+    out.push({ provider, model, output_modalities: outMod });
+  };
+
+  const primary = pickModelForSlot(env, cfg, models, "image", tier);
+  if (primary && primary.error) return { error: primary.error, code: primary.code || "no_model_within_price_limit", candidates: [] };
+  if (primary && primary.model) push(primary.provider, primary.model, primary.meta);
+
+  if (sl.fallback && sl.fallback !== "auto") {
+    const fb = byId.get(sl.fallback);
+    if (fb && fb.status !== "deprecated") {
+      push(fb.provider, fb.id, fb.meta);
+    } else if (sl.fallback.includes("/")) {
+      push("openrouter", sl.fallback, {});
+    }
+  }
+
+  // В режиме «Авто» добавляем остальные подходящие модели из каталога как резервный каскад
+  if (sl.mode !== "manual") {
+    const pool = (models || [])
+      .filter(m =>
+        m.type === "image" &&
+        m.status !== "deprecated" &&
+        !isDynamicPriceModel(m) &&
+        hasProviderSecret(env, m.provider) &&
+        isModelWithinMaxPrice(m, maxPrice, "image")
+      )
+      .sort((a, b) => {
+        const aLive = a.source && a.source !== "seed" ? 0 : 1;
+        const bLive = b.source && b.source !== "seed" ? 0 : 1;
+        if (aLive !== bLive) return aLive - bLive;
+        return (Number(a.price_sort) || 0) - (Number(b.price_sort) || 0) || a.id.localeCompare(b.id);
+      });
+    for (const m of pool) {
+      if (out.length >= 5) break;
+      push(m.provider, m.id, m.meta);
+    }
+  }
+
+  return { candidates: out, max_price: maxPrice };
+}
+
+export async function decideSystemRoute(env, { userId, isAdmin, text, forceIntent = "" }) {
   const managed = isAdmin ? null : await loadManaged(env, userId);
   const hasManaged = !!managed;
 
@@ -320,13 +417,21 @@ export async function decideSystemRoute(env, { userId, isAdmin, text }) {
 
   const tier = isAdmin ? "infinity" : normTierId(credits && credits.tier, "basic");
   const mode = (cfg.routing && cfg.routing.classifier_mode) || "hybrid";
+  const forced = INTENT_TYPES.has(forceIntent) ? forceIntent : "";
 
   let decision = null;
-  if (mode !== "local") {
-    decision = await classifyWithCloudDecision(env, cfg, text);
-  }
-  if (!decision) {
-    decision = classifyLocal(text);
+  if (forced === "generate_image") {
+    decision = { task: "simple_chat", intents: ["generate_image"], engine: "explicit" };
+  } else {
+    if (mode !== "local") {
+      decision = await classifyWithCloudDecision(env, cfg, text);
+    }
+    if (!decision) {
+      decision = classifyLocal(text);
+    }
+    if (forced && !decision.intents.includes(forced)) {
+      decision.intents = decision.intents.concat([forced]);
+    }
   }
 
   // Проверяем доступность премиум-интентов на системных ключах (жёсткое разделение без free fallback)
@@ -336,11 +441,19 @@ export async function decideSystemRoute(env, { userId, isAdmin, text }) {
     if (!chk.allowed) blockedIntents.push({ intent, code: chk.code, message: chk.message });
   }
 
-  const targetSlot = decision.intents.includes("generate_image") && !blockedIntents.some(x => x.intent === "generate_image")
-    ? "image"
-    : decision.task;
+  const wantImgAllowed = decision.intents.includes("generate_image") && !blockedIntents.some(x => x.intent === "generate_image");
+  const wantDocAllowed = decision.intents.includes("generate_document") && !blockedIntents.some(x => x.intent === "generate_document");
 
-  const picked = pickModelForSlot(env, cfg, models, targetSlot, tier);
+  // Для генерации официальных документов выбираем слот deep_reasoning (сильная модель), чтобы качество текста было высоким
+  const targetSlot = wantImgAllowed
+    ? "image"
+    : (wantDocAllowed ? "deep_reasoning" : decision.task);
+
+  let picked = pickModelForSlot(env, cfg, models, targetSlot, tier);
+  if (wantDocAllowed && (!picked || picked.error)) {
+    const fbCoding = pickModelForSlot(env, cfg, models, "coding", tier);
+    if (fbCoding && !fbCoding.error) picked = fbCoding;
+  }
   if (picked && picked.error) {
     return {
       ok: false,

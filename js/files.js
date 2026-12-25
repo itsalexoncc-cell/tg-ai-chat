@@ -45,11 +45,25 @@ const isPdf=t=>t==='application/pdf';
 const txtKey=id=>id+':txt';
 const estTokens=chars=>Math.max(1,Math.ceil((chars||0)/3.5));
 
-/* вид вложения: image | pdf | text (у старых сообщений поля kind нет — определяем по типу) */
+const isBinaryDoc=a=>{
+  if(!a)return false;
+  const t=String(a.type||'').toLowerCase().split(';')[0].trim();
+  const ext=fext(a.name||'');
+  return t==='application/vnd.openxmlformats-officedocument.wordprocessingml.document'||
+    t==='application/vnd.apple.pages'||
+    ext==='docx'||ext==='pages';
+};
+/* вид вложения: image | pdf | doc | text (у старых сообщений поля kind нет — определяем по типу) */
 function kindOf(a){
-  if(a&&a.kind)return a.kind;
+  if(a&&a.kind){
+    if(a.kind==='text'&&isBinaryDoc(a)&&!a.from)return 'doc';
+    return a.kind;
+  }
   const t=(a&&a.type)||'';
-  return /^image\//.test(t)?'image':isPdf(t)?'pdf':'text';
+  if(/^image\//.test(t))return 'image';
+  if(isPdf(t))return 'pdf';
+  if(isBinaryDoc(a)&&!(a&&a.from))return 'doc';
+  return 'text';
 }
 class Rej extends Error{constructor(why,x){super(why);this.why=why;if(x)Object.assign(this,x)}}
 
@@ -103,7 +117,7 @@ async function fileGetTextBlob(a){
   if(!a||!a.id)return null;
   const cached=await fileGet(txtKey(a.id));
   if(cached)return cached;
-  if(kindOf(a)==='text')return fileGet(a.id);
+  if(kindOf(a)==='text'&&!isBinaryDoc(a))return fileGet(a.id);
   return null;
 }
 async function fileDel(ids){
@@ -137,6 +151,10 @@ const chatFileIds=c=>{const r=[];c.messages.forEach(m=>msgFileIds(m).forEach(id=
 function getUrl(id,blob){let u=urlCache.get(id);if(!u){u=URL.createObjectURL(blob);urlCache.set(id,u)}return u}
 function findAtt(id){
   const scan=c=>{for(const m of c.messages){for(const a of msgFiles(m))if(a.id===id)return a}return null};
+  return (cur&&scan(cur))||S.chats.reduce((r,c)=>r||scan(c),null);
+}
+function findAttMsg(id){
+  const scan=c=>{for(const m of c.messages){for(const a of msgFiles(m))if(a.id===id)return m}return null};
   return (cur&&scan(cur))||S.chats.reduce((r,c)=>r||scan(c),null);
 }
 const msgFiles=m=>[].concat(m.attachments||[],m.files||[]);

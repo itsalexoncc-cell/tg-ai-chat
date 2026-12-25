@@ -14,7 +14,12 @@ export const SEARCH_PROVIDERS = [
   "anthropic"
 ];
 
-const SEARCH_TIMEOUT_MS = 14000;
+const SEARCH_TIMEOUT_MS = 18000;
+const OPENROUTER_AUTO_SEARCH_MODELS = [
+  "openai/gpt-4o-mini:online",
+  "perplexity/sonar",
+  "google/gemini-2.5-flash:online"
+];
 
 function cleanText(s, maxLen = 600) {
   const out = String(s || "").replace(/\s+/g, " ").trim();
@@ -173,27 +178,41 @@ async function searchExa(query, apiKey, maxResults) {
 const AI_SEARCH_SYS = "Найди актуальную информацию в интернете по запросу пользователя. Дай краткую фактическую сводку (до 1200 символов) с датами, цифрами и ключевыми фактами, без лишней воды.";
 
 async function searchOpenRouter(query, apiKey, maxResults, modelId, opts) {
-  const rawModel = String(modelId || "").trim() || "google/gemini-2.5-flash:online";
+  const rawModel = String(modelId || "").trim() || OPENROUTER_AUTO_SEARCH_MODELS[0];
   const hasNativeOnline = /:online$/i.test(rawModel) || /^perplexity\/sonar/i.test(rawModel);
   const headers = { "Content-Type": "application/json", Authorization: "Bearer " + apiKey };
   if (opts && opts.appUrl) { headers["HTTP-Referer"] = opts.appUrl; headers["X-Title"] = "AI Chat"; }
-  const body = {
-    model: rawModel,
-    messages: [
-      { role: "system", content: AI_SEARCH_SYS },
-      { role: "user", content: query }
-    ],
-    max_tokens: 900,
-    temperature: 0.1
+  const isThinkingModel = /gemini-2\.5|gemini-3|deepseek-r1|qwq|qwen3|o1|o3|o4/i.test(rawModel);
+  const makeBody = (withReasoning) => {
+    const body = {
+      model: rawModel,
+      messages: [
+        { role: "system", content: AI_SEARCH_SYS },
+        { role: "user", content: query }
+      ],
+      max_tokens: 1400,
+      temperature: 0.1
+    };
+    if (!hasNativeOnline) {
+      body.plugins = [{ id: "web", max_results: maxResults }];
+    }
+    if (withReasoning && isThinkingModel) {
+      body.reasoning = { effort: "none", exclude: true };
+    }
+    return body;
   };
-  if (!hasNativeOnline) {
-    body.plugins = [{ id: "web", max_results: maxResults }];
-  }
-  const r = await fetchWithTimeout("https://openrouter.ai/api/v1/chat/completions", {
+  let r = await fetchWithTimeout("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers,
-    body: JSON.stringify(body)
+    body: JSON.stringify(makeBody(true))
   });
+  if (r.status === 400 && isThinkingModel) {
+    r = await fetchWithTimeout("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(makeBody(false))
+    });
+  }
   if (!r.ok) { const e = new Error("OpenRouter Search HTTP " + r.status); e.status = r.status; throw e; }
   const j = await r.json();
   const msg = (j && j.choices && j.choices[0] && j.choices[0].message) || {};
@@ -217,6 +236,10 @@ async function searchOpenRouter(query, apiKey, maxResults, modelId, opts) {
 
 async function searchGemini(query, apiKey, maxResults, modelId) {
   const m = String(modelId || "").trim() || "gemini-2.5-flash";
+  const genCfg = { maxOutputTokens: 1400, temperature: 0.1 };
+  if (/gemini-2\.5|gemini-3/i.test(m)) {
+    genCfg.thinkingConfig = { thinkingBudget: /pro/i.test(m) ? 128 : 0 };
+  }
   const r = await fetchWithTimeout("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(m) + ":generateContent", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
@@ -224,7 +247,7 @@ async function searchGemini(query, apiKey, maxResults, modelId) {
       systemInstruction: { parts: [{ text: AI_SEARCH_SYS }] },
       contents: [{ role: "user", parts: [{ text: query }] }],
       tools: [{ googleSearch: {} }],
-      generationConfig: { maxOutputTokens: 900, temperature: 0.1 }
+      generationConfig: genCfg
     })
   });
   if (!r.ok) { const e = new Error("Gemini Search HTTP " + r.status); e.status = r.status; throw e; }
@@ -410,19 +433,31 @@ export function buildSearchOrder({ keys = {}, mode = "auto", provider = "auto", 
   const hasKey = (p) => !!(ADAPTERS[p] && typeof keys[p] === "string" && keys[p].trim());
   const order = [];
   const seen = new Set();
+  const pushTarget = (p, m) => {
+    if (!hasKey(p)) return;
+    const mdl = String(m || "").trim();
+    const key = p + "|" + mdl;
+    if (seen.has(key)) return;
+    seen.add(key);
+    order.push({ provider: p, model: mdl });
+  };
   const pushSpec = (spec) => {
     const parsed = parseSearchSpec(spec);
     if (!parsed || !hasKey(parsed.provider)) return;
-    const key = parsed.provider + "|" + parsed.model;
-    if (seen.has(key)) return;
-    seen.add(key);
-    order.push(parsed);
+    if (parsed.provider === "openrouter" && !parsed.model) {
+      for (const m of OPENROUTER_AUTO_SEARCH_MODELS) pushTarget("openrouter", m);
+      return;
+    }
+    pushTarget(parsed.provider, parsed.model);
   };
   const pushProv = (p) => {
     if (!hasKey(p)) return;
+    if (p === "openrouter") {
+      for (const m of OPENROUTER_AUTO_SEARCH_MODELS) pushTarget("openrouter", m);
+      return;
+    }
     if (order.some(x => x.provider === p)) return;
-    seen.add(p + "|");
-    order.push({ provider: p, model: "" });
+    pushTarget(p, "");
   };
 
   if (mode === "manual" && provider && provider !== "auto") {
@@ -430,8 +465,8 @@ export function buildSearchOrder({ keys = {}, mode = "auto", provider = "auto", 
     if (fallback) pushSpec(fallback);
   } else {
     if (provider && provider !== "auto") pushSpec(provider);
+    if (fallback && fallback !== "auto") pushSpec(fallback);
     for (const p of SEARCH_PROVIDERS) pushProv(p);
-    if (fallback) pushSpec(fallback);
   }
   return order;
 }
