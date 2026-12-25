@@ -599,6 +599,7 @@ function parseOpenRouterEntry(m, forcedType) {
   const pr = (m && m.pricing) || {};
   const rawPrompt = Number(pr.prompt);
   const rawComp = Number(pr.completion);
+  const rawReason = Number(pr.internal_reasoning);
   const rawImg = Number(pr.image);
   const rawImgOut = Number(pr.image_output);
   const rawImgTok = Number(pr.image_token);
@@ -611,6 +612,7 @@ function parseOpenRouterEntry(m, forcedType) {
 
   const pPrompt = Math.max(0, Number.isFinite(rawPrompt) ? rawPrompt : 0);
   const pComp = Math.max(0, Number.isFinite(rawComp) ? rawComp : 0);
+  const pReason = Math.max(0, Number.isFinite(rawReason) ? rawReason : 0);
   const pImg = Math.max(0, Number.isFinite(rawImg) ? rawImg : 0);
   const pImgOut = Math.max(0, Number.isFinite(rawImgOut) ? rawImgOut : 0);
   const pImgTok = Math.max(0, Number.isFinite(rawImgTok) ? rawImgTok : 0);
@@ -681,8 +683,10 @@ function parseOpenRouterEntry(m, forcedType) {
       price_unit = "1k_chars";
     }
   } else {
+    // Для текстовых / reasoning-моделей учитываем max(completion, internal_reasoning),
+    // чтобы thinking-токены не проскакивали мимо max_price
     price_input = Number((pPrompt * 1e6).toFixed(4));
-    price_output = Number((pComp * 1e6).toFixed(4));
+    price_output = Number((Math.max(pComp, pReason) * 1e6).toFixed(4));
     price_unit = "1m_tokens";
   }
 
@@ -691,7 +695,7 @@ function parseOpenRouterEntry(m, forcedType) {
     ? 0
     : (type === "image"
       ? (/:free$/i.test(id) ? 1 : 0)
-      : ((/:free$/i.test(id) || (pPrompt === 0 && pComp === 0 && pImg === 0 && pImgOut === 0 && pAudio === 0 && pAudioOut === 0 && pReq === 0)) ? 1 : 0));
+      : ((/:free$/i.test(id) || (pPrompt === 0 && pComp === 0 && pReason === 0 && pImg === 0 && pImgOut === 0 && pAudio === 0 && pAudioOut === 0 && pReq === 0)) ? 1 : 0));
   const price_sort = computePriceSort(price_input, price_output, price_unit, is_free);
   const meta = {};
   if (isDynamic) meta.dynamic_price = true;
@@ -852,7 +856,7 @@ export async function syncModelCatalog(env) {
             price_input: 0,
             price_output: 0,
             price_unit,
-            price_sort: 0,
+            price_sort: computePriceSort(0, 0, price_unit, 0),
             is_free: 0,
             meta: { context_length: Number(m.inputTokenLimit) || 0 }
           });
@@ -895,7 +899,7 @@ export async function syncModelCatalog(env) {
             price_input: 0,
             price_output: 0,
             price_unit,
-            price_sort: 0,
+            price_sort: computePriceSort(0, 0, price_unit, 0),
             is_free: 0,
             meta: { context_length: Number(m.context_window) || 0 }
           });
@@ -940,7 +944,7 @@ export async function syncModelCatalog(env) {
             price_input: 0,
             price_output: 0,
             price_unit,
-            price_sort: 0,
+            price_sort: computePriceSort(0, 0, price_unit, 0),
             is_free: 0,
             meta: {}
           });

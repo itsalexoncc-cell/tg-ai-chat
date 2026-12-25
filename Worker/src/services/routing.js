@@ -92,7 +92,8 @@ export function isModelWithinMaxPrice(m, maxPrice, slotId = "") {
 
   if (m.is_free) return true;
   if (m.price_unit === "1m_tokens") {
-    if (pi <= 0 && po <= 0) return false; // неизвестная платная цена — не допускаем при строгом лимите
+    // Для платных текстовых моделей при строгом лимите обе цены (вход и выход) должны быть известны
+    if (pi <= 0 || po <= 0) return false;
     return pi <= lim && po <= lim;
   }
   if (pi <= 0) return false;
@@ -115,33 +116,34 @@ function parseDecisionJson(raw) {
   }
 }
 
-/* Вызов облачной Decisions-модели СТРОГО для системных запросов (подписка / админ) */
-async function classifyWithCloudDecision(env, cfg, text) {
-  const sl = (cfg.slots && cfg.slots.decisions) || { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-lite", max_price: null };
+/* Вызов облачной Decisions-модели СТРОГО для системных запросов (подписка / админ) с соблюдением max_price */
+async function classifyWithCloudDecision(env, cfg, models, text, tier) {
+  const picked = pickModelForSlot(env, cfg, models, "decisions", tier);
+  if (!picked || picked.error || !picked.model) return null;
+
   const orKey = getProviderSecret(env, "openrouter");
   const groqKey = getProviderSecret(env, "groq");
   const gemKey = getProviderSecret(env, "gemini");
 
-  let model = (sl.mode === "manual" && sl.model && sl.model !== "auto") ? sl.model : (sl.fallback || "google/gemini-2.5-flash-lite");
-  if (model === "auto") model = "google/gemini-2.5-flash-lite";
-  const maxPrice = sl.max_price != null && Number(sl.max_price) > 0 ? Number(sl.max_price) : null;
+  const prov = picked.provider || (picked.model.includes("/") ? "openrouter" : (/^gemini/i.test(picked.model) ? "gemini" : "groq"));
+  const model = picked.model;
+  const maxPrice = picked.max_price != null && Number(picked.max_price) > 0 ? Number(picked.max_price) : null;
 
   const sysMsg = "Classify the user message strictly as JSON: {\"task\":\"simple_chat|coding|deep_reasoning\",\"intents\":[]}. Allowed intents: \"generate_image\", \"generate_document\", \"web_search\". Reply with JSON only.";
   const userSnippet = String(text || "").slice(0, 1200);
 
   try {
-    if (orKey && (model.includes("/") || !gemKey)) {
+    if (prov === "openrouter" && orKey) {
       const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
       if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
-      const targetModel = model.includes("/") ? model : "google/gemini-2.5-flash-lite";
       const body = {
-        model: targetModel,
+        model,
         temperature: 0,
         max_tokens: 70,
         messages: [{ role: "system", content: sysMsg }, { role: "user", content: userSnippet }]
       };
       if (maxPrice) body.provider = { max_price: { prompt: maxPrice, completion: maxPrice } };
-      if (targetModel === "openrouter/auto") body.cost_tier = "low";
+      if (model === "openrouter/auto") body.cost_tier = "low";
       const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
         headers,
@@ -152,16 +154,15 @@ async function classifyWithCloudDecision(env, cfg, text) {
         const j = await r.json();
         const txt = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
         const parsed = parseDecisionJson(txt);
-        if (parsed) return Object.assign(parsed, { decision_model: targetModel });
+        if (parsed) return Object.assign(parsed, { decision_model: model });
       }
-    } else if (groqKey) {
-      const gm = /llama|qwen|gemma/i.test(model) ? model : "llama-3.3-70b-versatile";
+    } else if (prov === "groq" && groqKey) {
       const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + groqKey },
         signal: AbortSignal.timeout(4000),
         body: JSON.stringify({
-          model: gm,
+          model,
           temperature: 0,
           max_tokens: 70,
           messages: [{ role: "system", content: sysMsg }, { role: "user", content: userSnippet }]
@@ -171,11 +172,10 @@ async function classifyWithCloudDecision(env, cfg, text) {
         const j = await r.json();
         const txt = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
         const parsed = parseDecisionJson(txt);
-        if (parsed) return Object.assign(parsed, { decision_model: gm });
+        if (parsed) return Object.assign(parsed, { decision_model: model });
       }
-    } else if (gemKey) {
-      const gm = /^gemini/i.test(model) ? model : "gemini-2.5-flash-lite";
-      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(gm) + ":generateContent", {
+    } else if (prov === "gemini" && gemKey) {
+      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": gemKey },
         signal: AbortSignal.timeout(4000),
@@ -189,7 +189,7 @@ async function classifyWithCloudDecision(env, cfg, text) {
         const j = await r.json();
         const txt = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts && j.candidates[0].content.parts[0] && j.candidates[0].content.parts[0].text;
         const parsed = parseDecisionJson(txt);
-        if (parsed) return Object.assign(parsed, { decision_model: gm });
+        if (parsed) return Object.assign(parsed, { decision_model: model });
       }
     }
   } catch (e) {
@@ -214,19 +214,19 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
     return hit;
   };
 
-  // 1. Ручной выбор админа в слоте
+  // 1. Ручной выбор админа в слоте (лимит «Макс. цена в Авто» на ручной выбор НЕ накладываем)
   if (sl.mode === "manual") {
     const primary = usable(sl.model, false);
-    if (primary) return { provider: primary.provider, model: primary.id, fallback_used: false, max_price: maxPrice, meta: primary.meta || {} };
+    if (primary) return { provider: primary.provider, model: primary.id, fallback_used: false, max_price: null, meta: primary.meta || {} };
     // Если админ ввёл валидный model ID (например новый slug OpenRouter), которого ещё нет в каталоге
     if (sl.model && sl.model !== "auto") {
       const inferProv = sl.model.includes("/") ? "openrouter" : (/^gemini/i.test(sl.model) ? "gemini" : (/^(gpt-|dall-e|o1|o3|o4)/i.test(sl.model) ? "openai" : ""));
       if (inferProv && hasProviderSecret(env, inferProv)) {
-        return { provider: inferProv, model: sl.model, fallback_used: false, max_price: maxPrice, meta: {} };
+        return { provider: inferProv, model: sl.model, fallback_used: false, max_price: null, meta: {} };
       }
     }
     const fb = usable(sl.fallback, false);
-    if (fb) return { provider: fb.provider, model: fb.id, fallback_used: true, max_price: maxPrice, meta: fb.meta || {} };
+    if (fb) return { provider: fb.provider, model: fb.id, fallback_used: true, max_price: null, meta: fb.meta || {} };
   }
 
   // 2. Режим «Авто»: отфильтровываем модели, превышающие max_price, и исключаем динамические роутеры (-1) из сортировки по цене
@@ -264,6 +264,7 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
     simple_chat:    tier === "free" ? ["openrouter/free", "meta-llama/llama-3.3-70b-instruct:free", "google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"] : ["google/gemini-2.5-flash", "openai/gpt-4o-mini", "google/gemini-2.5-flash-lite", "gemini-2.5-flash"],
     coding:         tier === "free" ? ["qwen/qwen3-coder:free", "openrouter/free", "deepseek/deepseek-chat-v3-0324"] : ["anthropic/claude-sonnet-4", "openai/gpt-4.1", "deepseek/deepseek-chat-v3-0324", "gemini-2.5-pro"],
     deep_reasoning: tier === "free" ? ["openrouter/free", "deepseek/deepseek-r1", "google/gemini-2.5-flash"] : ["deepseek/deepseek-r1", "google/gemini-2.5-pro", "anthropic/claude-sonnet-4", "gemini-2.5-pro"],
+    decisions:      ["google/gemini-2.5-flash-lite", "openai/gpt-4o-mini", "llama-3.3-70b-versatile", "gemini-2.5-flash-lite", "openrouter/free"],
     image:          ["openai/gpt-image-2", "black-forest-labs/flux.2-klein-4b", "google/gemini-2.5-flash-image", "google/gemini-2.5-flash-image-preview", "google/gemini-3.1-flash-image-preview", "black-forest-labs/flux.2-flex", "openai/gpt-5-image-mini", "openai/gpt-image-1", "gemini-2.5-flash-image", "gpt-image-1-mini"]
   };
   const prefs = prefBySlot[slotId] || [];
@@ -302,7 +303,7 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
 
   // Если есть платные модели, укладывающиеся в лимит max_price
   if (paidPool.length && tier !== "free") {
-    const pick = (slotId === "simple_chat" || slotId === "image")
+    const pick = (slotId === "simple_chat" || slotId === "image" || slotId === "decisions")
       ? paidPool[0]
       : paidPool[Math.min(paidPool.length - 1, Math.floor(paidPool.length / 2))];
     return { provider: pick.provider, model: pick.id, fallback_used: false, max_price: maxPrice, meta: pick.meta || {} };
@@ -480,7 +481,7 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
     decision = { task: "simple_chat", intents: ["generate_image"], engine: "explicit" };
   } else {
     if (mode !== "local") {
-      decision = await classifyWithCloudDecision(env, cfg, text);
+      decision = await classifyWithCloudDecision(env, cfg, models, text, tier);
     }
     if (!decision) {
       decision = classifyLocal(text);

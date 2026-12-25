@@ -251,15 +251,16 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
       }
       // Ограничение максимальной цены и cost_tier для OpenRouter в режиме «Авто»
       if (d.provider === "openrouter") {
+        const effModel = String(parsed.model || model || "").trim().toLowerCase();
+        const isImgModal = Array.isArray(parsed.modalities) && parsed.modalities.includes("image");
         const rawMaxPrice = Number(url.searchParams.get("max_price"));
-        if (Number.isFinite(rawMaxPrice) && rawMaxPrice > 0) {
+        if (!isImgModal && Number.isFinite(rawMaxPrice) && rawMaxPrice > 0) {
           const prevProv = (parsed.provider && typeof parsed.provider === "object" && !Array.isArray(parsed.provider)) ? parsed.provider : {};
           parsed.provider = Object.assign({}, prevProv, {
             max_price: { prompt: rawMaxPrice, completion: rawMaxPrice }
           });
           changed = true;
         }
-        const effModel = String(parsed.model || model || "").trim().toLowerCase();
         if (effModel === "openrouter/auto" && !parsed.cost_tier) {
           parsed.cost_tier = "low";
           changed = true;
