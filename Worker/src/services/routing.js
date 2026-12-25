@@ -1,6 +1,6 @@
 import { getProviderSecret, hasProviderSecret } from "../config/secrets.js";
 import { logErr } from "../core/http.js";
-import { getCoefficientsConfig, listCatalogModels } from "./catalog.js";
+import { getCoefficientsConfig, knownImagePriceFloor, listCatalogModels } from "./catalog.js";
 import { getUserCredits, normTierId } from "./credits.js";
 import { runPreflightGuardrails } from "./guardrails.js";
 import { loadManaged } from "./managed.js";
@@ -48,22 +48,51 @@ export function isDynamicPriceModel(m) {
   return !!(m.meta && m.meta.dynamic_price);
 }
 
+export function effectiveImagePrice(m) {
+  if (!m) return 0;
+  if (m.is_free && /:free$/i.test(String(m.id || ""))) return 0;
+  if (m.meta && m.meta.image_price_unknown) return Infinity;
+  const pi = Number(m.price_input) || 0;
+  const po = Number(m.price_output) || 0;
+  const floor = m.price_manual ? 0 : knownImagePriceFloor(m.id);
+  let est = 0;
+  if (m.price_unit === "per_image") {
+    est = pi;
+  } else if (m.price_unit === "1m_tokens") {
+    if (po >= 15) {
+      est = (pi * 500 + po * 1290) / 1e6;
+    } else if (floor > 0) {
+      est = floor;
+    } else {
+      return Infinity;
+    }
+  } else {
+    est = pi;
+  }
+  if (floor > 0) est = Math.max(est, floor);
+  return est > 0 ? est : Infinity;
+}
+
 export function isModelWithinMaxPrice(m, maxPrice, slotId = "") {
   if (maxPrice == null || !Number.isFinite(Number(maxPrice)) || Number(maxPrice) <= 0) return true;
   if (!m) return false;
-  if (m.is_free) return true;
   if (isDynamicPriceModel(m)) return false;
   const lim = Number(maxPrice);
   const pi = Number(m.price_input) || 0;
   const po = Number(m.price_output) || 0;
+  const isImg = slotId === "image" || m.type === "image";
+
+  if (isImg) {
+    // Для изображений бесплатной считается ТОЛЬКО модель с явным суффиксом :free
+    if (m.is_free && /:free$/i.test(String(m.id || ""))) return true;
+    const est = effectiveImagePrice(m);
+    if (!Number.isFinite(est) || est <= 0) return false;
+    return est <= lim;
+  }
+
+  if (m.is_free) return true;
   if (m.price_unit === "1m_tokens") {
     if (pi <= 0 && po <= 0) return false; // неизвестная платная цена — не допускаем при строгом лимите
-    // Для image-слота max_price задаётся в $ за 1 картинку; если API вернул цену в $/1M токенов,
-    // оцениваем стоимость 1 генерации (~500 prompt + ~1500 output токенов)
-    if (slotId === "image" || m.type === "image") {
-      const estPerImg = (pi * 500 + po * 1500) / 1e6;
-      return estPerImg <= lim;
-    }
     return pi <= lim && po <= lim;
   }
   if (pi <= 0) return false;
@@ -216,23 +245,36 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
         const aLive = a.source && a.source !== "seed" ? 0 : 1;
         const bLive = b.source && b.source !== "seed" ? 0 : 1;
         if (aLive !== bLive) return aLive - bLive;
+        const ap = effectiveImagePrice(a);
+        const bp = effectiveImagePrice(b);
+        if (ap !== bp) return ap - bp;
+        return a.id.localeCompare(b.id);
       }
       return (Number(a.price_sort) || 0) - (Number(b.price_sort) || 0) || a.id.localeCompare(b.id);
     });
 
-  const paidPool = activePool.filter(m => !m.is_free);
-  const freePool = activePool.filter(m => !!m.is_free);
+  const isRealFree = (m) => slotId === "image"
+    ? (!!m.is_free && /:free$/i.test(String(m.id || "")))
+    : !!m.is_free;
+  const paidPool = activePool.filter(m => !isRealFree(m));
+  const freePool = activePool.filter(m => isRealFree(m));
 
   // Предпочтительные модели по слотам
   const prefBySlot = {
     simple_chat:    tier === "free" ? ["openrouter/free", "meta-llama/llama-3.3-70b-instruct:free", "google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"] : ["google/gemini-2.5-flash", "openai/gpt-4o-mini", "google/gemini-2.5-flash-lite", "gemini-2.5-flash"],
     coding:         tier === "free" ? ["qwen/qwen3-coder:free", "openrouter/free", "deepseek/deepseek-chat-v3-0324"] : ["anthropic/claude-sonnet-4", "openai/gpt-4.1", "deepseek/deepseek-chat-v3-0324", "gemini-2.5-pro"],
     deep_reasoning: tier === "free" ? ["openrouter/free", "deepseek/deepseek-r1", "google/gemini-2.5-flash"] : ["deepseek/deepseek-r1", "google/gemini-2.5-pro", "anthropic/claude-sonnet-4", "gemini-2.5-pro"],
-    image:          ["google/gemini-2.5-flash-image", "google/gemini-2.5-flash-image-preview", "google/gemini-3.1-flash-image-preview", "black-forest-labs/flux.2-flex", "openai/gpt-5-image-mini", "openai/gpt-image-1", "gemini-2.5-flash-image", "gpt-image-1-mini"]
+    image:          ["openai/gpt-image-2", "black-forest-labs/flux.2-klein-4b", "google/gemini-2.5-flash-image", "google/gemini-2.5-flash-image-preview", "google/gemini-3.1-flash-image-preview", "black-forest-labs/flux.2-flex", "openai/gpt-5-image-mini", "openai/gpt-image-1", "gemini-2.5-flash-image", "gpt-image-1-mini"]
   };
   const prefs = prefBySlot[slotId] || [];
-  // Для слота изображений сначала ищем среди живых моделей (подтверждённых синхронизацией API), затем среди seed
+  // Для слота изображений:
+  // - если задан лимит max_price, выбираем самую дешёвую живую модель в пределах лимита;
+  // - иначе ищем среди предпочтительных живых моделей, затем среди seed.
   if (slotId === "image") {
+    const livePaid = paidPool.filter(m => m.source && m.source !== "seed");
+    if (maxPrice != null && livePaid.length) {
+      return { provider: livePaid[0].provider, model: livePaid[0].id, fallback_used: false, max_price: maxPrice, meta: livePaid[0].meta || {} };
+    }
     const hasLiveImg = activePool.some(m => m.source && m.source !== "seed");
     if (hasLiveImg) {
       for (const id of prefs) {
@@ -241,7 +283,6 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
           return { provider: hit.provider, model: hit.id, fallback_used: false, max_price: maxPrice, meta: hit.meta || {} };
         }
       }
-      const livePaid = paidPool.filter(m => m.source && m.source !== "seed");
       if (livePaid.length) {
         return { provider: livePaid[0].provider, model: livePaid[0].id, fallback_used: false, max_price: maxPrice, meta: livePaid[0].meta || {} };
       }
@@ -288,7 +329,7 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
 
   if (maxPrice != null) {
     return {
-      error: "В каталоге нет моделей, укладывающихся в лимит макс. цены ($" + maxPrice + ").",
+      error: "В каталоге нет моделей, укладывающихся в лимит макс. цены ($" + maxPrice + "). Увеличьте лимит в разделе «Коэффициенты» или выберите модель вручную.",
       code: "no_model_within_price_limit"
     };
   }
@@ -325,10 +366,11 @@ export function checkProFeatureAccess({ isAdmin, hasManaged, tier, intent }) {
 }
 
 /* Собирает дедуплицированный каскад кандидатов для генерации изображений:
-   primary (из pickModelForSlot) -> slot.fallback -> (в режиме auto) живые модели каталога -> seed-модели. */
+   primary (из pickModelForSlot) -> slot.fallback (в режиме auto СТРОГО с проверкой max_price!) -> остальные модели каталога в пределах max_price. */
 export function buildImageCandidates(env, cfg, models, tier) {
   const sl = (cfg && cfg.slots && cfg.slots.image) || { mode: "auto", model: "auto", fallback: "", max_price: null };
   const maxPrice = sl.max_price != null && Number(sl.max_price) > 0 ? Number(sl.max_price) : null;
+  const isManual = sl.mode === "manual";
   const byId = new Map();
   for (const m of (models || [])) byId.set(m.id, m);
 
@@ -353,14 +395,17 @@ export function buildImageCandidates(env, cfg, models, tier) {
   if (sl.fallback && sl.fallback !== "auto") {
     const fb = byId.get(sl.fallback);
     if (fb && fb.status !== "deprecated") {
-      push(fb.provider, fb.id, fb.meta);
-    } else if (sl.fallback.includes("/")) {
+      // В режиме «Авто» резервная модель НЕ должна обходить заданный лимит max_price!
+      if (isManual || isModelWithinMaxPrice(fb, maxPrice, "image")) {
+        push(fb.provider, fb.id, fb.meta);
+      }
+    } else if (sl.fallback.includes("/") && (isManual || maxPrice == null)) {
       push("openrouter", sl.fallback, {});
     }
   }
 
   // В режиме «Авто» добавляем остальные подходящие модели из каталога как резервный каскад
-  if (sl.mode !== "manual") {
+  if (!isManual) {
     const pool = (models || [])
       .filter(m =>
         m.type === "image" &&
@@ -373,12 +418,23 @@ export function buildImageCandidates(env, cfg, models, tier) {
         const aLive = a.source && a.source !== "seed" ? 0 : 1;
         const bLive = b.source && b.source !== "seed" ? 0 : 1;
         if (aLive !== bLive) return aLive - bLive;
-        return (Number(a.price_sort) || 0) - (Number(b.price_sort) || 0) || a.id.localeCompare(b.id);
+        const ap = effectiveImagePrice(a);
+        const bp = effectiveImagePrice(b);
+        if (ap !== bp) return ap - bp;
+        return a.id.localeCompare(b.id);
       });
     for (const m of pool) {
       if (out.length >= 5) break;
       push(m.provider, m.id, m.meta);
     }
+  }
+
+  if (!isManual && maxPrice != null && !out.length) {
+    return {
+      error: "В каталоге нет моделей изображений дешевле $" + maxPrice + " за картинку. Увеличьте лимит «Макс. цена» в разделе «Коэффициенты» или выберите модель вручную.",
+      code: "no_model_within_price_limit",
+      candidates: []
+    };
   }
 
   return { candidates: out, max_price: maxPrice };

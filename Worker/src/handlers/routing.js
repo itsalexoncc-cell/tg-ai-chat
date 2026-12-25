@@ -410,6 +410,14 @@ export async function handleRouting(request, env, url) {
       if (built && built.error) {
         return response({ error: built.error, code: built.code || "no_model_within_price_limit" }, 400);
       }
+      const imgSlot = (cfg && cfg.slots && cfg.slots.image) || {};
+      const hasPriceCap = imgSlot.mode !== "manual" && imgSlot.max_price != null && Number(imgSlot.max_price) > 0;
+      if ((!built || !Array.isArray(built.candidates) || !built.candidates.length) && hasPriceCap) {
+        return response({
+          error: "В каталоге нет моделей изображений дешевле $" + Number(imgSlot.max_price) + " за картинку. Увеличьте лимит «Макс. цена» в разделе «Коэффициенты» или выберите модель вручную.",
+          code: "no_model_within_price_limit"
+        }, 400);
+      }
       const candidates = (built && Array.isArray(built.candidates) && built.candidates.length)
         ? built.candidates
         : (orKey

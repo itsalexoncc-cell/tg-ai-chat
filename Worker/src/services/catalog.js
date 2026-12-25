@@ -562,6 +562,25 @@ export async function deleteCatalogModel(env, id) {
 
 /* ---------- Синхронизация каталога с API провайдеров ---------- */
 
+/* Минимальные ориентировочные цены ($ за 1 картинку) для популярных мультимодальных image-моделей,
+   у которых OpenRouter API в общем каталоге часто отдаёт только текстовый prompt/completion или цену входного фото. */
+export function knownImagePriceFloor(modelId) {
+  const s = String(modelId || "").toLowerCase();
+  if (!s) return 0;
+  if (/gemini-3(\.\d+)?-pro-image/.test(s)) return 0.139;
+  if (/gemini-3\.1-flash-lite-image/.test(s)) return 0.02;
+  if (/gemini-3\.1-flash-image/.test(s)) return 0.067;
+  if (/gemini-2\.5-flash-image/.test(s)) return 0.039;
+  if (/gpt-5-image-mini/.test(s)) return 0.03;
+  if (/gpt-5-image/.test(s)) return 0.2;
+  if (/gpt-image-1-mini/.test(s)) return 0.015;
+  if (/gpt-image-1(?![\w-])/.test(s)) return 0.04;
+  if (/flux\.2-max/.test(s)) return 0.07;
+  if (/flux\.2-flex/.test(s)) return 0.06;
+  if (/flux\.2-pro/.test(s)) return 0.05;
+  return 0;
+}
+
 function parseOpenRouterEntry(m, forcedType) {
   const id = cleanModelId(m && m.id, 140);
   if (!id) return null;
@@ -581,7 +600,10 @@ function parseOpenRouterEntry(m, forcedType) {
   const rawPrompt = Number(pr.prompt);
   const rawComp = Number(pr.completion);
   const rawImg = Number(pr.image);
+  const rawImgOut = Number(pr.image_output);
+  const rawImgTok = Number(pr.image_token);
   const rawAudio = Number(pr.audio);
+  const rawAudioOut = Number(pr.audio_output);
   const rawReq = Number(pr.request);
   const isDynamic = (Number.isFinite(rawPrompt) && rawPrompt < 0) ||
     (Number.isFinite(rawComp) && rawComp < 0) ||
@@ -590,28 +612,48 @@ function parseOpenRouterEntry(m, forcedType) {
   const pPrompt = Math.max(0, Number.isFinite(rawPrompt) ? rawPrompt : 0);
   const pComp = Math.max(0, Number.isFinite(rawComp) ? rawComp : 0);
   const pImg = Math.max(0, Number.isFinite(rawImg) ? rawImg : 0);
+  const pImgOut = Math.max(0, Number.isFinite(rawImgOut) ? rawImgOut : 0);
+  const pImgTok = Math.max(0, Number.isFinite(rawImgTok) ? rawImgTok : 0);
   const pAudio = Math.max(0, Number.isFinite(rawAudio) ? rawAudio : 0);
+  const pAudioOut = Math.max(0, Number.isFinite(rawAudioOut) ? rawAudioOut : 0);
   const pReq = Math.max(0, Number.isFinite(rawReq) ? rawReq : 0);
 
   let price_input = 0;
   let price_output = 0;
   let price_unit = "1m_tokens";
+  let imagePriceUnknown = false;
 
   if (isDynamic) {
     price_input = -1;
     price_output = -1;
     price_unit = type === "image" ? "per_image" : "1m_tokens";
   } else if (type === "image") {
-    if (pImg > 0) {
-      price_input = Number(pImg.toFixed(6));
-      price_unit = "per_image";
+    const isMultimodalText = outMod.includes("text");
+    const floor = knownImagePriceFloor(id);
+    price_unit = "per_image";
+    if (pImgOut > 0) {
+      price_input = Number(pImgOut.toFixed(6));
+    } else if (pImgTok > 0) {
+      // ~1290 image output tokens за 1 изображение 1K
+      price_input = Number((pImgTok * 1290).toFixed(6));
     } else if (pReq > 0) {
       price_input = Number(pReq.toFixed(6));
-      price_unit = "per_image";
+    } else if (pImg > 0 && !isMultimodalText) {
+      // Для image-only моделей (FLUX/Seedream) pricing.image отражает цену генерации;
+      // для multimodal (Gemini/GPT) pricing.image — это цена ВХОДНОГО фото, её нельзя принимать за генерацию.
+      price_input = Number(pImg.toFixed(6));
+    } else if (pComp >= 15 / 1e6) {
+      // Completion >= $15/1M характерен для моделей, где image-output токены включены в completion
+      price_input = Number((pComp * 1290).toFixed(6));
+    } else if (floor > 0) {
+      price_input = floor;
     } else {
-      price_input = Number((pPrompt * 1e6).toFixed(4));
-      price_output = Number((pComp * 1e6).toFixed(4));
-      price_unit = "1m_tokens";
+      price_input = 0;
+      imagePriceUnknown = !/:free$/i.test(id);
+    }
+    if (!/:free$/i.test(id) && floor > 0 && price_input < floor) {
+      price_input = floor;
+      imagePriceUnknown = false;
     }
   } else if (type === "stt") {
     if (pAudio > 0) {
@@ -625,7 +667,10 @@ function parseOpenRouterEntry(m, forcedType) {
       price_unit = "per_min";
     }
   } else if (type === "tts") {
-    if (pAudio > 0) {
+    if (pAudioOut > 0) {
+      price_input = Number(pAudioOut.toFixed(6));
+      price_unit = "1k_chars";
+    } else if (pAudio > 0) {
       price_input = Number(pAudio.toFixed(6));
       price_unit = "1k_chars";
     } else if (pPrompt > 0 || pComp > 0) {
@@ -641,10 +686,16 @@ function parseOpenRouterEntry(m, forcedType) {
     price_unit = "1m_tokens";
   }
 
-  const is_free = (!isDynamic && (/:free$/i.test(id) || (pPrompt === 0 && pComp === 0 && pImg === 0 && pAudio === 0 && pReq === 0))) ? 1 : 0;
+  // Image-модель считается бесплатной ТОЛЬКО по явному суффиксу :free (у платных image-моделей prompt/completion часто = 0)
+  const is_free = isDynamic
+    ? 0
+    : (type === "image"
+      ? (/:free$/i.test(id) ? 1 : 0)
+      : ((/:free$/i.test(id) || (pPrompt === 0 && pComp === 0 && pImg === 0 && pImgOut === 0 && pAudio === 0 && pAudioOut === 0 && pReq === 0)) ? 1 : 0));
   const price_sort = computePriceSort(price_input, price_output, price_unit, is_free);
   const meta = {};
   if (isDynamic) meta.dynamic_price = true;
+  if (imagePriceUnknown) meta.image_price_unknown = true;
   if (m && m.context_length) meta.context_length = Number(m.context_length) || 0;
   if (outMod.length) meta.output_modalities = outMod;
 
