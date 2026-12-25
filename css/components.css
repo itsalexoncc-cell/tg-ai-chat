@@ -566,7 +566,7 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
   background:var(--deb-bg);box-shadow:var(--deb-sh);
   display:flex;flex-direction:column;gap:4px;
 }
-.va-field span{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.va-field > span{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .va-field input{
   width:100%!important;min-width:0;border:0!important;background:none!important;
   box-shadow:none!important;border-radius:0!important;padding:0!important;margin:0!important;
@@ -650,10 +650,20 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .cf-sync-btn{flex:none;display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 13px;font-size:12.5px}
 .cf-sync-btn.spin svg{animation:spin .8s linear infinite}
 
-.cf-tier-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cf-tier-card{overflow:visible!important}
+.cf-tier-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;overflow:visible}
+.cf-tier-f{overflow:visible!important;padding:12px 14px 10px!important;gap:8px!important}
 .cf-tier-f.inf{grid-column:1 / -1}
-.cf-tier-lbl{display:inline-flex!important;align-items:center;gap:6px;overflow:visible!important}
-.cf-tier-lbl small{font-size:11.5px;color:var(--muted);font-weight:500}
+.cf-tier-lbl{display:flex;align-items:center;gap:8px;min-height:24px;padding:3px 6px 2px;margin:-3px -6px 0;overflow:visible!important}
+.cf-tier-lbl small{font-size:12px;color:var(--muted);font-weight:600}
+.cf-nav-list{display:flex;flex-direction:column;gap:9px}
+.cf-nav-btn{margin:0!important;width:100%}
+.cf-nav-btn .th-acc-cur{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.cf-nav-btn .th-acc-cur.warn{background:rgba(245,158,11,.2)!important;color:#fbbf24!important;box-shadow:inset 0 0 0 1px rgba(245,158,11,.4)!important}
+:root[data-theme="light"] .cf-nav-btn .th-acc-cur.warn{background:#fef3c7!important;color:#b45309!important;box-shadow:inset 0 0 0 1px #fcd34d!important}
+.sh-acts{margin-left:auto;display:inline-flex;align-items:center;gap:7px;flex:none}
+.sh-save{height:36px!important;padding:0 13px!important;font-size:13px!important;font-weight:600!important;white-space:nowrap}
+#voicePage .sh h2,#voiceCfgPage .sh h2,#catalogPage .sh h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 13px;font-size:14.5px}
 
 .cf-slot{margin-bottom:10px}
 .cf-slot.warn{box-shadow:var(--flt-sh),inset 0 0 0 1.5px rgba(245,158,11,.55)!important}
@@ -685,8 +695,8 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .cf-stage-tag{display:inline-flex;align-items:center;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle;background:rgba(59,130,246,.16);color:#60a5fa;text-transform:none;letter-spacing:0}
 :root[data-theme="light"] .cf-stage-tag{background:#dbeafe;color:#1d4ed8}
 
-/* Каталог моделей внизу страницы «Коэффициенты» */
-.cf-cat-bar{display:flex;flex-direction:column;gap:8px}
+/* Каталог моделей (#catalogPage) */
+.cf-cat-bar{display:flex;flex-direction:column;gap:10px;width:100%}
 .cf-type-tabs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 4px;scrollbar-width:none}
 .cf-type-tabs::-webkit-scrollbar{display:none}
 .cf-type-tabs .fb-chip{flex:none;height:32px;padding:0 12px;font-size:12px}
@@ -705,7 +715,7 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 
 /* Модалка выбора модели для слота (с сортировкой и ценами) */
 .cf-picker-dlg{max-height:min(84vh,680px)!important}
-.cf-mp-tools{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.cf-mp-tools{display:flex;flex-direction:column;gap:10px;margin-top:8px;width:100%}
 .cf-mp-chips{display:flex;gap:6px;flex-wrap:wrap}
 .cf-mp-chips .fb-chip{height:30px;padding:0 11px;font-size:12px}
 .cf-mp-list{display:flex;flex-direction:column;gap:7px}
@@ -716,9 +726,8 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .cf-mp-l{min-width:0;flex:1}
 .cf-mp-l b{display:block;font-size:13.5px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cf-mp-l small{display:block;font-size:11px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cf-cat-bar .search input,.cf-mp-tools .search input{background:transparent!important;box-shadow:none!important;border-radius:0!important;padding:0!important;margin:0!important;height:auto!important;font-size:14.5px!important}
-.cf-mp-tools .search{height:40px}
-.cf-cat-bar .search{height:40px}
+.cf-cat-bar .search,.cf-mp-tools .search{flex:none!important;width:100%!important;height:42px!important;min-height:42px!important;padding:0 14px!important;box-sizing:border-box}
+.cf-cat-bar .search input,.cf-mp-tools .search input{flex:1!important;width:100%!important;min-width:0!important;background:transparent!important;box-shadow:none!important;border-radius:0!important;padding:0!important;margin:0!important;height:100%!important;font-size:14.5px!important}
 
 /* Авто-возможности BYOK провайдеров и Smart Auto-Routing в настройках */
 .pv-caps{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 8px}

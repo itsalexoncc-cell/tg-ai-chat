@@ -1991,7 +1991,7 @@ function openPicker(){
       const v='managed|auto';
       h+='<div class="pg">Умная маршрутизация</div>'+
         '<div class="pi pi-m'+(v===cur.model?' sel':'')+'">'+
-          '<button type="button" class="pi-pick" data-m="'+v+'" aria-selected="'+(v===cur.model)+'"><span>Авто (подбор модели под задачу)</span></button>'+
+          '<button type="button" class="pi-pick" data-m="'+v+'" aria-selected="'+(v===cur.model)+'"><span>Авто</span></button>'+
         '</div>';
     }
     PROVIDERS.forEach(p=>{

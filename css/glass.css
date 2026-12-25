@@ -525,7 +525,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
    Панель управления (#upd, #fbPage, #finPage, #relPage) и её модальные окна
    всегда используют дизайн V2 вне зависимости от выбранной темы пользователей.
    ===================================================================== */
-#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,#app #userAdminPage,
+#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,#app #voiceCfgPage,#app #catalogPage,#app #userAdminPage,
 :root[data-admin-open="1"] #dlg,
 :root[data-admin-open="1"] #dlg2,
 :root[data-admin-open="1"] #toast{
@@ -560,38 +560,39 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   --deb-sh:var(--base-deb-sh);
   color:var(--base-text);
 }
-#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,#app #userAdminPage{
+#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,#app #voiceCfgPage,#app #catalogPage,#app #userAdminPage{
   background:var(--base-amb),var(--base-bg);
 }
 
 /* Заголовки секций и табличные цифры в админке */
-#updBody h3,#fbPageBody h3,#finBody h3,#relPageBody h3,#voicePageBody h3,#uaBody h3{
+#updBody h3,#fbPageBody h3,#finBody h3,#relPageBody h3,#voicePageBody h3,#voiceCfgBody h3,#catBody h3,#uaBody h3{
   font-size:11.5px;
   font-weight:600;
   letter-spacing:.07em;
   color:var(--base-muted);
 }
-#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,#userAdminPage .sh h2,
+#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,#voiceCfgPage .sh h2,#catalogPage .sh h2,#userAdminPage .sh h2,
 #finPage .fin-big,#finPage .fin-stat b,#finPage .pk-adm-cr,#finPage .wal-num,
 :root[data-admin-open="1"] .dcard h4{
   letter-spacing:-.015em;
 }
 #finPage .fin-big,#finPage .fin-stat b,#finPage .fin-row-r,#finPage .fin-u-bal,
 #finPage .pk-adm-cr,#finPage .wal-num,#finPage .pkg-cr,#finPage .pkg-st,#finPage .tx-r b,
-#fbPage .fb-tbadge,#fbPage .fb-badge,#upd .fb-badge,#upd .th-acc-cnt,#voicePage .va-summary b,
+#fbPage .fb-tbadge,#fbPage .fb-badge,#upd .fb-badge,#upd .th-acc-cnt,#voicePage .va-summary b,#voiceCfgPage .va-summary b,
 #userAdminPage .tx-r b,
 :root[data-admin-open="1"] .tx-r b{
   font-variant-numeric:tabular-nums;
 }
 
 /* Шапки страниц админки и закреплённые панели вкладок */
-#upd .sh > .ib,#fbPage .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib,#voicePage .sh > .ib,#userAdminPage .sh > .ib{
+#upd .sh > .ib,#fbPage .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib,#voicePage .sh > .ib,#voiceCfgPage .sh > .ib,#catalogPage .sh > .ib,#userAdminPage .sh > .ib,
+#voicePage .sh-acts > .ib,#voiceCfgPage .sh-acts > .ib,#catalogPage .sh-acts > .ib{
   border-radius:50%;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
   color:var(--base-text);
 }
-#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,#userAdminPage .sh h2{
+#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,#voiceCfgPage .sh h2,#catalogPage .sh h2,#userAdminPage .sh h2{
   border-radius:999px;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
@@ -600,7 +601,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   font-weight:600;
   padding:0 16px;
 }
-#upd .sh::before,#voicePage .sh::before,#userAdminPage .sh::before{
+#upd .sh::before,#voicePage .sh::before,#voiceCfgPage .sh::before,#catalogPage .sh::before,#userAdminPage .sh::before{
   -webkit-backdrop-filter:blur(14px);
   backdrop-filter:blur(14px);
 }
@@ -625,11 +626,11 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #fbPage .uc,#fbPage .gb,#fbPage .sk,
 #finPage .fin-card,#finPage .wal-prev,#finPage .pkg,#finPage .uc,#finPage .gb,#finPage .sk,
 #relPage .uc,#relPage .gb,#relPage .sk,
-#voicePage .gb,
+#voicePage .gb,#voiceCfgPage .gb,#catalogPage .gb,
 #userAdminPage .gb,#userAdminPage .sk{
   border-radius:26px;
 }
-#upd .manbtn{
+#upd .manbtn,#voicePage .manbtn{
   border-radius:999px;
 }
 #fbPage .req-card,#fbPage .fin-u,
@@ -637,7 +638,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   border-radius:22px;
 }
 #updBody .pv.th-acc .pvh{border-radius:26px}
-#updBody .pv.th-acc .th-acc-cur{
+#updBody .pv.th-acc .th-acc-cur,#voicePage .th-acc-cur{
   border-radius:999px;
   background:var(--base-flt-btn);
   box-shadow:var(--base-rim);
@@ -664,7 +665,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 }
 
 /* Кнопки админки и админских модалок — полукруглые капсулы */
-#upd .btn,#fbPage .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,#voicePage .btn,#userAdminPage .btn,
+#upd .btn,#fbPage .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,#voicePage .btn,#voiceCfgPage .btn,#catalogPage .btn,#userAdminPage .btn,
 :root[data-admin-open="1"] #dlg .btn,
 :root[data-admin-open="1"] #dlg2 .btn,
 :root[data-admin-open="1"] .nt-btns .btn,
@@ -673,7 +674,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   font-weight:600;
   text-shadow:none;
 }
-#upd .btn.pri,#fbPage .btn.pri,#finPage .btn.pri,#finPage .pkg-st,#relPage .btn.pri,#voicePage .btn.pri,#userAdminPage .btn.pri,
+#upd .btn.pri,#fbPage .btn.pri,#finPage .btn.pri,#finPage .pkg-st,#relPage .btn.pri,#voicePage .btn.pri,#voiceCfgPage .btn.pri,#catalogPage .btn.pri,#userAdminPage .btn.pri,
 :root[data-admin-open="1"] #dlg .btn.pri,
 :root[data-admin-open="1"] #dlg2 .btn.pri,
 :root[data-admin-open="1"] .fb-type.on,

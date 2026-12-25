@@ -123,7 +123,7 @@ document.addEventListener('touchend',e=>{
   const t=e.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy;
   if(Math.abs(dy)>70||Date.now()-st>700)return;
   if(V.open)return;
-  if(!dOpen&&!bootVisible()&&!$('#settings').classList.contains('open')&&!$('#upd').classList.contains('open')&&!$('#fbPage').classList.contains('open')&&!$('#wallet').classList.contains('open')&&!$('#finPage').classList.contains('open')&&!$('#userAdminPage').classList.contains('open')&&!$('#voicePage').classList.contains('open')&&!$('#relPage').classList.contains('open')&&!popOpen&&sx<44&&dx>70)openDrawer();
+  if(!dOpen&&!bootVisible()&&!$('#settings').classList.contains('open')&&!$('#upd').classList.contains('open')&&!$('#fbPage').classList.contains('open')&&!$('#wallet').classList.contains('open')&&!$('#finPage').classList.contains('open')&&!$('#userAdminPage').classList.contains('open')&&!$('#voicePage').classList.contains('open')&&!$('#voiceCfgPage').classList.contains('open')&&!$('#catalogPage').classList.contains('open')&&!$('#relPage').classList.contains('open')&&!popOpen&&sx<44&&dx>70)openDrawer();
   else if(dOpen&&dx<-70)closeDrawer();
 },{passive:true});
 
@@ -778,6 +778,15 @@ function renderTxList(list,opts){
     }
   });
   rows.sort((a,b)=>b.ts-a.ts);
+  const wrapSwipe=(inner,txId,isSub)=>{
+    if(!adminDel||!txId)return inner;
+    return '<div class="tx-swipe'+(isSub?' sub':'')+'" data-txid="'+esc(txId)+'">'+
+      '<div class="tx-back">'+
+        '<button type="button" class="tx-delact" data-ua="deltx" data-txid="'+esc(txId)+'" aria-label="Удалить запись">'+ic('trash',isSub?14:15)+(isSub?'':'<span>Удалить</span>')+'</button>'+
+      '</div>'+
+      inner+
+    '</div>';
+  };
   return '<div class="tx-list">'+rows.map(r=>{
     if(r.kind==='group'){
       const totTok=r.inTok+r.outTok;
@@ -789,9 +798,9 @@ function renderTxList(list,opts){
         if(it.free)ioParts.push('Free');
         const io=ioParts.join(' · ');
         const balTxt=Number(it.bal)<0?'∞':fmtCr(it.bal);
-        const delBtn=adminDel&&it.id?'<button type="button" class="tx-del sm" data-ua="deltx" data-txid="'+esc(it.id)+'" aria-label="Удалить запись">'+ic('trash',13)+'</button>':'';
-        return '<div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+(io?'<small>'+esc(io)+'</small>':'')+'</div>'+
-          '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></div>'+delBtn+'</div>';
+        const subRow='<div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+(io?'<small>'+esc(io)+'</small>':'')+'</div>'+
+          '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></div></div>';
+        return wrapSwipe(subRow,it.id,true);
       }).join('');
       return '<div class="tx-grp">'+
         '<button class="tx-gh" data-txg aria-expanded="false">'+
@@ -804,24 +813,24 @@ function renderTxList(list,opts){
     }
     const tx=r.tx,d=txDesc(tx),amt=Number(tx.amount)||0,pos=amt>=0;
     const balTxt=Number(tx.balance_after)<0?'∞':fmtCr(tx.balance_after);
-    const delBtn=adminDel&&tx.id?'<button type="button" class="tx-del" data-ua="deltx" data-txid="'+esc(tx.id)+'" aria-label="Удалить запись">'+ic('trash',14)+'</button>':'';
+    let inner='';
     if(tx.type==='admin_tier'){
       let meta={};try{meta=JSON.parse(tx.meta||'{}')||{}}catch(e){}
       const tk=normTier(meta.tier||'basic');
-      return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
-        '<div class="tx-r">'+tierBadgeHtml(tk,'sz-xs')+'<small>Остаток: '+balTxt+'</small></div>'+delBtn+'</div>';
+      inner='<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
+        '<div class="tx-r">'+tierBadgeHtml(tk,'sz-xs')+'<small>Остаток: '+balTxt+'</small></div></div>';
+    }else if(tx.type==='admin_unlimited'){
+      inner='<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
+        '<div class="tx-r"><b class="pos" style="font-size:19px;line-height:1">∞</b><small>Без ограничений</small></div></div>';
+    }else if(tx.type==='admin_limited'){
+      inner='<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
+        '<div class="tx-r"><b class="neg">Лимит</b><small>Остаток: '+balTxt+'</small></div></div>';
+    }else{
+      inner='<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
+        '<div class="tx-r"><b class="'+(pos?'pos':'neg')+'">'+(pos?'+':'−')+fmtCr(Math.abs(amt))+'</b>'+
+        '<small>Остаток: '+balTxt+'</small></div></div>';
     }
-    if(tx.type==='admin_unlimited'){
-      return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
-        '<div class="tx-r"><b class="pos" style="font-size:19px;line-height:1">∞</b><small>Без ограничений</small></div>'+delBtn+'</div>';
-    }
-    if(tx.type==='admin_limited'){
-      return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
-        '<div class="tx-r"><b class="neg">Лимит</b><small>Остаток: '+balTxt+'</small></div>'+delBtn+'</div>';
-    }
-    return '<div class="tx"><div class="tx-l"><b>'+esc(d.t)+'</b><small>'+esc(d.s)+'</small></div>'+
-      '<div class="tx-r"><b class="'+(pos?'pos':'neg')+'">'+(pos?'+':'−')+fmtCr(Math.abs(amt))+'</b>'+
-      '<small>Остаток: '+balTxt+'</small></div>'+delBtn+'</div>';
+    return wrapSwipe(inner,tx.id,false);
   }).join('')+'</div>';
 }
 async function resetManagedConn(btn){

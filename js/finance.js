@@ -1304,5 +1304,69 @@ function closeUserAdminPage(){
       }
     }
   });
+
+  // Свайп влево для удаления отдельных записей в истории операций
+  const TX_SW={el:null,fg:null,w:88,pid:null,sx:0,sy:0,base:0,tx:0,drag:false,locked:false};
+  const txCloseAll=except=>{
+    page.querySelectorAll('.tx-swipe.sw-open').forEach(el=>{
+      if(el===except)return;
+      el.classList.remove('sw-open');
+      const f=el.querySelector(':scope > .tx, :scope > .tx-sub');
+      if(f)f.style.transform='';
+    });
+  };
+  const txReset=()=>{
+    if(TX_SW.el)TX_SW.el.classList.remove('sw-drag');
+    TX_SW.el=null;TX_SW.fg=null;TX_SW.pid=null;TX_SW.drag=false;TX_SW.locked=false;
+  };
+  page.addEventListener('pointerdown',e=>{
+    if(e.pointerType==='mouse'&&e.button!==0)return;
+    if(e.target.closest('.tx-delact'))return;
+    const sw=e.target.closest('.tx-swipe');
+    if(!sw){txCloseAll();return}
+    const fg=sw.querySelector(':scope > .tx, :scope > .tx-sub');if(!fg)return;
+    TX_SW.el=sw;TX_SW.fg=fg;TX_SW.w=sw.classList.contains('sub')?64:88;
+    TX_SW.pid=e.pointerId;TX_SW.sx=e.clientX;TX_SW.sy=e.clientY;
+    TX_SW.base=sw.classList.contains('sw-open')?-TX_SW.w:0;
+    TX_SW.tx=TX_SW.base;TX_SW.drag=false;TX_SW.locked=false;
+  });
+  page.addEventListener('pointermove',e=>{
+    if(!TX_SW.el||e.pointerId!==TX_SW.pid)return;
+    const dx=e.clientX-TX_SW.sx,dy=e.clientY-TX_SW.sy;
+    if(!TX_SW.locked){
+      if(Math.abs(dx)<8&&Math.abs(dy)<8)return;
+      if(Math.abs(dx)>Math.abs(dy)*1.15){
+        TX_SW.locked=true;TX_SW.drag=true;
+        txCloseAll(TX_SW.el);
+        TX_SW.el.classList.add('sw-drag');
+        try{page.setPointerCapture(e.pointerId)}catch(_){}
+      }else{
+        txReset();return;
+      }
+    }
+    if(!TX_SW.drag)return;
+    let nx=TX_SW.base+dx;
+    if(nx>0)nx=0;
+    if(nx<-TX_SW.w)nx=-TX_SW.w+(nx+TX_SW.w)*0.25;
+    TX_SW.tx=nx;
+    TX_SW.fg.style.transform='translate3d('+nx.toFixed(1)+'px,0,0)';
+  });
+  const txFinish=e=>{
+    if(!TX_SW.el||e.pointerId!==TX_SW.pid)return;
+    const sw=TX_SW.el,fg=TX_SW.fg,wasDrag=TX_SW.drag,tx=TX_SW.tx,w=TX_SW.w;
+    try{if(page.hasPointerCapture&&page.hasPointerCapture(e.pointerId))page.releasePointerCapture(e.pointerId)}catch(_){}
+    sw.classList.remove('sw-drag');
+    fg.style.transform='';
+    if(wasDrag){
+      const open=tx<-w*0.4;
+      sw.classList.toggle('sw-open',open);
+      if(open)hap();
+    }else if(sw.classList.contains('sw-open')&&!e.target.closest('.tx-delact')){
+      sw.classList.remove('sw-open');
+    }
+    txReset();
+  };
+  page.addEventListener('pointerup',txFinish);
+  page.addEventListener('pointercancel',txFinish);
 })();
 

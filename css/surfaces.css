@@ -1046,8 +1046,8 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 #relPageBody .atts:empty{display:none}
 :root.has-tg-back #relBack{display:none}
 
-/* Отдельная страница «Голосовой ассистент» (#voicePage) */
-#app #voicePage{
+/* Отдельные страницы «Коэффициенты» (#voicePage), «Голосовой чат» (#voiceCfgPage), «Каталог моделей» (#catalogPage) */
+#app #voicePage,#app #voiceCfgPage,#app #catalogPage{
   position:absolute;
   inset:0;
   background:var(--base-amb,var(--amb)),var(--base-bg,var(--bg));
@@ -1076,37 +1076,38 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   --dan-sh:var(--base-dan-sh);
   --deb-sh:var(--base-deb-sh);
 }
-#app #voicePage.open{
+#app #voiceCfgPage,#app #catalogPage{z-index:39}
+#app #voicePage.open,#app #voiceCfgPage.open,#app #catalogPage.open{
   transform:none;
   visibility:visible;
   transition-delay:0s,0s;
 }
-#voicePage .sh{
+#voicePage .sh,#voiceCfgPage .sh,#catalogPage .sh{
   position:absolute;top:0;left:0;right:0;z-index:8;
   display:flex;align-items:center;gap:8px;
   padding:max(12px,var(--sat)) 16px 10px;
   pointer-events:none;background:transparent;
 }
-#voicePage .sh::before{
+#voicePage .sh::before,#voiceCfgPage .sh::before,#catalogPage .sh::before{
   content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
   background:linear-gradient(to bottom,var(--fade) 78%,transparent);
   -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
   -webkit-mask-image:linear-gradient(to bottom,#000 76%,transparent);mask-image:linear-gradient(to bottom,#000 76%,transparent);
 }
-#voicePage .sh > *{pointer-events:auto}
-#voicePageBody{
+#voicePage .sh > *,#voiceCfgPage .sh > *,#catalogPage .sh > *{pointer-events:auto}
+#voicePageBody,#voiceCfgBody,#catBody{
   position:absolute;inset:0;overflow-y:auto;
   padding:calc(max(12px,var(--sat)) + 64px) 16px max(34px,var(--sab));
   overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
 }
-#voicePageBody h3{
+#voicePageBody h3,#voiceCfgBody h3,#catBody h3{
   margin:20px 0 8px 6px;
   font-size:13px;color:#8a8a8a;font-weight:600;
   text-transform:uppercase;letter-spacing:.05em;
 }
-#voicePageBody > h3:first-child{margin-top:4px}
-:root[data-theme="light"] #voicePageBody h3{color:var(--muted)}
-:root.has-tg-back #voiceBack{display:none}
+#voicePageBody > h3:first-child,#voiceCfgBody > h3:first-child,#catBody > h3:first-child{margin-top:4px}
+:root[data-theme="light"] #voicePageBody h3,:root[data-theme="light"] #voiceCfgBody h3,:root[data-theme="light"] #catBody h3{color:var(--muted)}
+:root.has-tg-back #voiceBack,:root.has-tg-back #voiceCfgBack,:root.has-tg-back #catBack{display:none}
 
 /* Патчер GitHub во вкладке «Патчи» */
 .pt-st{
@@ -1282,7 +1283,21 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .ua-tier-btn small{font-size:11.5px;color:var(--muted);line-height:1.25}
 .ua-bal-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #uaTxBox .tx,#uaTxBox .tx-grp{border:0;border-radius:20px;background:var(--flt-bg);box-shadow:var(--flt-sh-sm)}
+.tx-swipe{position:relative;overflow:hidden;border-radius:20px;touch-action:pan-y}
+.tx-swipe > .tx,.tx-swipe > .tx-sub{position:relative;z-index:2;transition:transform .24s cubic-bezier(.2,.8,.2,1);will-change:transform}
+.tx-swipe.sw-drag > .tx,.tx-swipe.sw-drag > .tx-sub{transition:none}
+.tx-swipe.sw-open > .tx{transform:translate3d(-88px,0,0)}
+.tx-swipe.sub{border-radius:14px}
+.tx-swipe.sub > .tx-sub{background:var(--flt-bg);padding:6px 8px;border-radius:14px}
+.tx-swipe.sub.sw-open > .tx-sub{transform:translate3d(-64px,0,0)}
+.tx-swipe.sub + .tx-swipe.sub{border-top:1px dashed var(--line);padding-top:4px}
+.tx-back{position:absolute;inset:0;z-index:1;display:flex;justify-content:flex-end;align-items:stretch;background:linear-gradient(155deg,#dc2626 0%,#b91c1c 100%);border-radius:inherit}
+.tx-delact{width:88px;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:#fff;font-size:11.5px;font-weight:600;padding:0 6px;transition:opacity .15s ease}
+.tx-swipe.sub .tx-delact{width:64px;flex-direction:row;gap:0}
+.tx-delact:active{opacity:.78}
+.tx-delact:disabled{opacity:.5}
+#uaTxBox .tx-gd{gap:4px;padding:6px 10px 10px}
 @media (prefers-reduced-motion:reduce){
-  .fin-u-swipe .fin-u{transition:none}
+  .fin-u-swipe .fin-u,.tx-swipe > .tx,.tx-swipe > .tx-sub{transition:none}
 }
 
