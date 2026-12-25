@@ -1354,6 +1354,8 @@ function renderVoiceAdmin(){
   ).join('');
 
   const searchWarn=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot.search)||{};
+  const rt=c.routing||{classifier_mode:'hybrid'};
+  const gr=c.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
 
   box.innerHTML=
     warnBanner+
@@ -1384,6 +1386,25 @@ function renderVoiceAdmin(){
 
     '<h3>Слоты моделей (Авто и резерв)</h3>'+
     slotsHtml+
+
+    '<h3>Маршрутизация и защита мастер-ключей</h3>'+
+    '<div class="gb va-card">'+
+      '<div class="cf-field-lbl"><span>Классификатор Decisions (системный уровень)</span></div>'+
+      '<div class="va-opts">'+
+        '<button type="button" class="va-opt'+(rt.classifier_mode!=='local'?' on':'')+'" data-cf="classmode" data-v="hybrid"><b>Облачная Decisions</b><small>Лёгкая модель + локальный fallback</small></button>'+
+        '<button type="button" class="va-opt'+(rt.classifier_mode==='local'?' on':'')+'" data-cf="classmode" data-v="local"><b>Локальный (0 ток.)</b><small>Мгновенный классификатор без API</small></button>'+
+      '</div>'+
+      '<div class="ntf-row va-tog" style="border-top:1px solid var(--line);padding-top:10px">'+
+        '<div class="ntf-lbl"><b>Pre-flight Guardrails</b><small>Отсечение спама и абьюза до отправки на мастер-ключи</small></div>'+
+        '<button type="button" class="ntf-sw'+(gr.enabled?' on':'')+'" data-cf="guardtog" role="switch" aria-checked="'+!!gr.enabled+'"><i></i></button>'+
+      '</div>'+
+      (gr.enabled
+        ?'<div class="va-grid cf-grid2">'+
+           '<div class="va-field"><span>Макс. символов</span><input type="number" inputmode="numeric" min="2000" max="200000" step="1000" id="cfGuardMax" value="'+(gr.max_chars||32000)+'"></div>'+
+           '<div class="va-field"><span>Стоп-фразы (через ,)</span><input type="text" id="cfGuardPat" value="'+esc(gr.blocked_patterns||'')+'" placeholder="необязательно" autocomplete="off"></div>'+
+         '</div>'
+        :'')+
+    '</div>'+
 
     '<h3>Голосовой чат (коэффициенты STT / TTS)</h3>'+
     '<div class="gb va-card">'+
@@ -1768,6 +1789,9 @@ async function saveVoiceAdmin(btn){
   if($('#cfSrBase'))payload.search.base_credits=Math.max(0,Math.round(Number($('#cfSrBase').value)||0));
   if($('#cfSrMult'))payload.search.multiplier=Math.max(0,Number($('#cfSrMult').value)||0);
   if($('#cfSrMax'))payload.search.max_results=Math.max(1,Math.min(20,Math.round(Number($('#cfSrMax').value)||5)));
+  payload.guardrails=payload.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
+  if($('#cfGuardMax'))payload.guardrails.max_chars=Math.max(2000,Math.min(200000,Math.round(Number($('#cfGuardMax').value)||32000)));
+  if($('#cfGuardPat'))payload.guardrails.blocked_patterns=$('#cfGuardPat').value.trim();
   if(btn){btn.disabled=true;btn.textContent='Сохранение…'}
   try{
     const j=await upApi('PUT','/admin/coefficients',payload);
@@ -1816,6 +1840,16 @@ if(_vBody){
     if(cf&&VA.cfg){
       const act=cf.dataset.cf;
       if(act==='sync'){hap();syncCatalogAdmin(cf);return}
+      if(act==='classmode'){
+        VA.cfg.routing=VA.cfg.routing||{};
+        VA.cfg.routing.classifier_mode=cf.dataset.v==='local'?'local':'hybrid';
+        hap();renderVoiceAdmin();return;
+      }
+      if(act==='guardtog'){
+        VA.cfg.guardrails=VA.cfg.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
+        VA.cfg.guardrails.enabled=!VA.cfg.guardrails.enabled;
+        hap();renderVoiceAdmin();return;
+      }
       if(act==='slotauto'){
         const sid=cf.dataset.slot;
         const slObj=VA.cfg.slots[sid]||(VA.cfg.slots[sid]={mode:'auto',model:'auto',fallback:''});

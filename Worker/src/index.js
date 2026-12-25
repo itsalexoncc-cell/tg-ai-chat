@@ -21,6 +21,7 @@ import { handleFinance } from "./handlers/finance.js";
 import { handleKeys } from "./handlers/keys.js";
 import { handlePatches } from "./handlers/patches.js";
 import { handlePayments } from "./handlers/payments.js";
+import { handleRouting } from "./handlers/routing.js";
 import { handleSetup } from "./handlers/setup.js";
 import { handleSync } from "./handlers/sync.js";
 import { handleThemes } from "./handlers/themes.js";
@@ -62,6 +63,10 @@ export default {
     if (url.pathname === "/webhook") return handleWebhook(request, env);
 
     if (url.pathname === "/files/send") return handleFiles(request, env);
+
+    if (url.pathname === "/route/decide" || url.pathname === "/byok/voice/stt" || url.pathname === "/byok/voice/tts" || url.pathname === "/images/generate") {
+      return handleRouting(request, env, url);
+    }
 
     if (url.pathname === "/admin/coefficients" || url.pathname === "/admin/catalog" || url.pathname.startsWith("/admin/catalog/")) {
       return handleCatalog(request, env, url, ctx);

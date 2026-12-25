@@ -1320,7 +1320,7 @@ function thinkFilter(out,onThink){
     end(){if(!inside&&buf)emit(buf);buf=''}
   };
 }
-const genCtx=g=>({where:'chat',provider:provName(g.pid),model:g.model,kinds:g.kinds,web:!!g.webMode,webTier:g.webTier||'',managed:g.pid==='managed'});
+const genCtx=g=>({where:'chat',provider:provName(g.pid),model:g.model,kinds:g.kinds,web:!!g.webMode,webTier:g.webTier||'',managed:g.pid==='managed'||isAdminServerProv(g.pid)});
 function canWebFallback(e,g){
   if(!e||e.name==='AbortError'||e.cloud)return false;
   const st=e.status||0;
@@ -1371,7 +1371,60 @@ function sleepSignal(ms,signal){
     if(signal)signal.addEventListener('abort',onAb,{once:true});
   });
 }
-/* Окно с ошибкой генерации и действиями: повторить, без файлов, без поиска, другая модель… */
+/* Клиентский диспетчер BYOK: использует ТОЛЬКО личный ключ пользователя (или локальный классификатор), НИКОГДА не обращается к системной Decisions-модели */
+async function classifyByokDispatcher(dispSpec,text,signal){
+  const localRes=clientClassifyTask(text);
+  if(!dispSpec||dispSpec==='local')return localRes;
+  const dm=splitM(dispSpec),dpid=dm[0],dmodel=dm[1];
+  if(!dpid||!dmodel||dpid==='managed'||isAdminServerProv(dpid))return localRes;
+  const dp=PROV[dpid],dc=S.providers[dpid];
+  if(!dp||!dc||!dc.key||dp.audioOnly)return localRes;
+  const dbase=(dc.base||dp.base||'').replace(/\/+$/,'');
+  if(!dbase)return localRes;
+  const sysMsg='Classify the user message strictly as JSON: {"task":"simple_chat|coding|deep_reasoning","intents":[]}. Allowed intents: "generate_image", "generate_document", "web_search". Reply with JSON only.';
+  const snippet=String(text||'').slice(0,1000);
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>{try{ctrl.abort()}catch(e){}},4000);
+  const onAb=()=>{try{ctrl.abort()}catch(e){}};
+  if(signal)signal.addEventListener('abort',onAb,{once:true});
+  try{
+    let rawTxt='';
+    if(dp.type==='oai'){
+      const r=await fetch(dbase+'/chat/completions',{
+        method:'POST',signal:ctrl.signal,
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+dc.key},
+        body:JSON.stringify({model:dmodel,temperature:0,max_tokens:70,messages:[{role:'system',content:sysMsg},{role:'user',content:snippet}]})
+      });
+      if(r.ok){const j=await r.json();rawTxt=(j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||''}
+    }else if(dp.type==='gemini'){
+      const r=await fetch(dbase+'/models/'+encodeURIComponent(dmodel)+':generateContent?key='+encodeURIComponent(dc.key),{
+        method:'POST',signal:ctrl.signal,
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({systemInstruction:{parts:[{text:sysMsg}]},contents:[{role:'user',parts:[{text:snippet}]}],generationConfig:{temperature:0,maxOutputTokens:70}})
+      });
+      if(r.ok){const j=await r.json();rawTxt=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts&&j.candidates[0].content.parts[0]&&j.candidates[0].content.parts[0].text)||''}
+    }else if(dp.type==='anthropic'){
+      const r=await fetch(dbase+'/v1/messages',{
+        method:'POST',signal:ctrl.signal,
+        headers:{'Content-Type':'application/json','x-api-key':dc.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+        body:JSON.stringify({model:dmodel,max_tokens:70,system:sysMsg,messages:[{role:'user',content:snippet}]})
+      });
+      if(r.ok){const j=await r.json();rawTxt=(j.content&&j.content[0]&&j.content[0].text)||''}
+    }
+    const m=String(rawTxt||'').match(/\{[\s\S]*\}/);
+    if(m){
+      const parsed=JSON.parse(m[0]);
+      const validT=['simple_chat','coding','deep_reasoning'];
+      const validI=['generate_image','generate_document','web_search'];
+      const task=validT.indexOf(parsed.task)>=0?parsed.task:localRes.task;
+      const intents=Array.isArray(parsed.intents)?Array.from(new Set(parsed.intents.filter(x=>validI.indexOf(x)>=0))):localRes.intents;
+      return {task:task,intents:intents,engine:'byok-dispatcher'};
+    }
+  }catch(e){}
+  finally{clearTimeout(timer);if(signal)signal.removeEventListener('abort',onAb)}
+  return localRes;
+}
+/* Окно с ошибкой генерации и действиями: повторить, без файлов, без поиска, переход на подписку… */
 async function showGenError(g){
   const info=errInfo(g.err,genCtx(g));
   if(info.kind==='nofiles'&&g.kinds.length)capSet(g.pid,g.model,g.kinds,false);   // запоминаем: эта модель не принимает такие файлы
@@ -1379,6 +1432,7 @@ async function showGenError(g){
   const act=await notice(info.dialog);
   const o=g.opts||{};
   if(act==='topup')openWallet();
+  else if(act==='switch_sub'){if(switchToSubscription())generate({force:o.force,noWeb:o.noWeb})}
   else if(act==='model')openPicker();
   else if(act==='settings')openSettings();
   else if(act==='newchat')startNew();
@@ -1394,33 +1448,116 @@ async function generate(opts){
   let n=chat.messages.length;while(n&&chat.messages[n-1].role==='assistant')n--;
   if(!n)return;
   const lastUserMsg=chat.messages[n-1];
-  const pm=splitM(chat.model),pid=pm[0],model=pm[1];
-  if(!pid||!isAvail(pid)){await needModel();return}
-  if(!opts.checked&&!opts.noMedia&&!opts.force){
+  const pm=splitM(chat.model);
+  let pid=pm[0],model=pm[1];
+  const isSysAuto=pid==='managed'&&model==='auto'&&hasSystemAuto();
+  if(!pid||(!isSysAuto&&!isAvail(pid))){await needModel();return}
+  if(!opts.checked&&!opts.noMedia&&!opts.force&&!isSysAuto){
     const chk=await mediaCheck(pid,model,lastUserMsg.attachments||[]);
     if(chk==='stop'||busy||cur!==chat)return;
     Object.assign(opts,chk);
   }
   while(chat.messages.length&&chat.messages[chat.messages.length-1].role==='assistant')chat.messages.pop();
-  const p=provOf(pid),c=S.providers[pid],mg=pid==='managed',useProxy=mg||isAdminServerProv(pid),proxyProv=mg?'':pid,caps=capsFor(pid,model);
+  let p=provOf(pid),c=S.providers[pid],mg=pid==='managed',useProxy=mg||isAdminServerProv(pid),proxyProv=mg?'':pid,caps=capsFor(pid,model);
   let activeHist=buildHist(chat.messages,new Set(lastUserMsg.attachments||[]));
   const msg={role:'assistant',content:'',model:chat.model};
   chat.messages.push(msg);
   const abort=new AbortController();
-  const ws=opts.noWeb?null:webSpec(pid,model);
+  const ws=opts.noWeb||isSysAuto?null:webSpec(pid,model);
   const wm=(ws&&isWebOn(pid,model))?ws.mode:null;
   const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:activeHist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
     status:(wm&&wm!=='native')?'searching':'',webMode:wm,webTier:(wm&&ws&&ws.tier!=='native')?'paid':'',opts:opts,kinds:[],saves:[],err:null,
+    routed:false,byokImgDirect:null,
     pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,foldSystem:false,voiceReasoningLow:false,noVoiceFast:false,
     got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
   G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
   const signal=abort.signal;
-  const base=useProxy?'':(c.base||p.base).replace(/\/+$/,'');
+  let base=useProxy?'':(c.base||p.base).replace(/\/+$/,'');
   let uIn=0,uOut=0,got=false,completed=false,filtered=false,W=[];
   const push=d=>{if(g.stopped)return;msg.content+=d;paint();if(opts.onDelta){try{opts.onDelta(d)}catch(e){}}};
   try{
     await Promise.race([configP,new Promise(r=>setTimeout(r,1500))]);
     if(signal.aborted)return;
+
+    /* ---------- Двухуровневая маршрутизация ---------- */
+    const lastText=String(lastUserMsg.content||'');
+    if(isSysAuto){
+      // Уровень 1: Системная маршрутизация Decisions (ТОЛЬКО подписка / админ)
+      const dec=await cloudJson('POST','/route/decide',{text:lastText});
+      if(signal.aborted)return;
+      const blocked=Array.isArray(dec.blocked_intents)?dec.blocked_intents:[];
+      const imgBlocked=blocked.find(x=>x&&x.intent==='generate_image');
+      if(imgBlocked&&!opts.allowTextFallback){
+        const a=await notice({icon:'lock',title:'Генерация изображений — на Pro / Ultra',
+          text:imgBlocked.message||'Генерация изображений на системных ключах доступна на тарифах Pro и Ultra.',
+          actions:[{id:'topup',label:'Перейти на Pro / Ultra',kind:'pri'},{id:'settings',label:'Подключить свой API'},{id:'textonly',label:'Ответить текстом',kind:'ghost'}],
+          dismiss:'cancel',keepActions:true});
+        if(a==='topup'){g.cancelled=true;setTimeout(openWallet,60);return}
+        if(a==='settings'){g.cancelled=true;setTimeout(openSettings,60);return}
+        if(a!=='textonly'){g.cancelled=true;return}
+      }
+      if(dec.route&&dec.route.model){
+        const rProv=dec.route.provider||'';
+        model=dec.route.model;
+        proxyProv=rProv;
+        if(rProv&&PROV[rProv])p=PROV[rProv];
+        caps=capsFor(rProv||'managed',model);
+        g.model=model;
+        g.routed=true;
+        msg.model=(rProv||'managed')+'|'+model;
+        if(Array.isArray(dec.intents)&&dec.intents.indexOf('web_search')>=0&&!blocked.some(x=>x.intent==='web_search')&&!opts.noWeb){
+          const rws=webSpec(rProv||'managed',model);
+          if(rws){g.webMode=rws.mode;g.webTier=rws.tier!=='native'?'paid':''}
+        }
+      }else{
+        const fb=avail().find(x=>x!=='managed|auto'&&(x.indexOf('managed|')===0||(isAdmin&&isAdminServerProv(splitM(x)[0]))));
+        if(fb){
+          const fpm=splitM(fb);
+          pid=fpm[0];model=fpm[1];p=provOf(pid);c=S.providers[pid];mg=pid==='managed';useProxy=mg||isAdminServerProv(pid);proxyProv=mg?'':pid;caps=capsFor(pid,model);
+          g.pid=pid;g.model=model;msg.model=fb;
+        }
+      }
+    }else if(!useProxy&&S.byokRouting&&S.byokRouting.enabled&&!opts.voice){
+      // Уровень 2: BYOK Smart Auto-Routing (НИКОГДА не вызывает системную Decisions-модель за счёт админа)
+      const br=normByokRouting(S.byokRouting);
+      const dec=await classifyByokDispatcher(br.dispatcher,lastText,signal);
+      if(signal.aborted)return;
+      if(dec.intents&&dec.intents.indexOf('generate_image')>=0&&!opts.allowTextFallback){
+        const imgProvs=typeof byokImageProviders==='function'?byokImageProviders():[];
+        if(!imgProvs.length){
+          const a=await notice({icon:'info',title:'Нужен API-ключ для изображений или Pro / Ultra',
+            text:'Для генерации изображений подключите API-ключ OpenRouter, Google Gemini или OpenAI в настройках либо перейдите на тариф Pro / Ultra.',
+            actions:[{id:'settings',label:'Открыть настройки',kind:'pri'},{id:'switch_sub',label:'Перейти на подписку'},{id:'textonly',label:'Ответить текстом',kind:'ghost'}],
+            dismiss:'cancel',keepActions:true});
+          if(a==='settings'){g.cancelled=true;setTimeout(openSettings,60);return}
+          if(a==='switch_sub'){g.cancelled=true;setTimeout(switchToSubscription,60);return}
+          if(a!=='textonly'){g.cancelled=true;return}
+        }else{
+          const chosen=imgProvs[0];
+          if(chosen.id==='openai'){
+            g.byokImgDirect=chosen;
+            pid=chosen.id;model=chosen.model;p=PROV[pid];c=S.providers[pid];base=chosen.base;
+            g.pid=pid;g.model=model;msg.model=pid+'|'+model;
+          }else{
+            pid=chosen.id;model=chosen.model;p=PROV[pid];c=S.providers[pid];base=chosen.base;caps=capsFor(pid,model);
+            g.pid=pid;g.model=model;msg.model=pid+'|'+model;
+          }
+        }
+      }else{
+        const targetSpec=dec.task==='simple_chat'?br.simple:br.coding;
+        if(targetSpec){
+          const tm=splitM(targetSpec),tpid=tm[0],tmodel=tm[1];
+          if(tpid&&tmodel&&tpid!=='managed'&&!isAdminServerProv(tpid)&&isAvail(tpid)&&!PROV[tpid].audioOnly){
+            pid=tpid;model=tmodel;p=PROV[pid];c=S.providers[pid];base=(c.base||p.base).replace(/\/+$/,'');caps=capsFor(pid,model);
+            g.pid=pid;g.model=model;msg.model=pid+'|'+model;
+            const tws=opts.noWeb?null:webSpec(pid,model);
+            const twm=(tws&&isWebOn(pid,model))?tws.mode:null;
+            g.webMode=twm;g.webTier=(twm&&tws&&tws.tier!=='native')?'paid':'';
+          }
+        }
+      }
+    }
+
     const limitMb=p.type==='anthropic'?28:p.type==='gemini'?18:24;
     const prepareWire=async(pdfAsText,isFallback)=>{
       const skip=(a,isLast)=>{
@@ -1492,6 +1629,20 @@ async function generate(opts){
 
     const runProvider=async activeWm=>{
       const think=thinkFilter(push,()=>setGenStatus(g,'thinking'));
+      if(g.byokImgDirect){
+        const res=await fetch(g.byokImgDirect.base+'/images/generations',{
+          method:'POST',signal:signal,
+          headers:{'Content-Type':'application/json',Authorization:'Bearer '+g.byokImgDirect.key},
+          body:JSON.stringify({model:g.byokImgDirect.model,prompt:lastText.slice(0,4000),n:1,size:'1024x1024',response_format:'b64_json'})
+        });
+        if(!res.ok)throw await apiErr(res);
+        const j=await res.json();
+        const item=j&&Array.isArray(j.data)&&j.data[0];
+        if(item&&item.b64_json)addOutFile(g,'image/png',item.b64_json);
+        if(item&&item.revised_prompt)think.feed(item.revised_prompt);
+        think.end();
+        return;
+      }
       if(p.type==='oai'&&activeWm==='responses'){
         const input=W.map(m=>m.files.length
           ?{role:m.role,content:(m.text?[{type:'input_text',text:m.text}]:[]).concat(m.files.map(f=>f.kind==='pdf'
@@ -1501,7 +1652,7 @@ async function generate(opts){
         const body={model:model,input:input,tools:[{type:'web_search'}],stream:true};
         if(sysPrompt())body.instructions=sysPrompt();
         if(opts.voice&&!g.noVoiceFast&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning={effort:'low'};
-        const res=useProxy?await managedFetch('responses',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv)
+        const res=useProxy?await managedFetch('responses',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed)
           :await fetch(base+'/responses',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
@@ -1539,7 +1690,7 @@ async function generate(opts){
         });
         const body={model:model,inputs:inputs,tools:[{type:'web_search'}],store:false,stream:true};
         if(sysPrompt())body.instructions=sysPrompt();
-        const res=useProxy?await managedFetch('conversations',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv)
+        const res=useProxy?await managedFetch('conversations',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed)
           :await fetch(base+'/conversations',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json','Accept':'text/event-stream'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
@@ -1601,7 +1752,7 @@ async function generate(opts){
           if(p.id==='openrouter'||/openrouter\.ai/i.test(base))body.reasoning={effort:g.voiceReasoningLow?'low':'none',exclude:true};
           else if(p.id==='openai'&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning_effort='low';
         }
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv)
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed)
           :await fetch(base+'/chat/completions',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
@@ -1645,7 +1796,7 @@ async function generate(opts){
         const body={model:model,max_tokens:Math.max(256,+S.maxTokens||4096),messages:wh,stream:true};
         if(sysPrompt())body.system=sysPrompt();
         if(activeWm==='anthropic')body.tools=[{type:'web_search_20250305',name:'web_search',max_uses:5}];
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
           headers:{'Content-Type':'application/json','x-api-key':c.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
         await sse(res,j=>{
@@ -1678,7 +1829,7 @@ async function generate(opts){
           body.generationConfig.thinkingConfig={thinkingBudget:/pro/i.test(model)?128:0};
         }
         if(sysPrompt())body.systemInstruction={parts:[{text:sysPrompt()}]};
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
           {method:'POST',signal:signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
         await sse(res,j=>{
@@ -1836,7 +1987,15 @@ function openPicker(){
   if(!a.length){
     h='<div class="pn2">Нет доступных моделей. Добавьте API ключ и отметьте галочками нужные модели в настройках.</div><button class="pi" data-go="set"><span>Открыть настройки</span></button>';
   }else{
+    if(hasSystemAuto()){
+      const v='managed|auto';
+      h+='<div class="pg">Умная маршрутизация</div>'+
+        '<div class="pi pi-m'+(v===cur.model?' sel':'')+'">'+
+          '<button type="button" class="pi-pick" data-m="'+v+'" aria-selected="'+(v===cur.model)+'"><span>Авто (подбор модели под задачу)</span></button>'+
+        '</div>';
+    }
     PROVIDERS.forEach(p=>{
+      if(p.audioOnly)return;
       const ms=isAvail(p.id)?getModels(p.id):[];if(!ms.length)return;
       h+='<div class="pg">'+esc(provName(p.id))+'</div>';
       ms.forEach(m=>{

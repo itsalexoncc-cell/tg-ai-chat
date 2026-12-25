@@ -720,6 +720,12 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .cf-mp-tools .search{height:40px}
 .cf-cat-bar .search{height:40px}
 
-
-
-
+/* Авто-возможности BYOK провайдеров и Smart Auto-Routing в настройках */
+.pv-caps{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 8px}
+.pv-cap{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(59,130,246,.14);color:#60a5fa}
+:root[data-theme="light"] .pv-cap{background:#dbeafe;color:#1d4ed8}
+.sr-card{margin-top:10px;padding:14px}
+.sr-table{display:flex;flex-direction:column;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--sep,rgba(148,163,184,.16))}
+.sr-row{display:flex;flex-direction:column;gap:5px}
+.sr-row label{font-size:12px;font-weight:600;color:var(--muted);margin:0}
+.sr-row select{width:100%;height:40px;padding:0 12px;border:0;border-radius:14px;background:var(--deb-bg);box-shadow:var(--deb-sh);color:var(--text);font-size:13.5px;outline:none;appearance:auto}

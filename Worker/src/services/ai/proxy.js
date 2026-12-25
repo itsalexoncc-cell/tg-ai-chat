@@ -12,7 +12,10 @@ import { getProviderSecret, hasProviderSecret } from "../../config/secrets.js";
 import { decoder, encoder, readLimited, response } from "../../core/http.js";
 import { rateLimited } from "../../core/rateLimit.js";
 import { loadManaged } from "../managed.js";
-import { releaseHold, reserveCredits, settleUsage } from "../credits.js";
+import { getCoefficientsConfig, listCatalogModels } from "../catalog.js";
+import { releaseHold, reserveCredits, settleUsage, getUserCredits, normTierId } from "../credits.js";
+import { runPreflightGuardrails } from "../guardrails.js";
+import { checkProFeatureAccess } from "../routing.js";
 import {
   clampMaxOut,
   estimateInputTokens,
@@ -37,8 +40,10 @@ function b64ToUint8(b64) {
 
 export async function managedProxy(request, env, userId, url, ctx, isAdmin = false) {
   const reqProv = String(url.searchParams.get("provider") || "").trim().toLowerCase();
+  const isRouted = url.searchParams.get("routed") === "1";
   let d = null;
   let adminDirect = false;
+  let routedCatalogOk = false;
 
   // Для администратора Worker автоматически подставляет свои секреты напрямую (без хранения ключа на клиенте)
   if (isAdmin && reqProv) {
@@ -54,11 +59,32 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     if ((d.use_worker_key || !d.key) && hasProviderSecret(env, d.provider)) {
       d = Object.assign({}, d, { key: getProviderSecret(env, d.provider) });
     }
+    // Для системной авто-маршрутизации проверяем, что выбранная модель активна в каталоге и настроен секрет провайдера
+    if (isRouted && url.searchParams.get("model")) {
+      const reqModel = url.searchParams.get("model");
+      const catModels = await listCatalogModels(env);
+      const hit = catModels.find(m => m.id === reqModel && m.status !== "deprecated" && (!reqProv || m.provider === reqProv));
+      if (hit && PROVIDER_META[hit.provider] && hasProviderSecret(env, hit.provider)) {
+        if (hit.type === "image") {
+          const cr = await getUserCredits(env, userId, d, isAdmin);
+          const access = checkProFeatureAccess({ isAdmin, hasManaged: true, tier: normTierId(cr && cr.tier, "basic"), intent: "generate_image" });
+          if (!access.allowed) {
+            return response({ error: access.message, code: access.code, required_tiers: access.required_tiers || ["pro", "ultra"] }, 403);
+          }
+        }
+        d = Object.assign({}, d, {
+          provider: hit.provider,
+          key: getProviderSecret(env, hit.provider),
+          base: PROVIDER_META[hit.provider].base
+        });
+        routedCatalogOk = true;
+      }
+    }
   }
 
   const meta = PROVIDER_META[d.provider] || { type: "oai", base: "" };
-  // Для серверного секрета админа всегда используем официальный базовый URL провайдера
-  const base = String((adminDirect ? meta.base : (d.base || meta.base)) || "").replace(/\/+$/, "");
+  // Для серверного секрета админа или маршрутизатора всегда используем официальный базовый URL провайдера
+  const base = String(((adminDirect || routedCatalogOk) ? meta.base : (d.base || meta.base)) || "").replace(/\/+$/, "");
   if (!/^https:\/\//i.test(base)) return response({ error: "Некорректный адрес провайдера", code: "server" }, 500);
 
   const op = url.searchParams.get("op");
@@ -96,7 +122,7 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     // небольшие запросы разбираем целиком; большие (с вложениями) не копируем в память лишний раз
     let parsed = null, rawModels = null;
     const bodyBytes = bodyBuf.byteLength;
-    const whitelist = (!isAdmin && env.ENFORCE_MODELS !== "0" && Array.isArray(d.models) && d.models.length) ? d.models : null;
+    const whitelist = (!isAdmin && !routedCatalogOk && env.ENFORCE_MODELS !== "0" && Array.isArray(d.models) && d.models.length) ? d.models : null;
     if (bodyBytes <= PARSE_MAX) {
       try {
         const txt = decoder.decode(bodyBuf);
@@ -123,6 +149,32 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     if (!model) {
       if (parsed && typeof parsed.model === "string") model = parsed.model;
       else if (rawModels && rawModels[0]) model = rawModels[0];
+    }
+
+    // Pre-flight Guardrails: проверка на спам/абьюз перед отправкой на мастер-ключи Worker
+    if (!isAdmin && parsed) {
+      try {
+        const coeffCfg = await getCoefficientsConfig(env);
+        if (coeffCfg && coeffCfg.guardrails && coeffCfg.guardrails.enabled) {
+          let probeText = "";
+          if (Array.isArray(parsed.messages) && parsed.messages.length) {
+            const last = parsed.messages[parsed.messages.length - 1];
+            probeText = typeof last.content === "string"
+              ? last.content
+              : (Array.isArray(last.content) ? last.content.map(x => (x && x.text) || "").join(" ") : "");
+          } else if (Array.isArray(parsed.contents) && parsed.contents.length) {
+            const last = parsed.contents[parsed.contents.length - 1];
+            probeText = Array.isArray(last.parts) ? last.parts.map(x => (x && x.text) || "").join(" ") : "";
+          } else if (Array.isArray(parsed.input) && parsed.input.length) {
+            const last = parsed.input[parsed.input.length - 1];
+            probeText = typeof last.content === "string" ? last.content : "";
+          }
+          const guard = runPreflightGuardrails(probeText, coeffCfg.guardrails);
+          if (!guard.allowed) {
+            return response({ error: guard.reason, code: guard.code }, 400);
+          }
+        }
+      } catch {}
     }
 
     // проверка баланса VEYRA Credits (или квоты Free) и атомарный резерв перед отправкой провайдеру

@@ -262,11 +262,69 @@ function closeSettings(){
 }
 $('#setBack').addEventListener('click',closeSettings);
 
+function byokRoutingHtml(){
+  const br=normByokRouting(S.byokRouting);
+  S.byokRouting=br;
+  const models=typeof byokAllChatModels==='function'?byokAllChatModels():[];
+  const modelOpts=(val,defLabel)=>{
+    let h='<option value=""'+(!val?' selected':'')+'>'+esc(defLabel)+'</option>';
+    let found=!val;
+    models.forEach(m=>{
+      const pm=splitM(m),lbl=provName(pm[0])+' · '+pm[1];
+      const sel=val===m;if(sel)found=true;
+      h+='<option value="'+esc(m)+'"'+(sel?' selected':'')+'>'+esc(lbl)+'</option>';
+    });
+    if(!found&&val)h+='<option value="'+esc(val)+'" selected>'+esc(val)+' (неактивна)</option>';
+    return h;
+  };
+  const dispOpts=()=>{
+    let h='<option value="local"'+(br.dispatcher==='local'?' selected':'')+'>Локально (бесплатно, 0 ток.)</option>';
+    let found=br.dispatcher==='local';
+    models.forEach(m=>{
+      const pm=splitM(m),lbl=provName(pm[0])+' · '+pm[1];
+      const sel=br.dispatcher===m;if(sel)found=true;
+      h+='<option value="'+esc(m)+'"'+(sel?' selected':'')+'>'+esc(lbl)+'</option>';
+    });
+    if(!found&&br.dispatcher)h+='<option value="'+esc(br.dispatcher)+'" selected>'+esc(br.dispatcher)+'</option>';
+    return h;
+  };
+  const imgProviders=[
+    {id:'auto',label:'Авто (по доступным ключам)'},
+    {id:'openrouter',label:'OpenRouter'+(S.providers.openrouter&&S.providers.openrouter.key?' · подключён':'')},
+    {id:'gemini',label:'Google Gemini'+(S.providers.gemini&&S.providers.gemini.key?' · подключён':'')},
+    {id:'openai',label:'OpenAI'+(S.providers.openai&&S.providers.openai.key?' · подключён':'')}
+  ];
+  const imgOpts=imgProviders.map(x=>'<option value="'+esc(x.id)+'"'+(br.image===x.id?' selected':'')+'>'+esc(x.label)+'</option>').join('');
+  return '<div class="gb sr-card">'+
+    '<div class="ntf-row">'+
+      '<div class="ntf-lbl"><b>Smart Auto-Routing</b><small>Умный выбор модели для ваших API-ключей (BYOK)</small></div>'+
+      '<button type="button" class="ntf-sw" data-act="byokrtog" role="switch" aria-checked="'+br.enabled+'" aria-label="Smart Auto-Routing"><i></i></button>'+
+    '</div>'+
+    (br.enabled
+      ?'<div class="sr-table">'+
+         '<div class="sr-row"><label>Модель-диспетчер</label><select data-byokr="dispatcher">'+dispOpts()+'</select></div>'+
+         '<div class="sr-row"><label>Модель для простых задач</label><select data-byokr="simple">'+modelOpts(br.simple,'Текущая модель чата')+'</select></div>'+
+         '<div class="sr-row"><label>Модель для кода</label><select data-byokr="coding">'+modelOpts(br.coding,'Текущая модель чата')+'</select></div>'+
+         '<div class="sr-row"><label>Провайдер картинок</label><select data-byokr="image">'+imgOpts+'</select></div>'+
+       '</div>'+
+       (models.length?'':'<p class="hint" style="margin:8px 0 0">Добавьте свои API-ключи в «Ручной настройке API», чтобы выбрать конкретные модели для слотов.</p>')+
+       '<p class="hint" style="margin:8px 0 0">Работает локально или через ваш ключ-диспетчер. Системная Decisions-модель никогда не расходуется на BYOK-запросы.</p>'
+      :'<p class="hint" style="margin:8px 0 0">Включите, чтобы автоматически направлять простые вопросы, код и генерацию картинок в нужные модели по вашим API-ключам.</p>')+
+  '</div>';
+}
+function renderByokRouting(){
+  const el=$('#byokRoutingBox');
+  if(!el)return;
+  el.innerHTML=byokRoutingHtml();
+}
+function renderByokRoutingSafe(){try{renderByokRouting()}catch(e){}}
+
 function renderSettings(){
   $('#setBody').innerHTML=
    '<h3>Токены и баланс</h3><div id="usage"></div>'+
    '<h3>Свои API-ключи</h3><button class="manbtn" data-act="openmanual"><span>Ручная настройка API</span><span class="chev" id="manChev"></span></button>'+
-   '<p class="hint">Ключи, модели и лимиты провайдеров.</p>'+
+   '<p class="hint">Вставьте ключ — чат, голос (STT/TTS), картинки и поиск определятся автоматически.</p>'+
+   '<div id="byokRoutingBox"></div>'+
    '<button class="manbtn general-toggle'+(settingsGeneralOpen?' open':'')+'" data-act="general" aria-expanded="'+settingsGeneralOpen+'" aria-controls="generalPanel"><span>Промт и Чаты</span><span class="chev" id="generalChev">'+ic('chev',18)+'</span></button>'+
    '<div class="pvw general-panel'+(settingsGeneralOpen?' on':'')+'" id="generalPanel"'+(settingsGeneralOpen?'':' inert aria-hidden="true"')+'><div class="pvx"><div class="gb"><label>Свой промпт (для всех чатов)</label><textarea rows="3" data-g="system" placeholder="Например: отвечай на английском">'+esc(S.system)+'</textarea>'+
    '<p class="hint" style="margin:6px 0 0">Добавляется ко всем запросам.</p>'+
@@ -276,6 +334,7 @@ function renderSettings(){
    '<p class="hint">Отзывы, идеи и сообщения об ошибках.</p>':'')+adminHtml();
 
   renderUsage();
+  renderByokRouting();
   const ch=$('#manChev');if(ch)ch.innerHTML=ic('next',18);
   const fc=$('#fbChev');if(fc)fc.innerHTML=ic('next',18);
   syncFbBadges();
@@ -298,7 +357,7 @@ function openManual(fromConn){
   if($('#manual').classList.contains('open'))return;
   manualFromConn=fromConn===true;
   $('#manBody').innerHTML='<div id="provs"></div>'+
-   '<p class="hint">Отметьте нужные модели галочками. Ключи шифруются и хранятся в облаке.</p>';
+   '<p class="hint">Вставьте API-ключ — поддерживаемые функции (чат, STT, TTS, изображения, поиск) подключатся автоматически. Ключи шифруются и хранятся в облаке.</p>';
   renderProvs();
   $('#manual').classList.add('open');pushLayer(closeManual);
   VISIBLE.forEach(p=>{if(p.balance&&S.providers[p.id].key)fetchBal(p.id,true)});
@@ -308,7 +367,7 @@ function closeManual(){
   $('#manual').classList.remove('open');popLayer(closeManual);
   const a=avail();
   if(!cur.model||!a.includes(cur.model))cur.model=a.includes(S.lastModel)?S.lastModel:(a[0]||'');
-  save();renderTop();renderUsageSafe();
+  save();renderTop();renderUsageSafe();renderByokRoutingSafe();
   /* пришли из окна «Подключение API» и ничего не настроили — возвращаемся к нему, минуя обычные настройки */
   if(manualFromConn){manualFromConn=false;if(!hasSetup())closeSettings()}
 }
@@ -379,16 +438,29 @@ function modelsHtml(p){
       :'<div class="mempty">Список пуст. Нажмите «Модели», чтобы загрузить, или добавьте свою.</div>')+
     '</div>';
 }
+function provCapsHtml(p){
+  if(p.custom||typeof byokCapsFor!=='function')return '';
+  const caps=byokCapsFor(p.id);
+  if(!caps.length)return '';
+  return '<div class="pv-caps">'+caps.map(k=>'<span class="pv-cap">'+esc((typeof CAP_LABELS==='object'&&CAP_LABELS[k])||k)+'</span>').join('')+'</div>';
+}
 /* тело карточки провайдера: поля ключа, адрес, список моделей */
 function pvBodyHtml(p){
   const c=S.providers[p.id];
+  const capsH=provCapsHtml(p);
   if(isAdminServerProv(p.id)){
-    return '<div class="pvb">'+
+    return '<div class="pvb">'+capsH+
       '<div class="adm-sec-pill"><i></i><span>Используется секрет Cloudflare Worker · ключ не хранится в браузере</span></div>'+
-      modelsHtml(p)+
+      (p.audioOnly?'<p class="hint" style="margin:6px 0 0">Голосовые маршруты STT (Nova-3) и TTS (Flux) подключены через секрет сервера.</p>':modelsHtml(p))+
       '<div class="btns"><button class="btn ghost sm" data-act="resetu">Сбросить счётчик</button></div></div>';
   }
-  return '<div class="pvb">'+
+  if(p.audioOnly){
+    return '<div class="pvb">'+capsH+
+      '<label>API ключ</label><div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="dg_…"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div>'+
+      '<p class="hint" style="margin:8px 0 0">Просто вставьте API-ключ — распознавание речи (Nova-3) и озвучка (Flux) подключатся автоматически без настройки URL и параметров.</p>'+
+      '<div class="btns"><button class="btn dan sm" data-act="clearkey" aria-label="Очистить ключ" style="margin-left:auto;padding:0;width:36px;height:36px;display:grid;place-items:center">'+ic('trash',18)+'</button></div></div>';
+  }
+  return '<div class="pvb">'+capsH+
     (p.custom?'<label>Название (необязательно)</label><input data-f="name" maxlength="40" autocomplete="off" placeholder="Например: Together AI" value="'+esc(c.name||'')+'">':'')+
     '<div class="kl"><div class="kf"><label>API ключ</label><div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="'+(p.custom?'если требуется':'sk-…')+'"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div></div>'+
     '<div class="lf"><label>Лимит</label><input inputmode="numeric" data-f="limit" value="'+(c.limit||'')+'" placeholder="0"></div></div>'+
@@ -490,19 +562,35 @@ onSet('keydown',e=>{
   if(t.dataset&&t.dataset.f==='newmodel'){e.preventDefault();const pv=t.closest('[data-pv]');if(pv)addModel(pv,pv.dataset.pv)}
 });
 onSet('change',e=>{
-  const t=e.target;if(t.dataset.f!=='key')return;
+  const t=e.target;
+  if(t.dataset&&t.dataset.byokr){
+    S.byokRouting=normByokRouting(S.byokRouting);
+    S.byokRouting[t.dataset.byokr]=t.value;
+    save();
+    hap();
+    return;
+  }
+  if(t.dataset.f!=='key')return;
   const pv=t.closest('[data-pv]');if(!pv)return;
   const pid=pv.dataset.pv,key=t.value.trim();
   S.providers[pid].key=key;
   saveCloudKey(pid,key);
   const d=pv.querySelector('.dot');if(d)d.classList.toggle('on',isAvail(pid));
   renderUsage();
+  renderByokRoutingSafe();
 });
 onSet('click',async e=>{
   const b=e.target.closest('[data-act]');if(!b)return;
   const a=b.dataset.act,pv=b.closest('[data-pv]'),pu=b.closest('[data-pid]');
   const pid=pv?pv.dataset.pv:(pu?pu.dataset.pid:'');
   if(a==='general'){toggleSettingsGeneral(b)}
+  else if(a==='byokrtog'){
+    S.byokRouting=normByokRouting(S.byokRouting);
+    S.byokRouting.enabled=!S.byokRouting.enabled;
+    save();
+    renderByokRouting();
+    hap();
+  }
   else if(a==='tog'){if(pv)pvToggle(pv,pid)}
   else if(a==='eye'){const i=b.parentElement.querySelector('input');i.type=i.type==='password'?'text':'password'}
   else if(a==='load'){b.disabled=true;b.innerHTML=ic('refresh',18);b.classList.add('spin');await loadModels(pid);pvRefresh(pid)}

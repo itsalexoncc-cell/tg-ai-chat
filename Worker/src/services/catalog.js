@@ -51,6 +51,14 @@ export const DEFAULT_COEFF_CFG = {
     multiplier: 1,
     max_results: 5
   },
+  routing: {
+    classifier_mode: "hybrid" // 'hybrid' (облачная Decisions + локальный fallback) | 'local' (только локальный классификатор)
+  },
+  guardrails: {
+    enabled: false,
+    max_chars: 32000,
+    blocked_patterns: ""
+  },
   slots: {
     simple_chat:    { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash" },
     coding:         { mode: "auto", model: "auto", fallback: "anthropic/claude-sonnet-4" },
@@ -151,6 +159,8 @@ export function normCoeffConfig(raw, legacyVoice) {
   const rtm = o.tier_multipliers && typeof o.tier_multipliers === "object" ? o.tier_multipliers : {};
   const rib = o.image_billing && typeof o.image_billing === "object" ? o.image_billing : {};
   const rsr = o.search && typeof o.search === "object" ? o.search : {};
+  const rrt = o.routing && typeof o.routing === "object" ? o.routing : {};
+  const rgr = o.guardrails && typeof o.guardrails === "object" ? o.guardrails : {};
   const rsl = o.slots && typeof o.slots === "object" ? o.slots : {};
 
   const round2 = v => Math.round(v * 100) / 100;
@@ -193,6 +203,16 @@ export function normCoeffConfig(raw, legacyVoice) {
     max_results: Math.round(clampNum(rsr.max_results, DEFAULT_COEFF_CFG.search.max_results, 1, 20))
   };
 
+  const routing = {
+    classifier_mode: rrt.classifier_mode === "local" ? "local" : "hybrid"
+  };
+
+  const guardrails = {
+    enabled: !!rgr.enabled,
+    max_chars: Math.round(clampNum(rgr.max_chars, DEFAULT_COEFF_CFG.guardrails.max_chars, 2000, 200000)),
+    blocked_patterns: typeof rgr.blocked_patterns === "string" ? rgr.blocked_patterns.slice(0, 1000) : ""
+  };
+
   const slots = {};
   for (const def of SLOT_DEFS) {
     const rawSlot = rsl[def.id] && typeof rsl[def.id] === "object" ? rsl[def.id] : {};
@@ -215,7 +235,7 @@ export function normCoeffConfig(raw, legacyVoice) {
     slots[def.id] = { mode, model, fallback };
   }
 
-  return { tier_multipliers, voice, image_billing, search, slots };
+  return { tier_multipliers, voice, image_billing, search, routing, guardrails, slots };
 }
 
 let _coeffCache = { ts: 0, val: null };
@@ -262,6 +282,8 @@ export async function saveCoefficientsConfig(env, raw) {
     voice: Object.assign({}, prev.voice, (raw && raw.voice) || {}),
     image_billing: Object.assign({}, prev.image_billing, (raw && raw.image_billing) || {}),
     search: Object.assign({}, prev.search, (raw && raw.search) || {}),
+    routing: Object.assign({}, prev.routing, (raw && raw.routing) || {}),
+    guardrails: Object.assign({}, prev.guardrails, (raw && raw.guardrails) || {}),
     slots: Object.assign({}, prev.slots, (raw && raw.slots) || {})
   });
   const cfg = normCoeffConfig(merged, null);

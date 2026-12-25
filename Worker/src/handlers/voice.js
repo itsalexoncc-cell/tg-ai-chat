@@ -107,6 +107,8 @@ export async function getVoicePublicStatus(env, isAdmin = false) {
     enabled: effEnabled,
     stt: effEnabled && (hasDg || hasGroq || hasOr),
     tts: effEnabled && (hasDg || hasOr),
+    byok_free_stt: effEnabled && (hasOr || hasGroq),
+    byok_free_tts: effEnabled && hasOr,
     stt_label: sttLabel,
     tts_label: ttsLabel,
     stt_credits: isAdmin ? 0 : calcSttCredits(cfg),
@@ -253,8 +255,14 @@ export async function handleVoice(request, env, url, ctx) {
     if (!cfg.enabled && !a.isAdmin) {
       return response({ error: "Серверный голосовой режим отключён администратором", code: "disabled" }, 403);
     }
-    if (!a.isAdmin && await rateLimited(env, "voice:" + a.userId)) {
-      return response({ error: "Слишком много голосовых запросов. Подождите немного.", code: "rate" }, 429);
+    const VOICE_OVERLOAD_MSG = "Голосовой режим сейчас перегружен, попробуйте чуть позже или подключите тариф";
+    const isByokFallback = !a.isAdmin && (url.searchParams.get("byok_fallback") === "1" || !(await loadManaged(env, a.userId)));
+
+    if (!a.isAdmin && await rateLimited(env, (isByokFallback ? "voice_free:" : "voice:") + a.userId)) {
+      return response({
+        error: isByokFallback ? VOICE_OVERLOAD_MSG : "Слишком много голосовых запросов. Подождите немного.",
+        code: isByokFallback ? "voice_overloaded" : "rate"
+      }, 429);
     }
 
     const dgKey = getProviderSecret(env, "deepgram");
@@ -276,6 +284,54 @@ export async function handleVoice(request, env, url, ctx) {
       const audioFmt = audioObj && typeof audioObj.format === "string" ? audioObj.format.toLowerCase().replace(/[^a-z0-9]/g, "") : "webm";
       const turnId = normVoiceTurn(parsed && parsed.turn_id);
       if (!audioData) return response({ error: "Пустая аудиозапись", code: "bad_request" }, 400);
+
+      /* --- Мягкий free-tier fallback для BYOK-пользователей (без использования платных моделей и без списания Credits) --- */
+      if (isByokFallback) {
+        if (!orKey && !groqKey) {
+          return response({ error: VOICE_OVERLOAD_MSG, code: "voice_overloaded" }, 429);
+        }
+        let sawRateLimit = false;
+        if (orKey) {
+          try {
+            const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
+            if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
+            const up = await fetch("https://openrouter.ai/api/v1/audio/transcriptions", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ model: "fish-audio/transcribe-2-pro:free", input_audio: { data: audioData, format: audioFmt || "webm" } })
+            });
+            if (up.ok) {
+              const rawText = await up.text();
+              try {
+                const j = JSON.parse(rawText);
+                if (j && typeof j.text === "string") return response({ text: cleanSttText(j.text), free_fallback: true });
+              } catch {}
+              return response({ text: cleanSttText(rawText), free_fallback: true });
+            }
+            if (up.status === 429) sawRateLimit = true;
+          } catch {}
+        }
+        if (groqKey) {
+          try {
+            const bytes = b64ToUint8(audioData);
+            const form = new FormData();
+            form.append("file", new Blob([bytes], { type: mimeMap[audioFmt] || "audio/webm" }), "audio." + (audioFmt || "webm"));
+            form.append("model", "whisper-large-v3-turbo");
+            form.append("language", "ru");
+            const up = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+              method: "POST",
+              headers: { Authorization: "Bearer " + groqKey },
+              body: form
+            });
+            if (up.ok) {
+              const j = await up.json();
+              return response({ text: cleanSttText((j && j.text) || ""), free_fallback: true });
+            }
+            if (up.status === 429) sawRateLimit = true;
+          } catch {}
+        }
+        return response({ error: VOICE_OVERLOAD_MSG, code: sawRateLimit ? "voice_overloaded" : "upstream" }, sawRateLimit ? 429 : 502);
+      }
 
       const cost = calcSttCredits(cfg);
       const chk = await checkCreditsForVoice(env, a.userId, cost, a.isAdmin);
@@ -380,6 +436,9 @@ export async function handleVoice(request, env, url, ctx) {
       try { up = await fetch(target, init); } catch {
         return response({ error: "Сервис распознавания речи недоступен", code: "upstream" }, 502);
       }
+      if (up.status === 429 && /:free$/i.test(modelName)) {
+        return response({ error: VOICE_OVERLOAD_MSG, code: "voice_overloaded" }, 429);
+      }
 
       if (up.ok && cost > 0 && !chk.freeAdmin) {
         const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, chk.freeMode, {
@@ -442,6 +501,54 @@ export async function handleVoice(request, env, url, ctx) {
       const input = parsed && typeof parsed.input === "string" ? parsed.input.trim().slice(0, 1500) : "";
       const turnId = normVoiceTurn(parsed && parsed.turn_id);
       if (!input) return response({ error: "Пустой текст для озвучки", code: "bad_request" }, 400);
+
+      /* --- Мягкий free-tier fallback для BYOK-пользователей (только бесплатные системные модели TTS) --- */
+      if (isByokFallback) {
+        if (!orKey) return response({ error: VOICE_OVERLOAD_MSG, code: "voice_overloaded" }, 429);
+        const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
+        if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
+        const freeModels = ["fish-audio/s3-pro:free", "fish-audio/s2.1-pro-free:free"];
+        let sawRateLimit = false;
+        for (const fm of freeModels) {
+          const payload = {
+            model: fm,
+            input,
+            response_format: parsed && (parsed.response_format === "wav" || parsed.response_format === "pcm") ? parsed.response_format : "mp3"
+          };
+          const vid = (parsed && typeof parsed.voice === "string" && parsed.voice.trim()) || cfg.voice_id || "";
+          if (vid) payload.voice = vid;
+          try {
+            let up = await fetch("https://openrouter.ai/api/v1/audio/speech", {
+              method: "POST",
+              headers,
+              body: JSON.stringify(payload)
+            });
+            if (up.status === 400 && payload.voice) {
+              delete payload.voice;
+              up = await fetch("https://openrouter.ai/api/v1/audio/speech", {
+                method: "POST",
+                headers,
+                body: JSON.stringify(payload)
+              });
+            }
+            if (up.ok) {
+              return new Response(up.body, {
+                status: up.status,
+                headers: {
+                  "Content-Type": up.headers.get("Content-Type") || "audio/mpeg",
+                  "Cache-Control": "no-store",
+                  "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+                  "Access-Control-Allow-Methods": CORS_METHODS,
+                  "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+                  "Vary": "Origin"
+                }
+              });
+            }
+            if (up.status === 429) sawRateLimit = true;
+          } catch {}
+        }
+        return response({ error: VOICE_OVERLOAD_MSG, code: sawRateLimit ? "voice_overloaded" : "upstream" }, sawRateLimit ? 429 : 502);
+      }
 
       const cost = calcTtsCredits(cfg, input.length);
       const chk = await checkCreditsForVoice(env, a.userId, cost, a.isAdmin);
@@ -548,6 +655,9 @@ export async function handleVoice(request, env, url, ctx) {
         }
       } catch {
         return response({ error: "Сервис озвучки недоступен", code: "upstream" }, 502);
+      }
+      if (up.status === 429 && /:free$/i.test(modelName)) {
+        return response({ error: VOICE_OVERLOAD_MSG, code: "voice_overloaded" }, 429);
       }
 
       if (up.ok && cost > 0 && !chk.freeAdmin) {

@@ -81,29 +81,63 @@
     }
     return null;
   }
+  function isSystemVoiceUser(){
+    if(typeof isAdmin!=='undefined'&&isAdmin)return true;
+    return isAvail('managed');
+  }
   function buildSttChain(){
     const list=[],seen=new Set();
-    const add=x=>{const k=x.kind+':'+(x.model||'');if(!seen.has(k)){seen.add(k);list.push(x)}};
-    // 1. Свои API-ключи пользователя (работают через его личный аккаунт, без списания Credits)
-    const gq=S.providers.groq||findCustomByHost(/api\.groq\.com/i);
-    if(gq&&gq.key)add({kind:'direct-oai',key:gq.key,base:(gq.base||PROV.groq.base).replace(/\/+$/,''),model:'whisper-large-v3-turbo',label:'Groq Whisper'});
-    const or=S.providers.openrouter;
-    if(or&&or.key)add({kind:'direct-or',key:or.key,base:(or.base||PROV.openrouter.base).replace(/\/+$/,''),model:STT_FREE,label:'Transcribe 2 Pro'});
-    const cor=findCustomByHost(/openrouter\.ai/i);
-    if(cor)add({kind:'direct-or',key:cor.key,base:cor.base.replace(/\/+$/,''),model:STT_FREE,label:'Transcribe 2 Pro'});
-    const oa=S.providers.openai||findCustomByHost(/api\.openai\.com/i);
-    if(oa&&oa.key)add({kind:'direct-oai',key:oa.key,base:(oa.base||PROV.openai.base).replace(/\/+$/,''),model:'whisper-1',label:'OpenAI Whisper'});
-    // 2. Серверный ключ воркера со списанием VEYRA Credits (для админа — бесплатно через секреты Worker)
-    if(typeof serverVoice==='object'&&serverVoice&&serverVoice.stt){
+    const add=x=>{const k=x.kind+':'+(x.provider||'')+':'+(x.model||'');if(!seen.has(k)){seen.add(k);list.push(x)}};
+    const isSys=isSystemVoiceUser();
+    const curIsManaged=cur&&cur.model&&(cur.model.indexOf('managed|')===0||(isAdmin&&typeof isAdminServerProv==='function'&&isAdminServerProv(splitM(cur.model)[0])));
+
+    // Если активна подписка / админ и текущий чат на системном ключе — сразу используем платные системные модели
+    if(isSys&&curIsManaged&&typeof serverVoice==='object'&&serverVoice&&serverVoice.stt){
       add({kind:'server-voice',model:'server-stt',label:(serverVoice.stt_label||'Сервер STT')+(isAdmin?'':' · Credits')});
-    }else if(typeof isAdminServerProv==='function'&&isAdminServerProv('openai')){
-      add({kind:'managed-oai',provider:'openai',model:'whisper-1',label:'OpenAI Whisper'});
-    }else{
-      const mp=managedProv();
-      if(mp==='groq')add({kind:'managed-oai',model:'whisper-large-v3-turbo',label:'Groq Whisper'});
-      else if(mp==='openrouter')add({kind:'managed-or',model:STT_FREE,label:'Transcribe 2 Pro'});
-      else if(mp==='openai')add({kind:'managed-oai',model:'whisper-1',label:'OpenAI Whisper'});
     }
+
+    // 1. Готовые BYOK-адаптеры: автоматически перебираем все подключённые ключи пользователя (Deepgram, Groq, OpenRouter, OpenAI, Gemini)
+    const dg=S.providers.deepgram;
+    if(dg&&dg.key&&!(typeof isAdminServerProv==='function'&&isAdminServerProv('deepgram'))){
+      add({kind:'byok-dg',provider:'deepgram',key:dg.key,model:'nova-3',label:'Deepgram Nova-3'});
+    }
+    const gq=S.providers.groq||findCustomByHost(/api\.groq\.com/i);
+    if(gq&&gq.key&&!(typeof isAdminServerProv==='function'&&isAdminServerProv('groq'))){
+      add({kind:'direct-oai',provider:'groq',key:gq.key,base:(gq.base||PROV.groq.base).replace(/\/+$/,''),model:'whisper-large-v3-turbo',label:'Groq Whisper'});
+    }
+    const or=S.providers.openrouter;
+    if(or&&or.key&&!(typeof isAdminServerProv==='function'&&isAdminServerProv('openrouter'))){
+      add({kind:'direct-or',provider:'openrouter',key:or.key,base:(or.base||PROV.openrouter.base).replace(/\/+$/,''),model:STT_FREE,label:'Transcribe 2 Pro'});
+    }
+    const cor=findCustomByHost(/openrouter\.ai/i);
+    if(cor)add({kind:'direct-or',provider:'openrouter',key:cor.key,base:cor.base.replace(/\/+$/,''),model:STT_FREE,label:'Transcribe 2 Pro'});
+    const oa=S.providers.openai||findCustomByHost(/api\.openai\.com/i);
+    if(oa&&oa.key&&!(typeof isAdminServerProv==='function'&&isAdminServerProv('openai'))){
+      add({kind:'direct-oai',provider:'openai',key:oa.key,base:(oa.base||PROV.openai.base).replace(/\/+$/,''),model:'whisper-1',label:'OpenAI Whisper'});
+    }
+    const gm=S.providers.gemini;
+    if(gm&&gm.key&&!(typeof isAdminServerProv==='function'&&isAdminServerProv('gemini'))){
+      add({kind:'direct-gem',provider:'gemini',key:gm.key,base:(gm.base||PROV.gemini.base).replace(/\/+$/,''),model:'gemini-2.5-flash',label:'Gemini Audio STT'});
+    }
+
+    // 2. Серверный голос:
+    //    - для подписчиков/админа: платные/настроенные системные модели
+    //    - для BYOK без STT-провайдера: мягкий автоматический fallback на бесплатные (free-tier) системные модели
+    if(isSys){
+      if(typeof serverVoice==='object'&&serverVoice&&serverVoice.stt){
+        add({kind:'server-voice',model:'server-stt',label:(serverVoice.stt_label||'Сервер STT')+(isAdmin?'':' · Credits')});
+      }else if(typeof isAdminServerProv==='function'&&isAdminServerProv('openai')){
+        add({kind:'managed-oai',provider:'openai',model:'whisper-1',label:'OpenAI Whisper'});
+      }else{
+        const mp=managedProv();
+        if(mp==='groq')add({kind:'managed-oai',model:'whisper-large-v3-turbo',label:'Groq Whisper'});
+        else if(mp==='openrouter')add({kind:'managed-or',model:STT_FREE,label:'Transcribe 2 Pro'});
+        else if(mp==='openai')add({kind:'managed-oai',model:'whisper-1',label:'OpenAI Whisper'});
+      }
+    }else if(typeof serverVoice==='object'&&serverVoice&&(serverVoice.byok_free_stt||serverVoice.stt)){
+      add({kind:'server-voice-free',model:'free-stt',label:'Free STT'});
+    }
+
     // 3. Встроенная диктовка браузера как последний резерв
     const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
     if(SR)add({kind:'browser',label:'Диктовка'});
@@ -111,24 +145,49 @@
   }
   function buildTtsChain(){
     const list=[],seen=new Set();
-    const add=x=>{const k=x.kind+':'+(x.model||'');if(!seen.has(k)){seen.add(k);list.push(x)}};
-    // 1. Свои API-ключи пользователя (личный аккаунт)
-    const or=S.providers.openrouter;
-    if(or&&or.key)add({kind:'direct-or',key:or.key,base:(or.base||PROV.openrouter.base).replace(/\/+$/,''),model:TTS_FREE,label:'S3 Pro'});
-    const cor=findCustomByHost(/openrouter\.ai/i);
-    if(cor)add({kind:'direct-or',key:cor.key,base:cor.base.replace(/\/+$/,''),model:TTS_FREE,label:'S3 Pro'});
-    const oa=S.providers.openai||findCustomByHost(/api\.openai\.com/i);
-    if(oa&&oa.key)add({kind:'direct-oai',key:oa.key,base:(oa.base||PROV.openai.base).replace(/\/+$/,''),model:'gpt-4o-mini-tts',label:'OpenAI Voice'});
-    // 2. Серверный ключ воркера со списанием VEYRA Credits (для админа — бесплатно через секреты Worker)
-    if(typeof serverVoice==='object'&&serverVoice&&serverVoice.tts){
+    const add=x=>{const k=x.kind+':'+(x.provider||'')+':'+(x.model||'');if(!seen.has(k)){seen.add(k);list.push(x)}};
+    const isSys=isSystemVoiceUser();
+    const curIsManaged=cur&&cur.model&&(cur.model.indexOf('managed|')===0||(isAdmin&&typeof isAdminServerProv==='function'&&isAdminServerProv(splitM(cur.model)[0])));
+
+    if(isSys&&curIsManaged&&typeof serverVoice==='object'&&serverVoice&&serverVoice.tts){
       add({kind:'server-voice',model:'server-tts',label:(serverVoice.tts_label||'S3 Pro')+(isAdmin?'':' · Credits')});
-    }else if(typeof isAdminServerProv==='function'&&isAdminServerProv('openai')){
-      add({kind:'managed-oai',provider:'openai',model:'gpt-4o-mini-tts',label:'OpenAI Voice'});
-    }else{
-      const mp=managedProv();
-      if(mp==='openrouter')add({kind:'managed-or',model:TTS_FREE,label:'S3 Pro'});
-      else if(mp==='openai')add({kind:'managed-oai',model:'gpt-4o-mini-tts',label:'OpenAI Voice'});
     }
+
+    // 1. Готовые BYOK-адаптеры: Deepgram, OpenRouter, OpenAI, Google Gemini
+    const dg=S.providers.deepgram;
+    if(dg&&dg.key&&!(typeof isAdminServerProv==='function'&&isAdminServerProv('deepgram'))){
+      add({kind:'byok-dg',provider:'deepgram',key:dg.key,model:'flux-olga-ru',label:'Deepgram Flux'});
+    }
+    const or=S.providers.openrouter;
+    if(or&&or.key&&!(typeof isAdminServerProv==='function'&&isAdminServerProv('openrouter'))){
+      add({kind:'direct-or',provider:'openrouter',key:or.key,base:(or.base||PROV.openrouter.base).replace(/\/+$/,''),model:TTS_FREE,label:'S3 Pro'});
+    }
+    const cor=findCustomByHost(/openrouter\.ai/i);
+    if(cor)add({kind:'direct-or',provider:'openrouter',key:cor.key,base:cor.base.replace(/\/+$/,''),model:TTS_FREE,label:'S3 Pro'});
+    const oa=S.providers.openai||findCustomByHost(/api\.openai\.com/i);
+    if(oa&&oa.key&&!(typeof isAdminServerProv==='function'&&isAdminServerProv('openai'))){
+      add({kind:'direct-oai',provider:'openai',key:oa.key,base:(oa.base||PROV.openai.base).replace(/\/+$/,''),model:'gpt-4o-mini-tts',label:'OpenAI Voice'});
+    }
+    const gm=S.providers.gemini;
+    if(gm&&gm.key&&!(typeof isAdminServerProv==='function'&&isAdminServerProv('gemini'))){
+      add({kind:'direct-gem',provider:'gemini',key:gm.key,base:(gm.base||PROV.gemini.base).replace(/\/+$/,''),model:'gemini-2.5-flash-preview-tts',label:'Gemini TTS'});
+    }
+
+    // 2. Серверный голос (подписка/админ — платный/настроенный, BYOK — мягкий бесплатный free-tier fallback)
+    if(isSys){
+      if(typeof serverVoice==='object'&&serverVoice&&serverVoice.tts){
+        add({kind:'server-voice',model:'server-tts',label:(serverVoice.tts_label||'S3 Pro')+(isAdmin?'':' · Credits')});
+      }else if(typeof isAdminServerProv==='function'&&isAdminServerProv('openai')){
+        add({kind:'managed-oai',provider:'openai',model:'gpt-4o-mini-tts',label:'OpenAI Voice'});
+      }else{
+        const mp=managedProv();
+        if(mp==='openrouter')add({kind:'managed-or',model:TTS_FREE,label:'S3 Pro'});
+        else if(mp==='openai')add({kind:'managed-oai',model:'gpt-4o-mini-tts',label:'OpenAI Voice'});
+      }
+    }else if(typeof serverVoice==='object'&&serverVoice&&(serverVoice.byok_free_tts||serverVoice.tts)){
+      add({kind:'server-voice-free',model:'free-tts',label:'Free TTS'});
+    }
+
     // 3. Встроенный голос устройства как последний резерв
     add({kind:'browser',label:'Голос устройства'});
     return list;
@@ -455,12 +514,59 @@
     if(V.srRec){const r=V.srRec;V.srRec=null;try{r.abort()}catch(e){}}
   }
 
-  /* ---------- отправка аудио в STT с авто-переключением при 402/401/403 ---------- */
+  const VOICE_OVERLOAD_MSG='Голосовой режим сейчас перегружен, попробуйте чуть позже или подключите тариф';
+
+  function b64ToBytes(b64){
+    const bin=atob(b64),out=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);
+    return out;
+  }
+  function pcm16ToWav(pcmBytes,sampleRate){
+    const rate=sampleRate||24000,numCh=1,bits=16;
+    const byteRate=rate*numCh*(bits/8),blockAlign=numCh*(bits/8);
+    const buf=new ArrayBuffer(44+pcmBytes.byteLength);
+    const v=new DataView(buf);
+    const str=(off,s)=>{for(let i=0;i<s.length;i++)v.setUint8(off+i,s.charCodeAt(i))};
+    str(0,'RIFF');v.setUint32(4,36+pcmBytes.byteLength,true);str(8,'WAVE');
+    str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,numCh,true);
+    v.setUint32(24,rate,true);v.setUint32(28,byteRate,true);v.setUint16(32,blockAlign,true);v.setUint16(34,bits,true);
+    str(36,'data');v.setUint32(40,pcmBytes.byteLength,true);
+    new Uint8Array(buf,44).set(pcmBytes);
+    return buf;
+  }
+
+  /* ---------- отправка аудио в STT с авто-переключением при 402/401/403/429 ---------- */
   async function callSttBackend(cfg,ab,fmt,mime,turnKey){
     let res;
-    if(cfg.kind==='server-voice'){
+    if(cfg.kind==='server-voice'||cfg.kind==='server-voice-free'){
       const b64=abToBase64(ab);
-      res=await voiceApiFetch('/voice/stt',JSON.stringify({input_audio:{data:b64,format:fmt},turn_id:turnKey||''}));
+      const qs=cfg.kind==='server-voice-free'?'?byok_fallback=1':'';
+      res=await voiceApiFetch('/voice/stt'+qs,JSON.stringify({input_audio:{data:b64,format:fmt},turn_id:turnKey||''}));
+    }else if(cfg.kind==='byok-dg'){
+      const b64=abToBase64(ab);
+      res=await voiceApiFetch('/byok/voice/stt',JSON.stringify({provider:'deepgram',api_key:cfg.key||'',model:cfg.model||'nova-3',input_audio:{data:b64,format:fmt}}));
+    }else if(cfg.kind==='direct-gem'){
+      const b64=abToBase64(ab);
+      const gmMime=mime||(fmt==='m4a'?'audio/mp4':fmt==='ogg'?'audio/ogg':fmt==='wav'?'audio/wav':'audio/webm');
+      res=await fetch(cfg.base+'/models/'+encodeURIComponent(cfg.model)+':generateContent?key='+encodeURIComponent(cfg.key),{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          contents:[{role:'user',parts:[
+            {inline_data:{mime_type:gmMime.split(';')[0],data:b64}},
+            {text:'Transcribe the spoken audio verbatim in its original language. Output ONLY the transcript text, without quotes or commentary.'}
+          ]}],
+          generationConfig:{temperature:0,maxOutputTokens:512}
+        })
+      });
+      if(!res.ok){
+        let msg='HTTP '+res.status,code='';
+        try{const j=await res.json();msg=(j.error&&(j.error.message||j.error))||j.message||msg;code=j.code||''}catch(e){}
+        const err=new Error(msg);err.status=res.status;err.code=code;throw err;
+      }
+      const j=await res.json();
+      const parts=j&&j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts;
+      return Array.isArray(parts)?parts.map(x=>(x&&x.text)||'').join(' ').trim():'';
     }else if(cfg.kind==='managed-or'||cfg.kind==='managed-oai'){
       const b64=abToBase64(ab);
       const body=JSON.stringify({model:cfg.model,input_audio:{data:b64,format:fmt},language:'ru'});
@@ -501,10 +607,11 @@
   async function transcribeAudio(ab,fmt,mime,turnKey){
     const chain=V.sttChain&&V.sttChain.length?V.sttChain:(V.sttCfg?[V.sttCfg]:[]);
     if(!chain.length)throw new Error('STT не настроен');
-    let lastErr=null;
+    let lastErr=null,overloaded=false;
     for(let i=0;i<chain.length;i++){
       const cfg=chain[i];
       if(cfg.kind==='browser'){
+        if(overloaded)throw new Error(VOICE_OVERLOAD_MSG);
         V.sttCfg=cfg;
         V.sttChain=[cfg];
         toast('Переключено на встроенную диктовку');
@@ -516,16 +623,25 @@
         return text;
       }catch(e){
         lastErr=e;
+        if(e&&e.code==='voice_overloaded'){
+          overloaded=true;
+          throw new Error(VOICE_OVERLOAD_MSG);
+        }
         // если закончились VEYRA Credits на серверном голосе — сразу сообщаем, не скрываем ошибку
         if(cfg.kind==='server-voice'&&e&&e.code==='no_credits')throw e;
+        if(cfg.kind==='server-voice-free'&&e&&(e.status===429||e.code==='rate')){
+          overloaded=true;
+          throw new Error(VOICE_OVERLOAD_MSG);
+        }
         const msg=String((e&&e.message)||'');
-        if(e&&(e.status===402||e.status===401||e.status===403||e.status===429||/no credits|insufficient|quota|billing|balance/i.test(msg))){
+        if(e&&(e.status===402||e.status===401||e.status===403||e.status===429||e.status===400||e.status===404||e.status>=500||/no credits|insufficient|quota|billing|balance|not found|unsupported/i.test(msg))){
           chain.splice(i,1);i--;
           continue;
         }
         throw e;
       }
     }
+    if(overloaded)throw new Error(VOICE_OVERLOAD_MSG);
     if(lastErr&&/0\.50|balance.*audio/i.test(lastErr.message||'')){
       throw new Error('OpenRouter требует минимум $0.50 на балансе для аудио (сами free-модели бесплатны). Пополните OpenRouter от $0.50 или добавьте бесплатный ключ Groq в настройках.');
     }
@@ -605,12 +721,15 @@
   async function fetchTtsAudio(text,turnId){
     const chain=V.ttsChain&&V.ttsChain.length?V.ttsChain:(V.ttsCfg?[V.ttsCfg]:[{kind:'browser',label:'Голос устройства'}]);
     const signal=V.ttsAbort?V.ttsAbort.signal:undefined;
-    let lastErr='',lastLbl='';
+    let lastErr='',lastLbl='',overloaded=false;
     for(let i=0;i<chain.length;i++){
       const cfg=chain[i];
       if(!cfg||cfg.kind==='browser'){
         V.ttsCfg=cfg||{kind:'browser',label:'Голос устройства'};
-        if(lastErr&&!V.ttsErrShown){
+        if(overloaded&&!V.ttsErrShown){
+          V.ttsErrShown=true;
+          toast(VOICE_OVERLOAD_MSG);
+        }else if(lastErr&&!V.ttsErrShown){
           V.ttsErrShown=true;
           toast('Озвучка ('+lastLbl+'): '+lastErr.slice(0,95));
         }
@@ -629,8 +748,45 @@
       };
       try{
         let res;
-        if(cfg.kind==='server-voice'){
-          res=await voiceApiFetch('/voice/tts',JSON.stringify({input:text,response_format:'mp3',turn_id:V.billingTurn||''}),signal);
+        if(cfg.kind==='server-voice'||cfg.kind==='server-voice-free'){
+          const qs=cfg.kind==='server-voice-free'?'?byok_fallback=1':'';
+          res=await voiceApiFetch('/voice/tts'+qs,JSON.stringify({input:text,response_format:'mp3',turn_id:V.billingTurn||''}),signal);
+        }else if(cfg.kind==='byok-dg'){
+          res=await voiceApiFetch('/byok/voice/tts',JSON.stringify({provider:'deepgram',api_key:cfg.key||'',voice:cfg.model||'flux-olga-ru',input:text}),signal);
+        }else if(cfg.kind==='direct-gem'){
+          res=await fetch(cfg.base+'/models/'+encodeURIComponent(cfg.model)+':generateContent?key='+encodeURIComponent(cfg.key),{
+            method:'POST',
+            signal:signal,
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({
+              contents:[{role:'user',parts:[{text:text}]}],
+              generationConfig:{
+                responseModalities:['AUDIO'],
+                speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:'Aoede'}}}
+              }
+            })
+          });
+          if(!res.ok){
+            let errTxt='HTTP '+res.status;
+            try{const j=await res.json();errTxt=(j.error&&(j.error.message||j.error))||errTxt}catch(e){}
+            lastErr=errTxt;lastLbl=cfg.label||'Gemini TTS';
+            chain.splice(i,1);i--;
+            continue;
+          }
+          const gj=await res.json();
+          const parts=gj&&gj.candidates&&gj.candidates[0]&&gj.candidates[0].content&&gj.candidates[0].content.parts;
+          const aPart=Array.isArray(parts)?parts.find(x=>x&&(x.inlineData||x.inline_data)):null;
+          const idata=aPart&&(aPart.inlineData||aPart.inline_data);
+          if(!idata||!idata.data){chain.splice(i,1);i--;continue}
+          const mt=String(idata.mimeType||idata.mime_type||'audio/L16;rate=24000');
+          const bytes=b64ToBytes(idata.data);
+          if(!V.open||turnId!==V.turnId||!bytes.byteLength)return null;
+          if(cfg!==V.ttsCfg)V.ttsCfg=cfg;
+          if(/pcm|l16/i.test(mt)){
+            const rm=mt.match(/rate=(\d+)/i);
+            return {ab:pcm16ToWav(bytes,rm?parseInt(rm[1],10):24000),mime:'audio/wav'};
+          }
+          return {ab:bytes.buffer,mime:mt};
         }else if(cfg.kind==='managed-or'||cfg.kind==='managed-oai'){
           const p={model:cfg.model,input:text,response_format:'mp3'};
           if(isFish)p.voice=DEFAULT_FISH_VOICE;
@@ -647,7 +803,15 @@
           let errTxt='HTTP '+res.status,code='';
           try{const j=await res.json();errTxt=(j.error&&(j.error.message||j.error))||j.message||errTxt;code=j.code||''}catch(e){}
           lastErr=errTxt;lastLbl=cfg.label||'TTS';
-          if(cfg.kind!=='server-voice'&&(res.status===401||res.status===402||res.status===403||res.status===429||/no credits|insufficient|quota|billing|balance/i.test(errTxt))){
+          if(code==='voice_overloaded'||(cfg.kind==='server-voice-free'&&(res.status===429||code==='rate'))){
+            overloaded=true;
+            if(!V.ttsErrShown){
+              V.ttsErrShown=true;
+              toast(VOICE_OVERLOAD_MSG);
+            }
+            return {browser:true,text:text};
+          }
+          if(cfg.kind!=='server-voice'&&(res.status===401||res.status===402||res.status===403||res.status===429||res.status===400||res.status===404||res.status>=500||/no credits|insufficient|quota|billing|balance/i.test(errTxt))){
             chain.splice(i,1);i--;
             continue;
           }

@@ -198,6 +198,7 @@ const PROVIDERS=[
  {id:'xai',name:'xAI (Grok)',type:'oai',base:'https://api.x.ai/v1',models:['grok-4']},
  {id:'mistral',name:'Mistral',type:'oai',base:'https://api.mistral.ai/v1',models:['mistral-large-latest','mistral-small-latest']},
  {id:'groq',name:'Groq',type:'oai',base:'https://api.groq.com/openai/v1',models:['llama-3.3-70b-versatile']},
+ {id:'deepgram',name:'Deepgram (Голос)',type:'audio',base:'https://api.deepgram.com',models:[],audioOnly:true},
  {id:'custom',name:'Endpoint 1',type:'oai',base:'',models:[],custom:true},
  {id:'custom2',name:'Endpoint 2',type:'oai',base:'',models:[],custom:true},
  {id:'custom3',name:'Endpoint 3',type:'oai',base:'',models:[],custom:true},
@@ -207,6 +208,73 @@ const PROVIDERS=[
 ];
 const PROV={};PROVIDERS.forEach(p=>PROV[p.id]=p);
 const VISIBLE=PROVIDERS.filter(p=>!p.hidden);
+
+/* Готовые BYOK-адаптеры: пользователю достаточно вставить API-ключ, функции определяются автоматически */
+const BYOK_ADAPTERS={
+  openrouter:{caps:['chat','stt','tts','image','web'],stt:'fish-audio/transcribe-2-pro:free',tts:'fish-audio/s3-pro:free',image:'google/gemini-2.5-flash-image'},
+  groq:{caps:['chat','stt','web'],stt:'whisper-large-v3-turbo'},
+  deepgram:{caps:['stt','tts'],stt:'nova-3',tts:'flux-olga-ru'},
+  gemini:{caps:['chat','stt','tts','image','web'],stt:'gemini-2.5-flash',tts:'gemini-2.5-flash-preview-tts',image:'gemini-2.5-flash-image'},
+  openai:{caps:['chat','stt','tts','image','web'],stt:'whisper-1',tts:'gpt-4o-mini-tts',image:'gpt-image-1'},
+  anthropic:{caps:['chat','web']},
+  deepseek:{caps:['chat','web']},
+  xai:{caps:['chat','web']},
+  mistral:{caps:['chat','web']}
+};
+const CAP_LABELS={chat:'Чат',stt:'STT',tts:'TTS',image:'Изображения',web:'Поиск'};
+function byokCapsFor(pid){
+  const a=BYOK_ADAPTERS[pid];
+  return a&&Array.isArray(a.caps)?a.caps.slice():['chat'];
+}
+function normByokRouting(raw){
+  const r=raw&&typeof raw==='object'?raw:{};
+  return {
+    enabled:!!r.enabled,
+    dispatcher:typeof r.dispatcher==='string'&&r.dispatcher.trim()?r.dispatcher.trim():'local',
+    simple:typeof r.simple==='string'?r.simple.trim():'',
+    coding:typeof r.coding==='string'?r.coding.trim():'',
+    image:typeof r.image==='string'&&r.image.trim()?r.image.trim():'auto'
+  };
+}
+function byokAllChatModels(){
+  const out=[];
+  VISIBLE.forEach(p=>{
+    if(p.audioOnly)return;
+    if(!isAvail(p.id)||isAdminServerProv(p.id))return;
+    getModels(p.id).forEach(m=>out.push(p.id+'|'+m));
+  });
+  return out;
+}
+function byokImageProviders(){
+  const order=['openrouter','gemini','openai'];
+  const pref=S&&S.byokRouting&&S.byokRouting.image&&S.byokRouting.image!=='auto'?S.byokRouting.image:'';
+  const sorted=pref&&order.indexOf(pref)>=0?[pref].concat(order.filter(x=>x!==pref)):order;
+  const out=[];
+  sorted.forEach(pid=>{
+    const c=S&&S.providers&&S.providers[pid];
+    if(c&&c.key&&!isAdminServerProv(pid)){
+      out.push({id:pid,key:c.key,base:(c.base||PROV[pid].base).replace(/\/+$/,''),model:BYOK_ADAPTERS[pid].image,name:provName(pid)});
+    }
+  });
+  return out;
+}
+const _CL_IMG_RE=/(?:^|[\s,.;:!?])(нарисуй|сгенерируй\s+(?:мне\s+)?(?:картинк|изображен|фото|арт|логотип|иллюстрац|обложк|аватар)|создай\s+(?:мне\s+)?(?:картинк|изображен|логотип|арт|иллюстрац|обложк)|generate\s+(?:an?\s+)?(?:image|picture|photo|illustration|logo|art)|draw\s+(?:me\s+)?(?:an?\s+)?|render\s+(?:an?\s+)?image)/i;
+const _CL_DOC_RE=/(?:^|[\s,.;:!?])(сгенерируй\s+(?:мне\s+)?(?:документ|файл|отч[её]т|резюме|таблиц|презентац|pdf|docx|xlsx|csv|pptx)|создай\s+(?:мне\s+)?(?:документ|файл|pdf|docx|xlsx|csv|pptx|презентац|таблиц)|сохрани\s+(?:в|как)\s+(?:pdf|docx|xlsx|csv|файл)|export\s+(?:as|to)\s+(?:pdf|docx|xlsx|csv)|generate\s+(?:a\s+)?(?:document|report|spreadsheet|pdf|docx|xlsx))/i;
+const _CL_WEB_RE=/(?:^|[\s,.;:!?])(найди\s+в\s+интернет|погугли|поищи\s+в\s+сет|свежие\s+новости|последние\s+новости|курс\s+(?:доллар|евро|рубл|биткоин|btc|usd|eur)|погода\s+(?:в|на|сегодня|завтра)|что\s+произошло\s+сегодня|актуальн(?:ая|ые|ый)\s+(?:цен|курс|новост|верси)|search\s+the\s+web|latest\s+news|current\s+price)/i;
+const _CL_CODE_RE=/(```|\b(?:function|const|let|var|class|import|export|async|await|SELECT\s+.+\s+FROM|CREATE\s+TABLE|def\s+\w+|public\s+static|console\.log|docker|kubernetes|nginx|git\s+|npm\s+|pip\s+|regex|typescript|javascript|python|golang|rust|kotlin|swift|solidity|graphql)\b|напиши\s+(?:код|скрипт|функци|запрос\s+sql|программ)|исправь\s+(?:баг|ошибк|код)|рефакторинг|отладк)/i;
+const _CL_REASON_RE=/(докажи|теорем|пошагов(?:ый|ое)\s+(?:анализ|разбор|план)|глубок(?:ий|ое)\s+анализ|сравни\s+подробно|архитектур(?:а|у|ное)|бизнес-?план|стратеги(?:я|ю)|математическ|дифференциальн|интеграл|сложн(?:ая|ый)\s+задач|analyze\s+in\s+depth|step[- ]by[- ]step\s+proof|architecture\s+design|trade-?offs)/i;
+function clientClassifyTask(text){
+  const s=String(text||'').trim();
+  const intents=[];
+  if(_CL_IMG_RE.test(s)&&!/\b(?:css|svg|canvas|html|matplotlib|chart\.js)\b/i.test(s))intents.push('generate_image');
+  if(_CL_DOC_RE.test(s))intents.push('generate_document');
+  if(_CL_WEB_RE.test(s))intents.push('web_search');
+  let task='simple_chat';
+  if(_CL_CODE_RE.test(s))task='coding';
+  else if(_CL_REASON_RE.test(s)||s.length>=480)task='deep_reasoning';
+  return {task:task,intents:intents,engine:'local'};
+}
+
 /* реальное описание провайдера: для системного слота берём тип/флаги того провайдера, что указан в коде */
 const provOf=pid=>{if(pid==='managed'){const m=S.providers.managed.meta;return (m&&PROV[m.provider])||PROV.managed}return PROV[pid]};
 const IS_DEV=window.location.pathname==='/tg-ai-chat/dev'||window.location.pathname.startsWith('/tg-ai-chat/dev/');
@@ -217,7 +285,7 @@ const DEFAULT_SYSTEM='';   // по умолчанию базового пром�
 let remoteSystem=null,isAdmin=false,unreadFeedback=0;   // базовый промпт с сервера, признак администратора и число новых отзывов
 let adminProviders=[],adminSecrets={};   // провайдеры с настроенными секретами Worker для админа (только ID, без ключей)
 let adminNotify={req:true,rev:true};
-let serverVoice={enabled:false,stt:false,tts:false,stt_label:'',tts_label:'',stt_credits:0,tts_per_100_credits:0};
+let serverVoice={enabled:false,stt:false,tts:false,byok_free_stt:false,byok_free_tts:false,stt_label:'',tts_label:'',stt_credits:0,tts_per_100_credits:0};
 let voiceMode=false;
 const VOICE_SYSTEM_ADDON='Ты сейчас в живом голосовом звонке. Отвечай ОЧЕНЬ кратко: максимум 1–3 коротких разговорных предложения (до 45 слов), сразу по сути, без длинных вступлений, без списков, таблиц, markdown и звёздочек — текст сразу озвучивается вслух. Если вопрос объёмный, дай краткую суть и спроси, рассказать ли подробнее.';
 const sysPrompt=()=>{
@@ -389,7 +457,8 @@ function setTheme(t){
 }
 let S=null;
 try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}
-S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',caps:{},webOn:{},deletedChats:{},settingsUpdated:0,cloudSyncedAt:0},S||{});
+S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',caps:{},webOn:{},deletedChats:{},byokRouting:normByokRouting(),settingsUpdated:0,cloudSyncedAt:0},S||{});
+S.byokRouting=normByokRouting(S.byokRouting);
 if(!S.caps||typeof S.caps!=='object')S.caps={};
 if(!S.webOn||typeof S.webOn!=='object')S.webOn={};
 if(!S.deletedChats||typeof S.deletedChats!=='object')S.deletedChats={};
@@ -426,6 +495,7 @@ function extractCloudSettings(){
     maxTokens:S.maxTokens||4096,
     lastModel:S.lastModel||'',
     webOn:S.webOn&&typeof S.webOn==='object'?S.webOn:{},
+    byokRouting:normByokRouting(S.byokRouting),
     theme:currentTheme
   };
 }
@@ -435,6 +505,7 @@ function settingsFingerprint(){
 function hasMeaningfulLocalSettings(){
   if((S.system||'').trim()||(S.maxTokens&&S.maxTokens!==4096))return true;
   if(S.webOn&&Object.keys(S.webOn).length)return true;
+  if(S.byokRouting&&S.byokRouting.enabled)return true;
   return VISIBLE.some(p=>{
     const c=S.providers[p.id];
     if(!c)return false;
@@ -472,6 +543,7 @@ function applyCloudSettings(cs,ts){
   if(Number.isFinite(Number(cs.maxTokens))&&Number(cs.maxTokens)>=0)S.maxTokens=Number(cs.maxTokens);
   if(typeof cs.lastModel==='string')S.lastModel=cs.lastModel;
   S.webOn=(cs.webOn&&typeof cs.webOn==='object')?Object.assign({},cs.webOn):{};
+  S.byokRouting=normByokRouting(cs.byokRouting);
   if((cs.theme==='light'||cs.theme==='dark')&&cs.theme!==currentTheme){
     currentTheme=cs.theme;
     try{localStorage.setItem(THEME_KEY,currentTheme)}catch(e){}
@@ -764,11 +836,11 @@ async function cloudJson(method,path,body){
   return j;
 }
 /* запрос к провайдеру через воркер: ключ подставляется на сервере */
-function managedFetch(op,model,body,signal,vturn,provider){
+function managedFetch(op,model,body,signal,vturn,provider,routed){
   if(!tg||!tg.initData)return Promise.reject(needTg());
   const h={'X-Telegram-Init-Data':tg.initData},hasBody=body!==undefined;
   if(hasBody)h['Content-Type']='application/json';
-  const q='?op='+op+(provider?'&provider='+encodeURIComponent(provider):'')+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'');
+  const q='?op='+op+(provider?'&provider='+encodeURIComponent(provider):'')+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'')+(routed?'&routed=1':'');
   return fetch(CLOUD_API+'/managed/proxy'+q,
     {method:'POST',signal:signal,headers:h,body:hasBody?body:undefined});
 }
@@ -884,10 +956,11 @@ const allModels=pid=>{const c=S.providers[pid];return Array.isArray(c.models)?c.
 const getModels=pid=>{const c=S.providers[pid],all=allModels(pid);return Array.isArray(c.enabled)?all.filter(m=>c.enabled.indexOf(m)>=0):all};
 const provName=pid=>{const c=S.providers[pid];if(pid==='managed')return (c&&c.meta&&(c.meta.name||(PROV[c.meta.provider]&&PROV[c.meta.provider].name)))||'Системный';const p=PROV[pid];return (p&&p.custom&&c&&c.name)||(p&&p.name)||pid||'Модель'};
 const isAvail=pid=>{const p=PROV[pid],c=S.providers[pid];if(!p||!c)return false;if(p.managed)return !!c.meta;if(isAdminServerProv(pid))return true;return p.custom?!!c.base:!!c.key};
-const hasSetup=()=>PROVIDERS.some(p=>isAvail(p.id));
-const avail=()=>{const r=[];PROVIDERS.forEach(p=>{if(isAvail(p.id))getModels(p.id).forEach(m=>r.push(p.id+'|'+m))});return r};
+const hasSystemAuto=()=>isAvail('managed')||(isAdmin&&Array.isArray(adminProviders)&&adminProviders.length>0);
+const hasSetup=()=>PROVIDERS.some(p=>!p.audioOnly&&isAvail(p.id));
+const avail=()=>{const r=[];if(hasSystemAuto())r.push('managed|auto');PROVIDERS.forEach(p=>{if(!p.audioOnly&&isAvail(p.id))getModels(p.id).forEach(m=>r.push(p.id+'|'+m))});return r};
 const splitM=s=>{const i=(s||'').indexOf('|');return i<0?['','']:[s.slice(0,i),s.slice(i+1)]};
-const modelLabel=s=>{const m=splitM(s)[1];if(!m)return 'Выбрать модель';const t=m.split('/').pop();return t.length>20?t.slice(0,19)+'…':t};
+const modelLabel=s=>{if(s==='managed|auto')return 'Авто';const m=splitM(s)[1];if(!m)return 'Выбрать модель';if(m==='auto')return 'Авто';const t=m.split('/').pop();return t.length>20?t.slice(0,19)+'…':t};
 
 let cur=null,busy=false,abortC=null,errMsg='',rec=null;
 function newChat(){
@@ -1054,7 +1127,7 @@ async function apiErr(res){
   if(body&&typeof body.code==='string'&&APP_CODES.indexOf(body.code)>=0){er.cloud=true;er.code=body.code}   // ответил наш сервер, а не провайдер ИИ
   return er;
 }
-const APP_CODES=['need_telegram','session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server','rate'];
+const APP_CODES=['need_telegram','session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server','rate','guardrail_blocked','tier_required','byok_key_required','byok_no_system_decision','voice_overloaded'];
 const needTg=()=>{const er=new Error('need telegram');er.cloud=true;er.code='need_telegram';return er};
 /* Ошибка собственного сервера (Worker) */
 function cloudErr(res,j){
@@ -1075,6 +1148,9 @@ function classify(e,ctx){
     if(e.code==='need_telegram')return 'needtg';
     if(e.code==='no_managed')return 'nomanaged';
     if(e.code==='no_credits')return 'nocredits';
+    if(e.code==='guardrail_blocked')return 'guardrail';
+    if(e.code==='tier_required')return 'tier_req';
+    if(e.code==='byok_key_required')return 'byok_key';
     if(e.code==='upstream')return 'server';
     if(e.code==='rate'||st===429)return 'rate';
     if(e.code==='too_large'||st===413)return 'toolarge';
@@ -1106,6 +1182,7 @@ const ACT={
   retry:{id:'retry',label:'Повторить',kind:'pri'},
   model:{id:'model',label:'Выбрать другую модель',kind:'pri'},
   topup:{id:'topup',label:'Пополнить баланс',kind:'pri'},
+  switch_sub:{id:'switch_sub',label:'Перейти на подписку',kind:'pri'},
   settings:{id:'settings',label:'Открыть настройки',kind:'pri'},
   text:{id:'text',label:'Отправить без файлов',kind:''},
   noweb:{id:'noweb',label:'Отправить без поиска',kind:'pri'},
@@ -1117,12 +1194,29 @@ const ACT={
 const CHAT_ONLY=['retry','text','noold','noweb','newchat'];
 const GENERIC_KINDS=['network','server','timeout','unknown','msg','cloudserver','badreq'];
 
+/* Переключение на подписку в один клик (Smart Fallback для BYOK) */
+function switchToSubscription(){
+  const av=avail();
+  const sysM=av.find(x=>x==='managed|auto')||av.find(x=>x.indexOf('managed|')===0);
+  if(sysM&&cur){
+    cur.model=sysM;
+    S.lastModel=sysM;
+    save();
+    if(typeof renderTop==='function')renderTop();
+    toast('Переключено на подписку ('+modelLabel(sysM)+')');
+    return true;
+  }
+  if(typeof openWallet==='function')openWallet();
+  return false;
+}
+
 /* Тексты для людей: что случилось, почему, что делать */
 function copyFor(kind,ctx,e){
   const prov=ctx.provider||'сервис ИИ',mdl=ctx.model?'«'+ctx.model+'»':'выбранная модель';
   const files=!!(ctx.kinds&&ctx.kinds.length);
   const hasImg=files&&ctx.kinds.indexOf('image')>=0,hasPdf=files&&ctx.kinds.indexOf('pdf')>=0;
   const what=hasImg&&hasPdf?'фото и PDF':hasPdf?'PDF-документ':'фото';
+  const canSmartSub=ctx.where==='chat'&&!ctx.managed&&!isAdmin;
   switch(kind){
     case 'network':
       if(ctx.where==='chat'&&files)return {icon:'img',title:'Сервис не принимает этот файл',
@@ -1146,13 +1240,40 @@ function copyFor(kind,ctx,e){
         text:'«'+prov+'» отклонил запрос с веб-поиском: поиск в интернете оплачивается отдельно, даже на бесплатных моделях.',
         tips:['Отправьте этот же вопрос без веб-поиска — обычный запрос сработает бесплатно.','Или выберите модель с бесплатным автопоиском (например, Google Gemini).'],
         acts:['noweb','model','close']};
+      if(canSmartSub)return {icon:'warn',title:'На вашем API-ключе закончился баланс',
+        text:'«'+prov+'» отклонил запрос: на личном счёте нет средств или исчерпан лимит. Вы можете переключиться на подписку в один клик и продолжить работу без перерыва.',
+        tips:['Нажмите «Перейти на подписку», чтобы использовать системные модели без настройки ключей.','Либо пополните баланс в личном кабинете «'+prov+'».'],
+        acts:['switch_sub','model','close'],keepActions:true};
       return {icon:'warn',title:'На аккаунте закончились средства',
         text:'Сервис отказал в запросе: на счёте нет денег или исчерпан лимит. Это ограничение самого сервиса, а не приложения.',
         tips:['Пополните баланс или проверьте лимиты в личном кабинете «'+prov+'».','Либо выберите другую модель или другой сервис.'],acts:['model','close']};
     case 'rate':
+      if(canSmartSub)return {icon:'warn',title:'Сработал Rate Limit на вашем ключе',
+        text:'«'+prov+'» временно ограничил число запросов по вашему ключу. Можно подождать или переключиться на подписку в один клик.',
+        tips:['Нажмите «Перейти на подписку» для стабильной работы без лимитов бесплатного ключа.','Или подождите минуту и повторите попытку.'],
+        acts:['switch_sub','retry','close'],keepActions:true};
       return {icon:'warn',title:'Слишком много запросов',
         text:'Сервис временно ограничил число запросов — так бывает на бесплатных тарифах и при высокой нагрузке.',
         tips:['Подождите минуту и повторите попытку.'],acts:['retry','model','close']};
+    case 'guardrail': {
+      const gt=String((e&&(e.raw||e.message))||'');
+      return {icon:'lock',title:'Запрос отклонён фильтром защиты',
+        text:/[А-Яа-яЁё]/.test(gt)?gt:'Запрос не прошёл проверку защиты от спама и злоупотреблений. Измените текст сообщения и попробуйте снова.',
+        acts:['ok'],keepActions:true,notError:true};
+    }
+    case 'tier_req': {
+      const tt=String((e&&(e.raw||e.message))||'');
+      return {icon:'lock',title:'Функция доступна на Pro / Ultra',
+        text:/[А-Яа-яЁё]/.test(tt)?tt:'Генерация изображений, документов и системный веб-поиск на системных ключах доступны на тарифах Pro и Ultra.',
+        tips:['Перейдите на тариф Pro или Ultra в кошельке.','Либо подключите свой API-ключ (OpenRouter, Google Gemini или OpenAI) в настройках.'],
+        acts:['topup','settings','close'],keepActions:true,notError:true};
+    }
+    case 'byok_key': {
+      const bt=String((e&&(e.raw||e.message))||'');
+      return {icon:'info',title:'Нужен подходящий API-ключ или Pro / Ultra',
+        text:/[А-Яа-яЁё]/.test(bt)?bt:'Для этой функции подключите подходящий API-ключ в настройках или перейдите на тариф Pro / Ultra.',
+        acts:['settings','switch_sub','close'],keepActions:true,notError:true};
+    }
     case 'toomany':
       return {icon:'file',title:'Слишком много вложений в диалоге',
         text:'Модель принимает ограниченное число фото и файлов за один запрос, а в этом диалоге их накопилось слишком много. Старые вложения отправляются модели при каждом сообщении.',
@@ -1257,23 +1378,25 @@ function errInfo(e,ctx){
   lines.push('Тип: '+kind+' · '+new Date().toLocaleString('ru-RU'));
   const chat=ctx.where==='chat';
   let acts=(C.acts||['ok']).filter(Boolean).filter(id=>chat||(id==='retry'?!!ctx.retry:CHAT_ONLY.indexOf(id)<0));
-  if(ctx.noNav)acts=acts.filter(id=>id!=='model'&&id!=='settings'&&id!=='newchat');
+  if(ctx.noNav)acts=acts.filter(id=>id!=='model'&&id!=='settings'&&id!=='newchat'&&id!=='switch_sub');
   if(!chat)acts=acts.map(id=>id==='close'?'ok':id);
   if(ctx.retry&&!chat&&kind!=='needtg'&&kind!=='toolarge'&&acts.indexOf('retry')<0)acts.unshift('retry');   // «Повторить» вне чата (например, при сохранении файла)
   if(ctx.retry&&!chat)acts=acts.map(id=>id==='ok'?'close':id);
   acts=acts.filter((id,i)=>acts.indexOf(id)===i);
   if(!acts.length)acts=['ok'];
+  const nonErr=kind==='nocredits'||!!C.notError;
   return {kind:kind,title:title,short:title,
     dialog:{icon:C.icon||'error',title:title,text:C.text,tips:C.tips,details:lines.join('\n'),
-      errKind:kind,isError:kind!=='nocredits',reportable:kind!=='nocredits'&&kind!=='needtg',
+      errKind:kind,isError:!nonErr,keepActions:!!C.keepActions,reportable:!nonErr&&kind!=='needtg',
       actions:acts.map(id=>ACT[id]),dismiss:'close'}};
 }
-/* Показывает окно ошибки; «Выбрать модель», «Настройки», «Новый чат» выполняются сразу, остальное возвращается вызывающему коду */
+/* Показывает окно ошибки; «Выбрать модель», «Настройки», «Новый чат», «Перейти на подписку» выполняются сразу, остальное возвращается вызывающему коду */
 async function showError(e,ctx){
   if(e&&e.name==='AbortError')return null;
   const info=errInfo(e,ctx);
   const act=await notice(info.dialog);
   if(act==='topup')openWallet();
+  else if(act==='switch_sub')switchToSubscription();
   else if(act==='model')openPicker();
   else if(act==='settings')openSettings();
   else if(act==='newchat')startNew();
