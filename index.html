@@ -7,7 +7,7 @@
 <title>AI Chat</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="css/core.css?v=35">
-<link rel="stylesheet" href="css/components.css?v=64">
+<link rel="stylesheet" href="css/components.css?v=65">
 <link rel="stylesheet" href="css/surfaces.css?v=60">
 <link rel="stylesheet" href="css/glass.css?v=47">
 </head>
@@ -25,6 +25,11 @@
 
   <div id="bottom">
     <div id="sugg" class="sugg"></div>
+    <div id="chatTools" class="chat-tools" role="toolbar" aria-label="Инструменты">
+      <button type="button" class="ct-btn" data-tool="doc" aria-pressed="false"></button>
+      <button type="button" class="ct-btn" data-tool="img" aria-pressed="false"></button>
+      <button type="button" class="ct-btn" data-tool="web" aria-pressed="false"></button>
+    </div>
     <div class="composer">
       <div class="atts" id="atts"></div>
       <div class="crow">
@@ -196,12 +201,13 @@
 <input type="file" id="upFile" hidden multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4">
 <input type="file" id="file" hidden multiple>
 
-<script defer src="js/core.js?v=72"></script>
+<script defer src="js/core.js?v=73"></script>
 <script defer src="js/files.js?v=4"></script>
-<script defer src="js/chat.js?v=68"></script>
+<script defer src="js/docgen.js?v=1"></script>
+<script defer src="js/chat.js?v=69"></script>
 <script defer src="js/voice.js?v=10"></script>
-<script defer src="js/settings.js?v=63"></script>
-<script defer src="js/admin.js?v=61"></script>
+<script defer src="js/settings.js?v=64"></script>
+<script defer src="js/admin.js?v=62"></script>
 <script defer src="js/finance.js?v=52"></script>
 <script defer src="js/init.js?v=32"></script>
 </body>

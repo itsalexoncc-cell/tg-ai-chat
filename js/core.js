@@ -199,6 +199,10 @@ const PROVIDERS=[
  {id:'mistral',name:'Mistral',type:'oai',base:'https://api.mistral.ai/v1',models:['mistral-large-latest','mistral-small-latest']},
  {id:'groq',name:'Groq',type:'oai',base:'https://api.groq.com/openai/v1',models:['llama-3.3-70b-versatile']},
  {id:'deepgram',name:'Deepgram (Голос)',type:'audio',base:'https://api.deepgram.com',models:[],audioOnly:true},
+ {id:'serper',name:'Serper (Поиск)',type:'search',base:'https://google.serper.dev',models:[],searchOnly:true},
+ {id:'tavily',name:'Tavily (Поиск)',type:'search',base:'https://api.tavily.com',models:[],searchOnly:true},
+ {id:'brave',name:'Brave Search (Поиск)',type:'search',base:'https://api.search.brave.com',models:[],searchOnly:true},
+ {id:'exa',name:'Exa (Поиск)',type:'search',base:'https://api.exa.ai',models:[],searchOnly:true},
  {id:'custom',name:'Endpoint 1',type:'oai',base:'',models:[],custom:true},
  {id:'custom2',name:'Endpoint 2',type:'oai',base:'',models:[],custom:true},
  {id:'custom3',name:'Endpoint 3',type:'oai',base:'',models:[],custom:true},
@@ -211,15 +215,19 @@ const VISIBLE=PROVIDERS.filter(p=>!p.hidden);
 
 /* Готовые BYOK-адаптеры: пользователю достаточно вставить API-ключ, функции определяются автоматически */
 const BYOK_ADAPTERS={
-  openrouter:{caps:['chat','stt','tts','image','web'],stt:'fish-audio/transcribe-2-pro:free',tts:'fish-audio/s3-pro:free',image:'google/gemini-2.5-flash-image'},
-  groq:{caps:['chat','stt','web'],stt:'whisper-large-v3-turbo'},
+  openrouter:{caps:['chat','stt','tts','image'],stt:'fish-audio/transcribe-2-pro:free',tts:'fish-audio/s3-pro:free',image:'google/gemini-2.5-flash-image'},
+  groq:{caps:['chat','stt'],stt:'whisper-large-v3-turbo'},
   deepgram:{caps:['stt','tts'],stt:'nova-3',tts:'flux-olga-ru'},
-  gemini:{caps:['chat','stt','tts','image','web'],stt:'gemini-2.5-flash',tts:'gemini-2.5-flash-preview-tts',image:'gemini-2.5-flash-image'},
-  openai:{caps:['chat','stt','tts','image','web'],stt:'whisper-1',tts:'gpt-4o-mini-tts',image:'gpt-image-1'},
-  anthropic:{caps:['chat','web']},
-  deepseek:{caps:['chat','web']},
-  xai:{caps:['chat','web']},
-  mistral:{caps:['chat','web']}
+  gemini:{caps:['chat','stt','tts','image'],stt:'gemini-2.5-flash',tts:'gemini-2.5-flash-preview-tts',image:'gemini-2.5-flash-image'},
+  openai:{caps:['chat','stt','tts','image'],stt:'whisper-1',tts:'gpt-4o-mini-tts',image:'gpt-image-1'},
+  anthropic:{caps:['chat']},
+  deepseek:{caps:['chat']},
+  xai:{caps:['chat']},
+  mistral:{caps:['chat']},
+  serper:{caps:['web']},
+  tavily:{caps:['web']},
+  brave:{caps:['web']},
+  exa:{caps:['web']}
 };
 const CAP_LABELS={chat:'Чат',stt:'STT',tts:'TTS',image:'Изображения',web:'Поиск'};
 function byokCapsFor(pid){
@@ -239,7 +247,7 @@ function normByokRouting(raw){
 function byokAllChatModels(){
   const out=[];
   VISIBLE.forEach(p=>{
-    if(p.audioOnly)return;
+    if(p.audioOnly||p.searchOnly)return;
     if(!isAvail(p.id)||isAdminServerProv(p.id))return;
     getModels(p.id).forEach(m=>out.push(p.id+'|'+m));
   });
@@ -258,8 +266,16 @@ function byokImageProviders(){
   });
   return out;
 }
-const _CL_IMG_RE=/(?:^|[\s,.;:!?])(нарисуй|сгенерируй\s+(?:мне\s+)?(?:картинк|изображен|фото|арт|логотип|иллюстрац|обложк|аватар)|создай\s+(?:мне\s+)?(?:картинк|изображен|логотип|арт|иллюстрац|обложк)|generate\s+(?:an?\s+)?(?:image|picture|photo|illustration|logo|art)|draw\s+(?:me\s+)?(?:an?\s+)?|render\s+(?:an?\s+)?image)/i;
-const _CL_DOC_RE=/(?:^|[\s,.;:!?])(сгенерируй\s+(?:мне\s+)?(?:документ|файл|отч[её]т|резюме|таблиц|презентац|pdf|docx|xlsx|csv|pptx)|создай\s+(?:мне\s+)?(?:документ|файл|pdf|docx|xlsx|csv|pptx|презентац|таблиц)|сохрани\s+(?:в|как)\s+(?:pdf|docx|xlsx|csv|файл)|export\s+(?:as|to)\s+(?:pdf|docx|xlsx|csv)|generate\s+(?:a\s+)?(?:document|report|spreadsheet|pdf|docx|xlsx))/i;
+function byokSearchKeys(){
+  const keys={};
+  ['serper','tavily','brave','exa'].forEach(pid=>{
+    const c=S&&S.providers&&S.providers[pid];
+    if(c&&c.key&&!isAdminServerProv(pid))keys[pid]=c.key.trim();
+  });
+  return keys;
+}
+const _CL_IMG_RE=/(?:^|[\s,.;:!?])(нарисуй|сгенерируй\s+(?:мне\s+)?(?:картинк|изображен|фото|арт|логотип|иллюстрац|обложк|аватар)|создай\s+(?:мне\s+)?(?:картинк|изображен|логотип|арт|иллюстрац|обложк)|сделай\s+(?:мне\s+)?(?:картинк|изображен|фото|арт|логотип|обложк)|generate\s+(?:an?\s+)?(?:image|picture|photo|illustration|logo|art)|draw\s+(?:me\s+)?(?:an?\s+)?|render\s+(?:an?\s+)?image)/i;
+const _CL_DOC_RE=/(?:^|[\s,.;:!?])((?:составь|напиши|подготовь|оформи|сделай|сгенерируй|создай)\s+(?:мне\s+)?(?:заявлен|жалоб|претензи|договор|акт|приказ|доверенност|ходатайств|иск|справк|письмо\s+в|служебн\w+\s+записк|документ|файл|отч[её]т|резюме|коммерческ\w+\s+предложен|таблиц|презентац|pdf|docx|txt|pages)|сохрани\s+(?:в|как)\s+(?:pdf|docx|txt|pages|файл)|export\s+(?:as|to)\s+(?:pdf|docx|txt|pages)|generate\s+(?:a\s+)?(?:document|report|letter|contract|pdf|docx|txt|pages))/i;
 const _CL_WEB_RE=/(?:^|[\s,.;:!?])(найди\s+в\s+интернет|погугли|поищи\s+в\s+сет|свежие\s+новости|последние\s+новости|курс\s+(?:доллар|евро|рубл|биткоин|btc|usd|eur)|погода\s+(?:в|на|сегодня|завтра)|что\s+произошло\s+сегодня|актуальн(?:ая|ые|ый)\s+(?:цен|курс|новост|верси)|search\s+the\s+web|latest\s+news|current\s+price)/i;
 const _CL_CODE_RE=/(```|\b(?:function|const|let|var|class|import|export|async|await|SELECT\s+.+\s+FROM|CREATE\s+TABLE|def\s+\w+|public\s+static|console\.log|docker|kubernetes|nginx|git\s+|npm\s+|pip\s+|regex|typescript|javascript|python|golang|rust|kotlin|swift|solidity|graphql)\b|напиши\s+(?:код|скрипт|функци|запрос\s+sql|программ)|исправь\s+(?:баг|ошибк|код)|рефакторинг|отладк)/i;
 const _CL_REASON_RE=/(докажи|теорем|пошагов(?:ый|ое)\s+(?:анализ|разбор|план)|глубок(?:ий|ое)\s+анализ|сравни\s+подробно|архитектур(?:а|у|ное)|бизнес-?план|стратеги(?:я|ю)|математическ|дифференциальн|интеграл|сложн(?:ая|ый)\s+задач|analyze\s+in\s+depth|step[- ]by[- ]step\s+proof|architecture\s+design|trade-?offs)/i;
@@ -836,11 +852,12 @@ async function cloudJson(method,path,body){
   return j;
 }
 /* запрос к провайдеру через воркер: ключ подставляется на сервере */
-function managedFetch(op,model,body,signal,vturn,provider,routed){
+function managedFetch(op,model,body,signal,vturn,provider,routed,maxPrice){
   if(!tg||!tg.initData)return Promise.reject(needTg());
   const h={'X-Telegram-Init-Data':tg.initData},hasBody=body!==undefined;
   if(hasBody)h['Content-Type']='application/json';
-  const q='?op='+op+(provider?'&provider='+encodeURIComponent(provider):'')+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'')+(routed?'&routed=1':'');
+  const mp=(maxPrice!==undefined&&maxPrice!==null&&Number(maxPrice)>0)?'&max_price='+encodeURIComponent(String(maxPrice)):'';
+  const q='?op='+op+(provider?'&provider='+encodeURIComponent(provider):'')+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'')+(routed?'&routed=1':'')+mp;
   return fetch(CLOUD_API+'/managed/proxy'+q,
     {method:'POST',signal:signal,headers:h,body:hasBody?body:undefined});
 }
@@ -957,8 +974,8 @@ const getModels=pid=>{const c=S.providers[pid],all=allModels(pid);return Array.i
 const provName=pid=>{const c=S.providers[pid];if(pid==='managed')return (c&&c.meta&&(c.meta.name||(PROV[c.meta.provider]&&PROV[c.meta.provider].name)))||'Системный';const p=PROV[pid];return (p&&p.custom&&c&&c.name)||(p&&p.name)||pid||'Модель'};
 const isAvail=pid=>{const p=PROV[pid],c=S.providers[pid];if(!p||!c)return false;if(p.managed)return !!c.meta;if(isAdminServerProv(pid))return true;return p.custom?!!c.base:!!c.key};
 const hasSystemAuto=()=>isAvail('managed')||(isAdmin&&Array.isArray(adminProviders)&&adminProviders.length>0);
-const hasSetup=()=>PROVIDERS.some(p=>!p.audioOnly&&isAvail(p.id));
-const avail=()=>{const r=[];if(hasSystemAuto())r.push('managed|auto');PROVIDERS.forEach(p=>{if(!p.audioOnly&&isAvail(p.id))getModels(p.id).forEach(m=>r.push(p.id+'|'+m))});return r};
+const hasSetup=()=>PROVIDERS.some(p=>!p.audioOnly&&!p.searchOnly&&isAvail(p.id));
+const avail=()=>{const r=[];if(hasSystemAuto())r.push('managed|auto');PROVIDERS.forEach(p=>{if(!p.audioOnly&&!p.searchOnly&&isAvail(p.id))getModels(p.id).forEach(m=>r.push(p.id+'|'+m))});return r};
 const splitM=s=>{const i=(s||'').indexOf('|');return i<0?['','']:[s.slice(0,i),s.slice(i+1)]};
 const modelLabel=s=>{if(s==='managed|auto')return 'Авто';const m=splitM(s)[1];if(!m)return 'Выбрать модель';if(m==='auto')return 'Авто';const t=m.split('/').pop();return t.length>20?t.slice(0,19)+'…':t};
 
@@ -1127,7 +1144,7 @@ async function apiErr(res){
   if(body&&typeof body.code==='string'&&APP_CODES.indexOf(body.code)>=0){er.cloud=true;er.code=body.code}   // ответил наш сервер, а не провайдер ИИ
   return er;
 }
-const APP_CODES=['need_telegram','session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server','rate','guardrail_blocked','tier_required','byok_key_required','byok_no_system_decision','voice_overloaded'];
+const APP_CODES=['need_telegram','session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server','rate','guardrail_blocked','tier_required','byok_key_required','byok_no_system_decision','voice_overloaded','no_model_within_price_limit','search_not_configured'];
 const needTg=()=>{const er=new Error('need telegram');er.cloud=true;er.code='need_telegram';return er};
 /* Ошибка собственного сервера (Worker) */
 function cloudErr(res,j){

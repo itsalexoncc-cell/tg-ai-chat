@@ -46,13 +46,15 @@ export const DEFAULT_COEFF_CFG = {
   search: {
     enabled: false,
     provider: "auto",
-    fallback: "openrouter:online",
+    fallback: "",
     base_credits: 100,
     multiplier: 1,
-    max_results: 5
+    max_results: 5,
+    max_tokens: 2400
   },
   routing: {
-    classifier_mode: "hybrid" // 'hybrid' (облачная Decisions + локальный fallback) | 'local' (только локальный классификатор)
+    classifier_mode: "hybrid", // 'hybrid' (облачная Decisions + локальный fallback) | 'local' (только локальный классификатор)
+    allow_free_fallback: true  // если ни одна платная модель не попадает в max_price — переключиться на openrouter/free
   },
   guardrails: {
     enabled: false,
@@ -60,13 +62,13 @@ export const DEFAULT_COEFF_CFG = {
     blocked_patterns: ""
   },
   slots: {
-    simple_chat:    { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash" },
-    coding:         { mode: "auto", model: "auto", fallback: "anthropic/claude-sonnet-4" },
-    deep_reasoning: { mode: "auto", model: "auto", fallback: "deepseek/deepseek-r1" },
-    decisions:      { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-lite" },
-    stt:            { mode: "auto", model: "auto", fallback: "whisper-large-v3-turbo" },
-    tts:            { mode: "auto", model: "auto", fallback: "fish-audio/s3-pro:free" },
-    image:          { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-image" }
+    simple_chat:    { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash", max_price: null },
+    coding:         { mode: "auto", model: "auto", fallback: "anthropic/claude-sonnet-4", max_price: null },
+    deep_reasoning: { mode: "auto", model: "auto", fallback: "deepseek/deepseek-r1", max_price: null },
+    decisions:      { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-lite", max_price: null },
+    stt:            { mode: "auto", model: "auto", fallback: "whisper-large-v3-turbo", max_price: null },
+    tts:            { mode: "auto", model: "auto", fallback: "fish-audio/s3-pro:free", max_price: null },
+    image:          { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-image", max_price: null }
   }
 };
 
@@ -92,7 +94,7 @@ export const SEED_MODELS = [
   { id: "llama-3.3-70b-versatile", provider: "groq", type: "text", name: "Llama 3.3 70B Versatile (Groq)", price_input: 0.59, price_output: 0.79, price_unit: "1m_tokens", is_free: 0 },
 
   // ---- Decisions ----
-  { id: "openrouter/auto", provider: "openrouter", type: "decision", name: "OpenRouter Auto Router", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { note: "Автомаршрутизация OpenRouter" } },
+  { id: "openrouter/auto", provider: "openrouter", type: "decision", name: "OpenRouter Auto Router", price_input: -1, price_output: -1, price_unit: "1m_tokens", is_free: 0, meta: { dynamic_price: true, note: "Динамическая цена OpenRouter" } },
 
   // ---- STT (распознавание речи) ----
   { id: "fish-audio/transcribe-2-pro:free", provider: "openrouter", type: "stt", name: "Transcribe 2 Pro (Free)", price_input: 0, price_output: 0, price_unit: "per_min", is_free: 1 },
@@ -126,19 +128,27 @@ export const SEED_MODELS = [
   { id: "gpt-image-1-mini", provider: "openai", type: "image", name: "GPT Image 1 Mini (Direct)", price_input: 0.015, price_output: 0, price_unit: "per_image", is_free: 0 },
   { id: "gpt-image-1", provider: "openai", type: "image", name: "GPT Image 1 (Direct)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0 },
 
-  // ---- Search (заготовка под этап 4) ----
+  // ---- Search (единый поисковый шлюз) ----
   { id: "serper:google", provider: "serper", type: "search", name: "Serper (Google SERP)", price_input: 0.001, price_output: 0, price_unit: "per_req", is_free: 0 },
-  { id: "openrouter:online", provider: "openrouter", type: "search", name: "OpenRouter Web Search", price_input: 0.004, price_output: 0, price_unit: "per_req", is_free: 0 },
   { id: "brave:web", provider: "brave", type: "search", name: "Brave Search API", price_input: 0.005, price_output: 0, price_unit: "per_req", is_free: 0 },
   { id: "exa:search", provider: "exa", type: "search", name: "Exa AI Search", price_input: 0.005, price_output: 0, price_unit: "per_req", is_free: 0 },
-  { id: "perplexity:sonar", provider: "perplexity", type: "search", name: "Perplexity Sonar Search", price_input: 0.005, price_output: 0, price_unit: "per_req", is_free: 0 },
   { id: "tavily:basic", provider: "tavily", type: "search", name: "Tavily Search", price_input: 0.008, price_output: 0, price_unit: "per_req", is_free: 0 }
 ];
 
+/* Динамические роутеры с ценой -1 (например openrouter/auto) получают высокий price_sort,
+   чтобы никогда не попадать в сортировку «самые дешёвые» выше реальных дешёвых моделей. */
+export const DYNAMIC_PRICE_SORT = 999999;
+
 export function computePriceSort(priceInput, priceOutput, priceUnit, isFree) {
   if (isFree) return 0;
-  const pi = Math.max(0, Number(priceInput) || 0);
-  const po = Math.max(0, Number(priceOutput) || 0);
+  const rawIn = Number(priceInput);
+  const rawOut = Number(priceOutput);
+  if ((Number.isFinite(rawIn) && rawIn < 0) || (Number.isFinite(rawOut) && rawOut < 0)) {
+    return DYNAMIC_PRICE_SORT;
+  }
+  const pi = Math.max(0, Number.isFinite(rawIn) ? rawIn : 0);
+  const po = Math.max(0, Number.isFinite(rawOut) ? rawOut : 0);
+  if (pi === 0 && po === 0) return DYNAMIC_PRICE_SORT - 1;
   if (priceUnit === "1m_tokens") return Number((pi + po).toFixed(6));
   return Number(pi.toFixed(6));
 }
@@ -146,6 +156,13 @@ export function computePriceSort(priceInput, priceOutput, priceUnit, isFree) {
 function clampNum(v, def, min, max) {
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+}
+
+function normMaxPrice(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(String(v).replace(",", "."));
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.min(1000, Math.round(n * 10000) / 10000);
 }
 
 function cleanModelId(v, maxLen = 140) {
@@ -197,14 +214,16 @@ export function normCoeffConfig(raw, legacyVoice) {
   const search = {
     enabled: !!rsr.enabled,
     provider: cleanModelId(rsr.provider, 80) || "auto",
-    fallback: cleanModelId(rsr.fallback, 80) || "openrouter:online",
+    fallback: cleanModelId(rsr.fallback, 80) || "",
     base_credits: Math.round(clampNum(rsr.base_credits, DEFAULT_COEFF_CFG.search.base_credits, 0, 100000)),
     multiplier: round2(clampNum(rsr.multiplier, DEFAULT_COEFF_CFG.search.multiplier, 0, 100)),
-    max_results: Math.round(clampNum(rsr.max_results, DEFAULT_COEFF_CFG.search.max_results, 1, 20))
+    max_results: Math.round(clampNum(rsr.max_results, DEFAULT_COEFF_CFG.search.max_results, 1, 20)),
+    max_tokens: Math.round(clampNum(rsr.max_tokens, DEFAULT_COEFF_CFG.search.max_tokens, 400, 12000))
   };
 
   const routing = {
-    classifier_mode: rrt.classifier_mode === "local" ? "local" : "hybrid"
+    classifier_mode: rrt.classifier_mode === "local" ? "local" : "hybrid",
+    allow_free_fallback: rrt.allow_free_fallback !== false
   };
 
   const guardrails = {
@@ -232,7 +251,8 @@ export function normCoeffConfig(raw, legacyVoice) {
       else if (def.id === "tts" && typeof lv.tts_fallback === "string" && lv.tts_fallback.trim()) fallback = lv.tts_fallback.trim();
       else fallback = def.defaultFallback;
     }
-    slots[def.id] = { mode, model, fallback };
+    const max_price = normMaxPrice(rawSlot.max_price);
+    slots[def.id] = { mode, model, fallback, max_price };
   }
 
   return { tier_multipliers, voice, image_billing, search, routing, guardrails, slots };
@@ -545,17 +565,30 @@ function parseOpenRouterEntry(m, forcedType) {
   }
 
   const pr = (m && m.pricing) || {};
-  const pPrompt = Math.max(0, Number(pr.prompt) || 0);
-  const pComp = Math.max(0, Number(pr.completion) || 0);
-  const pImg = Math.max(0, Number(pr.image) || 0);
-  const pAudio = Math.max(0, Number(pr.audio) || 0);
-  const pReq = Math.max(0, Number(pr.request) || 0);
+  const rawPrompt = Number(pr.prompt);
+  const rawComp = Number(pr.completion);
+  const rawImg = Number(pr.image);
+  const rawAudio = Number(pr.audio);
+  const rawReq = Number(pr.request);
+  const isDynamic = (Number.isFinite(rawPrompt) && rawPrompt < 0) ||
+    (Number.isFinite(rawComp) && rawComp < 0) ||
+    id === "openrouter/auto";
+
+  const pPrompt = Math.max(0, Number.isFinite(rawPrompt) ? rawPrompt : 0);
+  const pComp = Math.max(0, Number.isFinite(rawComp) ? rawComp : 0);
+  const pImg = Math.max(0, Number.isFinite(rawImg) ? rawImg : 0);
+  const pAudio = Math.max(0, Number.isFinite(rawAudio) ? rawAudio : 0);
+  const pReq = Math.max(0, Number.isFinite(rawReq) ? rawReq : 0);
 
   let price_input = 0;
   let price_output = 0;
   let price_unit = "1m_tokens";
 
-  if (type === "image") {
+  if (isDynamic) {
+    price_input = -1;
+    price_output = -1;
+    price_unit = type === "image" ? "per_image" : "1m_tokens";
+  } else if (type === "image") {
     if (pImg > 0) {
       price_input = Number(pImg.toFixed(6));
       price_unit = "per_image";
@@ -595,9 +628,10 @@ function parseOpenRouterEntry(m, forcedType) {
     price_unit = "1m_tokens";
   }
 
-  const is_free = (/:free$/i.test(id) || (pPrompt === 0 && pComp === 0 && pImg === 0 && pAudio === 0 && pReq === 0 && id !== "openrouter/auto")) ? 1 : 0;
+  const is_free = (!isDynamic && (/:free$/i.test(id) || (pPrompt === 0 && pComp === 0 && pImg === 0 && pAudio === 0 && pReq === 0))) ? 1 : 0;
   const price_sort = computePriceSort(price_input, price_output, price_unit, is_free);
   const meta = {};
+  if (isDynamic) meta.dynamic_price = true;
   if (m && m.context_length) meta.context_length = Number(m.context_length) || 0;
   if (outMod.length) meta.output_modalities = outMod;
 

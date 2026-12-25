@@ -209,6 +209,22 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
         parsed.stream_options = { include_usage: true };
         changed = true;
       }
+      // Ограничение максимальной цены и cost_tier для OpenRouter в режиме «Авто»
+      if (d.provider === "openrouter") {
+        const rawMaxPrice = Number(url.searchParams.get("max_price"));
+        if (Number.isFinite(rawMaxPrice) && rawMaxPrice > 0) {
+          const prevProv = (parsed.provider && typeof parsed.provider === "object" && !Array.isArray(parsed.provider)) ? parsed.provider : {};
+          parsed.provider = Object.assign({}, prevProv, {
+            max_price: { prompt: rawMaxPrice, completion: rawMaxPrice }
+          });
+          changed = true;
+        }
+        const effModel = String(parsed.model || model || "").trim().toLowerCase();
+        if (effModel === "openrouter/auto" && !parsed.cost_tier) {
+          parsed.cost_tier = "low";
+          changed = true;
+        }
+      }
       if (changed) bodyBuf = encoder.encode(JSON.stringify(parsed)).buffer;
     }
 

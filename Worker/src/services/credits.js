@@ -555,3 +555,38 @@ export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier
     await releaseHold(env, userId, hold);
   }
 }
+
+/* Атомарное списание фиксированного числа кредитов (веб-поиск, генерация изображений).
+   Для админа и тарифа «Бесконечность» баланс не уменьшается. */
+export async function chargeFixedCredits(env, userId, managedData, amount, metaObj, isAdmin = false) {
+  const cost = Math.max(0, Math.round(Number(amount) || 0));
+  if (isAdmin || cost <= 0) {
+    return { ok: true, charged: 0, unlimited: true };
+  }
+  const cr = await getUserCredits(env, userId, managedData, false);
+  const now = Date.now();
+  if (cr.unlimited) {
+    await env.DB.prepare(
+      "UPDATE user_balances SET total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
+    ).bind(cost, now, userId).run();
+    await env.DB.prepare(
+      "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, -1, ?, ?)"
+    ).bind(crypto.randomUUID(), userId, -cost, JSON.stringify(Object.assign({}, metaObj || {}, { unlimited: true })), now).run();
+    return { ok: true, charged: cost, unlimited: true, balance: -1 };
+  }
+  if (cr.free_active || cr.available < cost) {
+    return { ok: false, insufficient: true, balance: cr.balance, available: cr.available, needed: cost };
+  }
+  const upd = await env.DB.prepare(
+    "UPDATE user_balances SET balance = balance - ?, total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ? AND (balance - reserved) >= ?"
+  ).bind(cost, cost, now, userId, cost).run();
+  if (!upd.meta || !upd.meta.changes) {
+    return { ok: false, insufficient: true, balance: cr.balance, available: cr.available, needed: cost };
+  }
+  const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
+  const balAfter = row ? Math.max(0, Number(row.balance) || 0) : 0;
+  await env.DB.prepare(
+    "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, ?, ?, ?)"
+  ).bind(crypto.randomUUID(), userId, -cost, balAfter, JSON.stringify(metaObj || {}), now).run();
+  return { ok: true, charged: cost, unlimited: false, balance: balAfter };
+}

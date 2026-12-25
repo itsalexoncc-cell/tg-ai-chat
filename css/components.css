@@ -738,3 +738,27 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .sr-row{display:flex;flex-direction:column;gap:5px}
 .sr-row label{font-size:12px;font-weight:600;color:var(--muted);margin:0}
 .sr-row select{width:100%;height:40px;padding:0 12px;border:0;border-radius:14px;background:var(--deb-bg);box-shadow:var(--deb-sh);color:var(--text);font-size:13.5px;outline:none;appearance:auto}
+
+/* Панель быстрых инструментов над окном ввода: серый текст с пиктограммой */
+.chat-tools{display:flex;align-items:center;gap:6px;padding:0 4px 7px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.chat-tools::-webkit-scrollbar{display:none}
+.ct-btn{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;height:28px;padding:0 10px;border:0;border-radius:999px;background:transparent;color:var(--muted);font-size:12.5px;font-weight:500;letter-spacing:.01em;transition:background .16s ease,color .16s ease,transform .12s ease}
+.ct-btn svg{flex:0 0 auto;opacity:.82}
+.ct-btn:active{transform:scale(.96)}
+.ct-btn.on{background:rgba(59,130,246,.16);color:#60a5fa}
+.ct-btn.on svg{opacity:1}
+:root[data-theme="light"] .ct-btn.on{background:rgba(37,99,235,.12);color:#1d4ed8}
+
+/* Кнопки выбора формата для сгенерированного документа (.docx / .pdf / .txt / .pages) */
+.doc-fmts{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:6px}
+.doc-fmts-lbl{font-size:11.5px;color:var(--muted);margin-right:2px}
+.doc-fmt-btn{height:26px;padding:0 9px;border:0;border-radius:999px;background:var(--flt-btn);box-shadow:var(--flt-sh-sm);color:var(--muted);font-size:11.5px;font-weight:600;transition:transform .12s ease,color .16s ease}
+.doc-fmt-btn:active{transform:scale(.95);color:var(--text)}
+
+/* Поле «Макс. цена в Авто» в карточке слота (админка «Коэффициенты») */
+.cf-maxp-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--sep,rgba(148,163,184,.16))}
+.cf-maxp-lbl{min-width:0;flex:1}
+.cf-maxp-lbl b{display:block;font-size:12.5px;font-weight:600;color:var(--text)}
+.cf-maxp-lbl small{display:block;font-size:11px;color:var(--muted);margin-top:1px}
+.cf-maxp-in{width:92px;flex:0 0 92px;height:36px;padding:0 10px;border:0;border-radius:12px;background:var(--deb-bg);box-shadow:var(--deb-sh);color:var(--text);font-size:13.5px;font-weight:600;text-align:right;outline:none}
+

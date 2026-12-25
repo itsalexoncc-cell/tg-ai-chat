@@ -1,15 +1,16 @@
 import { ALLOWED_ORIGIN, CORS_METHODS } from "../config/constants.js";
-import { getProviderSecret, hasProviderSecret } from "../config/secrets.js";
+import { getProviderSecret } from "../config/secrets.js";
 import { authUser } from "../core/auth.js";
 import { decryptKey } from "../core/crypto.js";
 import { decoder, logErr, readJson, readLimited, response } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
-import { getCoefficientsConfig } from "../services/catalog.js";
-import { getUserCredits, normTierId } from "../services/credits.js";
+import { getCoefficientsConfig, listCatalogModels } from "../services/catalog.js";
+import { chargeFixedCredits, getUserCredits, normTierId } from "../services/credits.js";
 import { runPreflightGuardrails } from "../services/guardrails.js";
 import { loadManaged } from "../services/managed.js";
-import { checkProFeatureAccess, decideSystemRoute } from "../services/routing.js";
+import { checkProFeatureAccess, decideSystemRoute, pickModelForSlot } from "../services/routing.js";
+import { SEARCH_PROVIDERS, runWebSearchGateway } from "../services/search.js";
 
 const STT_MAX_BODY = 10 * 1024 * 1024;
 const TTS_MAX_BODY = 65536;
@@ -24,6 +25,62 @@ function b64ToUint8(b64) {
 
 function cleanSttText(raw) {
   return String(raw || "").replace(/<\|[^|<>]{1,64}\|>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function parseDataUrl(u) {
+  const m = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(u || "").trim());
+  return m ? { mime: m[1].toLowerCase(), b64: m[2] } : null;
+}
+
+function extractGeneratedImages(provider, j) {
+  const images = [];
+  const texts = [];
+  if (!j || typeof j !== "object") return { images, text: "" };
+
+  if (provider === "openrouter") {
+    const msg = j.choices && j.choices[0] && j.choices[0].message;
+    if (msg) {
+      if (Array.isArray(msg.images)) {
+        for (const im of msg.images) {
+          const u = (im && im.image_url && im.image_url.url) || (im && im.url) || "";
+          const parsed = parseDataUrl(u);
+          if (parsed) images.push(parsed);
+        }
+      }
+      if (typeof msg.content === "string" && msg.content.trim()) {
+        const parsed = parseDataUrl(msg.content.trim());
+        if (parsed) images.push(parsed);
+        else texts.push(msg.content.trim());
+      } else if (Array.isArray(msg.content)) {
+        for (const p of msg.content) {
+          if (!p) continue;
+          if (p.type === "text" && p.text) texts.push(String(p.text));
+          const u = (p.image_url && p.image_url.url) || p.url || "";
+          const parsed = parseDataUrl(u);
+          if (parsed) images.push(parsed);
+        }
+      }
+    }
+  } else if (provider === "gemini") {
+    const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+    for (const p of parts) {
+      if (!p) continue;
+      if (p.text) texts.push(String(p.text));
+      const inl = p.inlineData || p.inline_data;
+      if (inl && inl.data) {
+        images.push({ mime: String(inl.mimeType || inl.mime_type || "image/png"), b64: String(inl.data) });
+      }
+    }
+  } else if (provider === "openai") {
+    const arr = Array.isArray(j.data) ? j.data : [];
+    for (const item of arr) {
+      if (item && item.b64_json) {
+        images.push({ mime: "image/png", b64: String(item.b64_json) });
+      }
+      if (item && item.revised_prompt) texts.push(String(item.revised_prompt));
+    }
+  }
+  return { images, text: texts.join("\n").trim() };
 }
 
 async function loadUserByokKey(env, userId, provider, inlineKey) {
@@ -59,6 +116,123 @@ export async function handleRouting(request, env, url) {
         return response({ error: res.error, code: res.code }, res.status || 400);
       }
       return response(res);
+    }
+
+    /* ---------- POST /search/web — единый системный поисковый шлюз (Pro / Ultra / Infinity / Admin) ---------- */
+    if (p === "/search/web") {
+      const body = await readJson(request);
+      if (!body) return response({ error: "Некорректный формат запроса" }, 400);
+      const query = typeof body.query === "string" ? body.query.trim().slice(0, 500) : "";
+      if (!query) return response({ error: "Введите поисковый запрос", code: "bad_request" }, 400);
+
+      const managed = a.isAdmin ? null : await loadManaged(env, a.userId);
+      const credits = await getUserCredits(env, a.userId, managed, a.isAdmin);
+      const tier = a.isAdmin ? "infinity" : normTierId(credits && credits.tier, "basic");
+      const access = checkProFeatureAccess({ isAdmin: a.isAdmin, hasManaged: !!managed, tier, intent: "web_search" });
+      if (!access.allowed) {
+        return response({ error: access.message, code: access.code, required_tiers: access.required_tiers || ["pro", "ultra"] }, 403);
+      }
+
+      if (!a.isAdmin && await rateLimited(env, "search:" + a.userId)) {
+        return response({ error: "Слишком много поисковых запросов. Подождите немного.", code: "rate" }, 429);
+      }
+
+      const cfg = await getCoefficientsConfig(env);
+      const guard = runPreflightGuardrails(query, cfg.guardrails);
+      if (!guard.allowed) {
+        return response({ error: guard.reason, code: guard.code }, 400);
+      }
+
+      const searchCfg = cfg.search || {};
+      const cost = Math.max(1, Math.round((Number(searchCfg.base_credits) || 400) * (Number(searchCfg.multiplier) || 1)));
+      if (!a.isAdmin && !credits.unlimited && (credits.free_active || credits.available < cost)) {
+        return response({
+          error: "Недостаточно VEYRA Credits для веб-поиска (требуется " + cost + " кр.).",
+          code: "no_credits",
+          balance: credits.balance
+        }, 402);
+      }
+
+      const keys = {};
+      for (const sp of SEARCH_PROVIDERS) {
+        const k = getProviderSecret(env, sp);
+        if (k) keys[sp] = k;
+      }
+
+      const res = await runWebSearchGateway({
+        query,
+        keys,
+        mode: searchCfg.mode || "auto",
+        provider: searchCfg.provider || "auto",
+        fallback: searchCfg.fallback || "",
+        maxResults: searchCfg.max_results || 6,
+        maxTokens: searchCfg.max_tokens || 2400
+      });
+      if (!res.ok) {
+        return response({ error: res.error, code: res.code }, res.status || 502);
+      }
+
+      const billed = await chargeFixedCredits(env, a.userId, managed, cost, {
+        kind: "web_search",
+        provider: res.provider,
+        model: "Веб-поиск (" + res.provider + ")",
+        results: res.results.length
+      }, a.isAdmin);
+      if (!billed.ok) {
+        return response({ error: "Недостаточно VEYRA Credits на балансе.", code: "no_credits", balance: billed.balance }, 402);
+      }
+
+      return response({
+        ok: true,
+        provider: res.provider,
+        query: res.query,
+        results: res.results,
+        context_text: res.context_text,
+        credits_charged: billed.charged || 0
+      });
+    }
+
+    /* ---------- POST /byok/search — BYOK поисковый шлюз ТОЛЬКО на личных ключах пользователя (без списания баланса админа) ---------- */
+    if (p === "/byok/search") {
+      const body = await readJson(request);
+      if (!body) return response({ error: "Некорректный формат запроса" }, 400);
+      const query = typeof body.query === "string" ? body.query.trim().slice(0, 500) : "";
+      if (!query) return response({ error: "Введите поисковый запрос", code: "bad_request" }, 400);
+
+      const inlineKeys = (body.keys && typeof body.keys === "object") ? body.keys : {};
+      const keys = {};
+      for (const sp of SEARCH_PROVIDERS) {
+        const k = await loadUserByokKey(env, a.userId, sp, inlineKeys[sp]);
+        if (k) keys[sp] = k;
+      }
+      if (!Object.keys(keys).length) {
+        return response({
+          error: "Добавьте ключ Exa, Tavily, Brave или Serper в Профиле (раздел «Настройка API») либо подключите тариф Pro / Ultra.",
+          code: "search_not_configured"
+        }, 403);
+      }
+
+      const maxResults = Math.max(1, Math.min(10, Math.round(Number(body.max_results) || 6)));
+      const maxTokens = Math.max(400, Math.min(8000, Math.round(Number(body.max_tokens) || 2400)));
+      const res = await runWebSearchGateway({
+        query,
+        keys,
+        mode: "auto",
+        provider: typeof body.provider === "string" ? body.provider : "auto",
+        fallback: "",
+        maxResults,
+        maxTokens
+      });
+      if (!res.ok) {
+        return response({ error: res.error, code: res.code }, res.status || 502);
+      }
+      return response({
+        ok: true,
+        provider: res.provider,
+        query: res.query,
+        results: res.results,
+        context_text: res.context_text
+      });
     }
 
     /* ---------- POST /byok/voice/stt — готовый BYOK-адаптер STT (Deepgram) на личном ключе пользователя ---------- */
@@ -173,10 +347,23 @@ export async function handleRouting(request, env, url) {
         return response({ error: "Слишком много запросов генерации изображений. Подождите немного.", code: "rate" }, 429);
       }
 
-      const cfg = await getCoefficientsConfig(env);
+      const [cfg, catModels] = await Promise.all([
+        getCoefficientsConfig(env),
+        listCatalogModels(env)
+      ]);
       const guard = runPreflightGuardrails(prompt, cfg.guardrails);
       if (!guard.allowed) {
         return response({ error: guard.reason, code: guard.code }, 400);
+      }
+
+      const imgBill = cfg.image_billing || {};
+      const imgCost = Math.max(1, Math.round((Number(imgBill.base_credits) || 2500) * (Number(imgBill.multiplier) || 1)));
+      if (!a.isAdmin && !credits.unlimited && (credits.free_active || credits.available < imgCost)) {
+        return response({
+          error: "Недостаточно VEYRA Credits для генерации изображения (требуется " + imgCost + " кр.).",
+          code: "no_credits",
+          balance: credits.balance
+        }, 402);
       }
 
       const orKey = getProviderSecret(env, "openrouter");
@@ -186,28 +373,42 @@ export async function handleRouting(request, env, url) {
         return response({ error: "На сервере не настроен провайдер генерации изображений", code: "not_configured" }, 503);
       }
 
-      const sl = (cfg.slots && cfg.slots.image) || { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-image" };
-      const reqModel = (sl.mode === "manual" && sl.model && sl.model !== "auto") ? sl.model : (sl.fallback || "google/gemini-2.5-flash-image");
+      const picked = pickModelForSlot(env, cfg, catModels, "image", tier);
+      if (picked && picked.error) {
+        return response({ error: picked.error, code: picked.code || "no_model_within_price_limit" }, 400);
+      }
+      const reqProv = (picked && picked.provider) || (orKey ? "openrouter" : (gemKey ? "gemini" : "openai"));
+      const reqModel = (picked && picked.model) || "google/gemini-2.5-flash-image";
+      const maxPrice = picked && picked.max_price != null ? picked.max_price : null;
 
-      if (orKey && (reqModel.includes("/") || (!gemKey && !oaiKey))) {
+      let usedProv = "";
+      let usedModel = "";
+      let rawJson = null;
+
+      if (orKey && (reqProv === "openrouter" || reqModel.includes("/") || (!gemKey && !oaiKey))) {
+        usedProv = "openrouter";
+        usedModel = reqModel.includes("/") ? reqModel : "google/gemini-2.5-flash-image";
         const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
         if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
+        const orBody = {
+          model: usedModel,
+          modalities: ["image", "text"],
+          messages: [{ role: "user", content: prompt }]
+        };
+        if (maxPrice != null && maxPrice > 0) {
+          orBody.provider = { max_price: { prompt: maxPrice, completion: maxPrice } };
+        }
         const up = await fetch("https://openrouter.ai/api/v1/chat/completions", {
           method: "POST",
           headers,
-          body: JSON.stringify({
-            model: reqModel.includes("/") ? reqModel : "google/gemini-2.5-flash-image",
-            modalities: ["image", "text"],
-            messages: [{ role: "user", content: prompt }]
-          })
+          body: JSON.stringify(orBody)
         });
         if (!up.ok) return response({ error: "Ошибка генерации изображения (" + up.status + ")", code: "upstream" }, up.status);
-        const j = await up.json();
-        return response({ ok: true, provider: "openrouter", model: reqModel, raw: j });
-      }
-      if (gemKey && (/^gemini/i.test(reqModel) || !oaiKey)) {
-        const gm = /^gemini/i.test(reqModel) ? reqModel : "gemini-2.5-flash-image";
-        const up = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(gm) + ":generateContent", {
+        rawJson = await up.json();
+      } else if (gemKey && (reqProv === "gemini" || /^gemini/i.test(reqModel) || !oaiKey)) {
+        usedProv = "gemini";
+        usedModel = /^gemini/i.test(reqModel) ? reqModel : "gemini-2.5-flash-image";
+        const up = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(usedModel) + ":generateContent", {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": gemKey },
           body: JSON.stringify({
@@ -216,21 +417,39 @@ export async function handleRouting(request, env, url) {
           })
         });
         if (!up.ok) return response({ error: "Ошибка генерации изображения (" + up.status + ")", code: "upstream" }, up.status);
-        const j = await up.json();
-        return response({ ok: true, provider: "gemini", model: gm, raw: j });
-      }
-      if (oaiKey) {
-        const om = /^gpt-image|dall-e/i.test(reqModel) ? reqModel : "gpt-image-1";
+        rawJson = await up.json();
+      } else if (oaiKey) {
+        usedProv = "openai";
+        usedModel = /^gpt-image|dall-e/i.test(reqModel) ? reqModel : "gpt-image-1";
         const up = await fetch("https://api.openai.com/v1/images/generations", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + oaiKey },
-          body: JSON.stringify({ model: om, prompt, n: 1, size: "1024x1024" })
+          body: JSON.stringify({ model: usedModel, prompt, n: 1, size: "1024x1024" })
         });
         if (!up.ok) return response({ error: "Ошибка генерации изображения (" + up.status + ")", code: "upstream" }, up.status);
-        const j = await up.json();
-        return response({ ok: true, provider: "openai", model: om, raw: j });
+        rawJson = await up.json();
+      } else {
+        return response({ error: "Провайдер изображений недоступен", code: "not_configured" }, 503);
       }
-      return response({ error: "Провайдер изображений недоступен", code: "not_configured" }, 503);
+
+      const extracted = extractGeneratedImages(usedProv, rawJson);
+      const billed = await chargeFixedCredits(env, a.userId, managed, imgCost, {
+        kind: "image_generation",
+        provider: usedProv,
+        model: usedModel
+      }, a.isAdmin);
+      if (!billed.ok) {
+        return response({ error: "Недостаточно VEYRA Credits на балансе.", code: "no_credits", balance: billed.balance }, 402);
+      }
+
+      return response({
+        ok: true,
+        provider: usedProv,
+        model: usedModel,
+        images: extracted.images,
+        text: extracted.text,
+        credits_charged: billed.charged || 0
+      });
     }
 
     return response({ error: "Not found" }, 404);

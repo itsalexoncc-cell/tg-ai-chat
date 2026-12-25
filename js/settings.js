@@ -451,13 +451,20 @@ function pvBodyHtml(p){
   if(isAdminServerProv(p.id)){
     return '<div class="pvb">'+capsH+
       '<div class="adm-sec-pill"><i></i><span>Используется секрет Cloudflare Worker · ключ не хранится в браузере</span></div>'+
-      (p.audioOnly?'<p class="hint" style="margin:6px 0 0">Голосовые маршруты STT (Nova-3) и TTS (Flux) подключены через секрет сервера.</p>':modelsHtml(p))+
+      (p.audioOnly?'<p class="hint" style="margin:6px 0 0">Голосовые маршруты STT (Nova-3) и TTS (Flux) подключены через секрет сервера.</p>'
+        :(p.searchOnly?'<p class="hint" style="margin:6px 0 0">Поисковый шлюз подключён через секрет сервера.</p>':modelsHtml(p)))+
       '<div class="btns"><button class="btn ghost sm" data-act="resetu">Сбросить счётчик</button></div></div>';
   }
   if(p.audioOnly){
     return '<div class="pvb">'+capsH+
       '<label>API ключ</label><div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="dg_…"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div>'+
       '<p class="hint" style="margin:8px 0 0">Просто вставьте API-ключ — распознавание речи (Nova-3) и озвучка (Flux) подключатся автоматически без настройки URL и параметров.</p>'+
+      '<div class="btns"><button class="btn dan sm" data-act="clearkey" aria-label="Очистить ключ" style="margin-left:auto;padding:0;width:36px;height:36px;display:grid;place-items:center">'+ic('trash',18)+'</button></div></div>';
+  }
+  if(p.searchOnly){
+    return '<div class="pvb">'+capsH+
+      '<label>API ключ</label><div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="Вставьте API-ключ…"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div>'+
+      '<p class="hint" style="margin:8px 0 0">Просто вставьте API-ключ — поиск в сети заработает автоматически без настройки URL. При нескольких ключах шлюз сам перебирает их по доступности.</p>'+
       '<div class="btns"><button class="btn dan sm" data-act="clearkey" aria-label="Очистить ключ" style="margin-left:auto;padding:0;width:36px;height:36px;display:grid;place-items:center">'+ic('trash',18)+'</button></div></div>';
   }
   return '<div class="pvb">'+capsH+

@@ -69,73 +69,23 @@ function clearWebCaps(pid){
   }
   syncWebBtn();
 }
-function webSpec(pid,model){
-  if(!pid||!model)return null;
-  const p=provOf(pid),c=S.providers[pid]||{},mg=pid==='managed',id=String(model).toLowerCase(),base=String(c.base||'').toLowerCase();
-  if(p.type==='gemini'){
-    if(/gemma|embedding|aqa|imagen|image|tts|audio|veo|learnlm|gemini-1\./i.test(id))return null;
-    return {mode:'gemini',tier:'opt'};
-  }
-  if(p.id==='groq'){
-    if(/compound/i.test(id))return {mode:'native',tier:'native'};
-    if(/gpt-oss-(20b|120b|safeguard-20b)/i.test(id))return {mode:'groq-browser',tier:'opt'};
-    return null;
-  }
-  if(p.id==='openrouter'||/openrouter\.ai/.test(base)){
-    if(/embedding|moderation/i.test(id))return null;
-    if(/:online$/i.test(id)||/^perplexity\/sonar/i.test(id))return {mode:'native',tier:'native'};
-    return {mode:'openrouter',tier:'opt'};
-  }
-  if(/perplexity\.ai/.test(base)||/(^|\/)sonar/i.test(id))return {mode:'native',tier:'native'};
-  if(p.type==='anthropic'){
-    if(/claude-(2|instant)/i.test(id))return null;
-    return {mode:'anthropic',tier:'opt'};
-  }
-  if(p.id==='xai'){
-    if(/image|imagine|video/i.test(id))return null;
-    return {mode:'responses',tier:'opt'};
-  }
-  if(p.id==='openai'){
-    if(/search/i.test(id))return {mode:'oai-search',tier:'opt'};
-    if((mg||!base||/api\.openai\.com/.test(base))&&!/^(dall-e|whisper|tts|text-embedding|moderation|gpt-image|sora)/i.test(id))return {mode:'responses',tier:'opt'};
-    return null;
-  }
-  if(p.id==='deepseek'){
-    if(/embedding|coder/i.test(id))return null;
-    return {mode:'deepseek',tier:'opt'};
-  }
-  if(p.id==='mistral'){
-    if(/embed|moderation|ocr|voxtral|codestral-mamba/i.test(id))return null;
-    return {mode:'mistral-conv',tier:'opt'};
-  }
-  if(p.custom){
-    if(/embedding|whisper|tts|dall-e|moderation|imagen|veo/i.test(id))return null;
-    if(/api\.deepseek\.com/.test(base))return {mode:'deepseek',tier:'opt'};
-    if(/api\.x\.ai/.test(base))return {mode:'responses',tier:'opt'};
-    if(/api\.mistral\.ai/.test(base))return {mode:'mistral-conv',tier:'opt'};
-    if(/api\.groq\.com/.test(base))return /compound/i.test(id)?{mode:'native',tier:'native'}:{mode:'groq-browser',tier:'opt'};
-    if(/api\.openai\.com/.test(base))return /search/i.test(id)?{mode:'oai-search',tier:'opt'}:{mode:'responses',tier:'opt'};
-    return {mode:'oai-search',tier:'opt'};
-  }
-  return null;
-}
-function isWebOn(pid,model){
-  const ws=webSpec(pid,model);
-  if(!ws)return false;
-  if(ws.tier==='native')return true;
-  return !!(S.webOn&&S.webOn[capKey(pid,model)]);
-}
-function setWebOn(pid,model,on){
-  if(!S.webOn||typeof S.webOn!=='object')S.webOn={};
-  const k=capKey(pid,model);
-  if(on)S.webOn[k]=true;
-  else delete S.webOn[k];
-  save();
-}
+/* Встроенные платные search-инструменты отдельных AI-провайдеров отключены:
+   весь веб-поиск работает через единый поисковый шлюз Worker (Exa / Tavily / Brave / Serper). */
+let activeTool='';   // '' | 'doc' | 'img' | 'web'
+function webSpec(){return null}
+function isWebOn(){return activeTool==='web'}
+function setWebOn(){}
 function syncWebBtn(){
   const el=$('#inp');if(!el)return;
-  const pm=cur&&cur.model?splitM(cur.model):['',''];
-  el.placeholder=isWebOn(pm[0],pm[1])?'Спроси — найду в интернете…':'Спроси что угодно…';
+  if(activeTool==='doc')el.placeholder='Опишите документ (заявление, договор, .docx / .pdf)…';
+  else if(activeTool==='img')el.placeholder='Опишите изображение для генерации…';
+  else if(activeTool==='web')el.placeholder='Спроси — найду в интернете…';
+  else el.placeholder='Спроси что угодно…';
+  document.querySelectorAll('#chatTools .ct-btn').forEach(b=>{
+    const on=b.dataset.tool===activeTool;
+    b.classList.toggle('on',on);
+    b.setAttribute('aria-pressed',String(on));
+  });
 }
 function addSource(g,url,title){
   if(!url||typeof url!=='string'||!/^https?:\/\//i.test(url))return;
@@ -357,6 +307,8 @@ let G=null;   // текущая генерация
 
 function statusHtml(g){
   if(g&&g.status==='converting')return '<div class="gstat"><span class="gstat-ic no-spin">'+ic('file',16)+'</span><span>Конвертирую файл в текст</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
+  if(g&&g.status==='docgen')return '<div class="gstat"><span class="gstat-ic no-spin">'+ic('file',16)+'</span><span>Создаю документ</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
+  if(g&&g.status==='imggen')return '<div class="gstat"><span class="gstat-ic no-spin">'+ic('img',16)+'</span><span>Генерирую изображение</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='retrying')return '<div class="gstat"><span>Переподключаюсь</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='searching')return '<div class="gstat"><span class="gstat-ic">'+ic('lang',16)+'</span><span>Ищу в интернете</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='thinking')return '<div class="gstat"><span>Думает</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
@@ -702,6 +654,22 @@ box.addEventListener('click',e=>{
   const fb=e.target.closest('[data-file]');
   if(fb){openFileSheet(fb.dataset.file,fb);return}
 
+  const df=e.target.closest('[data-docfmt]');
+  if(df&&window.DocGen){
+    const row=df.closest('.m');
+    const mi=row?+row.dataset.i:-1;
+    const m=mi>=0&&cur&&cur.messages[mi];
+    if(m&&m.docData){
+      const fmt=df.dataset.docfmt||'docx';
+      try{
+        const out=DocGen.generateDocFile(m.docData,fmt);
+        if(out&&out.blob)saveFlow(out.blob,out.name,df);
+        hap();
+      }catch(err){toast('Не удалось собрать документ в формате '+fmt.toUpperCase())}
+    }
+    return;
+  }
+
   const im=e.target.closest('img[data-att]');
   if(im){
     const row=im.closest('.m');
@@ -785,13 +753,27 @@ $('#themeSw').addEventListener('click',e=>{
 });
 (function(){
   const cards=[
-    ['book','Объясни тему','Просто о сложном','Объясни простыми словами: '],
-    ['code','Помоги с кодом','Написать или починить','Помоги с кодом: '],
     ['lang','Переведи текст','На любой язык','Переведи на английский: '],
     ['pen','Напиши текст','Письма, посты, идеи','Напиши текст: ']
   ];
   $('#sugg').innerHTML=cards.map((c,i)=>'<button class="sc" data-i="'+i+'"><span class="tile">'+ic(c[0],20)+'</span><span><b>'+c[1]+'</b><small>'+c[2]+'</small></span></button>').join('');
   $('#sugg').addEventListener('click',e=>{const b=e.target.closest('.sc');if(!b)return;inp.value=cards[+b.dataset.i][3];autosize();inp.focus();updateComposer()});
+})();
+(function(){
+  const bar=$('#chatTools');if(!bar)return;
+  const defs={doc:['file','Документ'],img:['img','Изображение'],web:['lang','Поиск в сети']};
+  bar.querySelectorAll('.ct-btn').forEach(b=>{
+    const d=defs[b.dataset.tool];
+    if(d)b.innerHTML=ic(d[0],14)+'<span>'+d[1]+'</span>';
+  });
+  bar.addEventListener('click',e=>{
+    const b=e.target.closest('.ct-btn');if(!b||busy)return;
+    const t=b.dataset.tool||'';
+    activeTool=(activeTool===t)?'':t;
+    syncWebBtn();
+    hap('light');
+    if(activeTool)inp.focus();
+  });
 })();
 const user=tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user;
 $('#pname').textContent=user?([user.first_name,user.last_name].filter(Boolean).join(' ')||user.username||'Гость'):'Гость';
@@ -911,9 +893,15 @@ function attHtml(m){
     ?'<img class="uimg" data-att="'+esc(a.id)+'" alt="'+esc(a.name)+'">':fileBtn(a)).join('')+'</div>';
 }
 function filesHtml(m){
-  if(!m.files||!m.files.length)return '';
-  return '<div class="afiles">'+m.files.map(a=>kindOf(a)==='image'
-    ?'<img class="aimg" data-att="'+esc(a.id)+'" alt="'+esc(a.name)+'">':fileBtn(a)).join('')+'</div>';
+  if((!m.files||!m.files.length)&&!m.docData)return '';
+  const items=(m.files||[]).map(a=>kindOf(a)==='image'
+    ?'<img class="aimg" data-att="'+esc(a.id)+'" alt="'+esc(a.name)+'">':fileBtn(a)).join('');
+  const fmts=m.docData
+    ?'<div class="doc-fmts"><span class="doc-fmts-lbl">Скачать как:</span>'+
+      ['docx','pdf','txt','pages'].map(f=>'<button type="button" class="doc-fmt-btn" data-docfmt="'+f+'">.'+f+'</button>').join('')+
+     '</div>'
+    :'';
+  return '<div class="afiles">'+items+fmts+'</div>';
 }
 function hydrateAtts(){
   box.querySelectorAll('img[data-att]').forEach(async im=>{
@@ -1071,15 +1059,31 @@ async function answerDownload(i,anchor){
   saveFlow(blob,base+'.'+v,anchor);
 }
 
-/* файлы, которые вернула модель (например, картинки от моделей с генерацией изображений) */
-const OUT_EXT={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif','application/pdf':'pdf','text/plain':'txt'};
+/* файлы, которые вернула модель (например, картинки или сгенерированные документы) */
+const OUT_EXT={
+  'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif',
+  'application/pdf':'pdf','text/plain':'txt','text/plain;charset=utf-8':'txt',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document':'docx',
+  'application/vnd.apple.pages':'pages'
+};
 function b64ToBlob(b64,mime){const bin=atob(b64),n=bin.length,u=new Uint8Array(n);for(let i=0;i<n;i++)u[i]=bin.charCodeAt(i);return new Blob([u],{type:mime})}
-function addOutFile(g,mime,b64){
+function addOutFile(g,mime,b64,customName){
   mime=String(mime||'application/octet-stream').toLowerCase();
-  if(!OUT_EXT[mime])return;                       // принимаем только безопасные типы: картинки, PDF, текст
+  const baseMime=mime.split(';')[0].trim();
+  const ext=OUT_EXT[mime]||OUT_EXT[baseMime];
+  if(!ext)return;
   const blob=b64ToBlob(b64,mime),id=uid(),msg=g.msg;
-  const n=(msg.files||[]).length+1,img=mime.indexOf('image/')===0;
-  const a={id:id,name:(img?'image':'file')+'-'+n+'.'+OUT_EXT[mime],type:mime,kind:img?'image':(isPdf(mime)?'pdf':'text'),size:blob.size};
+  const n=(msg.files||[]).length+1,img=baseMime.indexOf('image/')===0;
+  const a={id:id,name:customName||((img?'image':'file')+'-'+n+'.'+ext),type:mime,kind:img?'image':(isPdf(baseMime)?'pdf':'text'),size:blob.size};
+  (msg.files||(msg.files=[])).push(a);
+  g.saves.push(fileSave(id,blob));
+}
+function addOutBlob(g,blob,name,mime){
+  if(!blob)return;
+  const id=uid(),msg=g.msg;
+  const m=String(mime||blob.type||'application/octet-stream').toLowerCase();
+  const baseMime=m.split(';')[0].trim();
+  const a={id:id,name:name||'document.docx',type:m,kind:isPdf(baseMime)?'pdf':'text',size:blob.size};
   (msg.files||(msg.files=[])).push(a);
   g.saves.push(fileSave(id,blob));
 }
@@ -1116,8 +1120,10 @@ async function send(){
   if(S.chats.indexOf(cur)<0)S.chats.unshift(cur);
   cur.updated=Date.now();S.lastModel=cur.model;save();
   if(typeof syncPushChat==='function')syncPushChat(cur);
+  const chosenTool=activeTool;
+  activeTool='';syncWebBtn();
   inp.value='';autosize();errMsg='';hap();
-  generate(Object.assign({checked:true},chk));
+  generate(Object.assign({checked:true,tool:chosenTool},chk));
 }
 function est(hist){let n=sysPrompt().length;hist.forEach(m=>n+=m.content.length);return Math.ceil(n/3.5)}
 function b64(blob){
@@ -1466,35 +1472,54 @@ async function generate(opts){
   const ws=opts.noWeb||isSysAuto?null:webSpec(pid,model);
   const wm=(ws&&isWebOn(pid,model))?ws.mode:null;
   const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:activeHist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
-    status:(wm&&wm!=='native')?'searching':'',webMode:wm,webTier:(wm&&ws&&ws.tier!=='native')?'paid':'',opts:opts,kinds:[],saves:[],err:null,
-    routed:false,byokImgDirect:null,
+    status:'',webMode:null,webTier:'',opts:opts,kinds:[],saves:[],err:null,
+    routed:false,maxPrice:null,byokImgDirect:null,sysImgGen:false,docGenMode:false,docFormat:'',docBuffer:'',sysOverride:'',searchContext:'',
     pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,foldSystem:false,voiceReasoningLow:false,noVoiceFast:false,
     got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
   G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
   const signal=abort.signal;
   let base=useProxy?'':(c.base||p.base).replace(/\/+$/,'');
   let uIn=0,uOut=0,got=false,completed=false,filtered=false,W=[];
-  const push=d=>{if(g.stopped)return;msg.content+=d;paint();if(opts.onDelta){try{opts.onDelta(d)}catch(e){}}};
+  const push=d=>{
+    if(g.stopped)return;
+    if(g.docGenMode){g.docBuffer+=d;return}
+    msg.content+=d;paint();if(opts.onDelta){try{opts.onDelta(d)}catch(e){}}
+  };
   try{
     await Promise.race([configP,new Promise(r=>setTimeout(r,1500))]);
     if(signal.aborted)return;
 
-    /* ---------- Двухуровневая маршрутизация ---------- */
+    /* ---------- Двухуровневая маршрутизация и определение интентов ---------- */
     const lastText=String(lastUserMsg.content||'');
+    const explicitTool=String(opts.tool||'');
+    let wantImg=explicitTool==='img';
+    let wantDoc=explicitTool==='doc';
+    let wantWeb=explicitTool==='web';
+    const hasProAccess=()=>{
+      if(!useProxy)return true;
+      if(isAdmin)return true;
+      const t=typeof getActiveTier==='function'?getActiveTier():'basic';
+      return t==='pro'||t==='ultra'||t==='infinity';
+    };
+    const promptProGate=async(title,text)=>{
+      const a=await notice({icon:'lock',title:title,text:text,
+        actions:[{id:'topup',label:'Перейти на Pro / Ultra',kind:'pri'},{id:'settings',label:'Подключить свой API'},{id:'textonly',label:'Ответить текстом',kind:'ghost'}],
+        dismiss:'cancel',keepActions:true});
+      if(a==='topup'){g.cancelled=true;setTimeout(openWallet,60);return 'stop'}
+      if(a==='settings'){g.cancelled=true;setTimeout(openSettings,60);return 'stop'}
+      if(a!=='textonly'){g.cancelled=true;return 'stop'}
+      return 'textonly';
+    };
+
     if(isSysAuto){
       // Уровень 1: Системная маршрутизация Decisions (ТОЛЬКО подписка / админ)
       const dec=await cloudJson('POST','/route/decide',{text:lastText});
       if(signal.aborted)return;
-      const blocked=Array.isArray(dec.blocked_intents)?dec.blocked_intents:[];
-      const imgBlocked=blocked.find(x=>x&&x.intent==='generate_image');
-      if(imgBlocked&&!opts.allowTextFallback){
-        const a=await notice({icon:'lock',title:'Генерация изображений — на Pro / Ultra',
-          text:imgBlocked.message||'Генерация изображений на системных ключах доступна на тарифах Pro и Ultra.',
-          actions:[{id:'topup',label:'Перейти на Pro / Ultra',kind:'pri'},{id:'settings',label:'Подключить свой API'},{id:'textonly',label:'Ответить текстом',kind:'ghost'}],
-          dismiss:'cancel',keepActions:true});
-        if(a==='topup'){g.cancelled=true;setTimeout(openWallet,60);return}
-        if(a==='settings'){g.cancelled=true;setTimeout(openSettings,60);return}
-        if(a!=='textonly'){g.cancelled=true;return}
+      const decIntents=Array.isArray(dec.intents)?dec.intents:[];
+      if(!explicitTool&&!opts.allowTextFallback&&!opts.voice){
+        if(decIntents.indexOf('generate_image')>=0)wantImg=true;
+        if(decIntents.indexOf('generate_document')>=0)wantDoc=true;
+        if(decIntents.indexOf('web_search')>=0)wantWeb=true;
       }
       if(dec.route&&dec.route.model){
         const rProv=dec.route.provider||'';
@@ -1504,11 +1529,8 @@ async function generate(opts){
         caps=capsFor(rProv||'managed',model);
         g.model=model;
         g.routed=true;
+        g.maxPrice=(dec.route.max_price!=null&&Number(dec.route.max_price)>0)?Number(dec.route.max_price):null;
         msg.model=(rProv||'managed')+'|'+model;
-        if(Array.isArray(dec.intents)&&dec.intents.indexOf('web_search')>=0&&!blocked.some(x=>x.intent==='web_search')&&!opts.noWeb){
-          const rws=webSpec(rProv||'managed',model);
-          if(rws){g.webMode=rws.mode;g.webTier=rws.tier!=='native'?'paid':''}
-        }
       }else{
         const fb=avail().find(x=>x!=='managed|auto'&&(x.indexOf('managed|')===0||(isAdmin&&isAdminServerProv(splitM(x)[0]))));
         if(fb){
@@ -1522,7 +1544,43 @@ async function generate(opts){
       const br=normByokRouting(S.byokRouting);
       const dec=await classifyByokDispatcher(br.dispatcher,lastText,signal);
       if(signal.aborted)return;
-      if(dec.intents&&dec.intents.indexOf('generate_image')>=0&&!opts.allowTextFallback){
+      const decIntents=Array.isArray(dec.intents)?dec.intents:[];
+      if(!explicitTool&&!opts.allowTextFallback){
+        if(decIntents.indexOf('generate_image')>=0)wantImg=true;
+        if(decIntents.indexOf('generate_document')>=0)wantDoc=true;
+        if(decIntents.indexOf('web_search')>=0)wantWeb=true;
+      }
+      if(!wantImg){
+        const targetSpec=dec.task==='simple_chat'?br.simple:br.coding;
+        if(targetSpec){
+          const tm=splitM(targetSpec),tpid=tm[0],tmodel=tm[1];
+          if(tpid&&tmodel&&tpid!=='managed'&&!isAdminServerProv(tpid)&&isAvail(tpid)&&!PROV[tpid].audioOnly&&!PROV[tpid].searchOnly){
+            pid=tpid;model=tmodel;p=PROV[pid];c=S.providers[pid];base=(c.base||p.base).replace(/\/+$/,'');caps=capsFor(pid,model);
+            g.pid=pid;g.model=model;msg.model=pid+'|'+model;
+          }
+        }
+      }
+    }else if(!explicitTool&&!opts.allowTextFallback&&!opts.voice&&typeof clientClassifyTask==='function'){
+      // Авто-детекция интентов даже при ручном выборе конкретной модели
+      const loc=clientClassifyTask(lastText);
+      const li=Array.isArray(loc.intents)?loc.intents:[];
+      if(li.indexOf('generate_image')>=0)wantImg=true;
+      if(li.indexOf('generate_document')>=0)wantDoc=true;
+      if(li.indexOf('web_search')>=0)wantWeb=true;
+    }
+
+    /* ---------- Обработка интента: Генерация изображения ---------- */
+    if(wantImg){
+      if(useProxy){
+        if(!hasProAccess()){
+          const resGate=await promptProGate('Генерация изображений — на Pro / Ultra','Генерация изображений на системных ключах доступна на тарифах Pro, Ultra и Бесконечность.');
+          if(resGate==='stop')return;
+          wantImg=false;
+        }else{
+          g.sysImgGen=true;
+          setGenStatus(g,'imggen');
+        }
+      }else{
         const imgProvs=typeof byokImageProviders==='function'?byokImageProviders():[];
         if(!imgProvs.length){
           const a=await notice({icon:'info',title:'Нужен API-ключ для изображений или Pro / Ultra',
@@ -1532,6 +1590,7 @@ async function generate(opts){
           if(a==='settings'){g.cancelled=true;setTimeout(openSettings,60);return}
           if(a==='switch_sub'){g.cancelled=true;setTimeout(switchToSubscription,60);return}
           if(a!=='textonly'){g.cancelled=true;return}
+          wantImg=false;
         }else{
           const chosen=imgProvs[0];
           if(chosen.id==='openai'){
@@ -1542,19 +1601,65 @@ async function generate(opts){
             pid=chosen.id;model=chosen.model;p=PROV[pid];c=S.providers[pid];base=chosen.base;caps=capsFor(pid,model);
             g.pid=pid;g.model=model;msg.model=pid+'|'+model;
           }
+          setGenStatus(g,'imggen');
         }
-      }else{
-        const targetSpec=dec.task==='simple_chat'?br.simple:br.coding;
-        if(targetSpec){
-          const tm=splitM(targetSpec),tpid=tm[0],tmodel=tm[1];
-          if(tpid&&tmodel&&tpid!=='managed'&&!isAdminServerProv(tpid)&&isAvail(tpid)&&!PROV[tpid].audioOnly){
-            pid=tpid;model=tmodel;p=PROV[pid];c=S.providers[pid];base=(c.base||p.base).replace(/\/+$/,'');caps=capsFor(pid,model);
-            g.pid=pid;g.model=model;msg.model=pid+'|'+model;
-            const tws=opts.noWeb?null:webSpec(pid,model);
-            const twm=(tws&&isWebOn(pid,model))?tws.mode:null;
-            g.webMode=twm;g.webTier=(twm&&tws&&tws.tier!=='native')?'paid':'';
+      }
+    }
+
+    /* ---------- Обработка интента: Единый поисковый шлюз (Exa / Tavily / Brave / Serper) ---------- */
+    if(wantWeb&&!wantImg&&!opts.noWeb){
+      if(useProxy&&!hasProAccess()){
+        if(explicitTool==='web'){
+          const resGate=await promptProGate('Поиск в сети — на Pro / Ultra','Единый системный поиск в сети доступен на тарифах Pro, Ultra и Бесконечность.');
+          if(resGate==='stop')return;
+        }
+        wantWeb=false;
+      }else if(!useProxy){
+        const sKeys=typeof byokSearchKeys==='function'?byokSearchKeys():{};
+        if(!Object.keys(sKeys).length){
+          if(explicitTool==='web'){
+            const a=await notice({icon:'info',title:'Нужен API-ключ поиска или Pro / Ultra',
+              text:'Вставьте ключ Exa, Tavily, Brave Search или Serper в Профиле («Ручная настройка API») — поиск заработает автоматически. Либо перейдите на Pro / Ultra.',
+              actions:[{id:'settings',label:'Открыть настройки',kind:'pri'},{id:'switch_sub',label:'Перейти на подписку'},{id:'textonly',label:'Ответить без поиска',kind:'ghost'}],
+              dismiss:'cancel',keepActions:true});
+            if(a==='settings'){g.cancelled=true;setTimeout(openSettings,60);return}
+            if(a==='switch_sub'){g.cancelled=true;setTimeout(switchToSubscription,60);return}
+            if(a!=='textonly'){g.cancelled=true;return}
           }
+          wantWeb=false;
         }
+      }
+      if(wantWeb){
+        setGenStatus(g,'searching');
+        try{
+          const sr=useProxy
+            ?await cloudJson('POST','/search/web',{query:lastText})
+            :await cloudJson('POST','/byok/search',{query:lastText,keys:(typeof byokSearchKeys==='function'?byokSearchKeys():{})});
+          if(signal.aborted)return;
+          if(sr&&Array.isArray(sr.results)&&sr.results.length){
+            sr.results.forEach(item=>{if(item&&item.url)addSource(g,item.url,item.title)});
+            if(sr.context_text){
+              g.searchContext='[Актуальные результаты поиска в сети ('+(sr.provider||'web')+'):]\n'+sr.context_text+'\n\n[Инструкция: опирайся на эти факты и указывай ссылки на источники там, где это уместно.]';
+            }
+          }
+        }catch(se){
+          if(explicitTool==='web')toast((se&&se.raw)||'Не удалось выполнить поиск в сети, отвечаю без поиска');
+        }
+        setGenStatus(g,'');
+      }
+    }
+
+    /* ---------- Обработка интента: Генерация документа (.docx / .pdf / .txt / .pages) ---------- */
+    if(wantDoc&&!wantImg&&window.DocGen){
+      if(useProxy&&!hasProAccess()){
+        const resGate=await promptProGate('Генерация документов — на Pro / Ultra','Создание документов (.docx, .pdf, .txt, .pages) на системных ключах доступно на тарифах Pro, Ultra и Бесконечность.');
+        if(resGate==='stop')return;
+        wantDoc=false;
+      }else{
+        g.docGenMode=true;
+        g.docFormat=DocGen.detectDocFormat(lastText);
+        g.sysOverride=DocGen.buildDocSystemPrompt(g.docFormat);
+        setGenStatus(g,'docgen');
       }
     }
 
@@ -1627,8 +1732,28 @@ async function generate(opts){
     if(!(await prepareWire(initialPdfAsText,false)))return;
     if(signal.aborted)return;
 
+    if(g.searchContext&&W.length){
+      const lastW=W[W.length-1];
+      if(lastW&&lastW.role==='user'){
+        lastW.text=(lastW.text?(lastW.text+'\n\n'):'')+g.searchContext;
+      }
+    }
+    const effSys=()=>g.sysOverride||sysPrompt();
+
     const runProvider=async activeWm=>{
       const think=thinkFilter(push,()=>setGenStatus(g,'thinking'));
+      if(g.sysImgGen){
+        const j=await cloudJson('POST','/images/generate',{prompt:lastText.slice(0,4000)});
+        if(signal.aborted)return;
+        if(j&&j.model)msg.model=(j.provider||'managed')+'|'+j.model;
+        if(j&&Array.isArray(j.images)){
+          j.images.forEach(im=>{if(im&&im.b64)addOutFile(g,im.mime||'image/png',im.b64)});
+        }
+        if(j&&j.text)think.feed(j.text);
+        else if(!msg.files||!msg.files.length)think.feed('Не удалось получить изображение от модели. Попробуйте уточнить описание.');
+        think.end();
+        return;
+      }
       if(g.byokImgDirect){
         const res=await fetch(g.byokImgDirect.base+'/images/generations',{
           method:'POST',signal:signal,
@@ -1643,92 +1768,13 @@ async function generate(opts){
         think.end();
         return;
       }
-      if(p.type==='oai'&&activeWm==='responses'){
-        const input=W.map(m=>m.files.length
-          ?{role:m.role,content:(m.text?[{type:'input_text',text:m.text}]:[]).concat(m.files.map(f=>f.kind==='pdf'
-              ?{type:'input_file',filename:f.name||'document.pdf',file_data:'data:application/pdf;base64,'+f.data}
-              :{type:'input_image',image_url:'data:'+f.type+';base64,'+f.data}))}
-          :{role:m.role,content:m.text});
-        const body={model:model,input:input,tools:[{type:'web_search'}],stream:true};
-        if(sysPrompt())body.instructions=sysPrompt();
-        if(opts.voice&&!g.noVoiceFast&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning={effort:'low'};
-        const res=useProxy?await managedFetch('responses',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed)
-          :await fetch(base+'/responses',{method:'POST',signal:signal,
-            headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
-        if(!res.ok)throw await apiErr(res);
-        const onResp=j=>{
-          if(!j||typeof j!=='object')return;
-          if(j.type==='response.web_search_call.in_progress'||j.type==='response.web_search_call.searching'||j.type==='response.custom_tool_call.in_progress')setGenStatus(g,'searching');
-          else if(j.type==='response.reasoning_summary_text.delta'||j.type==='response.reasoning_text.delta')setGenStatus(g,'thinking');
-          else if(j.type==='response.output_text.delta'&&j.delta)think.feed(j.delta);
-          else if(j.type==='response.output_text.annotation.added'&&j.annotation&&j.annotation.url)addSource(g,j.annotation.url,j.annotation.title);
-          else if(j.type==='response.completed'&&j.response){
-            const u=j.response.usage;
-            if(u){uIn=u.input_tokens||u.prompt_tokens||0;uOut=u.output_tokens||u.completion_tokens||0;got=true}
-            (j.response.output||[]).forEach(o=>{
-              (o.content||[]).forEach(ct=>{(ct.annotations||[]).forEach(a=>{if(a&&a.url)addSource(g,a.url,a.title)})});
-            });
-          }else if(j.type==='response.failed'||j.type==='error'||j.error){
-            const er=new Error((j.error&&j.error.message)||(j.response&&j.response.error&&j.response.error.message)||pickMsg(j.error)||'Ошибка API');
-            er.raw=er.message;er.status=+(j.error&&(j.error.code||j.error.status))||0;throw er;
-          }else if(Array.isArray(j.output)){
-            j.output.forEach(o=>{(o.content||[]).forEach(ct=>{
-              if(ct&&typeof ct.text==='string')think.feed(ct.text);
-              (ct&&ct.annotations||[]).forEach(a=>{if(a&&a.url)addSource(g,a.url,a.title)});
-            })});
-            if(j.usage){uIn=j.usage.input_tokens||j.usage.prompt_tokens||0;uOut=j.usage.output_tokens||j.usage.completion_tokens||0;got=true}
-          }
-        };
-        if(/application\/json/i.test(res.headers.get('content-type')||''))onResp(await res.json());
-        else await sse(res,onResp);
-      }else if(p.type==='oai'&&activeWm==='mistral-conv'){
-        const inputs=W.map(m=>{
-          const imgs=m.files.filter(f=>f.kind==='image');
-          return imgs.length
-            ?{role:m.role,content:(m.text?[{type:'text',text:m.text}]:[]).concat(imgs.map(f=>({type:'image_url',image_url:{url:'data:'+f.type+';base64,'+f.data}})))}
-            :{role:m.role,content:m.text};
-        });
-        const body={model:model,inputs:inputs,tools:[{type:'web_search'}],store:false,stream:true};
-        if(sysPrompt())body.instructions=sysPrompt();
-        const res=useProxy?await managedFetch('conversations',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed)
-          :await fetch(base+'/conversations',{method:'POST',signal:signal,
-            headers:Object.assign({'Content-Type':'application/json','Accept':'text/event-stream'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
-        if(!res.ok)throw await apiErr(res);
-        const feedMistral=ct=>{
-          if(typeof ct==='string'){if(ct)think.feed(ct);return}
-          const arr=Array.isArray(ct)?ct:(ct&&typeof ct==='object'?[ct]:[]);
-          arr.forEach(x=>{
-            if(!x)return;
-            if(typeof x==='string'){if(x)think.feed(x)}
-            else if(x.type==='thinking')setGenStatus(g,'thinking');
-            else if(x.type==='tool_reference'&&x.url)addSource(g,x.url,x.title);
-            else if(typeof x.text==='string'&&x.text)think.feed(x.text);
-          });
-        };
-        const onMistral=j=>{
-          if(!j||typeof j!=='object')return;
-          if(j.type==='conversation.response.error'||j.type==='error'||j.error){
-            const er=new Error(j.message||pickMsg(j.error||j)||'Ошибка API');
-            er.raw=er.message;er.status=+(j.code||(j.error&&(j.error.code||j.error.status)))||0;throw er;
-          }
-          if(j.type==='tool.execution.started')setGenStatus(g,'searching');
-          else if(j.type==='message.output.delta')feedMistral(j.content);
-          else if(j.type==='conversation.response.done'){
-            if(j.usage){uIn=j.usage.prompt_tokens||0;uOut=j.usage.completion_tokens||0;got=true}
-          }else if(Array.isArray(j.outputs)){
-            j.outputs.forEach(o=>{if(o&&o.type==='message.output')feedMistral(o.content)});
-            if(j.usage){uIn=j.usage.prompt_tokens||0;uOut=j.usage.completion_tokens||0;got=true}
-          }
-        };
-        if(/application\/json/i.test(res.headers.get('content-type')||''))onMistral(await res.json());
-        else await sse(res,onMistral);
-      }else if(p.type==='oai'){
+      if(p.type==='oai'){
         const msgs=W.map(m=>m.files.length
           ?{role:m.role,content:(m.text?[{type:'text',text:m.text}]:[]).concat(m.files.map(f=>f.kind==='pdf'
               ?{type:'file',file:{filename:f.name||'document.pdf',file_data:'data:application/pdf;base64,'+f.data}}
               :{type:'image_url',image_url:{url:'data:'+f.type+';base64,'+f.data}}))}
           :{role:m.role,content:m.text});
-        const sp=sysPrompt();
+        const sp=effSys();
         let oaiMsgs=msgs;
         if(sp){
           if(g.foldSystem&&msgs.length){
@@ -1743,16 +1789,11 @@ async function generate(opts){
         const body={model:model,messages:oaiMsgs,stream:true};
         if(p.usage&&!g.noStreamUsage)body.stream_options={include_usage:true};
         if(p.id==='openrouter'&&/image/i.test(model))body.modalities=['image','text'];   // модели, которые умеют рисовать
-        if(activeWm==='openrouter')body.tools=[{type:'openrouter:web_search'}];
-        else if(activeWm==='openrouter-plugin')body.plugins=[{id:'web'}];
-        else if(activeWm==='oai-search')body.web_search_options={};
-        else if(activeWm==='deepseek')body.tools=[{type:'deepseek_web_search',name:'deepseek_web_search'},{type:'deepseek_read_url',name:'deepseek_read_url'}];
-        else if(activeWm==='groq-browser')body.tools=[{type:'browser_search'}];
         if(opts.voice&&!g.noVoiceFast){
           if(p.id==='openrouter'||/openrouter\.ai/i.test(base))body.reasoning={effort:g.voiceReasoningLow?'low':'none',exclude:true};
           else if(p.id==='openai'&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning_effort='low';
         }
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed)
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed,g.maxPrice)
           :await fetch(base+'/chat/completions',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
@@ -1765,17 +1806,12 @@ async function generate(opts){
           const ch=j.choices&&j.choices[0];
           if(ch){
             const dl=ch.delta||ch.message||{};
-            if(activeWm&&dl.tool_calls&&dl.tool_calls.length)setGenStatus(g,'searching');
             if(dl.reasoning_content||dl.reasoning)setGenStatus(g,'thinking');
             const t=Array.isArray(dl.content)?dl.content.map(x=>(x&&(!x.type||x.type==='text'||x.type==='output_text')&&x.text)||'').join(''):(typeof dl.content==='string'?dl.content:'');
             if(t)think.feed(t);
             (dl.annotations||(ch.message&&ch.message.annotations)||[]).forEach(a=>{
               const uc=a&&(a.url_citation||a);
               if(uc&&uc.url)addSource(g,uc.url,uc.title);
-            });
-            (dl.executed_tools||(ch.message&&ch.message.executed_tools)||[]).forEach(et=>{
-              const resList=et&&et.search_results&&et.search_results.results;
-              if(Array.isArray(resList))resList.forEach(sr=>{if(sr&&sr.url)addSource(g,sr.url,sr.title)});
             });
             (dl.images||[]).forEach(im=>{
               const u=im&&((im.image_url&&im.image_url.url)||im.url),mm=/^data:([^;,]+);base64,(.+)$/.exec(u||'');
@@ -1794,22 +1830,16 @@ async function generate(opts){
               :{type:'image',source:{type:'base64',media_type:f.type,data:f.data}}).concat(m.text?[{type:'text',text:m.text}]:[])}
           :{role:m.role,content:m.text});
         const body={model:model,max_tokens:Math.max(256,+S.maxTokens||4096),messages:wh,stream:true};
-        if(sysPrompt())body.system=sysPrompt();
-        if(activeWm==='anthropic')body.tools=[{type:'web_search_20250305',name:'web_search',max_uses:5}];
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
+        if(effSys())body.system=effSys();
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed,g.maxPrice):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
           headers:{'Content-Type':'application/json','x-api-key':c.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
         await sse(res,j=>{
           if(j.type==='content_block_start'&&j.content_block){
             const cb=j.content_block;
-            if(cb.type==='server_tool_use'&&cb.name==='web_search')setGenStatus(g,'searching');
-            else if(cb.type==='thinking')setGenStatus(g,'thinking');
-            else if(cb.type==='web_search_tool_result'&&Array.isArray(cb.content)){
-              cb.content.forEach(x=>{if(x&&x.url)addSource(g,x.url,x.title)});
-            }
+            if(cb.type==='thinking')setGenStatus(g,'thinking');
           }else if(j.type==='content_block_delta'&&j.delta){
             if(j.delta.type==='thinking_delta')setGenStatus(g,'thinking');
-            else if(j.delta.type==='citations_delta'&&j.delta.citation&&j.delta.citation.url)addSource(g,j.delta.citation.url,j.delta.citation.title);
             else if(j.delta.text&&(!j.delta.type||j.delta.type==='text_delta'))think.feed(j.delta.text);
           }else if(j.type==='message_start'&&j.message&&j.message.usage){uIn=(j.message.usage.input_tokens||0)+(j.message.usage.cache_read_input_tokens||0);got=true}
           else if(j.type==='message_delta'&&j.usage){uOut=j.usage.output_tokens||uOut;got=true;if(j.delta&&j.delta.stop_reason==='refusal')filtered=true}
@@ -1824,33 +1854,39 @@ async function generate(opts){
             parts:m.files.map(f=>({inline_data:{mime_type:f.type,data:f.data}})).concat(m.files.length&&!m.text?[]:[{text:m.text}])})),
           generationConfig:{maxOutputTokens:Math.max(256,+S.maxTokens||4096)}};
         if(/image/i.test(model))body.generationConfig.responseModalities=['TEXT','IMAGE'];   // модели, которые умеют рисовать
-        if(activeWm==='gemini')body.tools=[{googleSearch:{}}];
         if(opts.voice&&!g.noVoiceFast&&/gemini-2\.5|gemini-3/i.test(model)){
           body.generationConfig.thinkingConfig={thinkingBudget:/pro/i.test(model)?128:0};
         }
-        if(sysPrompt())body.systemInstruction={parts:[{text:sysPrompt()}]};
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
+        if(effSys())body.systemInstruction={parts:[{text:effSys()}]};
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed,g.maxPrice):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
           {method:'POST',signal:signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
         if(!res.ok)throw await apiErr(res);
         await sse(res,j=>{
           if(j&&j.error){const er=new Error(pickMsg(j.error)||'Ошибка API');er.raw=er.message;er.status=+(j.error.code||j.error.status)||0;throw er}
           const cand=j.candidates&&j.candidates[0],parts=cand&&cand.content&&cand.content.parts;
-          const gm=cand&&cand.groundingMetadata;
-          if(gm&&gm.webSearchQueries&&gm.webSearchQueries.length)setGenStatus(g,'searching');
           if(parts)parts.forEach(x=>{
             if(x.thought){setGenStatus(g,'thinking');return}   // «мысли» модели не показываем, но сообщаем, что она думает
             if(x.text)think.feed(x.text);
             const d=x.inlineData||x.inline_data;
             if(d&&d.data)addOutFile(g,d.mimeType||d.mime_type,d.data);
           });
-          if(gm&&Array.isArray(gm.groundingChunks)){
-            gm.groundingChunks.forEach(ch=>{if(ch&&ch.web&&ch.web.uri)addSource(g,ch.web.uri,ch.web.title)});
-          }
           if((j.promptFeedback&&j.promptFeedback.blockReason)||(cand&&/SAFETY|PROHIBITED|BLOCKLIST|SPII/.test(cand.finishReason||'')))filtered=true;
           if(j.usageMetadata){uIn=j.usageMetadata.promptTokenCount||uIn;uOut=(j.usageMetadata.candidatesTokenCount||0)+(j.usageMetadata.thoughtsTokenCount||0);got=true}
         });
       }
       think.end();
+      if(g.docGenMode&&window.DocGen&&!g.stopped){
+        const docObj=DocGen.parseDocJson(g.docBuffer,lastText,g.docFormat);
+        const built=DocGen.generateDocFile(docObj,g.docFormat);
+        if(built&&built.blob){
+          addOutBlob(g,built.blob,built.name,built.mime);
+          msg.docData=docObj;
+        }
+        const summary=docObj.summary||('Документ «'+docObj.title+'» сформирован в формате '+String(g.docFormat||'docx').toUpperCase()+'. Нажмите на файл ниже для скачивания или выберите другой формат.');
+        g.docGenMode=false;
+        msg.content=summary;
+        paint();
+      }
     };
 
     const runWithWebFallback=async()=>{
@@ -1995,17 +2031,13 @@ function openPicker(){
         '</div>';
     }
     PROVIDERS.forEach(p=>{
-      if(p.audioOnly)return;
+      if(p.audioOnly||p.searchOnly)return;
       const ms=isAvail(p.id)?getModels(p.id):[];if(!ms.length)return;
       h+='<div class="pg">'+esc(provName(p.id))+'</div>';
       ms.forEach(m=>{
-        const v=p.id+'|'+m,ws=webSpec(p.id,m),on=isWebOn(p.id,m);
-        const cls=!ws?'unavail':ws.tier==='native'?'native':(on?'on':'');
-        const ico=(!ws||(!on&&ws.tier!=='native'))?'langoff':'lang';
-        const lbl=!ws?'Модель без веб-поиска':ws.tier==='native'?'Веб-поиск встроен в модель':(on?'Выключить веб-поиск':'Включить веб-поиск');
+        const v=p.id+'|'+m;
         h+='<div class="pi pi-m'+(v===cur.model?' sel':'')+'">'+
           '<button type="button" class="pi-pick" data-m="'+esc(v)+'" aria-selected="'+(v===cur.model)+'"><span>'+esc(m)+'</span></button>'+
-          '<button type="button" class="pi-wbtn'+(cls?' '+cls:'')+'" data-mweb="'+esc(v)+'" aria-pressed="'+on+'" aria-label="'+esc(lbl)+'" title="'+esc(lbl)+'">'+ic(ico,16)+'</button>'+
         '</div>';
       });
     });
