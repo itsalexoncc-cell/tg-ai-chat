@@ -319,7 +319,7 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     const acc = { inTok: 0, outTok: 0, outChars: 0, got: false };
     try { extractUsageFromEvent(JSON.parse(rawText), meta.type, acc); } catch {}
     const settleP = settleUsage(env, {
-      userId, hold: billing.hold, unlimited: !!billing.unlimited, freeMode: !!billing.freeMode, provider: d.provider, model,
+      userId, hold: billing.hold, unlimited: !!billing.unlimited, freeMode: !!billing.freeMode, tier: billing.tier, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
       reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok", voiceTurn
     });
@@ -351,7 +351,7 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     settled = true;
     try { sseBuf += sseDec.decode(); parseSseBuf(true); } catch {}
     const p = settleUsage(env, {
-      userId, hold: billing.hold, unlimited: !!billing.unlimited, freeMode: !!billing.freeMode, provider: d.provider, model,
+      userId, hold: billing.hold, unlimited: !!billing.unlimited, freeMode: !!billing.freeMode, tier: billing.tier, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
       reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok", voiceTurn
     });

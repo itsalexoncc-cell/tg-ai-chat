@@ -31,28 +31,26 @@ const DEFAULT_CFG = {
   multiplier: 1,
   tts_model: "auto",
   stt_model: "auto",
+  stt_fallback: "whisper-large-v3-turbo",
+  tts_fallback: "fish-audio/s3-pro:free",
   voice_id: DEFAULT_FISH_VOICE,
   dg_voice: DEFAULT_DG_VOICE
 };
 
-const ALLOWED_TTS = new Set([
-  "auto",
-  "deepgram:flux",
-  "fish-audio/s3-pro:free",
-  "fish-audio/s3-pro",
-  "fish-audio/s2.1-pro-free:free",
-  "fish-audio/s2.1-pro"
-]);
-const ALLOWED_STT = new Set([
-  "auto",
-  "deepgram:nova-3",
-  "whisper-large-v3-turbo",
-  "whisper-large-v3",
-  "fish-audio/transcribe-2-pro:free",
-  "fish-audio/transcribe-2-pro"
-]);
+const VALID_VOICE_MODEL_RE = /^[a-zA-Z0-9._:/-]{2,140}$/;
 
 let _vCfgCache = { ts: 0, val: null };
+
+export function invalidateVoiceCache() {
+  _vCfgCache = { ts: 0, val: null };
+}
+
+function normVoiceModelId(raw, fallback) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  if (!s) return fallback;
+  if (s === "auto") return "auto";
+  return VALID_VOICE_MODEL_RE.test(s) ? s : fallback;
+}
 
 function normVoiceCfg(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
@@ -60,8 +58,10 @@ function normVoiceCfg(raw) {
     const n = Number(v);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
   };
-  const ttsM = typeof o.tts_model === "string" && ALLOWED_TTS.has(o.tts_model.trim()) ? o.tts_model.trim() : DEFAULT_CFG.tts_model;
-  const sttM = typeof o.stt_model === "string" && ALLOWED_STT.has(o.stt_model.trim()) ? o.stt_model.trim() : DEFAULT_CFG.stt_model;
+  const ttsM = normVoiceModelId(o.tts_model, DEFAULT_CFG.tts_model);
+  const sttM = normVoiceModelId(o.stt_model, DEFAULT_CFG.stt_model);
+  const sttFb = normVoiceModelId(o.stt_fallback, DEFAULT_CFG.stt_fallback);
+  const ttsFb = normVoiceModelId(o.tts_fallback, DEFAULT_CFG.tts_fallback);
   const rawVid = typeof o.voice_id === "string" ? o.voice_id.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) : DEFAULT_FISH_VOICE;
   const rawDgV = typeof o.dg_voice === "string" ? o.dg_voice.trim() : DEFAULT_DG_VOICE;
   const dgVoice = /^flux-[a-z0-9-]{2,48}$/i.test(rawDgV) ? rawDgV.toLowerCase() : DEFAULT_DG_VOICE;
@@ -72,6 +72,8 @@ function normVoiceCfg(raw) {
     multiplier: Math.round(num(o.multiplier, DEFAULT_CFG.multiplier, 0, 100) * 100) / 100,
     tts_model: ttsM,
     stt_model: sttM,
+    stt_fallback: sttFb === "auto" ? "" : sttFb,
+    tts_fallback: ttsFb === "auto" ? "" : ttsFb,
     voice_id: rawVid,
     dg_voice: dgVoice
   };
@@ -95,12 +97,12 @@ export async function getVoicePublicStatus(env, isAdmin = false) {
   const hasGroq = hasProviderSecret(env, "groq");
   const hasOr = hasProviderSecret(env, "openrouter");
   const effEnabled = cfg.enabled || !!isAdmin;
-  const sttLabel = (cfg.stt_model === "deepgram:nova-3" || (cfg.stt_model === "auto" && hasDg))
+  const sttLabel = (cfg.stt_model.startsWith("deepgram:") || (cfg.stt_model === "auto" && hasDg))
     ? "Deepgram Nova-3"
-    : (hasGroq ? "Groq Whisper" : (hasOr ? "Transcribe 2 Pro" : ""));
-  const ttsLabel = (cfg.tts_model === "deepgram:flux" || (cfg.tts_model === "auto" && hasDg))
+    : (cfg.stt_model !== "auto" ? cfg.stt_model : (hasGroq ? "Groq Whisper" : (hasOr ? "Transcribe 2 Pro" : "")));
+  const ttsLabel = (cfg.tts_model.startsWith("deepgram:") || (cfg.tts_model === "auto" && hasDg))
     ? "Deepgram Flux"
-    : (hasOr ? "S3 Pro" : "");
+    : (cfg.tts_model !== "auto" ? cfg.tts_model : (hasOr ? "S3 Pro" : ""));
   return {
     enabled: effEnabled,
     stt: effEnabled && (hasDg || hasGroq || hasOr),
@@ -287,19 +289,32 @@ export async function handleVoice(request, env, url, ctx) {
         }, 402);
       }
 
-      const wantDg = cfg.stt_model === "deepgram:nova-3" || (cfg.stt_model === "auto" && !!dgKey);
-      const wantGroq = !wantDg && (cfg.stt_model === "auto" || /^whisper/i.test(cfg.stt_model)) && !!groqKey;
+      const pickStt = () => {
+        const cands = [cfg.stt_model];
+        if (cfg.stt_model !== "auto" && cfg.stt_fallback) cands.push(cfg.stt_fallback);
+        for (const m of cands) {
+          if (!m || m === "auto") return "auto";
+          if (m.startsWith("deepgram:") && dgKey) return m;
+          if (/^whisper/i.test(m) && groqKey) return m;
+          if (!m.startsWith("deepgram:") && !/^whisper/i.test(m) && orKey) return m;
+        }
+        return cfg.stt_model || "auto";
+      };
+      const effStt = pickStt();
+      const wantDg = effStt.startsWith("deepgram:") || (effStt === "auto" && !!dgKey);
+      const wantGroq = !wantDg && (effStt === "auto" || /^whisper/i.test(effStt)) && !!groqKey;
 
-      /* --- Deepgram Nova-3 STT --- */
+      /* --- Deepgram STT --- */
       if (wantDg) {
         if (!dgKey) return response({ error: "Ключ DEEPGRAM_API_KEY не задан", code: "not_configured" }, 503);
+        const dgSttModel = effStt.startsWith("deepgram:") ? (effStt.slice(9) || "nova-3") : "nova-3";
         let bytes;
         try { bytes = b64ToUint8(audioData); } catch {
           return response({ error: "Некорректные аудиоданные", code: "bad_request" }, 400);
         }
         let up;
         try {
-          up = await fetch("https://api.deepgram.com/v1/listen?model=nova-3&language=ru&smart_format=true", {
+          up = await fetch("https://api.deepgram.com/v1/listen?model=" + encodeURIComponent(dgSttModel) + "&language=ru&smart_format=true", {
             method: "POST",
             headers: {
               Authorization: "Token " + dgKey,
@@ -325,7 +340,7 @@ export async function handleVoice(request, env, url, ctx) {
             kind: "stt",
             turnId,
             provider: "voice-deepgram",
-            model: "nova-3",
+            model: dgSttModel,
             inUnits: Math.ceil(audioData.length / 1024),
             outUnits: 0,
             meta: { multiplier: cfg.multiplier }
@@ -343,7 +358,7 @@ export async function handleVoice(request, env, url, ctx) {
         try { bytes = b64ToUint8(audioData); } catch {
           return response({ error: "Некорректные аудиоданные", code: "bad_request" }, 400);
         }
-        modelName = cfg.stt_model === "auto" ? "whisper-large-v3-turbo" : cfg.stt_model;
+        modelName = effStt === "auto" ? "whisper-large-v3-turbo" : effStt;
         providerName = "voice-groq";
         const form = new FormData();
         form.append("file", new Blob([bytes], { type: mimeMap[audioFmt] || "audio/webm" }), "audio." + (audioFmt || "webm"));
@@ -353,7 +368,7 @@ export async function handleVoice(request, env, url, ctx) {
         init = { method: "POST", headers: { Authorization: "Bearer " + groqKey }, body: form };
       } else {
         if (!orKey) return response({ error: "Ключ OPENROUTER_API_KEY не задан", code: "not_configured" }, 503);
-        modelName = (cfg.stt_model === "auto" || /^whisper|^deepgram:/i.test(cfg.stt_model)) ? "fish-audio/transcribe-2-pro:free" : cfg.stt_model;
+        modelName = (effStt === "auto" || /^whisper|^deepgram:/i.test(effStt)) ? "fish-audio/transcribe-2-pro:free" : effStt;
         providerName = "voice-openrouter";
         const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
         if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
@@ -440,15 +455,29 @@ export async function handleVoice(request, env, url, ctx) {
         }, 402);
       }
 
-      const wantDgTts = cfg.tts_model === "deepgram:flux" || (cfg.tts_model === "auto" && !!dgKey);
+      const pickTts = () => {
+        const cands = [cfg.tts_model];
+        if (cfg.tts_model !== "auto" && cfg.tts_fallback) cands.push(cfg.tts_fallback);
+        for (const m of cands) {
+          if (!m || m === "auto") return "auto";
+          if (m.startsWith("deepgram:") && dgKey) return m;
+          if (!m.startsWith("deepgram:") && orKey) return m;
+        }
+        return cfg.tts_model || "auto";
+      };
+      const effTts = pickTts();
+      const wantDgTts = effTts.startsWith("deepgram:") || (effTts === "auto" && !!dgKey);
 
-      /* --- Deepgram Flux TTS (/v2/speak) --- */
+      /* --- Deepgram Flux / Aura TTS --- */
       if (wantDgTts) {
         if (!dgKey) return response({ error: "Ключ DEEPGRAM_API_KEY не задан", code: "not_configured" }, 503);
         const dgModel = cfg.dg_voice || DEFAULT_DG_VOICE;
+        const dgUrl = effTts === "deepgram:aura-2"
+          ? "https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=mp3"
+          : "https://api.deepgram.com/v2/speak?model=" + encodeURIComponent(dgModel) + "&encoding=mp3";
         let up;
         try {
-          up = await fetch("https://api.deepgram.com/v2/speak?model=" + encodeURIComponent(dgModel) + "&encoding=mp3", {
+          up = await fetch(dgUrl, {
             method: "POST",
             headers: {
               Authorization: "Token " + dgKey,
@@ -487,11 +516,11 @@ export async function handleVoice(request, env, url, ctx) {
         });
       }
 
-      /* --- OpenRouter Fish Audio TTS --- */
+      /* --- OpenRouter TTS --- */
       if (!orKey) return response({ error: "Ключ OPENROUTER_API_KEY не задан", code: "not_configured" }, 503);
-      const modelName = (!cfg.tts_model || cfg.tts_model === "auto" || cfg.tts_model === "deepgram:flux")
+      const modelName = (!effTts || effTts === "auto" || effTts.startsWith("deepgram:"))
         ? "fish-audio/s3-pro:free"
-        : cfg.tts_model;
+        : effTts;
       const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
       if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
       const payload = {

@@ -29,9 +29,9 @@ GITHUB_BRANCH = "antigravity-dev"
 # CRON_BATCHES = "1"
 # BATCH_SIZE = "20"
 
-# Необязательный Cron Trigger (дорассылка незавершённых рассылок раз в минуту):
-# [triggers]
-# crons = ["* * * * *"]
+# Cron Trigger: автообновление каталога системных моделей и цен раз в сутки (03:00 UTC) + дорассылка незавершённых рассылок
+[triggers]
+crons = ["0 3 * * *"]
 
 # Необязательный Rate Limiter binding (если настроен в аккаунте Cloudflare):
 # [[unsafe.bindings]]

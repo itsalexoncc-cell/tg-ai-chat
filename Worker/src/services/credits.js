@@ -7,6 +7,7 @@ import {
 } from "../config/constants.js";
 import { logErr } from "../core/http.js";
 import { getProviderWallet } from "./billingConfig.js";
+import { getTierTextMultiplier } from "./catalog.js";
 
 export function normTierId(raw, fallback = "basic") {
   const k = String(raw || "").trim().toLowerCase();
@@ -284,7 +285,7 @@ export async function adjustUserCredits(env, userId, delta, type, metaObj) {
 
 export async function reserveCredits(env, userId, managedData, want, minNeeded, isAdmin = false) {
   if (isAdmin) {
-    return { enabled: false, unlimited: true, freeMode: false, insufficient: false, balance: 0, hold: 0, available: Number.MAX_SAFE_INTEGER };
+    return { enabled: false, unlimited: true, freeMode: false, tier: "infinity", insufficient: false, balance: 0, hold: 0, available: Number.MAX_SAFE_INTEGER };
   }
   const now = Date.now();
   const selSql = "SELECT balance, reserved, COALESCE(unlimited, 0) AS unlimited, COALESCE(NULLIF(tier, ''), 'basic') AS tier, COALESCE(free_day_key, '') AS free_day_key, COALESCE(free_day_spent, 0) AS free_day_spent, COALESCE(free_week_key, '') AS free_week_key, COALESCE(free_week_spent, 0) AS free_week_spent, updated_at FROM user_balances WHERE telegram_user_id = ?";
@@ -298,12 +299,12 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded, 
     ).bind(userId, initCr, initCr, initTier, now).run();
     row = await env.DB.prepare(selSql).bind(userId).first();
   }
-  if (!row) return { enabled: true, unlimited: false, freeMode: false, insufficient: true, balance: 0, hold: 0 };
+  if (!row) return { enabled: true, unlimited: false, freeMode: false, tier: "free", insufficient: true, balance: 0, hold: 0 };
 
   const rawTier = normTierId(row.tier, "basic");
   // безлимитный режим («Бесконечность»): никаких ограничений и списаний с баланса
   if (Number(row.unlimited) === 1 || rawTier === "infinity") {
-    return { enabled: true, unlimited: true, freeMode: false, insufficient: false, balance: 0, hold: 0, available: Number.MAX_SAFE_INTEGER };
+    return { enabled: true, unlimited: true, freeMode: false, tier: "infinity", insufficient: false, balance: 0, hold: 0, available: Number.MAX_SAFE_INTEGER };
   }
 
   // сбрасываем зависший резерв, если предыдущий поток оборвался аварийно
@@ -324,6 +325,7 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded, 
         enabled: true,
         unlimited: false,
         freeMode: true,
+        tier: "free",
         insufficient: true,
         balance,
         hold: 0,
@@ -360,6 +362,7 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded, 
         enabled: true,
         unlimited: false,
         freeMode: true,
+        tier: "free",
         insufficient: true,
         balance: fresh ? Math.max(0, Number(fresh.balance) || 0) : 0,
         hold: 0,
@@ -369,14 +372,14 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded, 
         free_weekly_limit: FREE_WEEKLY_LIMIT
       };
     }
-    return { enabled: true, unlimited: false, freeMode: true, insufficient: false, balance, hold, available: avail };
+    return { enabled: true, unlimited: false, freeMode: true, tier: "free", insufficient: false, balance, hold, available: avail };
   }
 
   const avail = balance - reserved;
-  if (avail <= 0) return { enabled: true, unlimited: false, freeMode: false, insufficient: true, balance, hold: 0 };
+  if (avail <= 0) return { enabled: true, unlimited: false, freeMode: false, tier: rawTier, insufficient: true, balance, hold: 0 };
 
   // не хватает даже на вход запроса — отказываем заранее, а не уходим в минус за счёт владельца ключа
-  if (minNeeded > 0 && avail < minNeeded) return { enabled: true, unlimited: false, freeMode: false, insufficient: true, balance, hold: 0 };
+  if (minNeeded > 0 && avail < minNeeded) return { enabled: true, unlimited: false, freeMode: false, tier: rawTier, insufficient: true, balance, hold: 0 };
   const hold = Math.min(Math.max(HOLD_AMOUNT, Number(want) || 0), Math.max(1, avail));
   const claim = await env.DB.prepare(
     "UPDATE user_balances SET reserved = reserved + ?, updated_at = ? WHERE telegram_user_id = ? AND (balance - reserved) >= ?"
@@ -384,9 +387,9 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded, 
 
   if (!claim.meta || !claim.meta.changes) {
     const fresh = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
-    return { enabled: true, unlimited: false, freeMode: false, insufficient: true, balance: fresh ? Math.max(0, Number(fresh.balance) || 0) : 0, hold: 0 };
+    return { enabled: true, unlimited: false, freeMode: false, tier: rawTier, insufficient: true, balance: fresh ? Math.max(0, Number(fresh.balance) || 0) : 0, hold: 0 };
   }
-  return { enabled: true, unlimited: false, freeMode: false, insufficient: false, balance, hold, available: avail };
+  return { enabled: true, unlimited: false, freeMode: false, tier: rawTier, insufficient: false, balance, hold, available: avail };
 }
 
 export async function releaseHold(env, userId, hold) {
@@ -476,7 +479,7 @@ export async function recordTurnSpendTx(env, { userId, turnId, credits, balAfter
   ).bind(credits, balAfter, JSON.stringify(nextMeta), now, now, txId).run();
 }
 
-export async function settleUsage(env, { userId, hold, unlimited, freeMode, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status, voiceTurn }) {
+export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status, voiceTurn }) {
   try {
     let inTok = Math.max(0, Math.round(Number(promptTokens) || 0));
     let outTok = Math.max(0, Math.round(Number(completionTokens) || 0));
@@ -488,9 +491,14 @@ export async function settleUsage(env, { userId, hold, unlimited, freeMode, prov
       inTok = Math.max(1, Math.ceil((reqChars || 0) / 4));
       outTok = Math.max(1, Math.ceil(outChars / 4));
     }
-    // Базовый расход всегда 1:1 (1 токен провайдера = 1 VEYRA Credit)
-    const pr = await getModelPrice(env, model);
-    const credits = Math.max(1, Math.ceil(inTok * pr.in + outTok * pr.out));
+    // Базовый расход 1:1 × множитель модели × общий коэффициент тарифа за текст
+    const effTier = normTierId(tier || (unlimited ? "infinity" : (freeMode ? "free" : "basic")), "basic");
+    const [pr, tierMult] = await Promise.all([
+      getModelPrice(env, model),
+      getTierTextMultiplier(env, effTier)
+    ]);
+    const rawCredits = (inTok * pr.in + outTok * pr.out) * tierMult;
+    const credits = tierMult > 0 ? Math.max(1, Math.ceil(rawCredits)) : 0;
     const pw = await getProviderWallet(env);
     const costUsd = ((inTok + outTok) * (pw.cost_per_1m_usd || 0)) / 1e6;
     const now = Date.now();

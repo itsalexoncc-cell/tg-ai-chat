@@ -11,7 +11,9 @@ import { ALLOWED_ORIGIN, CORS_METHODS } from "./config/constants.js";
 import { logErr, response } from "./core/http.js";
 import { ensureSchema } from "./db/schema.js";
 import { runBatch } from "./services/broadcasts.js";
+import { maybeSyncCatalogDaily } from "./services/catalog.js";
 import { handleAdmin } from "./handlers/broadcasts.js";
+import { handleCatalog } from "./handlers/catalog.js";
 import { handleConfig } from "./handlers/config.js";
 import { handleFeedback } from "./handlers/feedback.js";
 import { handleFiles } from "./handlers/files.js";
@@ -61,6 +63,10 @@ export default {
 
     if (url.pathname === "/files/send") return handleFiles(request, env);
 
+    if (url.pathname === "/admin/coefficients" || url.pathname === "/admin/catalog" || url.pathname.startsWith("/admin/catalog/")) {
+      return handleCatalog(request, env, url, ctx);
+    }
+
     if (url.pathname === "/voice/stt" || url.pathname === "/voice/tts" || url.pathname === "/admin/voice-config") {
       return handleVoice(request, env, url, ctx);
     }
@@ -108,7 +114,7 @@ export default {
     return handleKeys(request, env, url);
   },
 
-  /* Необязательный Cron Trigger (раз в минуту): дорассылает незавершённые рассылки, даже если приложение закрыто */
+  /* Cron Trigger: дорассылка незавершённых рассылок + автообновление каталога моделей и цен раз в сутки */
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       try {
@@ -121,6 +127,7 @@ export default {
             if (!st || st.status !== "sending" || st.busy || st.retry_after) break;
           }
         }
+        await maybeSyncCatalogDaily(env);
       } catch (e) { logErr("cron", e); }
     })());
   }

@@ -11,7 +11,12 @@ export const PROVIDER_SECRET_KEYS = {
   gemini:     ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
   deepseek:   ["DEEPSEEK_API_KEY"],
   xai:        ["XAI_API_KEY"],
-  mistral:    ["MISTRAL_API_KEY"]
+  mistral:    ["MISTRAL_API_KEY"],
+  tavily:     ["TAVILY_API_KEY"],
+  brave:      ["BRAVE_API_KEY"],
+  exa:        ["EXA_API_KEY"],
+  serper:     ["SERPER_API_KEY"],
+  perplexity: ["PERPLEXITY_API_KEY"]
 };
 
 export function getProviderSecret(env, provider) {
