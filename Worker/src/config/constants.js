@@ -98,6 +98,8 @@ export const DEFAULT_TIER_PRICING = {
   max_tokens: TIER_MAX_TOKENS,
   step_tokens: TIER_STEP_TOKENS,
   max_discount: TIER_MAX_DISCOUNT,
+  free_daily_limit: FREE_DAILY_LIMIT,
+  free_weekly_limit: FREE_WEEKLY_LIMIT,
   tiers: {
     basic: { id: "basic", title: "Basic", desc: "Базовые модели", badge: "", baseRate: 6 },
     pro: { id: "pro", title: "Pro", desc: "Быстрые и стабильные модели", badge: "Популярный", baseRate: 15 },

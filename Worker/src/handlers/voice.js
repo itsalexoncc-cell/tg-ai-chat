@@ -4,6 +4,7 @@ import { authUser } from "../core/auth.js";
 import { decoder, logErr, readJson, readLimited, response } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
+import { getFreeLimits } from "../services/billingConfig.js";
 import { loadManaged } from "../services/managed.js";
 import {
   computeFreeQuota,
@@ -156,7 +157,8 @@ async function checkCreditsForVoice(env, userId, need, isAdmin) {
   const bal = Math.max(0, Number(row.balance) || 0);
   const res = Math.max(0, Number(row.reserved) || 0);
   if (rawTier === "free" || bal <= 0) {
-    const fq = computeFreeQuota(row, Date.now());
+    const limits = await getFreeLimits(env);
+    const fq = computeFreeQuota(row, Date.now(), limits);
     const avail = Math.max(0, fq.available - res);
     return { ok: avail >= need, unlimited: false, freeMode: true, balance: bal };
   }
@@ -186,10 +188,13 @@ async function chargeVoiceCredits(env, userId, credits, unlimited, freeMode, inf
             updated_at = ?
         WHERE telegram_user_id = ?
       `).bind(dayKey, dayKey, credits, credits, weekKey, weekKey, credits, credits, credits, now, userId).run();
-      const row = await env.DB.prepare(
-        "SELECT free_day_key, free_day_spent, free_week_key, free_week_spent FROM user_balances WHERE telegram_user_id = ?"
-      ).bind(userId).first();
-      balAfter = computeFreeQuota(row, now).available;
+      const [row, limits] = await Promise.all([
+        env.DB.prepare(
+          "SELECT free_day_key, free_day_spent, free_week_key, free_week_spent FROM user_balances WHERE telegram_user_id = ?"
+        ).bind(userId).first(),
+        getFreeLimits(env)
+      ]);
+      balAfter = computeFreeQuota(row, now, limits).available;
     } else {
       await env.DB.prepare(
         "UPDATE user_balances SET balance = MAX(0, balance - ?), total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"

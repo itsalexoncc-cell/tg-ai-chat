@@ -1271,9 +1271,9 @@ function cfSlotInnerHtml(def){
     :'';
   const imgFin=ib.multiplier&&ib.base_credits?Math.max(1,Math.round(ib.base_credits*ib.multiplier)):0;
   const imgFields=def.id==='image'
-    ?'<div class="va-grid cf-grid2" style="margin-top:4px">'+
-       '<div class="va-field"><span>База за изобр. (кр.)</span><input type="number" inputmode="numeric" min="0" max="1000000" step="10" id="cfImgBase" value="'+(ib.base_credits!=null?ib.base_credits:500)+'"></div>'+
-       '<div class="va-field"><span>Коэффициент</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfImgMult" value="'+(ib.multiplier!=null?ib.multiplier:1)+'"></div>'+
+    ?'<div class="cf-compact-list" style="margin-top:6px">'+
+       '<div class="cf-compact-row"><span>База за изобр. (кр.)</span><input type="number" inputmode="numeric" min="0" max="1000000" step="10" id="cfImgBase" class="cf-num-in md" value="'+(ib.base_credits!=null?ib.base_credits:500)+'"></div>'+
+       '<div class="cf-compact-row"><span>Коэффициент</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfImgMult" class="cf-num-in sm" value="'+(ib.multiplier!=null?ib.multiplier:1)+'"></div></div>'+
      '</div>'+
      '<div class="cf-inline-note" id="cfImgPrev">Списание за 1 изображение: <b>'+fmtCr(imgFin)+' кр.</b></div>'
     :'';
@@ -1378,16 +1378,16 @@ function renderVoiceAdmin(){
     warnBanner+
     '<h3>Коэффициенты за текст</h3>'+
     '<div class="gb va-card cf-tier-card">'+
-      '<div class="cf-tier-grid">'+
+      '<div class="cf-compact-list cf-tier-rows">'+
         ALL_TIERS.map(t=>{
           const val=tm[t.id]!=null?tm[t.id]:(t.id==='infinity'?0:1);
-          return '<div class="va-field cf-tier-f'+(t.id==='infinity'?' inf':'')+'">'+
+          return '<div class="cf-compact-row cf-tier-row">'+
             '<div class="cf-tier-lbl">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(t.id,'sz-sm'):esc(t.title))+(t.id==='infinity'?'<small>Бесконечность</small>':'')+'</div>'+
-            '<input type="number" inputmode="decimal" min="0" max="100" step="0.1" data-cftier="'+t.id+'" value="'+val+'">'+
+            '<div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" class="cf-num-in sm" data-cftier="'+t.id+'" value="'+val+'"></div>'+
           '</div>';
         }).join('')+
       '</div>'+
-      '<p class="hint" style="margin:0 2px">1.0 = базовый расчёт (1 токен = 1 кредит). ×1.5 увеличивает списание на 50%.</p>'+
+      '<p class="hint" style="margin:2px 2px 0">1.0 = базовый расчёт (1 токен = 1 кредит). ×1.5 увеличивает списание на 50%.</p>'+
     '</div>'+
 
     '<h3>Разделы</h3>'+
@@ -1422,11 +1422,11 @@ function renderVoiceAdmin(){
       cfPickBtnHtml('search','model',sr.provider||'auto',!sr.provider||sr.provider==='auto',searchWarn.model,'Авто')+
       '<div class="cf-field-lbl"><span>Резервный провайдер</span></div>'+
       cfPickBtnHtml('search','fallback',sr.fallback||'',false,searchWarn.fallback,'Не задан')+
-      '<div class="va-grid cf-grid2">'+
-        '<div class="va-field"><span>База (кр.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="10" id="cfSrBase" value="'+(sr.base_credits!=null?sr.base_credits:400)+'"></div>'+
-        '<div class="va-field"><span>Коэфф.</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfSrMult" value="'+(sr.multiplier!=null?sr.multiplier:1)+'"></div>'+
-        '<div class="va-field"><span>Лимит рез.</span><input type="number" inputmode="numeric" min="1" max="15" step="1" id="cfSrMax" value="'+(sr.max_results!=null?sr.max_results:6)+'"></div>'+
-        '<div class="va-field"><span>Лимит ток.</span><input type="number" inputmode="numeric" min="400" max="12000" step="200" id="cfSrMaxTok" value="'+(sr.max_tokens!=null?sr.max_tokens:2400)+'"></div>'+
+      '<div class="cf-compact-list" style="margin-top:6px">'+
+        '<div class="cf-compact-row"><span>База за запрос (кр.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="10" id="cfSrBase" class="cf-num-in md" value="'+(sr.base_credits!=null?sr.base_credits:400)+'"></div>'+
+        '<div class="cf-compact-row"><span>Коэффициент</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfSrMult" class="cf-num-in sm" value="'+(sr.multiplier!=null?sr.multiplier:1)+'"></div></div>'+
+        '<div class="cf-compact-row"><span>Лимит результатов</span><input type="number" inputmode="numeric" min="1" max="15" step="1" id="cfSrMax" class="cf-num-in sm" value="'+(sr.max_results!=null?sr.max_results:6)+'"></div>'+
+        '<div class="cf-compact-row"><span>Лимит токенов</span><input type="number" inputmode="numeric" min="400" max="12000" step="200" id="cfSrMaxTok" class="cf-num-in md" value="'+(sr.max_tokens!=null?sr.max_tokens:2400)+'"></div>'+
       '</div>'+
     '</div>'+
 
@@ -1448,9 +1448,9 @@ function renderVoiceAdmin(){
         '<button type="button" class="ntf-sw'+(gr.enabled?' on':'')+'" data-cf="guardtog" role="switch" aria-checked="'+!!gr.enabled+'"><i></i></button>'+
       '</div>'+
       (gr.enabled
-        ?'<div class="va-grid cf-grid2">'+
-           '<div class="va-field"><span>Макс. символов</span><input type="number" inputmode="numeric" min="2000" max="200000" step="1000" id="cfGuardMax" value="'+(gr.max_chars||32000)+'"></div>'+
-           '<div class="va-field"><span>Стоп-фразы (через ,)</span><input type="text" id="cfGuardPat" value="'+esc(gr.blocked_patterns||'')+'" placeholder="необязательно" autocomplete="off"></div>'+
+        ?'<div class="cf-compact-list" style="margin-top:4px">'+
+           '<div class="cf-compact-row"><span>Макс. символов</span><input type="number" inputmode="numeric" min="2000" max="200000" step="1000" id="cfGuardMax" class="cf-num-in lg" value="'+(gr.max_chars||32000)+'"></div>'+
+           '<div class="cf-compact-row"><span>Стоп-фразы</span><input type="text" id="cfGuardPat" class="cf-txt-in" value="'+esc(gr.blocked_patterns||'')+'" placeholder="через запятую" autocomplete="off"></div>'+
          '</div>'
         :'')+
     '</div>';
@@ -1553,10 +1553,10 @@ function renderVoiceCfgPage(){
       '<div class="va-chips">'+
         VA_MULTS.map(m=>'<button type="button" class="va-chip'+(Number(v.multiplier)===m?' on':'')+'" data-va="mult" data-v="'+m+'">×'+m+'</button>').join('')+
       '</div>'+
-      '<div class="va-grid">'+
-        '<div class="va-field"><span>STT / фраза</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaSttBase" value="'+(v.stt_base!=null?v.stt_base:50)+'"></div>'+
-        '<div class="va-field"><span>TTS / 100 симв.</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaTtsBase" value="'+(v.tts_per_100!=null?v.tts_per_100:50)+'"></div>'+
-        '<div class="va-field"><span>Коэфф.</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="vaMult" value="'+(v.multiplier!=null?v.multiplier:1)+'"></div>'+
+      '<div class="cf-compact-list">'+
+        '<div class="cf-compact-row"><span>STT / фраза (кр.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaSttBase" class="cf-num-in md" value="'+(v.stt_base!=null?v.stt_base:50)+'"></div>'+
+        '<div class="cf-compact-row"><span>TTS / 100 симв. (кр.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaTtsBase" class="cf-num-in md" value="'+(v.tts_per_100!=null?v.tts_per_100:50)+'"></div>'+
+        '<div class="cf-compact-row"><span>Коэффициент</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="vaMult" class="cf-num-in sm" value="'+(v.multiplier!=null?v.multiplier:1)+'"></div></div>'+
       '</div>'+
       '<div class="va-summary" id="vaPreview">'+
         '<div><small>Распознавание (1 фраза)</small><b>'+sttFin+' кр.</b></div>'+
@@ -1688,7 +1688,7 @@ function openModelPickerModal(slotId,field){
       '<div id="mpList" class="fin-dialog-content cf-mp-list"></div>'+
     '</div>';
   d.classList.add('finance-dialog','on');
-  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.oninput=null;popLayer(close)};
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.oninput=null;d.style.paddingBottom='';d.style.paddingTop='';popLayer(close)};
   pushLayer(close);
 
   const renderList=()=>{
@@ -1821,7 +1821,7 @@ function openCatalogModelModal(modelObj,defType,onSaved){
       '</div>'+
     '</div>';
   d.classList.add('finance-dialog','on');
-  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.onchange=null;popLayer(close)};
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.onchange=null;d.style.paddingBottom='';d.style.paddingTop='';popLayer(close)};
   pushLayer(close);
   d.onchange=e=>{
     if(e.target.id==='cmFree'){const w=$('#cmPriceWrap');if(w)w.hidden=!!e.target.checked}

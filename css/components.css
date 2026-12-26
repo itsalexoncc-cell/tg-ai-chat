@@ -715,8 +715,24 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .cf-sec-sep{height:1px;background:var(--line,rgba(148,163,184,.18));margin:2px 0}
 
 /* Модалка выбора модели для слота (с сортировкой и ценами) */
-.cf-picker-dlg{max-height:min(84vh,680px)!important}
-.cf-mp-tools{display:flex;flex-direction:column;gap:10px;margin-top:8px;width:100%}
+.cf-picker-dlg{max-height:min(calc(100vh - max(24px,var(--sat)) - 36px),680px)}
+.cf-picker-dlg .fin-dialog-content{max-height:none!important}
+.pm-dlg .fb-h{gap:8px}
+.pm-dlg .fb-h h4{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pm-back{flex:none}
+.pi-prov{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:11px 14px;border:0;border-radius:16px;text-align:left;font-size:15px}
+.pi-prov-l{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.pi-prov-l b{font-size:15px;font-weight:600;color:var(--text);line-height:1.25}
+.pi-prov-l small{font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.2}
+.pi-prov.sel .pi-prov-l b{color:#fff}
+.pi-prov.sel .pi-prov-l small{color:rgba(255,255,255,.78)}
+:root[data-theme="light"] .pi-prov.sel .pi-prov-l b{color:var(--text)}
+:root[data-theme="light"] .pi-prov.sel .pi-prov-l small{color:var(--muted)}
+.pi-prov-r{flex:none;display:inline-flex;align-items:center;gap:6px;color:var(--muted)}
+.pi-cnt{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 6px;border-radius:999px;font-size:11.5px;font-weight:600;background:rgba(148,163,184,.18);color:var(--text);font-variant-numeric:tabular-nums}
+.pi-prov.sel .pi-cnt{background:rgba(255,255,255,.18);color:#fff}
+:root[data-theme="light"] .pi-prov.sel .pi-cnt{background:rgba(15,23,42,.1);color:var(--text)}
+.cf-mp-tools{display:flex;flex-direction:column;gap:10px;margin-top:8px;width:100%;flex:none}
 .cf-mp-chips{display:flex;gap:6px;flex-wrap:wrap}
 .cf-mp-chips .fb-chip{height:30px;padding:0 11px;font-size:12px}
 .cf-mp-list{display:flex;flex-direction:column;gap:7px}
@@ -756,6 +772,35 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .pv:not(.open) .pv-conn-badges:not(:empty) + .chev{margin-left:0}
 .pv-conn-badge{flex:none;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(74,222,128,.16);color:#4ade80;white-space:nowrap}
 :root[data-theme="light"] .pv-conn-badge{background:#dff3e4;color:#15803d}
+
+/* Компактные однострочные поля переменных (Коэффициенты, Веб-поиск, Изображения, Голос, Тарифы) */
+.cf-compact-list{display:flex;flex-direction:column;gap:0;overflow:visible}
+.cf-compact-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  min-height:40px;padding:5px 2px;overflow:visible;
+}
+.cf-compact-row + .cf-compact-row{border-top:1px solid var(--sep,rgba(148,163,184,.14))}
+.cf-compact-row > span{font-size:13px;font-weight:500;color:var(--text);min-width:0;flex:1;line-height:1.25}
+.cf-compact-row > span small{display:block;font-size:11px;font-weight:400;color:var(--muted)}
+.cf-tier-row{min-height:44px;padding:6px 2px}
+.cf-num-wrap{display:inline-flex;align-items:center;gap:5px;flex:none}
+.cf-num-wrap em{font-style:normal;font-size:13px;font-weight:600;color:var(--muted)}
+.cf-num-in{
+  height:34px!important;padding:0 8px!important;margin:0!important;border:0!important;
+  border-radius:12px!important;background:var(--deb-bg)!important;box-shadow:var(--deb-sh)!important;
+  color:var(--text)!important;font-size:14px!important;font-weight:700!important;
+  text-align:center;font-variant-numeric:tabular-nums;outline:none;flex:none;box-sizing:border-box;
+}
+.cf-num-in.sm{width:54px!important;flex:0 0 54px}
+.cf-num-in.md{width:74px!important;flex:0 0 74px;text-align:right;padding:0 10px!important}
+.cf-num-in.lg{width:94px!important;flex:0 0 94px;text-align:right;padding:0 10px!important}
+.cf-txt-in{
+  height:34px!important;padding:0 11px!important;margin:0!important;border:0!important;
+  border-radius:12px!important;background:var(--deb-bg)!important;box-shadow:var(--deb-sh)!important;
+  color:var(--text)!important;font-size:13px!important;font-weight:500;
+  min-width:0;flex:0 1 60%;outline:none;box-sizing:border-box;
+}
+.cf-txt-in.sm{flex:0 1 48%}
 
 /* Авто-возможности BYOK провайдеров и Smart Auto-Routing в настройках */
 .pv-caps{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 8px}
@@ -804,17 +849,17 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .doc-fmt-btn:active{transform:scale(.95);color:var(--text)}
 
 /* Поле «Макс. цена в Авто» в карточке слота (админка «Коэффициенты») */
-.cf-maxp-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--sep,rgba(148,163,184,.16))}
+.cf-maxp-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;padding-top:8px;border-top:1px solid var(--sep,rgba(148,163,184,.16))}
 .cf-maxp-lbl{min-width:0;flex:1}
 .cf-maxp-lbl b{display:block;font-size:12.5px;font-weight:600;color:var(--text)}
 .cf-maxp-lbl small{display:block;font-size:11px;color:var(--muted);margin-top:1px}
-.cf-maxp-in{width:92px;flex:0 0 92px;height:36px;padding:0 10px;border:0;border-radius:12px;background:var(--deb-bg);box-shadow:var(--deb-sh);color:var(--text);font-size:13.5px;font-weight:600;text-align:right;outline:none}
+.cf-maxp-in{width:72px!important;flex:0 0 72px;height:34px!important;padding:0 9px!important;margin:0!important;border:0!important;border-radius:12px!important;background:var(--deb-bg)!important;box-shadow:var(--deb-sh)!important;color:var(--text)!important;font-size:13.5px!important;font-weight:700;text-align:right;outline:none}
 
 /* Редактор тарифов в разделе Финансы -> Тарифы */
 .fin-tier-list{display:flex;flex-direction:column;gap:10px}
-.fin-tier-ed{padding:13px 14px!important}
-.fin-tier-ed-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;overflow:visible}
+.fin-tier-ed{padding:11px 14px!important;overflow:visible!important}
+.fin-tier-ed-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid var(--sep,rgba(148,163,184,.14));overflow:visible}
 .fin-tier-ed-badge{overflow:visible;padding:2px 4px}
-.fin-tier-ed-meta{font-size:11.5px;font-weight:600;color:var(--muted);text-align:right}
+.fin-tier-ed-meta{font-size:11.5px;font-weight:600;color:var(--muted);text-align:right;white-space:nowrap}
 
 

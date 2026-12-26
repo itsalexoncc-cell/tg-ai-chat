@@ -249,8 +249,21 @@ function renderFin(){
 
     const tp=FIN.tierPricing||(typeof getTierPricingSnapshot==='function'?getTierPricingSnapshot():null);
     if(tp)FIN.tierPricing=JSON.parse(JSON.stringify(tp));
-    const curTp=FIN.tierPricing||{min_tokens:200000,max_tokens:5000000,step_tokens:50000,max_discount:0.10,tiers:{}};
+    const curTp=FIN.tierPricing||{min_tokens:200000,max_tokens:5000000,step_tokens:50000,max_discount:0.10,free_daily_limit:FREE_DAILY_LIMIT,free_weekly_limit:FREE_WEEKLY_LIMIT,tiers:{}};
+    const freeDayVal=curTp.free_daily_limit!=null?Number(curTp.free_daily_limit):FREE_DAILY_LIMIT;
+    const freeWeekVal=curTp.free_weekly_limit!=null?Number(curTp.free_weekly_limit):FREE_WEEKLY_LIMIT;
     const discPct=Math.round((Number(curTp.max_discount)||0)*1000)/10;
+    const freeCardHtml=
+      '<div class="gb fin-tier-ed">'+
+        '<div class="fin-tier-ed-h">'+
+          '<div class="fin-tier-ed-badge">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml('free','sz-card'):'Free')+'</div>'+
+          '<div class="fin-tier-ed-meta" data-ftmeta="free">'+fmtCr(freeDayVal)+' / день · '+fmtCr(freeWeekVal)+' / нед.</div>'+
+        '</div>'+
+        '<div class="cf-compact-list">'+
+          '<div class="cf-compact-row"><span>Лимит в день (ток.)</span><input type="number" inputmode="numeric" min="0" max="10000000" step="500" class="cf-num-in lg" data-ftg="free_daily_limit" value="'+freeDayVal+'"></div>'+
+          '<div class="cf-compact-row"><span>Лимит в неделю (ток.)</span><input type="number" inputmode="numeric" min="0" max="50000000" step="1000" class="cf-num-in lg" data-ftg="free_weekly_limit" value="'+freeWeekVal+'"></div>'+
+        '</div>'+
+      '</div>';
     const tierCardsHtml=['basic','pro','ultra'].map(tid=>{
       const def=TIERS.find(x=>x.id===tid)||{id:tid,title:tid,desc:'',badge:'',baseRate:10};
       const t=(curTp.tiers&&curTp.tiers[tid])||def;
@@ -261,24 +274,24 @@ function renderFin(){
           '<div class="fin-tier-ed-badge">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(tid,'sz-card'):esc(t.title||tid))+'</div>'+
           '<div class="fin-tier-ed-meta" data-ftmeta="'+tid+'">от '+fmtCr(offerMin.stars)+' ⭐ · 1 млн ≈ '+fmtCr(offer1m.stars)+' ⭐</div>'+
         '</div>'+
-        '<div class="va-grid cf-grid2">'+
-          '<div class="va-field"><span>⭐ за '+esc(fmtShortTok(curTp.step_tokens||50000))+' ток.</span><input type="number" inputmode="decimal" min="0.5" max="10000" step="0.5" data-ft="rate" data-tid="'+tid+'" value="'+(t.baseRate!=null?t.baseRate:def.baseRate)+'"></div>'+
-          '<div class="va-field"><span>Бейдж</span><input type="text" maxlength="24" data-ft="badge" data-tid="'+tid+'" value="'+esc(t.badge||'')+'" placeholder="например Популярный"></div>'+
+        '<div class="cf-compact-list">'+
+          '<div class="cf-compact-row"><span>⭐ за '+esc(fmtShortTok(curTp.step_tokens||50000))+' ток.</span><input type="number" inputmode="decimal" min="0.5" max="10000" step="0.5" class="cf-num-in sm" data-ft="rate" data-tid="'+tid+'" value="'+(t.baseRate!=null?t.baseRate:def.baseRate)+'"></div>'+
+          '<div class="cf-compact-row"><span>Бейдж</span><input type="text" maxlength="24" class="cf-txt-in sm" data-ft="badge" data-tid="'+tid+'" value="'+esc(t.badge||'')+'" placeholder="например Популярный"></div>'+
+          '<div class="cf-compact-row"><span>Описание</span><input type="text" maxlength="80" class="cf-txt-in" data-ft="desc" data-tid="'+tid+'" value="'+esc(t.desc||'')+'" placeholder="Краткое описание"></div>'+
         '</div>'+
-        '<div class="va-field" style="margin-top:6px"><span>Описание</span><input type="text" maxlength="80" data-ft="desc" data-tid="'+tid+'" value="'+esc(t.desc||'')+'" placeholder="Краткое описание тарифа"></div>'+
       '</div>';
     }).join('');
 
     put(
-      '<h3>Тарифы и стоимость (Telegram Stars)</h3>'+
-      '<div class="fin-tier-list">'+tierCardsHtml+'</div>'+
-      '<div class="gb va-card" style="margin-top:10px">'+
-        '<div class="cf-field-lbl" style="margin-top:0"><span>Параметры ползунка и скидки</span></div>'+
-        '<div class="va-grid cf-grid2">'+
-          '<div class="va-field"><span>Мин. токенов</span><input type="number" inputmode="numeric" min="50000" max="5000000" step="50000" data-ftg="min_tokens" value="'+(curTp.min_tokens||200000)+'"></div>'+
-          '<div class="va-field"><span>Макс. токенов</span><input type="number" inputmode="numeric" min="200000" max="50000000" step="100000" data-ftg="max_tokens" value="'+(curTp.max_tokens||5000000)+'"></div>'+
-          '<div class="va-field"><span>Шаг (ток.)</span><input type="number" inputmode="numeric" min="10000" max="500000" step="10000" data-ftg="step_tokens" value="'+(curTp.step_tokens||50000)+'"></div>'+
-          '<div class="va-field"><span>Макс. скидка (%)</span><input type="number" inputmode="decimal" min="0" max="60" step="1" data-ftg="max_discount_pct" value="'+discPct+'"></div>'+
+      '<h3>Тарифы и лимиты</h3>'+
+      '<div class="fin-tier-list">'+freeCardHtml+tierCardsHtml+'</div>'+
+      '<div class="gb fin-tier-ed" style="margin-top:10px">'+
+        '<div class="fin-tier-ed-h" style="margin-bottom:4px"><b>Параметры ползунка и скидки</b></div>'+
+        '<div class="cf-compact-list">'+
+          '<div class="cf-compact-row"><span>Мин. токенов</span><input type="number" inputmode="numeric" min="50000" max="5000000" step="50000" class="cf-num-in lg" data-ftg="min_tokens" value="'+(curTp.min_tokens||200000)+'"></div>'+
+          '<div class="cf-compact-row"><span>Макс. токенов</span><input type="number" inputmode="numeric" min="200000" max="50000000" step="100000" class="cf-num-in lg" data-ftg="max_tokens" value="'+(curTp.max_tokens||5000000)+'"></div>'+
+          '<div class="cf-compact-row"><span>Шаг (ток.)</span><input type="number" inputmode="numeric" min="10000" max="500000" step="10000" class="cf-num-in md" data-ftg="step_tokens" value="'+(curTp.step_tokens||50000)+'"></div>'+
+          '<div class="cf-compact-row"><span>Макс. скидка (%)</span><input type="number" inputmode="decimal" min="0" max="60" step="1" class="cf-num-in sm" data-ftg="max_discount_pct" value="'+discPct+'"></div>'+
         '</div>'+
       '</div>'+
       '<div class="btns one"><button class="btn pri" data-fin="tiersave">Сохранить тарифы</button><button class="btn" data-fin="tierreset">По умолчанию</button></div>'+
@@ -302,6 +315,12 @@ function refreshFinTierPreview(){
   if(FIN.tierPricing&&typeof applyTierPricing==='function')applyTierPricing(FIN.tierPricing);
   const acc=$('#finTierPrevAcc');
   if(acc&&typeof renderTierAccordion==='function')acc.innerHTML=renderTierAccordion(true);
+  const fm=document.querySelector('[data-ftmeta="free"]');
+  if(fm&&FIN.tierPricing){
+    const fd=FIN.tierPricing.free_daily_limit!=null?Number(FIN.tierPricing.free_daily_limit):FREE_DAILY_LIMIT;
+    const fw=FIN.tierPricing.free_weekly_limit!=null?Number(FIN.tierPricing.free_weekly_limit):FREE_WEEKLY_LIMIT;
+    fm.textContent=fmtCr(fd)+' / день · '+fmtCr(fw)+' / нед.';
+  }
   ['basic','pro','ultra'].forEach(tid=>{
     const m=document.querySelector('[data-ftmeta="'+tid+'"]');
     if(!m)return;
@@ -821,6 +840,8 @@ $('#finPage').addEventListener('input',e=>{
     const k=ftg.dataset.ftg,v=Number(ftg.value);
     if(k==='max_discount_pct'){
       if(Number.isFinite(v)&&v>=0)FIN.tierPricing.max_discount=Math.min(0.6,v/100);
+    }else if(k==='free_daily_limit'||k==='free_weekly_limit'){
+      if(Number.isFinite(v)&&v>=0)FIN.tierPricing[k]=Math.round(v);
     }else if(Number.isFinite(v)&&v>0){
       FIN.tierPricing[k]=Math.round(v);
     }

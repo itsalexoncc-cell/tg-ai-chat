@@ -133,13 +133,15 @@ export async function handleFinance(request, env, url) {
         LIMIT 200
       `).all();
       const now = Date.now();
+      const tp = await getTierPricing(env);
+      const freeLimits = { daily: tp.free_daily_limit, weekly: tp.free_weekly_limit };
       const results = (res.results || []).map(r => {
         const rawTier = normTierId(r.tier, "basic");
         const isInf = Number(r.unlimited) === 1 || rawTier === "infinity";
         const bal = Math.max(0, Number(r.balance) || 0);
         const assignedTier = isInf ? "infinity" : rawTier;
         const freeActive = !isInf && (assignedTier === "free" || bal <= 0);
-        const fq = computeFreeQuota(r, now);
+        const fq = computeFreeQuota(r, now, freeLimits);
         return {
           user_id: r.user_id,
           first_name: r.first_name,
@@ -152,8 +154,8 @@ export async function handleFinance(request, env, url) {
           tier: isInf ? "infinity" : (freeActive ? "free" : assignedTier),
           assigned_tier: assignedTier,
           free_active: freeActive,
-          free_daily_limit: FREE_DAILY_LIMIT,
-          free_weekly_limit: FREE_WEEKLY_LIMIT,
+          free_daily_limit: fq.dailyLimit,
+          free_weekly_limit: fq.weeklyLimit,
           free_daily_remaining: fq.dailyRemaining,
           free_weekly_remaining: fq.weeklyRemaining,
           has_wallet: r.has_wallet,

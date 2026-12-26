@@ -6,7 +6,7 @@ import {
   VALID_TIERS
 } from "../config/constants.js";
 import { logErr } from "../core/http.js";
-import { getProviderWallet } from "./billingConfig.js";
+import { getFreeLimits, getProviderWallet } from "./billingConfig.js";
 import { getTierTextMultiplier } from "./catalog.js";
 
 export function normTierId(raw, fallback = "basic") {
@@ -27,7 +27,13 @@ export function getUtcWeekKey(ts = Date.now()) {
   return `${thu.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }
 
-export function computeFreeQuota(row, now = Date.now()) {
+export function computeFreeQuota(row, now = Date.now(), limits = null) {
+  const dailyLimit = (limits && Number.isFinite(Number(limits.daily)))
+    ? Math.max(0, Math.round(Number(limits.daily)))
+    : FREE_DAILY_LIMIT;
+  const weeklyLimit = (limits && Number.isFinite(Number(limits.weekly)))
+    ? Math.max(0, Math.round(Number(limits.weekly)))
+    : FREE_WEEKLY_LIMIT;
   const dayKey = getUtcDayKey(now);
   const weekKey = getUtcWeekKey(now);
   const daySpent = (row && String(row.free_day_key || "") === dayKey)
@@ -36,13 +42,15 @@ export function computeFreeQuota(row, now = Date.now()) {
   const weekSpent = (row && String(row.free_week_key || "") === weekKey)
     ? Math.max(0, Number(row.free_week_spent) || 0)
     : 0;
-  const dailyRemaining = Math.max(0, FREE_DAILY_LIMIT - daySpent);
-  const weeklyRemaining = Math.max(0, FREE_WEEKLY_LIMIT - weekSpent);
+  const dailyRemaining = Math.max(0, dailyLimit - daySpent);
+  const weeklyRemaining = Math.max(0, weeklyLimit - weekSpent);
   return {
     dayKey,
     weekKey,
     daySpent,
     weekSpent,
+    dailyLimit,
+    weeklyLimit,
     dailyRemaining,
     weeklyRemaining,
     available: Math.min(dailyRemaining, weeklyRemaining)
@@ -51,12 +59,15 @@ export function computeFreeQuota(row, now = Date.now()) {
 
 export async function getUserCredits(env, userId, managedData, isAdmin = false) {
   const now = Date.now();
-  const row = await env.DB.prepare(
-    "SELECT balance, reserved, total_granted, total_spent, COALESCE(unlimited, 0) AS unlimited, COALESCE(NULLIF(tier, ''), 'basic') AS tier, COALESCE(free_day_key, '') AS free_day_key, COALESCE(free_day_spent, 0) AS free_day_spent, COALESCE(free_week_key, '') AS free_week_key, COALESCE(free_week_spent, 0) AS free_week_spent, updated_at FROM user_balances WHERE telegram_user_id = ?"
-  ).bind(userId).first();
+  const [row, limits] = await Promise.all([
+    env.DB.prepare(
+      "SELECT balance, reserved, total_granted, total_spent, COALESCE(unlimited, 0) AS unlimited, COALESCE(NULLIF(tier, ''), 'basic') AS tier, COALESCE(free_day_key, '') AS free_day_key, COALESCE(free_day_spent, 0) AS free_day_spent, COALESCE(free_week_key, '') AS free_week_key, COALESCE(free_week_spent, 0) AS free_week_spent, updated_at FROM user_balances WHERE telegram_user_id = ?"
+    ).bind(userId).first(),
+    getFreeLimits(env)
+  ]);
 
   if (isAdmin) {
-    const fq = computeFreeQuota(row, now);
+    const fq = computeFreeQuota(row, now, limits);
     return {
       enabled: true,
       unlimited: true,
@@ -64,8 +75,8 @@ export async function getUserCredits(env, userId, managedData, isAdmin = false) 
       tier: "infinity",
       assigned_tier: "infinity",
       free_active: false,
-      free_daily_limit: FREE_DAILY_LIMIT,
-      free_weekly_limit: FREE_WEEKLY_LIMIT,
+      free_daily_limit: fq.dailyLimit,
+      free_weekly_limit: fq.weeklyLimit,
       free_daily_spent: fq.daySpent,
       free_weekly_spent: fq.weekSpent,
       free_daily_remaining: fq.dailyRemaining,
@@ -85,7 +96,7 @@ export async function getUserCredits(env, userId, managedData, isAdmin = false) 
     const stale = Number(row.reserved) > 0 && now - Number(row.updated_at || 0) > STALE_HOLD_MS;
     const reserved = unlimited || stale ? 0 : Math.max(0, Number(row.reserved) || 0);
     const balance = Math.max(0, Number(row.balance) || 0);
-    const fq = computeFreeQuota(row, now);
+    const fq = computeFreeQuota(row, now, limits);
     const freeActive = !unlimited && (assignedTier === "free" || balance <= 0);
     const effectiveTier = unlimited ? "infinity" : (freeActive ? "free" : assignedTier);
     const available = unlimited
@@ -98,8 +109,8 @@ export async function getUserCredits(env, userId, managedData, isAdmin = false) 
       tier: effectiveTier,
       assigned_tier: assignedTier,
       free_active: freeActive,
-      free_daily_limit: FREE_DAILY_LIMIT,
-      free_weekly_limit: FREE_WEEKLY_LIMIT,
+      free_daily_limit: fq.dailyLimit,
+      free_weekly_limit: fq.weeklyLimit,
       free_daily_spent: fq.daySpent,
       free_weekly_spent: fq.weekSpent,
       free_daily_remaining: fq.dailyRemaining,
@@ -121,15 +132,15 @@ export async function getUserCredits(env, userId, managedData, isAdmin = false) 
       tier: freeActive ? "free" : "basic",
       assigned_tier: freeActive ? "free" : "basic",
       free_active: freeActive,
-      free_daily_limit: FREE_DAILY_LIMIT,
-      free_weekly_limit: FREE_WEEKLY_LIMIT,
+      free_daily_limit: limits.daily,
+      free_weekly_limit: limits.weekly,
       free_daily_spent: 0,
       free_weekly_spent: 0,
-      free_daily_remaining: FREE_DAILY_LIMIT,
-      free_weekly_remaining: FREE_WEEKLY_LIMIT,
+      free_daily_remaining: limits.daily,
+      free_weekly_remaining: limits.weekly,
       balance: initCr,
       reserved: 0,
-      available: freeActive ? FREE_DAILY_LIMIT : initCr,
+      available: freeActive ? Math.min(limits.daily, limits.weekly) : initCr,
       total_granted: initCr,
       total_spent: 0
     };
@@ -140,12 +151,12 @@ export async function getUserCredits(env, userId, managedData, isAdmin = false) 
     tier: "free",
     assigned_tier: "free",
     free_active: true,
-    free_daily_limit: FREE_DAILY_LIMIT,
-    free_weekly_limit: FREE_WEEKLY_LIMIT,
+    free_daily_limit: limits.daily,
+    free_weekly_limit: limits.weekly,
     free_daily_spent: 0,
     free_weekly_spent: 0,
-    free_daily_remaining: FREE_DAILY_LIMIT,
-    free_weekly_remaining: FREE_WEEKLY_LIMIT,
+    free_daily_remaining: limits.daily,
+    free_weekly_remaining: limits.weekly,
     balance: 0,
     reserved: 0,
     available: 0,
@@ -318,7 +329,8 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded, 
 
   // Режим Free: действует для пользователей с тарифом Free или когда платный баланс закончился (<= 0)
   if (rawTier === "free" || balance <= 0) {
-    const fq = computeFreeQuota(row, now);
+    const limits = await getFreeLimits(env);
+    const fq = computeFreeQuota(row, now, limits);
     const avail = Math.max(0, fq.available - reserved);
     if (avail <= 0 || (minNeeded > 0 && avail < minNeeded)) {
       return {
@@ -331,8 +343,8 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded, 
         hold: 0,
         free_daily_remaining: fq.dailyRemaining,
         free_weekly_remaining: fq.weeklyRemaining,
-        free_daily_limit: FREE_DAILY_LIMIT,
-        free_weekly_limit: FREE_WEEKLY_LIMIT
+        free_daily_limit: fq.dailyLimit,
+        free_weekly_limit: fq.weeklyLimit
       };
     }
     const hold = Math.min(Math.max(HOLD_AMOUNT, Number(want) || 0), Math.max(1, avail));
@@ -351,13 +363,13 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded, 
       fq.dayKey, fq.dayKey,
       fq.weekKey, fq.weekKey,
       hold, now, userId,
-      FREE_DAILY_LIMIT, fq.dayKey, hold,
-      FREE_WEEKLY_LIMIT, fq.weekKey, hold
+      fq.dailyLimit, fq.dayKey, hold,
+      fq.weeklyLimit, fq.weekKey, hold
     ).run();
 
     if (!claim.meta || !claim.meta.changes) {
       const fresh = await env.DB.prepare(selSql).bind(userId).first();
-      const fq2 = computeFreeQuota(fresh, now);
+      const fq2 = computeFreeQuota(fresh, now, limits);
       return {
         enabled: true,
         unlimited: false,
@@ -368,8 +380,8 @@ export async function reserveCredits(env, userId, managedData, want, minNeeded, 
         hold: 0,
         free_daily_remaining: fq2.dailyRemaining,
         free_weekly_remaining: fq2.weeklyRemaining,
-        free_daily_limit: FREE_DAILY_LIMIT,
-        free_weekly_limit: FREE_WEEKLY_LIMIT
+        free_daily_limit: fq2.dailyLimit,
+        free_weekly_limit: fq2.weeklyLimit
       };
     }
     return { enabled: true, unlimited: false, freeMode: true, tier: "free", insufficient: false, balance, hold, available: avail };
@@ -523,10 +535,13 @@ export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier
         WHERE telegram_user_id = ?
       `).bind(dayKey, dayKey, credits, credits, weekKey, weekKey, credits, credits, Math.max(0, hold || 0), credits, now, userId).run();
 
-      const row = await env.DB.prepare(
-        "SELECT balance, free_day_key, free_day_spent, free_week_key, free_week_spent FROM user_balances WHERE telegram_user_id = ?"
-      ).bind(userId).first();
-      const fq = computeFreeQuota(row, now);
+      const [row, limits] = await Promise.all([
+        env.DB.prepare(
+          "SELECT balance, free_day_key, free_day_spent, free_week_key, free_week_spent FROM user_balances WHERE telegram_user_id = ?"
+        ).bind(userId).first(),
+        getFreeLimits(env)
+      ]);
+      const fq = computeFreeQuota(row, now, limits);
       balAfter = fq.available;
     } else {
       await env.DB.prepare(

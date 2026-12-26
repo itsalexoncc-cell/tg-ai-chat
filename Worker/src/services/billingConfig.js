@@ -2,6 +2,8 @@ import {
   DEFAULT_PACKAGES,
   DEFAULT_STAR_USD_RATE,
   DEFAULT_TIER_PRICING,
+  FREE_DAILY_LIMIT,
+  FREE_WEEKLY_LIMIT,
   PACKAGES_CONFIG_KEY,
   PROVIDER_WALLET_KEY,
   STAR_USD_RATE_KEY,
@@ -18,6 +20,12 @@ export function sanitizeTierPricing(raw) {
   const max_tokens = Math.max(min_tokens + step_tokens, Math.round(rawMax / step_tokens) * step_tokens);
   const rawDisc = Number(o.max_discount != null ? o.max_discount : d.max_discount);
   const max_discount = Number.isFinite(rawDisc) ? Math.max(0, Math.min(0.6, Math.round(rawDisc * 1000) / 1000)) : d.max_discount;
+
+  const rawDaily = o.free_daily_limit != null ? Number(o.free_daily_limit) : FREE_DAILY_LIMIT;
+  const free_daily_limit = Number.isFinite(rawDaily) ? Math.max(0, Math.min(10000000, Math.round(rawDaily))) : FREE_DAILY_LIMIT;
+  const rawWeekly = o.free_weekly_limit != null ? Number(o.free_weekly_limit) : FREE_WEEKLY_LIMIT;
+  const parsedWeekly = Number.isFinite(rawWeekly) ? Math.max(0, Math.min(50000000, Math.round(rawWeekly))) : FREE_WEEKLY_LIMIT;
+  const free_weekly_limit = free_daily_limit > 0 ? Math.max(free_daily_limit, parsedWeekly) : parsedWeekly;
 
   const rt = o.tiers && typeof o.tiers === "object" ? o.tiers : {};
   const tiers = {};
@@ -36,7 +44,7 @@ export function sanitizeTierPricing(raw) {
       minStars
     };
   }
-  return { min_tokens, max_tokens, step_tokens, max_discount, tiers };
+  return { min_tokens, max_tokens, step_tokens, max_discount, free_daily_limit, free_weekly_limit, tiers };
 }
 
 export async function getTierPricing(env) {
@@ -45,6 +53,14 @@ export async function getTierPricing(env) {
     if (row && row.value) return sanitizeTierPricing(JSON.parse(row.value));
   } catch {}
   return sanitizeTierPricing(DEFAULT_TIER_PRICING);
+}
+
+export async function getFreeLimits(env) {
+  const tp = await getTierPricing(env);
+  return {
+    daily: tp.free_daily_limit,
+    weekly: tp.free_weekly_limit
+  };
 }
 
 export function sanitizePackages(raw) {

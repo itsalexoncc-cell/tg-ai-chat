@@ -12,8 +12,8 @@ let TIER_MAX_TOKENS=5000000;
 let TIER_STEP_TOKENS=50000;
 let TIER_DEFAULT_TOKENS=1000000;
 let TIER_MAX_DISCOUNT=0.10;
-const FREE_DAILY_LIMIT=5000;
-const FREE_WEEKLY_LIMIT=15000;
+let FREE_DAILY_LIMIT=5000;
+let FREE_WEEKLY_LIMIT=15000;
 const TIERS=[
   {id:'basic',title:'Basic',desc:'Базовые модели',badge:'',baseRate:6,minStars:24},
   {id:'pro',title:'Pro',desc:'Быстрые и стабильные модели',baseRate:15,minStars:60,badge:'Популярный'},
@@ -33,6 +33,17 @@ function applyTierPricing(raw){
   if(raw.max_discount!=null&&Number.isFinite(Number(raw.max_discount))){
     TIER_MAX_DISCOUNT=Math.max(0,Math.min(0.6,Number(raw.max_discount)));
   }
+  if(raw.free_daily_limit!=null&&Number.isFinite(Number(raw.free_daily_limit))){
+    FREE_DAILY_LIMIT=Math.max(0,Math.min(10000000,Math.round(Number(raw.free_daily_limit))));
+  }
+  if(raw.free_weekly_limit!=null&&Number.isFinite(Number(raw.free_weekly_limit))){
+    const wk=Math.max(0,Math.min(50000000,Math.round(Number(raw.free_weekly_limit))));
+    FREE_WEEKLY_LIMIT=FREE_DAILY_LIMIT>0?Math.max(FREE_DAILY_LIMIT,wk):wk;
+  }
+  const freeItem=typeof ALL_TIERS!=='undefined'&&ALL_TIERS.find(x=>x.id==='free');
+  if(freeItem){
+    freeItem.desc=FREE_DAILY_LIMIT.toLocaleString('ru-RU')+' / день · '+FREE_WEEKLY_LIMIT.toLocaleString('ru-RU')+' / нед.';
+  }
   TIER_DEFAULT_TOKENS=Math.max(TIER_MIN_TOKENS,Math.min(TIER_MAX_TOKENS,Math.round(1000000/TIER_STEP_TOKENS)*TIER_STEP_TOKENS));
   const rt=raw.tiers&&typeof raw.tiers==='object'?raw.tiers:{};
   TIERS.forEach(t=>{
@@ -50,7 +61,15 @@ function applyTierPricing(raw){
 function getTierPricingSnapshot(){
   const tiers={};
   TIERS.forEach(t=>{tiers[t.id]={id:t.id,title:t.title,desc:t.desc,badge:t.badge||'',baseRate:t.baseRate,minStars:t.minStars}});
-  return {min_tokens:TIER_MIN_TOKENS,max_tokens:TIER_MAX_TOKENS,step_tokens:TIER_STEP_TOKENS,max_discount:TIER_MAX_DISCOUNT,tiers:tiers};
+  return {
+    min_tokens:TIER_MIN_TOKENS,
+    max_tokens:TIER_MAX_TOKENS,
+    step_tokens:TIER_STEP_TOKENS,
+    max_discount:TIER_MAX_DISCOUNT,
+    free_daily_limit:FREE_DAILY_LIMIT,
+    free_weekly_limit:FREE_WEEKLY_LIMIT,
+    tiers:tiers
+  };
 }
 const ALL_TIERS=[
   {id:'free',title:'Free',desc:'5 000 / день · 15 000 / нед.'},

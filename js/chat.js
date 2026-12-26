@@ -2215,11 +2215,12 @@ async function generate(opts){
   }
 }
 
-/* ---------- model picker ---------- */
+/* ---------- model picker (Авто + список провайдеров -> отдельное окно моделей провайдера) ---------- */
 let popOpen=false;
 function openPicker(){
   if(popOpen)return;popOpen=true;
   const a=avail();let h='';
+  const curPm=splitM(cur.model);
   if(!a.length){
     h='<div class="pn2">Нет доступных моделей. Добавьте API ключ и отметьте галочками нужные модели в настройках.</div><button class="pi" data-go="set"><span>Открыть настройки</span></button>';
   }else{
@@ -2230,17 +2231,24 @@ function openPicker(){
           '<button type="button" class="pi-pick" data-m="'+v+'" aria-selected="'+(v===cur.model)+'"><span>Авто</span></button>'+
         '</div>';
     }
+    const provGroups=[];
     PROVIDERS.forEach(p=>{
       if(p.audioOnly||p.searchOnly)return;
-      const ms=isAvail(p.id)?getModels(p.id):[];if(!ms.length)return;
-      h+='<div class="pg">'+esc(provName(p.id))+'</div>';
-      ms.forEach(m=>{
-        const v=p.id+'|'+m;
-        h+='<div class="pi pi-m'+(v===cur.model?' sel':'')+'">'+
-          '<button type="button" class="pi-pick" data-m="'+esc(v)+'" aria-selected="'+(v===cur.model)+'"><span>'+esc(m)+'</span></button>'+
-        '</div>';
-      });
+      const ms=isAvail(p.id)?getModels(p.id):[];
+      if(!ms.length)return;
+      provGroups.push({p:p,ms:ms});
     });
+    if(provGroups.length){
+      h+='<div class="pg">Провайдеры</div>';
+      provGroups.forEach(g=>{
+        const pid=g.p.id,ms=g.ms;
+        const isSel=curPm[0]===pid&&cur.model!=='managed|auto';
+        h+='<button type="button" class="pi pi-prov'+(isSel?' sel':'')+'" data-pprov="'+esc(pid)+'">'+
+          '<span class="pi-prov-l"><b>'+esc(provName(pid))+'</b>'+(isSel&&curPm[1]?'<small>'+esc(curPm[1])+'</small>':'')+'</span>'+
+          '<span class="pi-prov-r"><span class="pi-cnt">'+ms.length+'</span>'+ic('next',16)+'</span>'+
+        '</button>';
+      });
+    }
   }
   $('#pcard').innerHTML=h;$('#pop').classList.add('on');pushLayer(closePicker);
   if(Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function'){
@@ -2255,9 +2263,75 @@ function openPicker(){
   }
 }
 function closePicker(){if(!popOpen)return;popOpen=false;$('#pop').classList.remove('on');popLayer(closePicker)}
+function openProviderModelsModal(pid){
+  const p=provOf(pid);
+  const ms=isAvail(pid)?getModels(pid):[];
+  if(!ms.length)return;
+  const d=$('#dlg');if(!d)return;
+  if(d.classList.contains('on'))return;
+  let q='';
+  const showSearch=ms.length>6;
+  d.classList.remove('context');
+  d.innerHTML=
+    '<div class="dcard fb fin-user-dialog fin-dialog cf-picker-dlg pm-dlg" role="dialog" aria-modal="true">'+
+      '<div class="fb-h">'+
+        '<button type="button" class="ib pm-back" data-pm="back" aria-label="К провайдерам">'+ic('back',20)+'</button>'+
+        '<h4>'+esc(provName(pid))+'</h4>'+
+        '<button type="button" class="ib" data-pm="close" aria-label="Закрыть">'+ic('x',20)+'</button>'+
+      '</div>'+
+      (showSearch?'<div class="cf-mp-tools"><label class="search"><span>'+ic('search',15)+'</span><input id="pmSearch" placeholder="Поиск модели…" autocomplete="off"></label></div>':'')+
+      '<div id="pmList" class="fin-dialog-content cf-mp-list"></div>'+
+    '</div>';
+  d.classList.add('finance-dialog','on');
+  const close=(reopen)=>{
+    d.classList.remove('finance-dialog','on');
+    d.innerHTML='';d.onclick=null;d.oninput=null;
+    d.style.paddingBottom='';d.style.paddingTop='';
+    popLayer(onBack);
+    if(reopen)setTimeout(openPicker,20);
+  };
+  const onBack=()=>close(true);
+  pushLayer(onBack);
+  const renderList=()=>{
+    const host=$('#pmList');if(!host)return;
+    const qq=q.trim().toLowerCase();
+    const list=qq?ms.filter(m=>m.toLowerCase().indexOf(qq)>=0):ms;
+    host.innerHTML=list.length
+      ?list.map(m=>{
+        const v=pid+'|'+m,sel=v===cur.model;
+        return '<button type="button" class="cf-mp-row pm-row'+(sel?' on':'')+'" data-pm="sel" data-m="'+esc(v)+'">'+
+          '<div class="cf-mp-l"><b>'+esc(m)+'</b></div>'+
+          (sel?'<span class="cf-ptag auto">Выбрана</span>':'')+
+        '</button>';
+      }).join('')
+      :'<div class="hint" style="text-align:center;padding:14px 4px">Модели не найдены.</div>';
+  };
+  renderList();
+  d.oninput=e=>{if(e.target&&e.target.id==='pmSearch'){q=e.target.value;renderList()}};
+  d.onclick=e=>{
+    if(e.target===d){close(false);return}
+    const b=e.target.closest('[data-pm]');if(!b)return;
+    const act=b.dataset.pm;
+    if(act==='close'){close(false);return}
+    if(act==='back'){hap('light');close(true);return}
+    if(act==='sel'){
+      const v=b.dataset.m;
+      if(v){cur.model=v;S.lastModel=cur.model;save();renderTop();hap()}
+      close(false);
+    }
+  };
+}
 $('#btnModel').addEventListener('click',()=>popOpen?closePicker():openPicker());
 $('#pop').addEventListener('click',e=>{
   if(e.target.id==='pop'){closePicker();return}
+  const pr=e.target.closest('[data-pprov]');
+  if(pr){
+    const pid=pr.dataset.pprov;
+    hap('light');
+    closePicker();
+    openProviderModelsModal(pid);
+    return;
+  }
   const wb=e.target.closest('[data-mweb]');
   if(wb){
     const v=wb.dataset.mweb,pm=splitM(v),ws=webSpec(pm[0],pm[1]);

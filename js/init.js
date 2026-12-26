@@ -106,13 +106,23 @@ function kbFix(){
   kbRaf=requestAnimationFrame(()=>{
     kbRaf=0;
     const d=$('#dlg');
-    if(!d.classList.contains('on')||d.classList.contains('context')){if(d.style.paddingBottom)d.style.paddingBottom='';kbLast='';return}
+    if(!d.classList.contains('on')||d.classList.contains('context')){
+      if(d.style.paddingBottom)d.style.paddingBottom='';
+      if(d.style.paddingTop)d.style.paddingTop='';
+      kbLast='';return;
+    }
     const v=window.visualViewport,appH=$('#app').getBoundingClientRect().height;
     const vh=v?v.height:appH,kb=Math.max(0,Math.round(appH-vh-(v?v.offsetTop:0)));
-    const pad=(24+kb)+'px',mh=Math.max(200,Math.round(Math.min(appH,vh)-48))+'px';
+    const sat=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat'))||0;
+    const topPad=Math.max(20,Math.ceil(sat)+8);
+    const botPad=Math.max(16,16+kb);
+    const pad=botPad+'px',tpad=topPad+'px';
+    const availH=Math.min(appH,vh)-topPad-20;
+    const mh=Math.max(180,Math.round(availH))+'px';
     const card=d.querySelector('.dcard');
-    if(kbLast===pad+'|'+mh&&card&&card.style.maxHeight===mh)return;
-    kbLast=pad+'|'+mh;
+    if(kbLast===tpad+'|'+pad+'|'+mh&&card&&card.style.maxHeight===mh)return;
+    kbLast=tpad+'|'+pad+'|'+mh;
+    d.style.paddingTop=tpad;
     d.style.paddingBottom=pad;
     if(card)card.style.maxHeight=mh;
     requestAnimationFrame(kbScroll);

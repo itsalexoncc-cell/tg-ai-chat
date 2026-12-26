@@ -176,7 +176,7 @@ svg{display:block}
 #pop,#dlg{position:absolute;inset:0;z-index:40;display:none}
 #pop.on,#dlg.on{display:block}
 #dlg{background:rgba(0,0,0,.6);z-index:90}
-#dlg.on{display:grid;place-items:center;padding:24px}
+#dlg.on{display:grid;place-items:center;padding:max(20px,calc(var(--sat) + 8px)) 16px max(20px,var(--sab));box-sizing:border-box}
 .pcard{position:absolute;top:max(60px,calc(var(--sat) + 52px));right:12px;width:min(88vw,330px);max-height:64vh;overflow-y:auto;
   background:#242424;border:1px solid #363636;border-radius:20px;padding:8px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
 .pg{padding:10px 12px 4px;color:#8a8a8a;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
