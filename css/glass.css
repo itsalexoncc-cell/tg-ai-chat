@@ -271,6 +271,9 @@
 #top .pill::before,#top .pill::after{content:none!important;display:none!important}
 #top .pill:active{opacity:.6;filter:none!important;transform:translate(-50%,-50%)!important}
 #top .pill i{display:inline-flex;align-items:center;opacity:.8;flex:none}
+#pop{
+  --pop-w:min(calc(100vw - 136px),244px);
+}
 #pop .pcard{
   top:calc(max(12px,var(--sat)) + 44px);
   max-height:64vh;
@@ -280,51 +283,36 @@
   top:calc(var(--model-top,var(--sat)) + 22px);
 }
 #pop .pcard-main{
-  left:auto;
-  right:calc(50% - min(calc(100vw - 136px),244px) / 2);
-  width:min(calc(100vw - 136px),244px);
-  transition:right .28s cubic-bezier(.22,1,.36,1),width .28s cubic-bezier(.22,1,.36,1),padding .24s ease;
+  left:calc(50% - var(--pop-w) / 2);
+  right:auto;
+  width:var(--pop-w);
+  transition:left .3s cubic-bezier(.22,1,.36,1);
   z-index:2;
 }
 #pop.has-sub .pcard-main{
-  right:10px;
-  width:118px;
-  padding:10px 8px;
+  left:max(10px,calc(50% - var(--pop-w) - 5px));
 }
-#pop.has-sub .pcard-main .pg{
-  font-size:10px;
-  padding:8px 6px 3px;
-  white-space:nowrap;
-  overflow:hidden;
-  text-overflow:ellipsis;
-}
-#pop.has-sub .pcard-main .pi{
-  padding:9px 8px;
-  font-size:13px;
-  border-radius:14px;
-}
-#pop.has-sub .pcard-main .pi.pi-m{padding:2px 4px}
-#pop.has-sub .pcard-main .pi-pick{font-size:13px}
-#pop.has-sub .pcard-main .pi-prov-l b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#pop.has-sub .pcard-main .pi-prov-l small,#pop.has-sub .pcard-main .pi-prov-r{display:none}
 #pop .pcard-main .pi-prov.sub-open{
   background:var(--sel-bg);
   box-shadow:var(--sel-sh);
 }
 #pop .pcard-sub{
-  left:10px;
-  right:auto;
-  width:min(calc(100% - 146px),288px);
-  padding:10px 10px 12px;
+  left:auto;
+  right:max(10px,calc(50% - var(--pop-w) - 5px));
+  width:var(--pop-w);
   display:flex;
   flex-direction:column;
   overflow:hidden;
   opacity:0;
   pointer-events:none;
-  transform:translateX(20px) scale(.96);
-  transform-origin:top right;
-  transition:opacity .22s ease,transform .28s cubic-bezier(.22,1,.36,1);
-  z-index:1;
+  transform:translateX(-22px) scale(.96);
+  transform-origin:top left;
+  transition:opacity .24s ease,transform .3s cubic-bezier(.22,1,.36,1);
+  box-shadow:var(--flt-sh-lg),-10px 0 28px rgba(0,0,0,.22);
+  z-index:3;
+}
+:root[data-theme="light"] #pop .pcard-sub{
+  box-shadow:var(--flt-sh-lg),-10px 0 28px rgba(15,23,42,.12);
 }
 #pop.has-sub .pcard-sub{
   opacity:1;
@@ -517,7 +505,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   animation:dlgIn .24s cubic-bezier(.22,1,.36,1) both;will-change:transform,opacity}
 #dlg.finance-dialog .dcard.fin-dialog{
   animation:finDialogIn .24s cubic-bezier(.22,1,.36,1) both;will-change:transform,opacity}
-#pop.on .pcard-main{transform-origin:top center;animation:popIn .26s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity,right,width}
+#pop.on .pcard-main{transform-origin:top center;animation:popIn .26s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity,left}
 
 /* ===== Кнопки-иконки: ровно по центру ===== */
 .btn.sm.pk-dl,.btn.sm.rc-del,.btn.sm.rc-ico,.btn.sm.rc-tr{padding:0!important;display:grid;place-items:center;line-height:0;min-width:0}

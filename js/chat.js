@@ -2215,7 +2215,7 @@ async function generate(opts){
   }
 }
 
-/* ---------- model picker (каскадное двухуровневое меню: Авто + провайдеры справа, модели слева) ---------- */
+/* ---------- model picker (каскадное двухуровневое меню: Авто + провайдеры слева, модели справа) ---------- */
 let popOpen=false,popSubPid='',popSubQ='';
 function renderPopMain(){
   const a=avail();let h='';
