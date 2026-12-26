@@ -1553,10 +1553,10 @@ function renderVoiceCfgPage(){
       '<div class="va-chips">'+
         VA_MULTS.map(m=>'<button type="button" class="va-chip'+(Number(v.multiplier)===m?' on':'')+'" data-va="mult" data-v="'+m+'">×'+m+'</button>').join('')+
       '</div>'+
-      '<div class="cf-compact-list">'+
-        '<div class="cf-compact-row"><span>STT / фраза (кр.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaSttBase" class="cf-num-in md" value="'+(v.stt_base!=null?v.stt_base:50)+'"></div>'+
-        '<div class="cf-compact-row"><span>TTS / 100 симв. (кр.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaTtsBase" class="cf-num-in md" value="'+(v.tts_per_100!=null?v.tts_per_100:50)+'"></div>'+
-        '<div class="cf-compact-row"><span>Коэффициент</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="vaMult" class="cf-num-in sm" value="'+(v.multiplier!=null?v.multiplier:1)+'"></div></div>'+
+      '<div class="cf-inline-bar cols-3">'+
+        '<div class="cf-inline-cell"><span>STT / фраза</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaSttBase" class="cf-num-in" value="'+(v.stt_base!=null?v.stt_base:50)+'"></div>'+
+        '<div class="cf-inline-cell"><span>TTS / 100</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaTtsBase" class="cf-num-in" value="'+(v.tts_per_100!=null?v.tts_per_100:50)+'"></div>'+
+        '<div class="cf-inline-cell"><span>Коэфф.</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="vaMult" class="cf-num-in" value="'+(v.multiplier!=null?v.multiplier:1)+'"></div>'+
       '</div>'+
       '<div class="va-summary" id="vaPreview">'+
         '<div><small>Распознавание (1 фраза)</small><b>'+sttFin+' кр.</b></div>'+

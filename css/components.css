@@ -787,12 +787,13 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .cf-inline-bar{display:grid;gap:6px;align-items:end;overflow:visible;width:100%}
 .cf-inline-bar.cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}
 .cf-inline-bar.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.cf-inline-bar.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .cf-inline-bar.cols-2{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:nowrap}
 .cf-inline-cell{display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0;overflow:visible}
 .cf-inline-cell > span{font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;text-align:center}
 .cf-inline-lbl{display:flex;align-items:center;justify-content:center;min-height:24px;overflow:visible!important;transform:scale(.84);transform-origin:center}
 .cf-inline-cell .cf-num-in{width:100%!important;max-width:56px;flex:none;padding:0 4px!important;text-align:center}
-.cf-inline-bar.cols-4 .cf-inline-cell .cf-num-in{max-width:none}
+.cf-inline-bar.cols-4 .cf-inline-cell .cf-num-in,.cf-inline-bar.cols-3 .cf-inline-cell .cf-num-in{max-width:none}
 .cf-inline-pair{display:inline-flex;align-items:center;gap:7px;min-width:0}
 .cf-inline-pair > span{font-size:12.5px;font-weight:500;color:var(--text);white-space:nowrap}
 .cf-num-wrap{display:inline-flex;align-items:center;gap:4px;flex:none}

@@ -21,7 +21,7 @@ function openFeedback(){
     '</div>';
   d.classList.add('on');
   const ta=$('#fbText'),cnt=$('#fbCnt');
-  const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';popLayer(close)};
+  const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';d.style.paddingTop='';popLayer(close)};
   pushLayer(close);
   ta.addEventListener('input',()=>{cnt.textContent=ta.value.length+' / 2000'});
   d.onclick=async e=>{
@@ -61,7 +61,6 @@ function openFeedback(){
       }
     }
   };
-  setTimeout(()=>{try{ta.focus()}catch(e){}},80);
 }
 async function submitCodeRequest(comment){
   const left=Math.ceil((30000-(Date.now()-fbLastSent))/1000);

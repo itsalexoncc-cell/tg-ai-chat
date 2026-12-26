@@ -2215,10 +2215,9 @@ async function generate(opts){
   }
 }
 
-/* ---------- model picker (Авто + список провайдеров -> отдельное окно моделей провайдера) ---------- */
-let popOpen=false;
-function openPicker(){
-  if(popOpen)return;popOpen=true;
+/* ---------- model picker (каскадное двухуровневое меню: Авто + провайдеры справа, модели слева) ---------- */
+let popOpen=false,popSubPid='',popSubQ='';
+function renderPopMain(){
   const a=avail();let h='';
   const curPm=splitM(cur.model);
   if(!a.length){
@@ -2243,14 +2242,80 @@ function openPicker(){
       provGroups.forEach(g=>{
         const pid=g.p.id,ms=g.ms;
         const isSel=curPm[0]===pid&&cur.model!=='managed|auto';
-        h+='<button type="button" class="pi pi-prov'+(isSel?' sel':'')+'" data-pprov="'+esc(pid)+'">'+
+        const isAct=popSubPid===pid;
+        h+='<button type="button" class="pi pi-prov'+(isSel?' sel':'')+(isAct?' sub-open':'')+'" data-pprov="'+esc(pid)+'" aria-expanded="'+isAct+'">'+
           '<span class="pi-prov-l"><b>'+esc(provName(pid))+'</b>'+(isSel&&curPm[1]?'<small>'+esc(curPm[1])+'</small>':'')+'</span>'+
-          '<span class="pi-prov-r"><span class="pi-cnt">'+ms.length+'</span>'+ic('next',16)+'</span>'+
+          '<span class="pi-prov-r"><span class="pi-cnt">'+ms.length+'</span>'+ic('next',15)+'</span>'+
         '</button>';
       });
     }
   }
-  $('#pcard').innerHTML=h;$('#pop').classList.add('on');pushLayer(closePicker);
+  $('#pcard').innerHTML=h;
+}
+function renderPopSub(){
+  const sub=$('#pcardSub');if(!sub)return;
+  if(!popSubPid){sub.setAttribute('aria-hidden','true');return}
+  const ms=isAvail(popSubPid)?getModels(popSubPid):[];
+  const showSearch=ms.length>6;
+  const qq=popSubQ.trim().toLowerCase();
+  const list=qq?ms.filter(m=>m.toLowerCase().indexOf(qq)>=0):ms;
+  const rows=list.length
+    ?list.map(m=>{
+      const v=popSubPid+'|'+m,sel=v===cur.model;
+      return '<button type="button" class="pi pi-subm'+(sel?' sel':'')+'" data-m="'+esc(v)+'" aria-selected="'+sel+'">'+
+        '<span>'+esc(m)+'</span>'+
+      '</button>';
+    }).join('')
+    :'<div class="pn2" style="padding:12px 8px;font-size:13px;text-align:center">Не найдено</div>';
+  const listBox=sub.querySelector('#popSubList');
+  if(listBox&&sub.dataset.pid===popSubPid){
+    listBox.innerHTML=rows;
+    return;
+  }
+  sub.dataset.pid=popSubPid;
+  sub.setAttribute('aria-hidden','false');
+  sub.innerHTML=
+    '<div class="psub-h">'+
+      '<button type="button" class="psub-back" data-psub="close" aria-label="Свернуть">'+ic('back',16)+'</button>'+
+      '<b>'+esc(provName(popSubPid))+'</b>'+
+    '</div>'+
+    (showSearch?'<label class="search psub-search"><span>'+ic('search',14)+'</span><input id="popSubSearch" value="'+esc(popSubQ)+'" placeholder="Поиск модели…" autocomplete="off"></label>':'')+
+    '<div class="psub-list" id="popSubList">'+rows+'</div>';
+}
+function openPopSub(pid){
+  if(!pid)return;
+  const ms=isAvail(pid)?getModels(pid):[];
+  if(!ms.length)return;
+  const same=popSubPid===pid;
+  if(same){closePopSub();return}
+  popSubPid=pid;
+  popSubQ='';
+  const sub=$('#pcardSub');
+  if(sub)sub.dataset.pid='';
+  renderPopMain();
+  renderPopSub();
+  $('#pop').classList.add('has-sub');
+  const sIn=$('#popSubList');
+  if(sIn)sIn.scrollTop=0;
+}
+function closePopSub(){
+  if(!popSubPid)return;
+  popSubPid='';
+  popSubQ='';
+  $('#pop').classList.remove('has-sub');
+  const sub=$('#pcardSub');
+  if(sub){sub.setAttribute('aria-hidden','true');sub.dataset.pid=''}
+  renderPopMain();
+}
+function openPicker(){
+  if(popOpen)return;popOpen=true;
+  popSubPid='';popSubQ='';
+  const pop=$('#pop'),sub=$('#pcardSub');
+  pop.classList.remove('has-sub');
+  if(sub){sub.innerHTML='';sub.setAttribute('aria-hidden','true');sub.dataset.pid=''}
+  renderPopMain();
+  pop.classList.add('on');
+  pushLayer(popBack);
   if(Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function'){
     pullCloudSync(false).catch(()=>{});
   }else if(isAvail('managed')&&Date.now()-managedSyncTs>30000){
@@ -2258,78 +2323,36 @@ function openPicker(){
     syncManaged().then(()=>{
       save();
       const after=JSON.stringify(S.providers.managed.models||[]);
-      if(popOpen&&before!==after){closePicker();openPicker()}
+      if(popOpen&&before!==after){renderPopMain();if(popSubPid)renderPopSub()}
     }).catch(()=>{});
   }
 }
-function closePicker(){if(!popOpen)return;popOpen=false;$('#pop').classList.remove('on');popLayer(closePicker)}
-function openProviderModelsModal(pid){
-  const p=provOf(pid);
-  const ms=isAvail(pid)?getModels(pid):[];
-  if(!ms.length)return;
-  const d=$('#dlg');if(!d)return;
-  if(d.classList.contains('on'))return;
-  let q='';
-  const showSearch=ms.length>6;
-  d.classList.remove('context');
-  d.innerHTML=
-    '<div class="dcard fb fin-user-dialog fin-dialog cf-picker-dlg pm-dlg" role="dialog" aria-modal="true">'+
-      '<div class="fb-h">'+
-        '<button type="button" class="ib pm-back" data-pm="back" aria-label="К провайдерам">'+ic('back',20)+'</button>'+
-        '<h4>'+esc(provName(pid))+'</h4>'+
-        '<button type="button" class="ib" data-pm="close" aria-label="Закрыть">'+ic('x',20)+'</button>'+
-      '</div>'+
-      (showSearch?'<div class="cf-mp-tools"><label class="search"><span>'+ic('search',15)+'</span><input id="pmSearch" placeholder="Поиск модели…" autocomplete="off"></label></div>':'')+
-      '<div id="pmList" class="fin-dialog-content cf-mp-list"></div>'+
-    '</div>';
-  d.classList.add('finance-dialog','on');
-  const close=(reopen)=>{
-    d.classList.remove('finance-dialog','on');
-    d.innerHTML='';d.onclick=null;d.oninput=null;
-    d.style.paddingBottom='';d.style.paddingTop='';
-    popLayer(onBack);
-    if(reopen)setTimeout(openPicker,20);
-  };
-  const onBack=()=>close(true);
-  pushLayer(onBack);
-  const renderList=()=>{
-    const host=$('#pmList');if(!host)return;
-    const qq=q.trim().toLowerCase();
-    const list=qq?ms.filter(m=>m.toLowerCase().indexOf(qq)>=0):ms;
-    host.innerHTML=list.length
-      ?list.map(m=>{
-        const v=pid+'|'+m,sel=v===cur.model;
-        return '<button type="button" class="cf-mp-row pm-row'+(sel?' on':'')+'" data-pm="sel" data-m="'+esc(v)+'">'+
-          '<div class="cf-mp-l"><b>'+esc(m)+'</b></div>'+
-          (sel?'<span class="cf-ptag auto">Выбрана</span>':'')+
-        '</button>';
-      }).join('')
-      :'<div class="hint" style="text-align:center;padding:14px 4px">Модели не найдены.</div>';
-  };
-  renderList();
-  d.oninput=e=>{if(e.target&&e.target.id==='pmSearch'){q=e.target.value;renderList()}};
-  d.onclick=e=>{
-    if(e.target===d){close(false);return}
-    const b=e.target.closest('[data-pm]');if(!b)return;
-    const act=b.dataset.pm;
-    if(act==='close'){close(false);return}
-    if(act==='back'){hap('light');close(true);return}
-    if(act==='sel'){
-      const v=b.dataset.m;
-      if(v){cur.model=v;S.lastModel=cur.model;save();renderTop();hap()}
-      close(false);
-    }
-  };
+function popBack(){
+  if(popSubPid){closePopSub();return}
+  closePicker();
+}
+function closePicker(){
+  if(!popOpen)return;
+  popOpen=false;popSubPid='';popSubQ='';
+  const pop=$('#pop'),sub=$('#pcardSub');
+  pop.classList.remove('on','has-sub');
+  if(sub){sub.innerHTML='';sub.setAttribute('aria-hidden','true');sub.dataset.pid=''}
+  popLayer(popBack);
 }
 $('#btnModel').addEventListener('click',()=>popOpen?closePicker():openPicker());
+$('#pop').addEventListener('input',e=>{
+  if(e.target&&e.target.id==='popSubSearch'){
+    popSubQ=e.target.value;
+    renderPopSub();
+  }
+});
 $('#pop').addEventListener('click',e=>{
   if(e.target.id==='pop'){closePicker();return}
+  if(e.target.closest('[data-psub="close"]')){hap('light');closePopSub();return}
   const pr=e.target.closest('[data-pprov]');
   if(pr){
-    const pid=pr.dataset.pprov;
     hap('light');
-    closePicker();
-    openProviderModelsModal(pid);
+    openPopSub(pr.dataset.pprov);
     return;
   }
   const wb=e.target.closest('[data-mweb]');
