@@ -1545,7 +1545,9 @@ async function generate(opts){
         wantImg=true;
       }else{
         // Уровень 1: Системная маршрутизация Decisions (ТОЛЬКО подписка / админ)
-        const forceIntent=explicitTool==='doc'?'generate_document':(explicitTool==='web'?'web_search':'');
+        const forceIntent=explicitTool==='doc'||locAutoIntents.indexOf('generate_document')>=0
+          ?'generate_document'
+          :(explicitTool==='web'||locAutoIntents.indexOf('web_search')>=0?'web_search':'');
         const dec=await cloudJson('POST','/route/decide',forceIntent?{text:lastText,force_intent:forceIntent}:{text:lastText});
         if(signal.aborted)return;
         const decIntents=Array.isArray(dec.intents)?dec.intents:[];

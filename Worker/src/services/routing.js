@@ -10,7 +10,8 @@ export const PRO_FEATURE_TIERS = new Set(["pro", "ultra", "infinity"]);
 export const TASK_TYPES = new Set(["simple_chat", "coding", "deep_reasoning"]);
 export const INTENT_TYPES = new Set(["generate_image", "generate_document", "web_search"]);
 
-const IMG_NOUNS = "(?:картинк\\w*|изображен\\w*|фото(?:графи\\w*)?|фотк\\w*|арт\\w*|логотип\\w*|иллюстрац\\w*|обложк\\w*|аватар\\w*|рисун\\w*|портрет\\w*|постер\\w*|баннер\\w*|обо[ий]\\w*|эскиз\\w*|открытк\\w*|стикер\\w*|мем\\w*)";
+const RUW = "[а-яёa-z0-9]";
+const IMG_NOUNS = "(?:картинк" + RUW + "*|изображен" + RUW + "*|фото(?:графи" + RUW + "*)?|фотк" + RUW + "*|арт" + RUW + "*|логотип" + RUW + "*|иллюстрац" + RUW + "*|обложк" + RUW + "*|аватар" + RUW + "*|рисун" + RUW + "*|портрет" + RUW + "*|постер" + RUW + "*|баннер" + RUW + "*|обо[ий]" + RUW + "*|эскиз" + RUW + "*|открытк" + RUW + "*|стикер" + RUW + "*|мем" + RUW + "*)";
 const IMG_INTENT_RE = new RegExp(
   "(?:^|[\\s,.;:!?])(" +
   "(?:нарисуй(?:те)?|нарисовать|отрисуй(?:те)?|изобрази(?:те)?|визуализируй(?:те)?)" +
@@ -20,9 +21,39 @@ const IMG_INTENT_RE = new RegExp(
   ")",
   "i"
 );
-const IMG_EXCLUDE_RE = /(\b(?:css|svg|canvas|html|matplotlib|chart\.js|echarts|plotly|mermaid|graphviz|react|three\.js)\b|(?:^|[\s,.;:!?])как\s+(?:нарисовать|сделать|создать|сгенерировать|отрисовать)|промпт\w*\s+(?:для|на)\s+(?:генерац|картин|изображ|фото|midjourney|flux|dall)|prompt\s+for\s+(?:image|midjourney|flux|dall))/i;
-const DOC_INTENT_RE = /(?:^|[\s,.;:!?])((?:составь|напиши|подготовь|сделай|оформи|сгенерируй|создай)\s+(?:мне\s+)?(?:заявлени|жалоб|претензи|договор|акт|доверенност|резюме|коммерческ\w+\s+предложени|приказ|докладн|объяснительн|характеристик|ходатайств|исков\w+\s+заявлени|документ|отч[её]т|файл|таблиц|презентац|pdf|docx|xlsx|csv|pages)|сохрани\s+(?:в|как)\s+(?:pdf|docx|txt|pages|файл)|export\s+(?:as|to)\s+(?:pdf|docx|txt|pages)|generate\s+(?:a\s+)?(?:document|report|contract|complaint|application|pdf|docx|pages))/i;
-const WEB_INTENT_RE = /(?:^|[\s,.;:!?])(найди\s+в\s+интернет|найди\s+в\s+сет|погугли|поищи\s+в\s+(?:сет|интернет)|свежие\s+новости|последние\s+новости|курс\s+(?:доллар|евро|рубл|биткоин|btc|usd|eur)|погода\s+(?:в|на|сегодня|завтра)|что\s+произошло\s+сегодня|актуальн(?:ая|ые|ый)\s+(?:цен|курс|новост|верси)|search\s+the\s+web|latest\s+news|current\s+price)/i;
+const IMG_EXCLUDE_RE = /(\b(?:css|svg|canvas|html|matplotlib|chart\.js|echarts|plotly|mermaid|graphviz|react|three\.js)\b|(?:^|[\s,.;:!?])как\s+(?:нарисовать|сделать|создать|сгенерировать|отрисовать)|промпт[а-яё]*\s+(?:для|на)\s+(?:генерац|картин|изображ|фото|midjourney|flux|dall)|prompt\s+for\s+(?:image|midjourney|flux|dall))/i;
+const DOC_NOUNS = "(?:заявлен" + RUW + "*|жалоб" + RUW + "*|претензи" + RUW + "*|договор" + RUW + "*|соглашен" + RUW + "*|акт" + RUW + "*|доверенност" + RUW + "*|резюме|коммерческ" + RUW + "*\\s+предложен" + RUW + "*|приказ" + RUW + "*|докладн" + RUW + "*|объяснительн" + RUW + "*|характеристик" + RUW + "*|ходатайств" + RUW + "*|иск(?:ов" + RUW + "*\\s+заявлен" + RUW + "*|а|у|ом)?|расписк" + RUW + "*|уведомлен" + RUW + "*|обращен" + RUW + "*|справк" + RUW + "*|протокол" + RUW + "*|служебн" + RUW + "*\\s+записк" + RUW + "*|официальн" + RUW + "*\\s+письм" + RUW + "*|документ" + RUW + "*|отч[её]т" + RUW + "*|файл" + RUW + "*\\s+(?:pdf|docx|txt|pages|ворд|word)|pdf|docx|pages|ворд" + RUW + "*|word)";
+const DOC_INTENT_RE = new RegExp(
+  "(?:^|[\\s,.;:!?])(" +
+  "(?:составь(?:те)?|составить|напиши(?:те)?|написать|подготовь(?:те)?|подготовить|сделай(?:те)?|сделать|оформи(?:те)?|оформить|сгенерируй(?:те)?|сгенерировать|создай(?:те)?|создать|сформируй(?:те)?|сформировать|выпиши(?:те)?)\\s+(?:[а-яёa-z0-9-]+\\s+){0,3}" + DOC_NOUNS +
+  "|(?:нужн[оаы]?|нужен|требуется)\\s+(?:[а-яёa-z0-9-]+\\s+){0,2}(?:заявлен" + RUW + "*|жалоб" + RUW + "*|претензи" + RUW + "*|договор" + RUW + "*|доверенност" + RUW + "*|расписк" + RUW + "*|резюме|ходатайств" + RUW + "*|акт\\s+|документ" + RUW + "*)" +
+  "|(?:сохрани(?:те)?|экспортируй(?:те)?|выгрузи(?:те)?)\\s+(?:в|как)\\s+(?:pdf|docx|txt|pages|файл|документ)" +
+  "|в\\s+формате\\s+(?:pdf|docx|txt|pages)" +
+  "|(?:export|save)\\s+(?:as|to)\\s+(?:pdf|docx|txt|pages)" +
+  "|(?:generate|create|draft|write|prepare)\\s+(?:[a-z0-9-]+\\s+){0,3}(?:document|report|contract|agreement|complaint|application|letter|resume|cv|pdf|docx|pages)" +
+  ")",
+  "i"
+);
+const DOC_EXCLUDE_RE = /(?:^|[\s,.;:!?])(?:как\s+(?:написать|составить|оформить|подготовить|сделать|подать)|что\s+такое\s+(?:договор|акт|заявлен|жалоб|претензи|доверенност)|проверь(?:те)?\s+(?:договор|документ|заявлен)|разбери(?:те)?\s+(?:договор|документ))/i;
+
+const WEB_INTENT_RE = new RegExp(
+  "(?:^|[\\s,.;:!?])(" +
+  "(?:погугли(?:те)?|загугли(?:те)?|в\\s+интернет[еа]?|в\\s+сети|в\\s+гугл[еа]?|в\\s+яндекс[еа]?)" +
+  "|(?:найди(?:те)?|найти|поищи(?:те)?|поискать|посмотри(?:те)?|проверь(?:те)?|узнай(?:те)?)\\s+(?:[а-яёa-z0-9-]+\\s+){0,3}(?:в\\s+(?:интернет|сет[иь]|гугл|яндекс|веб)|информац" + RUW + "*|новост" + RUW + "*|цен[ауы]?|курс" + RUW + "*|погод" + RUW + "*|отзыв" + RUW + "*|сайт" + RUW + "*|расписан" + RUW + "*|контакт" + RUW + "*|адрес" + RUW + "*|телефон" + RUW + "*)" +
+  "|(?:свеж" + RUW + "*|последн" + RUW + "*|главн" + RUW + "*|актуальн" + RUW + "*|сегодняшн" + RUW + "*)\\s+новост" + RUW + "*" +
+  "|новост" + RUW + "*\\s+(?:за\\s+)?(?:сегодня|вчера|мир" + RUW + "*|росси" + RUW + "*|недел" + RUW + "*)" +
+  "|что\\s+(?:произошло|случилось|нового)\\s+(?:сегодня|вчера|в\\s+мире|сейчас)" +
+  "|(?:прогноз\\s+погод" + RUW + "*|(?:какая|какой|будет|сколько)\\s+(?:[а-яё-]+\\s+){0,2}погод" + RUW + "*|погод[ауеы]\\s+(?:в|на|сейчас|сегодня|завтра|утром|вечером|[а-яё]{3,}))" +
+  "|(?:курс\\s+(?:[а-яёa-z0-9-]+\\s+){0,2}(?:доллар" + RUW + "*|евро|рубл" + RUW + "*|юан" + RUW + "*|фунт" + RUW + "*|биткоин" + RUW + "*|эфир" + RUW + "*|btc|eth|usdt|usd|eur|валют" + RUW + "*|крипт" + RUW + "*)|какой\\s+(?:сейчас|сегодня)\\s+курс)" +
+  "|сколько\\s+(?:сейчас\\s+|сегодня\\s+)?сто[ия]т\\s+(?:доллар|евро|биткоин|btc|eth|акци|золот|нефт|iphone|айфон|macbook|ps5|квадратн|билет|[а-яёa-z0-9-]+)" +
+  "|актуальн" + RUW + "*\\s+(?:цен" + RUW + "*|тариф" + RUW + "*|верси" + RUW + "*|расписан" + RUW + "*|курс" + RUW + "*|ставк" + RUW + "*|данн" + RUW + "*|информац" + RUW + "*)" +
+  "|кто\\s+(?:сейчас|ныне|сегодня)\\s+(?:президент|премьер|мэр|глава|тренер|чемпион)" +
+  "|(?:какой\\s+)?сч[её]т\\s+матча|результат" + RUW + "*\\s+(?:матч" + RUW + "*|игр" + RUW + "*|выбор" + RUW + "*)" +
+  "|когда\\s+(?:выйдет|выходит|вышел|состоится|начн[её]тся)\\s+" +
+  "|search\\s+(?:the\\s+)?web|google\\s+(?:it|this)|look\\s+up|latest\\s+news|current\\s+(?:price|weather|rate)|weather\\s+in|exchange\\s+rate|what\\s+happened\\s+today" +
+  ")",
+  "i"
+);
 
 const CODE_RE = /(```|\b(?:function|const|let|var|class|import|export|async|await|SELECT\s+.+\s+FROM|CREATE\s+TABLE|def\s+\w+|public\s+static|console\.log|docker|kubernetes|nginx|git\s+|npm\s+|pip\s+|regex|typescript|javascript|python|golang|rust|kotlin|swift|solidity|graphql)\b|напиши\s+(?:код|скрипт|функци|запрос\s+sql|программ)|исправь\s+(?:баг|ошибк|код)|рефакторинг|отладк)/i;
 const REASON_RE = /(докажи|теорем|пошагов(?:ый|ое)\s+(?:анализ|разбор|план)|глубок(?:ий|ое)\s+анализ|сравни\s+подробно|архитектур(?:а|у|ное)|бизнес-?план|стратеги(?:я|ю)|математическ|дифференциальн|интеграл|сложн(?:ая|ый)\s+задач|analyze\s+in\s+depth|step[- ]by[- ]step\s+proof|architecture\s+design|trade-?offs)/i;
@@ -34,7 +65,7 @@ export function classifyLocal(text) {
   if (IMG_INTENT_RE.test(s) && !IMG_EXCLUDE_RE.test(s)) {
     intents.push("generate_image");
   }
-  if (DOC_INTENT_RE.test(s)) {
+  if (DOC_INTENT_RE.test(s) && !DOC_EXCLUDE_RE.test(s) && !intents.includes("generate_image")) {
     intents.push("generate_document");
   }
   if (WEB_INTENT_RE.test(s)) {
@@ -146,20 +177,33 @@ async function classifyWithCloudDecision(env, cfg, models, text, tier) {
     if (prov === "openrouter" && orKey) {
       const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
       if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
-      const body = {
-        model,
-        temperature: 0,
-        max_tokens: 70,
-        messages: [{ role: "system", content: sysMsg }, { role: "user", content: userSnippet }]
+      const isThinking = /gemini-2\.5|gemini-3|deepseek-r1|qwq|qwen3|o1|o3|o4|openrouter\/free/i.test(model);
+      const makeBody = (withReason) => {
+        const body = {
+          model,
+          temperature: 0,
+          max_tokens: 150,
+          messages: [{ role: "system", content: sysMsg }, { role: "user", content: userSnippet }]
+        };
+        if (maxPrice) body.provider = { max_price: { prompt: maxPrice, completion: maxPrice } };
+        if (model === "openrouter/auto") body.cost_tier = "low";
+        if (withReason && isThinking) body.reasoning = { effort: "none", exclude: true };
+        return body;
       };
-      if (maxPrice) body.provider = { max_price: { prompt: maxPrice, completion: maxPrice } };
-      if (model === "openrouter/auto") body.cost_tier = "low";
-      const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      let r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
         headers,
         signal: AbortSignal.timeout(4500),
-        body: JSON.stringify(body)
+        body: JSON.stringify(makeBody(true))
       });
+      if (r.status === 400 && isThinking) {
+        r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST",
+          headers,
+          signal: AbortSignal.timeout(4500),
+          body: JSON.stringify(makeBody(false))
+        });
+      }
       if (r.ok) {
         const j = await r.json();
         const txt = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
@@ -174,7 +218,7 @@ async function classifyWithCloudDecision(env, cfg, models, text, tier) {
         body: JSON.stringify({
           model,
           temperature: 0,
-          max_tokens: 70,
+          max_tokens: 150,
           messages: [{ role: "system", content: sysMsg }, { role: "user", content: userSnippet }]
         })
       });
@@ -185,6 +229,10 @@ async function classifyWithCloudDecision(env, cfg, models, text, tier) {
         if (parsed) return Object.assign(parsed, { decision_model: model });
       }
     } else if (prov === "gemini" && gemKey) {
+      const genCfg = { temperature: 0, maxOutputTokens: 150 };
+      if (/gemini-2\.5|gemini-3/i.test(model)) {
+        genCfg.thinkingConfig = { thinkingBudget: 0 };
+      }
       const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": gemKey },
@@ -192,12 +240,13 @@ async function classifyWithCloudDecision(env, cfg, models, text, tier) {
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: sysMsg }] },
           contents: [{ role: "user", parts: [{ text: userSnippet }] }],
-          generationConfig: { temperature: 0, maxOutputTokens: 70 }
+          generationConfig: genCfg
         })
       });
       if (r.ok) {
         const j = await r.json();
-        const txt = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts && j.candidates[0].content.parts[0] && j.candidates[0].content.parts[0].text;
+        const parts = (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+        const txt = parts.filter(p => p && p.text && !p.thought).map(p => p.text).join(" ");
         const parsed = parseDecisionJson(txt);
         if (parsed) return Object.assign(parsed, { decision_model: model });
       }
