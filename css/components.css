@@ -756,7 +756,10 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .pv-caps{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 8px}
 .pv-cap{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(59,130,246,.14);color:#60a5fa}
 :root[data-theme="light"] .pv-cap{background:#dbeafe;color:#1d4ed8}
-.sr-card{margin-top:10px;padding:14px 16px}
+.sr-card{margin-top:10px;padding:10px 16px}
+.sr-card > .ntf-row{padding:2px 0;align-items:center;min-height:40px}
+.sr-card .ntf-lbl{display:flex;flex-direction:column;justify-content:center;gap:2px}
+.sr-card .ntf-lbl small{line-height:1.25;margin:0}
 .sr-title{font-size:16px!important;font-weight:500!important;line-height:1.25}
 .sr-panel{transition:grid-template-rows .34s cubic-bezier(.22,1,.36,1),opacity .26s ease}
 .sr-table{display:flex;flex-direction:column;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--sep,rgba(148,163,184,.16))}
@@ -764,16 +767,17 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .sr-row label{font-size:12px;font-weight:600;color:var(--muted);margin:0}
 .sr-row select{width:100%;height:40px;padding:0 12px;border:0;border-radius:14px;background:var(--deb-bg);box-shadow:var(--deb-sh);color:var(--text);font-size:13.5px;outline:none;appearance:auto}
 
-/* Построчные кнопки действий в пустом чате с плавным поочерёдным появлением */
-.chat-tools{display:flex;flex-direction:column;align-items:stretch;gap:9px;padding:0 2px 12px;overflow:visible}
+/* Построчные кнопки действий в пустом чате: без подложки, компактнее, светло-серый цвет */
+.chat-tools{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:0 8px 10px;overflow:visible}
 .chat-tools.hide{display:none}
-.ct-btn{display:flex;align-items:center;justify-content:flex-start;gap:12px;width:100%;height:48px;padding:0 18px;border:0;border-radius:22px;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);color:var(--text);font-size:15px;font-weight:500;letter-spacing:.005em;text-align:left;transition:background .16s ease,color .16s ease,transform .12s ease}
-.ct-ic{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--muted);transition:color .16s ease}
+.ct-btn{display:inline-flex;align-items:center;justify-content:flex-start;gap:10px;width:auto;max-width:100%;height:36px;padding:0 8px;border:0;border-radius:14px;background:transparent;box-shadow:none;color:#b2b8c4;font-size:15px;font-weight:500;letter-spacing:.005em;text-align:left;transition:opacity .14s ease,color .16s ease,transform .12s ease}
+.ct-ic{display:inline-flex;align-items:center;justify-content:center;flex:none;color:inherit;transition:color .16s ease}
 .ct-btn svg{flex:0 0 auto}
-.ct-btn:active{transform:scale(.98)}
-.ct-btn.on{background:rgba(59,130,246,.16);color:#60a5fa}
+.ct-btn:active{opacity:.65;transform:scale(.98)}
+.ct-btn.on{background:transparent;color:#60a5fa}
 .ct-btn.on .ct-ic{color:#60a5fa}
-:root[data-theme="light"] .ct-btn.on{background:rgba(37,99,235,.12);color:#1d4ed8}
+:root[data-theme="light"] .ct-btn{color:#767e8c}
+:root[data-theme="light"] .ct-btn.on{background:transparent;color:#1d4ed8}
 :root[data-theme="light"] .ct-btn.on .ct-ic{color:#1d4ed8}
 @keyframes ctSlideIn{
   from{opacity:0;transform:translate3d(0,14px,0)}

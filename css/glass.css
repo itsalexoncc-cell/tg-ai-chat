@@ -239,10 +239,11 @@
 :root[data-theme="light"] #top .pill,
 :root[data-season] #top .pill,
 :root[data-season][data-theme="light"] #top .pill{
-  position:fixed;
-  left:50%;
-  top:calc(max(12px,var(--sat)) + 20px);
-  transform:translate(-50%,-50%);
+  position:fixed!important;
+  left:50%!important;
+  right:auto!important;
+  top:calc(max(12px,var(--sat)) + 20px)!important;
+  transform:translate(-50%,-50%)!important;
   z-index:12;
   height:32px;
   max-width:calc(100vw - 184px);
@@ -260,17 +261,21 @@
   backdrop-filter:none!important;
   transition:opacity .14s ease;
 }
-:root[data-tg-csa="1"] #top .pill{
-  top:var(--model-top,calc(max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px)) + (var(--tg-content-safe-area-inset-top,0px) / 2)));
+:root[data-tg-csa="1"] #top .pill,
+:root[data-tg-csa="1"][data-theme="light"] #top .pill,
+:root[data-tg-csa="1"][data-season] #top .pill,
+:root[data-tg-csa="1"][data-season][data-theme="light"] #top .pill{
+  top:var(--model-top,calc(max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px)) + (var(--tg-content-safe-area-inset-top,0px) / 2)))!important;
   max-width:calc(100vw - 216px);
 }
 #top .pill::before,#top .pill::after{content:none!important;display:none!important}
-#top .pill:active{opacity:.6;filter:none!important;transform:translate(-50%,-50%)}
+#top .pill:active{opacity:.6;filter:none!important;transform:translate(-50%,-50%)!important}
 #top .pill i{display:inline-flex;align-items:center;opacity:.8;flex:none}
 #pop .pcard{
   left:0;
   right:0;
   margin:0 auto;
+  width:min(calc(100vw - 140px),256px);
   transform:none;
   top:calc(max(12px,var(--sat)) + 44px);
 }

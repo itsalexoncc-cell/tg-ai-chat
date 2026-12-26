@@ -2386,15 +2386,14 @@ function openConn(view){
 let dOpen=false;
 function walRingHtml(pct,valTxt,label,cls){
   const p=Math.max(0,Math.min(100,Number(pct)||0));
-  const r=17,c=2*Math.PI*r,off=c*(1-p/100);
+  const r=9,c=2*Math.PI*r,off=c*(1-p/100);
   const tone=cls||(p<=0||p<15?'low':(p<35?'mid':'ok'));
   return '<span class="dr-ring '+tone+'">'+
-    '<svg class="dr-ring-svg" width="42" height="42" viewBox="0 0 42 42" aria-hidden="true">'+
-      '<circle class="dr-ring-tr" cx="21" cy="21" r="'+r+'"/>'+
-      '<circle class="dr-ring-val" cx="21" cy="21" r="'+r+'" stroke-dasharray="'+c.toFixed(2)+'" stroke-dashoffset="'+off.toFixed(2)+'"/>'+
+    '<svg class="dr-ring-svg" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">'+
+      '<circle class="dr-ring-tr" cx="12" cy="12" r="'+r+'"/>'+
+      '<circle class="dr-ring-val" cx="12" cy="12" r="'+r+'" stroke-dasharray="'+c.toFixed(2)+'" stroke-dashoffset="'+off.toFixed(2)+'"/>'+
     '</svg>'+
-    '<span class="dr-ring-txt">'+esc(valTxt)+'</span>'+
-    (label?'<small class="dr-ring-lbl">'+esc(label)+'</small>':'')+
+    '<span class="dr-ring-info"><b class="dr-ring-txt">'+esc(valTxt)+'</b>'+(label?'<small class="dr-ring-lbl">'+esc(label)+'</small>':'')+'</span>'+
   '</span>';
 }
 function syncDrawerWal(){
@@ -2409,7 +2408,7 @@ function syncDrawerWal(){
   const balEl=$('#drWalBal');
   if(balEl){
     if(isInf){
-      balEl.innerHTML=walRingHtml(100,'∞','','inf')+'<span class="dr-wal-meta"><b>Безлимит</b><small>VEYRA Credits</small></span>';
+      balEl.innerHTML=walRingHtml(100,'∞','VC','inf');
     }else if(freeActive){
       const dLim=Math.max(1,Number(cr&&cr.free_daily_limit)||FREE_DAILY_LIMIT);
       const wLim=Math.max(1,Number(cr&&cr.free_weekly_limit)||FREE_WEEKLY_LIMIT);
@@ -2424,7 +2423,7 @@ function syncDrawerWal(){
     }else{
       const gr=Math.max(bal,Number(cr&&cr.total_granted)||0);
       const pct=gr>0?Math.round(Math.min(100,Math.max(0,bal/gr*100))):0;
-      balEl.innerHTML=walRingHtml(pct,pct+'%','')+'<span class="dr-wal-meta"><small>VEYRA Credits</small></span>';
+      balEl.innerHTML=walRingHtml(pct,pct+'%','VC');
     }
   }
   const tierEl=$('#drWalTier');

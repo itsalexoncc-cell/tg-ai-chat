@@ -176,7 +176,7 @@ export async function handleRouting(request, env, url) {
       const cost = Math.max(1, Math.round((Number(searchCfg.base_credits) || 400) * (Number(searchCfg.multiplier) || 1)));
       if (!a.isAdmin && !credits.unlimited && (credits.free_active || credits.available < cost)) {
         return response({
-          error: "Недостаточно VEYRA Credits для веб-поиска (требуется " + cost + " кр.).",
+          error: "Недостаточно VC для веб-поиска (требуется " + cost + " кр.).",
           code: "no_credits",
           balance: credits.balance
         }, 402);
@@ -209,7 +209,7 @@ export async function handleRouting(request, env, url) {
         results: res.results.length
       }, a.isAdmin);
       if (!billed.ok) {
-        return response({ error: "Недостаточно VEYRA Credits на балансе.", code: "no_credits", balance: billed.balance }, 402);
+        return response({ error: "Недостаточно VC на балансе.", code: "no_credits", balance: billed.balance }, 402);
       }
 
       return response({
@@ -393,7 +393,7 @@ export async function handleRouting(request, env, url) {
       const imgCost = Math.max(1, Math.round((Number(imgBill.base_credits) || 2500) * (Number(imgBill.multiplier) || 1)));
       if (!a.isAdmin && !credits.unlimited && (credits.free_active || credits.available < imgCost)) {
         return response({
-          error: "Недостаточно VEYRA Credits для генерации изображения (требуется " + imgCost + " кр.).",
+          error: "Недостаточно VC для генерации изображения (требуется " + imgCost + " кр.).",
           code: "no_credits",
           balance: credits.balance
         }, 402);
@@ -563,7 +563,7 @@ export async function handleRouting(request, env, url) {
         model: usedModel
       }, a.isAdmin);
       if (!billed.ok) {
-        return response({ error: "Недостаточно VEYRA Credits на балансе.", code: "no_credits", balance: billed.balance }, 402);
+        return response({ error: "Недостаточно VC на балансе.", code: "no_credits", balance: billed.balance }, 402);
       }
 
       return response({

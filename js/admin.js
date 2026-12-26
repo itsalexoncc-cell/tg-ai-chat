@@ -192,7 +192,7 @@ function buildQSection(){
     '<div id="qTarget"></div>'+
     '<label>Провайдер</label><select id="qProv">'+VISIBLE.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('')+'</select>'+
     '<label>API ключ</label><input id="qKey" autocomplete="off" autocapitalize="off" spellcheck="false">'+
-    '<label>Начальный баланс (VEYRA Credits)</label><input id="qLimit" inputmode="numeric" maxlength="10" placeholder="200000 (0 — безлимит)">'+
+    '<label>Начальный баланс (VC)</label><input id="qLimit" inputmode="numeric" maxlength="10" placeholder="200000 (0 — безлимит)">'+
     '<label>Base URL (обязательно для своего endpoint)</label><input id="qBase" autocapitalize="off" spellcheck="false" placeholder="https://…/v1">'+
     '<div id="qModels"></div>'+
     '<label>Заметка (для кого)</label><input id="qNote" maxlength="60" autocomplete="off">'+

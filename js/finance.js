@@ -242,7 +242,7 @@ function renderFin(){
           const pop=!!(badgeText&&/попул/i.test(badgeText));
           return '<div class="pkg'+(pop?' pop':'')+'">'+
             (badgeText?'<span class="pkg-b'+(isBase?' base':'')+'">'+esc(badgeText)+'</span>':'')+
-            '<div><div class="pkg-t">'+esc(p.title||'Пакет')+'</div><div class="pkg-cr">'+fmtCr(p.credits)+'<small>VEYRA Credits</small></div></div>'+
+            '<div><div class="pkg-t">'+esc(p.title||'Пакет')+'</div><div class="pkg-cr">'+fmtCr(p.credits)+'<small>VC</small></div></div>'+
             '<span class="pkg-st">'+p.stars+' ⭐</span></div>';
         }).join('')+'</div>'
       :'<div class="hint" style="text-align:center">Нет активных пакетов</div>';
@@ -288,7 +288,7 @@ function renderFin(){
           '<div class="wal-hero-tier" id="finPrevHeroTier">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(WAL.openTier||'pro','sz-hero'):'')+'</div>'+
           '<div class="wal-lbl">Текущий баланс</div>'+
           '<div class="wal-num">200 000</div>'+
-          '<div class="wal-unit">VEYRA Credits</div>'+
+          '<div class="wal-unit">VC (VEYRA Coin)</div>'+
           '<div class="wal-sub"><span>Начислено: 200 000</span><span>Потрачено: 0</span></div>'+
           '<div class="bar" style="margin-top:10px"><i style="width:100%"></i></div>'+
         '</div>'+
@@ -488,7 +488,7 @@ function openAdjustDialog(uid,name,dir,isInf){
       '<div class="fb-h"><h4>'+(isAdd?'Начислить кредиты':'Списать кредиты')+'</h4><button class="ib" data-fa="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
       '<p class="hint" style="margin:8px 2px 10px">'+esc(name)+(uid?' · ID '+esc(uid):'')+(inf?' · <b style="color:var(--acc)">Безлимит (∞)</b>':'')+'</p>'+
       (!uid?'<input id="faUid" inputmode="numeric" placeholder="Telegram ID пользователя" autocomplete="off">':'')+
-      '<input id="faAmt" inputmode="numeric" placeholder="Количество VEYRA Credits" value="'+(isAdd?'200000':'')+'" autocomplete="off">'+
+      '<input id="faAmt" inputmode="numeric" placeholder="Количество VC" value="'+(isAdd?'200000':'')+'" autocomplete="off">'+
       '<div class="fin-chips">'+[50000,200000,500000,1000000].map(v=>'<button class="fb-chip" data-fa="preset" data-v="'+v+'">+'+fmt(v)+'</button>').join('')+'</div>'+
       '<input id="faReason" maxlength="120" placeholder="Комментарий (необязательно)" autocomplete="off">'+
       (isAdd?'<label class="fb-anon" style="margin:0 2px 12px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="faNotify" checked><span>Уведомить пользователя в боте</span></label>':'')+
@@ -528,7 +528,7 @@ function openAdjustDialog(uid,name,dir,isInf){
       const targetId=(uid||($('#faUid')&&$('#faUid').value.trim())||'').trim();
       if(!/^\d{3,20}$/.test(targetId)){infoBox('Неверный ID','Введите числовой Telegram ID пользователя.');return}
       const rawAmt=Math.abs(parseInt($('#faAmt').value)||0);
-      if(!rawAmt){infoBox('Укажите сумму','Введите количество VEYRA Credits.');return}
+      if(!rawAmt){infoBox('Укажите сумму','Введите количество VC.');return}
       const delta=isAdd?rawAmt:-rawAmt;
       const reason=($('#faReason')&&$('#faReason').value.trim())||'';
       const notify=isAdd&&!!($('#faNotify')&&$('#faNotify').checked);
@@ -763,7 +763,7 @@ function openPkgModal(idx){
       '<div class="fb-h"><h4>'+(ex?'Редактировать пакет':'Новый пакет')+'</h4><button class="ib" data-pk="close">'+ic('x',20)+'</button></div>'+
       '<label style="display:block;margin:10px 0 5px;color:var(--muted);font-size:13px">Название</label><input id="pkTitle" value="'+esc(ex?ex.title:'')+'" placeholder="Например: Оптимальный" maxlength="40">'+
       '<div class="fin-grid2">'+
-        '<div><label style="display:block;margin:0 0 5px;color:var(--muted);font-size:13px">VEYRA Credits</label><input id="pkCr" inputmode="numeric" value="'+(ex?ex.credits:'500000')+'"></div>'+
+        '<div><label style="display:block;margin:0 0 5px;color:var(--muted);font-size:13px">VC</label><input id="pkCr" inputmode="numeric" value="'+(ex?ex.credits:'500000')+'"></div>'+
         '<div><label style="display:block;margin:0 0 5px;color:var(--muted);font-size:13px">Цена (⭐ Stars)</label><input id="pkSt" inputmode="numeric" value="'+(ex?ex.stars:'100')+'"></div>'+
       '</div>'+
       '<label style="display:block;margin:0 0 5px;color:var(--muted);font-size:13px">Бейдж (необязательно)</label><input id="pkBadge" value="'+esc(ex?ex.badge:'')+'" placeholder="Например: Базовый или Выгода 20%" maxlength="24">'+
@@ -1001,7 +1001,7 @@ function uaHeroHtml(){
       '<div class="ua-hero-who"><b>'+esc(nm)+'</b><small>'+esc(sub)+'</small></div>'+
       '<div class="ua-hero-tier">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(dispTier,'sz-sm'):esc(tierLabel(dispTier)))+'</div>'+
     '</div>'+
-    '<div class="ua-hero-bal">'+(isInf?'<span class="inf-sym" aria-label="Безлимит">∞</span>':fmtCr(u.balance))+'<small>VEYRA Credits</small></div>'+
+    '<div class="ua-hero-bal">'+(isInf?'<span class="inf-sym" aria-label="Безлимит">∞</span>':fmtCr(u.balance))+'<small>VC</small></div>'+
     '<div class="ua-hero-meta"><span>Начислено: <b>'+fmtCr(u.total_granted||0)+'</b></span><span>Потрачено: <b>'+fmtCr(u.total_spent||0)+'</b></span></div>'+
     (freeActive
       ?'<div class="wal-free-box">'+
@@ -1033,8 +1033,8 @@ function uaTiersHtml(){
 }
 function uaBalanceHtml(){
   return '<div class="gb ua-sec">'+
-    '<label class="um-lbl" style="margin-top:4px">Сумма (VEYRA Credits)</label>'+
-    '<input id="uaBalAmt" inputmode="numeric" value="'+esc(UA.balAmount)+'" placeholder="Количество VEYRA Credits" autocomplete="off">'+
+    '<label class="um-lbl" style="margin-top:4px">Сумма (VC)</label>'+
+    '<input id="uaBalAmt" inputmode="numeric" value="'+esc(UA.balAmount)+'" placeholder="Количество VC" autocomplete="off">'+
     '<div class="fin-chips">'+[50000,200000,500000,1000000].map(v=>'<button type="button" class="fb-chip" data-ua="preset" data-v="'+v+'">+'+fmt(v)+'</button>').join('')+'</div>'+
     '<label class="um-lbl">Комментарий</label>'+
     '<input id="uaBalReason" maxlength="120" value="'+esc(UA.balReason)+'" placeholder="Необязательно" autocomplete="off">'+
@@ -1305,7 +1305,7 @@ function closeUserAdminPage(){
     if(a==='grant'||a==='debit'){
       const isAdd=a==='grant';
       const rawAmt=Math.abs(parseInt(String(UA.balAmount||'').replace(/\s+/g,''))||0);
-      if(!rawAmt){infoBox('Укажите сумму','Введите количество VEYRA Credits.');return}
+      if(!rawAmt){infoBox('Укажите сумму','Введите количество VC.');return}
       const delta=isAdd?rawAmt:-rawAmt;
       const reason=String(UA.balReason||'').trim();
       const notify=isAdd&&!!UA.balNotify;

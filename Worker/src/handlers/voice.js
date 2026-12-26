@@ -339,7 +339,7 @@ export async function handleVoice(request, env, url, ctx) {
         return response({
           error: chk.freeMode
             ? "Исчерпан лимит тарифа Free для голосового режима. Пополните баланс или добавьте свой API-ключ."
-            : "Недостаточно VEYRA Credits для голосового режима. Пополните баланс или добавьте свой API-ключ Groq / OpenRouter.",
+            : "Недостаточно VC для голосового режима. Пополните баланс или добавьте свой API-ключ Groq / OpenRouter.",
           code: "no_credits",
           balance: chk.balance
         }, 402);
@@ -556,7 +556,7 @@ export async function handleVoice(request, env, url, ctx) {
         return response({
           error: chk.freeMode
             ? "Исчерпан лимит тарифа Free для озвучки. Пополните баланс или добавьте свой ключ OpenRouter."
-            : "Недостаточно VEYRA Credits для озвучки. Пополните баланс или добавьте свой ключ OpenRouter.",
+            : "Недостаточно VC для озвучки. Пополните баланс или добавьте свой ключ OpenRouter.",
           code: "no_credits",
           balance: chk.balance
         }, 402);

@@ -42,7 +42,7 @@ export const BATCH_DEFAULT = 20;    // пользователей за один 
 
 /* ---------- приветственный бонус и промокоды ---------- */
 export const WELCOME_BONUS_CREDITS = 200000;
-export const WELCOME_BONUS_TEXT = "Заявка на приветственный бонус 200 000 VEYRA Credits";
+export const WELCOME_BONUS_TEXT = "Заявка на приветственный бонус 200 000 VC";
 export const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 /* ---------- AI Gateway и баланс VEYRA Credits ---------- */

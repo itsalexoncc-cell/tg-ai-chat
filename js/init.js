@@ -17,7 +17,7 @@ async function redeemCode(raw){
   const code=(m?m[1]:String(raw||'')).trim();
   const info=await cloudJson('POST','/setup/check',{code:code});
   if(info.existing){
-    const addTxt=info.initial_credits>0?' На баланс будет дополнительно начислено '+fmtCr(info.initial_credits)+' VEYRA Credits.':'';
+    const addTxt=info.initial_credits>0?' На баланс будет дополнительно начислено '+fmtCr(info.initial_credits)+' VC.':'';
     const ok=await dialog({title:'Применить новый промокод?',text:'Системное подключение обновится данными из нового промокода.'+addTxt,ok:'Применить'});
     if(!ok)return false;
   }

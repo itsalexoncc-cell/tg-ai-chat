@@ -1074,7 +1074,7 @@ function renderWallet(){
       (!isInf?'<div class="wal-hero-tier">'+tierBadgeHtml(activeTier,'sz-hero')+'</div>':'')+
       '<div class="wal-lbl">Текущий баланс</div>'+
       '<div class="wal-num'+(isInf?' inf':'')+'">'+(isInf?'∞':fmtCr(bal))+'</div>'+
-      '<div class="wal-unit">'+(isInf?'VEYRA Credits · Бесконечность':'VEYRA Credits')+'</div>'+
+      '<div class="wal-unit">'+(isInf?'VC (VEYRA Coin) · Бесконечность':'VC (VEYRA Coin)')+'</div>'+
       '<div class="wal-sub"><span>'+(isInf?'Лимит: без ограничений':'Начислено: '+fmtCr(cr.total_granted))+'</span><span>Потрачено: '+fmtCr(cr.total_spent)+'</span></div>'+
       (isInf||gr>0?'<div class="bar" style="margin-top:12px"><i class="'+(!isInf&&(pc<15||bal<=0)?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>':'')+
       freeBoxHtml+
@@ -1162,7 +1162,7 @@ async function processInvoice(payload,btn){
                 if(st.status==='paid'){
                   if(st.credits){S.providers.managed.credits=st.credits;save();renderUsageSafe();syncDrawerWal()}
                   await loadWallet(true);
-                  toast('Начислено +'+fmtCr(st.added)+' VEYRA Credits!');
+                  toast('Начислено +'+fmtCr(st.added)+' VC!');
                   return;
                 }
               }catch(e){}

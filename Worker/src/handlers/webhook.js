@@ -6,7 +6,7 @@ import { notifyAdminFeedback } from "../services/notifications.js";
 import { tgCall } from "../services/telegram.js";
 import { handlePreCheckoutQuery, handleSuccessfulPayment } from "./payments.js";
 
-/* Webhook бота: /start (приветственный бонус 200 000 VEYRA Credits + кнопка «Получить»),
+/* Webhook бота: /start (приветственный бонус 200 000 VC + кнопка «Получить»),
    callback_query (заявка на бонус админу), my_chat_member (отслеживание блокировок).
    Включается, если задан секрет WEBHOOK_SECRET. */
 async function sendStartMessage(env, chatId, user) {
@@ -18,7 +18,7 @@ async function sendStartMessage(env, chatId, user) {
 
   if (hasAccess) {
     const lines = ["👋 <b>Добро пожаловать в VEYRA AI!</b>"];
-    if (bal) lines.push("", "Ваш баланс: <b>" + Number(bal.balance || 0).toLocaleString("ru-RU") + " VEYRA Credits</b>");
+    if (bal) lines.push("", "Ваш баланс: <b>" + Number(bal.balance || 0).toLocaleString("ru-RU") + " VC</b>");
     lines.push("", "Нажмите кнопку ниже, чтобы открыть приложение.");
     await tgCall(env, "sendMessage", {
       chat_id: chatId,
@@ -36,7 +36,7 @@ async function sendStartMessage(env, chatId, user) {
   if (pendingReq) {
     await tgCall(env, "sendMessage", {
       chat_id: chatId,
-      text: "🎁 <b>Заявка на приветственный бонус 200 000 VEYRA Credits уже отправлена!</b>\n\nКак только доступ будет готов, бот пришлёт его сюда в чат.",
+      text: "🎁 <b>Заявка на приветственный бонус 200 000 VC уже отправлена!</b>\n\nКак только доступ будет готов, бот пришлёт его сюда в чат.",
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: appUrl } }]] }
     });
@@ -45,7 +45,7 @@ async function sendStartMessage(env, chatId, user) {
 
   await tgCall(env, "sendMessage", {
     chat_id: chatId,
-    text: "✨ <b>Добро пожаловать в VEYRA AI!</b>\n\nПолучи приветственный бонус — <b>200 000 VEYRA Credits</b>.\n\nНажми кнопку <b>«Получить»</b> ниже, чтобы отправить заявку и получить персональный доступ.",
+    text: "✨ <b>Добро пожаловать в VEYRA AI!</b>\n\nПолучи приветственный бонус — <b>200 000 VC</b>.\n\nНажми кнопку <b>«Получить»</b> ниже, чтобы отправить заявку и получить персональный доступ.",
     parse_mode: "HTML",
     reply_markup: {
       inline_keyboard: [
@@ -108,14 +108,14 @@ async function handleWelcomeBonusClaim(env, cq) {
 
   await tgCall(env, "answerCallbackQuery", {
     callback_query_id: cq.id,
-    text: "Заявка на 200 000 VEYRA Credits отправлена!"
+    text: "Заявка на 200 000 VC отправлена!"
   });
 
   if (cq.message && cq.message.chat && cq.message.message_id) {
     await tgCall(env, "editMessageText", {
       chat_id: cq.message.chat.id,
       message_id: cq.message.message_id,
-      text: "✅ <b>Заявка на приветственный бонус 200 000 VEYRA Credits отправлена!</b>\n\nОжидайте — скоро бот пришлёт вам персональный доступ прямо в этот чат.",
+      text: "✅ <b>Заявка на приветственный бонус 200 000 VC отправлена!</b>\n\nОжидайте — скоро бот пришлёт вам персональный доступ прямо в этот чат.",
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: appUrl } }]] }
     });

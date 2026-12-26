@@ -365,20 +365,20 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .dr-wal b.inf{font-size:22px;line-height:1;color:var(--acc)}
 .dr-wal small{display:block;font-size:12px;color:var(--muted)}
 .dr-wal-rings{display:inline-flex;align-items:center;gap:10px;min-width:0;flex:1}
-.dr-wal-meta{display:flex;flex-direction:column;min-width:0}
-.dr-ring-pair{display:inline-flex;align-items:center;gap:14px}
-.dr-ring{position:relative;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;flex:none;width:42px}
-.dr-ring-svg{width:42px;height:42px;transform:rotate(-90deg);display:block}
-.dr-ring-tr{fill:none;stroke:rgba(148,163,184,.24);stroke-width:3.4}
+.dr-ring-pair{display:inline-flex;align-items:center;gap:12px}
+.dr-ring{display:inline-flex;flex-direction:row;align-items:center;gap:6px;flex:none}
+.dr-ring-svg{width:24px;height:24px;transform:rotate(-90deg);display:block;flex:none}
+.dr-ring-tr{fill:none;stroke:rgba(148,163,184,.24);stroke-width:2.8}
 :root[data-theme="light"] .dr-ring-tr{stroke:rgba(15,23,42,.12)}
-.dr-ring-val{fill:none;stroke:#4ade80;stroke-width:3.4;stroke-linecap:round;transition:stroke-dashoffset .38s ease}
+.dr-ring-val{fill:none;stroke:#4ade80;stroke-width:2.8;stroke-linecap:round;transition:stroke-dashoffset .38s ease}
 .dr-ring.mid .dr-ring-val{stroke:#f59e0b}
 .dr-ring.low .dr-ring-val{stroke:#ef4444}
 .dr-ring.inf .dr-ring-val{stroke:var(--acc,#60a5fa)}
 :root[data-theme="light"] .dr-ring.ok .dr-ring-val{stroke:#16a34a}
-.dr-ring-txt{position:absolute;top:0;left:0;width:42px;height:42px;display:grid;place-items:center;font-size:10.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text);line-height:1}
-.dr-ring.inf .dr-ring-txt{font-size:17px}
-.dr-ring-lbl{margin-top:3px;font-size:10px!important;line-height:1;font-weight:600;color:var(--muted)}
+.dr-ring-info{display:flex;flex-direction:column;justify-content:center;line-height:1.1}
+.dr-ring-txt{display:block;font-size:13.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text);line-height:1.1}
+.dr-ring.inf .dr-ring-txt{font-size:18px;line-height:.95;color:var(--acc)}
+.dr-ring-lbl{display:block;margin-top:2px;font-size:10.5px!important;line-height:1;font-weight:500;color:var(--muted)}
 .dr-wal .dr-topup{flex:none;padding:5px 11px;border-radius:999px;font-size:12px;font-weight:600;background:var(--pri-bg);color:#121212;box-shadow:var(--pri-sh)}
 :root[data-theme="light"] .dr-wal .dr-topup{color:#fff}
 .wal-hero{position:relative;padding:18px 18px 16px;text-align:center}
@@ -1333,7 +1333,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
   background:linear-gradient(180deg,var(--bg) 60%,transparent);
 }
-#memoryPage .sh h2{font-size:17px;font-weight:700;margin:0;flex:0 1 auto;height:38px;padding:0 16px;display:inline-flex;align-items:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#memoryPage .sh h2{font-size:15px;font-weight:600;margin:0;flex:0 1 auto;height:40px;line-height:40px;padding:0 16px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #memoryPage .sh-acts{display:flex;align-items:center;gap:8px;margin-left:auto}
 #memoryPage .sh-acts > .ib{width:38px;height:38px;border:0;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);border-radius:999px;display:grid;place-items:center}
 #memBody{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:8px 16px max(36px,var(--sab))}

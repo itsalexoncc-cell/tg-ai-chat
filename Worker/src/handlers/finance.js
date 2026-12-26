@@ -318,9 +318,9 @@ export async function handleFinance(request, env, url) {
           try {
             await tgCall(env, "sendMessage", {
               chat_id: uid,
-              text: "♾ <b>Безлимитный доступ VEYRA Credits</b>\n\nНа ваш баланс установлен <b>безлимитный доступ (∞)</b> — лимиты на кредиты сняты." +
+              text: "♾ <b>Безлимитный доступ VC (VEYRA Coin)</b>\n\nНа ваш баланс установлен <b>безлимитный доступ (∞)</b> — лимиты на кредиты сняты." +
                 (reason ? "\nКомментарий: " + escHtml(reason) : "") +
-                "\nТекущий баланс: <b>∞ VEYRA Credits</b>",
+                "\nТекущий баланс: <b>∞ VC</b>",
               parse_mode: "HTML"
             });
           } catch {}
@@ -339,9 +339,9 @@ export async function handleFinance(request, env, url) {
         try {
           await tgCall(env, "sendMessage", {
             chat_id: uid,
-            text: "🎁 <b>Начисление VEYRA Credits</b>\n\nНа ваш баланс начислено: <b>+" + amount.toLocaleString("ru-RU") + " VEYRA Credits</b>" +
+            text: "🎁 <b>Начисление VC (VEYRA Coin)</b>\n\nНа ваш баланс начислено: <b>+" + amount.toLocaleString("ru-RU") + " VC</b>" +
               (reason ? "\nКомментарий: " + escHtml(reason) : "") +
-              "\nТекущий баланс: <b>" + balLabel + " VEYRA Credits</b>",
+              "\nТекущий баланс: <b>" + balLabel + " VC</b>",
             parse_mode: "HTML"
           });
         } catch {}
