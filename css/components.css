@@ -663,7 +663,7 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 :root[data-theme="light"] .cf-nav-btn .th-acc-cur.warn{background:#fef3c7!important;color:#b45309!important;box-shadow:inset 0 0 0 1px #fcd34d!important}
 .sh-acts{margin-left:auto;display:inline-flex;align-items:center;gap:7px;flex:none}
 .sh-save{height:36px!important;padding:0 13px!important;font-size:13px!important;font-weight:600!important;white-space:nowrap}
-#voicePage .sh h2,#voiceCfgPage .sh h2,#catalogPage .sh h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 13px;font-size:14.5px}
+#voicePage .sh h2,#routingTextPage .sh h2,#voiceCfgPage .sh h2,#catalogPage .sh h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 13px;font-size:14.5px}
 
 .cf-slot{margin-bottom:10px}
 .cf-slot.warn{box-shadow:var(--flt-sh),inset 0 0 0 1.5px rgba(245,158,11,.55)!important}
@@ -696,8 +696,8 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 :root[data-theme="light"] .cf-stage-tag{background:#dbeafe;color:#1d4ed8}
 
 /* Каталог моделей (#catalogPage) */
-.cf-cat-bar{display:flex;flex-direction:column;gap:10px;width:100%}
-.cf-type-tabs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 4px;scrollbar-width:none}
+.cf-cat-bar{display:flex;flex-direction:column;gap:8px;width:100%}
+.cf-type-tabs{display:flex;gap:8px;overflow-x:auto;margin:-6px -14px -4px;padding:10px 14px 16px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .cf-type-tabs::-webkit-scrollbar{display:none}
 .cf-type-tabs .fb-chip{flex:none;height:32px;padding:0 12px;font-size:12px}
 .cf-mlist{display:flex;flex-direction:column;gap:7px}
@@ -712,6 +712,7 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .cf-type-pill.dep{background:rgba(245,158,11,.2);color:#fbbf24}
 :root[data-theme="light"] .cf-type-pill.dep{background:#fef3c7;color:#b45309}
 .cf-edit-btn{width:28px!important;height:28px!important;padding:0!important;border-radius:50%!important;display:grid!important;place-items:center}
+.cf-sec-sep{height:1px;background:var(--line,rgba(148,163,184,.18));margin:2px 0}
 
 /* Модалка выбора модели для слота (с сортировкой и ценами) */
 .cf-picker-dlg{max-height:min(84vh,680px)!important}
@@ -726,28 +727,66 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .cf-mp-l{min-width:0;flex:1}
 .cf-mp-l b{display:block;font-size:13.5px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cf-mp-l small{display:block;font-size:11px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cf-cat-bar .search,.cf-mp-tools .search{flex:none!important;width:100%!important;height:42px!important;min-height:42px!important;padding:0 14px!important;box-sizing:border-box}
-.cf-cat-bar .search input,.cf-mp-tools .search input{flex:1!important;width:100%!important;min-width:0!important;background:transparent!important;box-shadow:none!important;border-radius:0!important;padding:0!important;margin:0!important;height:100%!important;font-size:14.5px!important}
+.gb label.search,.cf-cat-bar .search,.cf-mp-tools .search{display:flex!important;flex-direction:row!important;align-items:center!important;flex-wrap:nowrap!important;gap:8px!important;margin:0!important;flex:none!important;width:100%!important;height:42px!important;min-height:42px!important;padding:0 14px!important;box-sizing:border-box!important}
+.cf-cat-bar .search > span,.cf-mp-tools .search > span{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--muted);line-height:0}
+.gb .cf-cat-bar .search input,.cf-cat-bar .search input,.cf-mp-tools .search input{flex:1!important;width:100%!important;min-width:0!important;background:transparent!important;box-shadow:none!important;border-radius:0!important;padding:0!important;margin:0!important;height:100%!important;font-size:14.5px!important}
+
+/* Карточки баланса провайдеров («Токены и баланс») */
+.uc.uc-expandable{cursor:pointer}
+.ul.ul-stats{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ul-cnt{min-width:0}
+.ul-bal{flex:none;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:auto}
+.uc-models-wrap .uc-models{padding-top:8px;margin-top:8px;border-top:1px solid var(--line,rgba(148,163,184,.16))}
+.uc-models .ul.sub:first-child{margin-top:0}
+
+/* Единый список поисковых провайдеров и инлайн-кнопка удаления ключа */
+.key-row{display:flex;align-items:center;gap:8px}
+.key-row .inw{flex:1;min-width:0}
+.key-del{flex:none;width:40px!important;height:40px!important;padding:0!important;border-radius:50%!important;display:grid!important;place-items:center!important;line-height:0}
+.sp-list{display:flex;flex-direction:column;gap:12px}
+.sp-row{display:flex;flex-direction:column;gap:6px}
+.sp-lbl{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--muted);padding:0 2px}
+.pv-conn-badges{display:inline-flex;align-items:center;gap:5px;margin-left:auto;margin-right:6px;flex-wrap:nowrap;overflow:hidden;min-width:0}
+.pv-conn-badges:empty,.pv.open .pv-conn-badges{display:none}
+.pv:not(.open) .pv-conn-badges:not(:empty) + .chev{margin-left:0}
+.pv-conn-badge{flex:none;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(74,222,128,.16);color:#4ade80;white-space:nowrap}
+:root[data-theme="light"] .pv-conn-badge{background:#dff3e4;color:#15803d}
 
 /* Авто-возможности BYOK провайдеров и Smart Auto-Routing в настройках */
 .pv-caps{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 8px}
 .pv-cap{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(59,130,246,.14);color:#60a5fa}
 :root[data-theme="light"] .pv-cap{background:#dbeafe;color:#1d4ed8}
-.sr-card{margin-top:10px;padding:14px}
+.sr-card{margin-top:10px;padding:14px 16px}
+.sr-title{font-size:16px!important;font-weight:500!important;line-height:1.25}
+.sr-panel{transition:grid-template-rows .34s cubic-bezier(.22,1,.36,1),opacity .26s ease}
 .sr-table{display:flex;flex-direction:column;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--sep,rgba(148,163,184,.16))}
 .sr-row{display:flex;flex-direction:column;gap:5px}
 .sr-row label{font-size:12px;font-weight:600;color:var(--muted);margin:0}
 .sr-row select{width:100%;height:40px;padding:0 12px;border:0;border-radius:14px;background:var(--deb-bg);box-shadow:var(--deb-sh);color:var(--text);font-size:13.5px;outline:none;appearance:auto}
 
-/* Панель быстрых инструментов над окном ввода: серый текст с пиктограммой */
-.chat-tools{display:flex;align-items:center;gap:6px;padding:0 4px 7px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
-.chat-tools::-webkit-scrollbar{display:none}
-.ct-btn{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;height:28px;padding:0 10px;border:0;border-radius:999px;background:transparent;color:var(--muted);font-size:12.5px;font-weight:500;letter-spacing:.01em;transition:background .16s ease,color .16s ease,transform .12s ease}
-.ct-btn svg{flex:0 0 auto;opacity:.82}
-.ct-btn:active{transform:scale(.96)}
+/* Построчные кнопки действий в пустом чате с плавным поочерёдным появлением */
+.chat-tools{display:flex;flex-direction:column;align-items:stretch;gap:9px;padding:0 2px 12px;overflow:visible}
+.chat-tools.hide{display:none}
+.ct-btn{display:flex;align-items:center;justify-content:flex-start;gap:12px;width:100%;height:48px;padding:0 18px;border:0;border-radius:22px;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);color:var(--text);font-size:15px;font-weight:500;letter-spacing:.005em;text-align:left;transition:background .16s ease,color .16s ease,transform .12s ease}
+.ct-ic{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--muted);transition:color .16s ease}
+.ct-btn svg{flex:0 0 auto}
+.ct-btn:active{transform:scale(.98)}
 .ct-btn.on{background:rgba(59,130,246,.16);color:#60a5fa}
-.ct-btn.on svg{opacity:1}
+.ct-btn.on .ct-ic{color:#60a5fa}
 :root[data-theme="light"] .ct-btn.on{background:rgba(37,99,235,.12);color:#1d4ed8}
+:root[data-theme="light"] .ct-btn.on .ct-ic{color:#1d4ed8}
+@keyframes ctSlideIn{
+  from{opacity:0;transform:translate3d(0,14px,0)}
+  to{opacity:1;transform:translate3d(0,0,0)}
+}
+.chat-tools.enter .ct-btn{animation:ctSlideIn .38s cubic-bezier(.22,1,.36,1) both}
+.chat-tools.enter .ct-btn:nth-child(1){animation-delay:0ms}
+.chat-tools.enter .ct-btn:nth-child(2){animation-delay:75ms}
+.chat-tools.enter .ct-btn:nth-child(3){animation-delay:150ms}
+@media (prefers-reduced-motion:reduce){
+  .chat-tools.enter .ct-btn{animation:none}
+  .sr-panel{transition:none}
+}
 
 /* Кнопки выбора формата для сгенерированного документа (.docx / .pdf / .txt / .pages) */
 .doc-fmts{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:6px}

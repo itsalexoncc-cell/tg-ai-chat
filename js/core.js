@@ -1090,7 +1090,19 @@ function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clea
 function fit(){
   const v=window.visualViewport;
   const h=(tg&&tg.viewportHeight)||(v&&v.height)||window.innerHeight;
-  document.documentElement.style.setProperty('--h',h+'px');
+  const root=document.documentElement;
+  root.style.setProperty('--h',h+'px');
+  try{
+    const sa=Math.max(0,Number(tg&&tg.safeAreaInset&&tg.safeAreaInset.top)||0);
+    const csa=Math.max(0,Number(tg&&tg.contentSafeAreaInset&&tg.contentSafeAreaInset.top)||0);
+    if(csa>0){
+      root.dataset.tgCsa='1';
+      root.style.setProperty('--model-top',Math.round(sa+csa/2)+'px');
+    }else{
+      delete root.dataset.tgCsa;
+      root.style.removeProperty('--model-top');
+    }
+  }catch(e){}
   window.scrollTo(0,0);
   if(busy&&anchored)anchorLast();
   else if(stick&&!busy)box.scrollTop=box.scrollHeight;
@@ -1537,7 +1549,7 @@ function stopSeasonFx(){
   }
 }
 function isAdminViewOpen(){
-  return ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#catalogPage','#userAdminPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
+  return ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#catalogPage','#userAdminPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
 }
 function syncAdminThemeScope(){
   const open=isAdminViewOpen();
@@ -1555,7 +1567,7 @@ function syncAdminThemeScope(){
 }
 if(window.MutationObserver){
   const adminThemeObs=new MutationObserver(syncAdminThemeScope);
-  ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#catalogPage','#userAdminPage'].forEach(sel=>{
+  ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#catalogPage','#userAdminPage'].forEach(sel=>{
     const el=$(sel);
     if(el)adminThemeObs.observe(el,{attributes:true,attributeFilter:['class']});
   });

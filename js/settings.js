@@ -123,7 +123,7 @@ document.addEventListener('touchend',e=>{
   const t=e.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy;
   if(Math.abs(dy)>70||Date.now()-st>700)return;
   if(V.open)return;
-  if(!dOpen&&!bootVisible()&&!$('#settings').classList.contains('open')&&!$('#upd').classList.contains('open')&&!$('#fbPage').classList.contains('open')&&!$('#wallet').classList.contains('open')&&!$('#finPage').classList.contains('open')&&!$('#userAdminPage').classList.contains('open')&&!$('#voicePage').classList.contains('open')&&!$('#voiceCfgPage').classList.contains('open')&&!$('#catalogPage').classList.contains('open')&&!$('#relPage').classList.contains('open')&&!popOpen&&sx<44&&dx>70)openDrawer();
+  if(!dOpen&&!bootVisible()&&!$('#settings').classList.contains('open')&&!$('#upd').classList.contains('open')&&!$('#fbPage').classList.contains('open')&&!$('#wallet').classList.contains('open')&&!$('#finPage').classList.contains('open')&&!$('#userAdminPage').classList.contains('open')&&!$('#voicePage').classList.contains('open')&&!$('#voiceCfgPage').classList.contains('open')&&!$('#routingTextPage').classList.contains('open')&&!$('#catalogPage').classList.contains('open')&&!$('#relPage').classList.contains('open')&&!popOpen&&sx<44&&dx>70)openDrawer();
   else if(dOpen&&dx<-70)closeDrawer();
 },{passive:true});
 
@@ -297,20 +297,41 @@ function byokRoutingHtml(){
   const imgOpts=imgProviders.map(x=>'<option value="'+esc(x.id)+'"'+(br.image===x.id?' selected':'')+'>'+esc(x.label)+'</option>').join('');
   return '<div class="gb sr-card">'+
     '<div class="ntf-row">'+
-      '<div class="ntf-lbl"><b>Smart Auto-Routing</b><small>Умный выбор модели для ваших API-ключей (BYOK)</small></div>'+
+      '<div class="ntf-lbl"><b class="sr-title">Smart Auto-Routing</b><small>Умный выбор моделей по вашим API</small></div>'+
       '<button type="button" class="ntf-sw'+(br.enabled?' on':'')+'" data-act="byokrtog" role="switch" aria-checked="'+br.enabled+'" aria-label="Smart Auto-Routing"><i></i></button>'+
     '</div>'+
-    (br.enabled
-      ?'<div class="sr-table">'+
-         '<div class="sr-row"><label>Модель-диспетчер</label><select data-byokr="dispatcher">'+dispOpts()+'</select></div>'+
-         '<div class="sr-row"><label>Модель для простых задач</label><select data-byokr="simple">'+modelOpts(br.simple,'Текущая модель чата')+'</select></div>'+
-         '<div class="sr-row"><label>Модель для кода</label><select data-byokr="coding">'+modelOpts(br.coding,'Текущая модель чата')+'</select></div>'+
-         '<div class="sr-row"><label>Провайдер картинок</label><select data-byokr="image">'+imgOpts+'</select></div>'+
-       '</div>'+
-       (models.length?'':'<p class="hint" style="margin:8px 0 0">'+(isAdmin?'Для аккаунта администратора системная маршрутизация настраивается в разделе «Коэффициенты». Для личных BYOK-ключей добавьте ключ в «Ручной настройке API».':'Добавьте свои API-ключи в «Ручной настройке API», чтобы выбрать конкретные модели для слотов.')+'</p>')+
-       '<p class="hint" style="margin:8px 0 0">Работает локально или через ваш ключ-диспетчер. Системная Decisions-модель никогда не расходуется на BYOK-запросы.</p>'
-      :'<p class="hint" style="margin:8px 0 0">Включите, чтобы автоматически направлять простые вопросы, код и генерацию картинок в нужные модели по вашим API-ключам.</p>')+
+    '<div class="pvw sr-panel'+(br.enabled?' on':'')+'" id="byokRoutingPanel"'+(br.enabled?'':' inert aria-hidden="true"')+'><div class="pvx">'+
+      '<div class="sr-table">'+
+        '<div class="sr-row"><label>Модель-диспетчер</label><select data-byokr="dispatcher">'+dispOpts()+'</select></div>'+
+        '<div class="sr-row"><label>Модель для простых задач</label><select data-byokr="simple">'+modelOpts(br.simple,'Текущая модель чата')+'</select></div>'+
+        '<div class="sr-row"><label>Модель для кода</label><select data-byokr="coding">'+modelOpts(br.coding,'Текущая модель чата')+'</select></div>'+
+        '<div class="sr-row"><label>Провайдер картинок</label><select data-byokr="image">'+imgOpts+'</select></div>'+
+      '</div>'+
+      (models.length?'':'<p class="hint" style="margin:8px 0 0">'+(isAdmin?'Для аккаунта администратора системная маршрутизация настраивается в разделе «Коэффициенты». Для личных BYOK-ключей добавьте ключ в «Ручной настройке API».':'Добавьте свои API-ключи в «Ручной настройке API», чтобы выбрать конкретные модели для слотов.')+'</p>')+
+      '<p class="hint" style="margin:8px 0 0">Работает локально или через ваш ключ-диспетчер. Системная Decisions-модель никогда не расходуется на BYOK-запросы.</p>'+
+    '</div></div>'+
   '</div>';
+}
+function toggleByokRouting(btn){
+  S.byokRouting=normByokRouting(S.byokRouting);
+  const next=!S.byokRouting.enabled;
+  S.byokRouting.enabled=next;
+  save();
+  if(typeof pushCloudSettings==='function')pushCloudSettings();
+  const panel=$('#byokRoutingPanel');
+  if(btn){
+    btn.classList.toggle('on',next);
+    btn.setAttribute('aria-checked',String(next));
+  }
+  if(!panel){renderByokRouting();return}
+  panel.setAttribute('aria-hidden',String(!next));
+  panel.inert=!next;
+  if(next){
+    void panel.offsetHeight;
+    requestAnimationFrame(()=>{if(S.byokRouting&&S.byokRouting.enabled)panel.classList.add('on')});
+  }else{
+    panel.classList.remove('on');
+  }
 }
 function renderByokRouting(){
   const el=$('#byokRoutingBox');
@@ -392,6 +413,7 @@ async function adminRequest(method,text){
   return j;
 }
 function fmtCr(n){return Math.max(0,Math.round(Number(n)||0)).toLocaleString('ru-RU')}
+const openUsage=new Set();
 function renderUsage(){
   const el=$('#usage');if(!el)return;
   const own=VISIBLE.filter(p=>{const c=S.providers[p.id];return isAvail(p.id)||c.used.in+c.used.out>0});
@@ -403,17 +425,25 @@ function renderUsage(){
   const ownHtml=own.map(p=>{
     const c=S.providers[p.id],tot=c.used.in+c.used.out;
     const canBal=!!(p.balance&&(c.key||isAdminServerProv(p.id)));
-    let line='',bar='';
-    if(p.balance&&c.bal){line='<div class="ul">Баланс: <em>'+esc(c.bal.text)+'</em></div>'}
+    const balHtml=(p.balance&&c.bal)?'<span class="ul-bal"><em>'+esc(c.bal.text)+'</em></span>':'';
+    let limLine='',bar='';
     if(c.limit>0){
       const rem=Math.max(0,c.limit-tot),pc=Math.min(100,rem/c.limit*100);
-      line+='<div class="ul">Остаток по лимиту: <em>'+fmt(rem)+'</em> из '+fmt(c.limit)+' токенов</div>';
+      limLine='<div class="ul">Остаток по лимиту: <em>'+fmt(rem)+'</em> из '+fmt(c.limit)+' токенов</div>';
       bar='<div class="bar"><i class="'+(pc<15?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>';
     }
-    const top=Object.keys(c.by).sort((a,b)=>(c.by[b].in+c.by[b].out)-(c.by[a].in+c.by[a].out)).slice(0,4)
-      .map(m=>'<div class="ul sub">'+esc(m)+' — '+fmt(c.by[m].in+c.by[m].out)+'</div>').join('');
-    return '<div class="uc" data-pid="'+p.id+'"><div class="uh"><b>'+esc(provName(p.id))+'</b>'+(canBal?'<button class="ib" data-act="bal" aria-label="Обновить баланс">'+ic('refresh',18)+'</button>':'')+'</div>'+
-      '<div class="ul">Вход: <em>'+fmt(c.used.in)+'</em> · Выход: <em>'+fmt(c.used.out)+'</em> · Всего: <em>'+fmt(tot)+'</em></div>'+line+bar+top+'</div>';
+    const modelKeys=Object.keys(c.by||{}).sort((a,b)=>(c.by[b].in+c.by[b].out)-(c.by[a].in+c.by[a].out)).slice(0,4);
+    const hasModels=modelKeys.length>0;
+    const isOpen=hasModels&&openUsage.has(p.id);
+    const modelsHtml=hasModels
+      ?'<div class="pvw uc-models-wrap'+(isOpen?' on':'')+'" aria-hidden="'+(!isOpen)+'"><div class="pvx"><div class="uc-models">'+
+         modelKeys.map(m=>'<div class="ul sub">'+esc(m)+' — '+fmt(c.by[m].in+c.by[m].out)+'</div>').join('')+
+       '</div></div></div>'
+      :'';
+    return '<div class="uc'+(hasModels?' uc-expandable':'')+(isOpen?' open':'')+'" data-pid="'+p.id+'"'+(hasModels?' role="button" tabindex="0" aria-expanded="'+isOpen+'"':'')+'>'+
+      '<div class="uh"><b>'+esc(provName(p.id))+'</b>'+(canBal?'<button class="ib" data-act="bal" aria-label="Обновить баланс">'+ic('refresh',18)+'</button>':'')+'</div>'+
+      '<div class="ul ul-stats"><span class="ul-cnt">Вход: <em>'+fmt(c.used.in)+'</em> · Выход: <em>'+fmt(c.used.out)+'</em> · Всего: <em>'+fmt(tot)+'</em></span>'+balHtml+'</div>'+
+      limLine+bar+modelsHtml+'</div>';
   }).join('');
   if(!walBtn&&!own.length){setHtml(el,'<div class="uc"><div class="ul">Пока нет данных. Добавьте API ключ ниже.</div></div>');return}
   setHtml(el,walBtn+ownHtml+(own.length?'<p class="hint">Баланс OpenRouter и DeepSeek приходит с сервиса, у остальных считается по лимиту.</p>':''));
@@ -451,6 +481,38 @@ function provCapsHtml(p){
   if(!caps.length)return '';
   return '<div class="pv-caps">'+caps.map(k=>'<span class="pv-cap">'+esc((typeof CAP_LABELS==='object'&&CAP_LABELS[k])||k)+'</span>').join('')+'</div>';
 }
+const SEARCH_PROVS=VISIBLE.filter(p=>p.searchOnly);
+function searchShortName(p){
+  return String(p&&p.name||'').replace(/\s*\(Поиск\)\s*/i,'').trim()||p.id;
+}
+function searchConnBadgesHtml(){
+  const active=SEARCH_PROVS.filter(p=>isAvail(p.id));
+  if(!active.length)return '';
+  return active.map(p=>'<span class="pv-conn-badge">'+esc(searchShortName(p))+'</span>').join('');
+}
+function searchGroupBodyHtml(){
+  const rows=SEARCH_PROVS.map(p=>{
+    const c=S.providers[p.id];
+    const on=isAvail(p.id);
+    const shortNm=searchShortName(p);
+    if(isAdminServerProv(p.id)){
+      return '<div class="sp-row" data-spid="'+p.id+'">'+
+        '<div class="sp-lbl"><span class="dot'+(on?' on':'')+'"></span><span>'+esc(shortNm)+'</span></div>'+
+        '<div class="adm-sec-pill" style="margin:4px 0 0"><i></i><span>Секрет Cloudflare Worker</span></div>'+
+      '</div>';
+    }
+    return '<div class="sp-row" data-spid="'+p.id+'">'+
+      '<div class="sp-lbl"><span class="dot'+(on?' on':'')+'"></span><span>'+esc(shortNm)+'</span></div>'+
+      '<div class="key-row">'+
+        '<div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="Вставьте API-ключ…"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div>'+
+        '<button type="button" class="btn dan sm key-del" data-act="clearkey" aria-label="Удалить ключ '+esc(shortNm)+'">'+ic('minus',18)+'</button>'+
+      '</div>'+
+    '</div>';
+  }).join('');
+  return '<div class="pvb"><div class="pv-caps"><span class="pv-cap">Поиск</span></div>'+
+    '<div class="sp-list">'+rows+'</div>'+
+    '<p class="hint" style="margin:10px 0 0">Вставьте один или несколько ключей — поиск в сети заработает автоматически. При нескольких ключах шлюз сам перебирает их по доступности.</p></div>';
+}
 /* тело карточки провайдера: поля ключа, адрес, список моделей */
 function pvBodyHtml(p){
   const c=S.providers[p.id];
@@ -464,15 +526,15 @@ function pvBodyHtml(p){
   }
   if(p.audioOnly){
     return '<div class="pvb">'+capsH+
-      '<label>API ключ</label><div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="dg_…"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div>'+
-      '<p class="hint" style="margin:8px 0 0">Просто вставьте API-ключ — распознавание речи (Nova-3) и озвучка (Flux) подключатся автоматически без настройки URL и параметров.</p>'+
-      '<div class="btns"><button class="btn dan sm" data-act="clearkey" aria-label="Очистить ключ" style="margin-left:auto;padding:0;width:36px;height:36px;display:grid;place-items:center">'+ic('trash',18)+'</button></div></div>';
+      '<label>API ключ</label><div class="key-row"><div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="dg_…"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div>'+
+      '<button type="button" class="btn dan sm key-del" data-act="clearkey" aria-label="Очистить ключ">'+ic('minus',18)+'</button></div>'+
+      '<p class="hint" style="margin:8px 0 0">Просто вставьте API-ключ — распознавание речи (Nova-3) и озвучка (Flux) подключатся автоматически без настройки URL и параметров.</p></div>';
   }
   if(p.searchOnly){
     return '<div class="pvb">'+capsH+
-      '<label>API ключ</label><div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="Вставьте API-ключ…"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div>'+
-      '<p class="hint" style="margin:8px 0 0">Просто вставьте API-ключ — поиск в сети заработает автоматически без настройки URL. При нескольких ключах шлюз сам перебирает их по доступности.</p>'+
-      '<div class="btns"><button class="btn dan sm" data-act="clearkey" aria-label="Очистить ключ" style="margin-left:auto;padding:0;width:36px;height:36px;display:grid;place-items:center">'+ic('trash',18)+'</button></div></div>';
+      '<label>API ключ</label><div class="key-row"><div class="inw"><input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-f="key" value="'+esc(c.key)+'" placeholder="Вставьте API-ключ…"><button class="eye" data-act="eye" aria-label="Показать ключ">'+ic('eye',20)+'</button></div>'+
+      '<button type="button" class="btn dan sm key-del" data-act="clearkey" aria-label="Очистить ключ">'+ic('minus',18)+'</button></div>'+
+      '<p class="hint" style="margin:8px 0 0">Просто вставьте API-ключ — поиск в сети заработает автоматически без настройки URL. При нескольких ключах шлюз сам перебирает их по доступности.</p></div>';
   }
   return '<div class="pvb">'+capsH+
     (p.custom?'<label>Название (необязательно)</label><input data-f="name" maxlength="40" autocomplete="off" placeholder="Например: Together AI" value="'+esc(c.name||'')+'">':'')+
@@ -482,16 +544,51 @@ function pvBodyHtml(p){
     modelsHtml(p)+
     '<div class="btns">'+(p.balance?'<button class="btn sm" data-act="bal">Проверить баланс</button>':'')+'<button class="btn ghost sm" data-act="resetu">Сбросить счётчик</button><button class="btn dan sm" data-act="clearkey" aria-label="Очистить поля ключа" style="margin-left:auto;padding:0;width:36px;height:36px;display:grid;place-items:center">'+ic('trash',18)+'</button></div></div>';
 }
+function syncSearchCardHead(pv){
+  if(!pv)return;
+  const anyOn=SEARCH_PROVS.some(p=>isAvail(p.id));
+  const dot=pv.querySelector(':scope > .pvh > .dot');
+  if(dot)dot.classList.toggle('on',anyOn);
+  const bd=pv.querySelector(':scope > .pvh > .pv-conn-badges');
+  if(bd)bd.innerHTML=searchConnBadgesHtml();
+}
 function renderProvs(){
   const el=$('#provs');if(!el)return;
-  el.innerHTML=VISIBLE.map(p=>{
+  let searchInserted=false;
+  const out=[];
+  VISIBLE.forEach(p=>{
+    if(p.searchOnly){
+      if(searchInserted)return;
+      searchInserted=true;
+      const open=openProv.has('_search');
+      const anyOn=SEARCH_PROVS.some(sp=>isAvail(sp.id));
+      out.push('<div class="pv'+(open?' open':'')+'" data-pv="_search">'+
+        '<button class="pvh" data-act="tog" aria-expanded="'+open+'">'+
+          '<span class="dot'+(anyOn?' on':'')+'"></span>'+
+          '<span class="pvn">Поиск в сети</span>'+
+          '<span class="pv-conn-badges">'+searchConnBadgesHtml()+'</span>'+
+          '<span class="chev">'+ic('chev',18)+'</span>'+
+        '</button>'+
+        (open?'<div class="pvw on"><div class="pvx">'+searchGroupBodyHtml()+'</div></div>':'')+
+      '</div>');
+      return;
+    }
     const open=openProv.has(p.id);
-    return '<div class="pv'+(open?' open':'')+'" data-pv="'+p.id+'"><button class="pvh" data-act="tog" aria-expanded="'+open+'"><span class="dot'+(isAvail(p.id)?' on':'')+'"></span><span class="pvn">'+esc(provName(p.id))+'</span><span class="chev">'+ic('chev',18)+'</span></button>'+
-    (open?'<div class="pvw on"><div class="pvx">'+pvBodyHtml(p)+'</div></div>':'')+'</div>';
-  }).join('');
+    out.push('<div class="pv'+(open?' open':'')+'" data-pv="'+p.id+'"><button class="pvh" data-act="tog" aria-expanded="'+open+'"><span class="dot'+(isAvail(p.id)?' on':'')+'"></span><span class="pvn">'+esc(provName(p.id))+'</span><span class="chev">'+ic('chev',18)+'</span></button>'+
+    (open?'<div class="pvw on"><div class="pvx">'+pvBodyHtml(p)+'</div></div>':'')+'</div>');
+  });
+  el.innerHTML=out.join('');
 }
 /* обновляет содержимое одной раскрытой карточки на месте: без перерисовки всего списка и без потери прокрутки */
 function pvRefresh(pid){
+  if(pid==='_search'||(PROV[pid]&&PROV[pid].searchOnly)){
+    const spv=document.querySelector('#provs [data-pv="_search"]');
+    if(!spv){renderProvs();return}
+    syncSearchCardHead(spv);
+    const x=spv.querySelector(':scope > .pvw > .pvx');
+    if(x&&openProv.has('_search'))x.innerHTML=searchGroupBodyHtml();
+    return;
+  }
   const pv=document.querySelector('#provs [data-pv="'+pid+'"]');
   if(!pv){renderProvs();return}
   const hd=pv.querySelector('.pvn');if(hd)hd.textContent=provName(pid);
@@ -518,7 +615,7 @@ function pvToggle(pv,pid){
   pv.classList.add('open');if(hd)hd.setAttribute('aria-expanded','true');
   if(!w){
     w=document.createElement('div');w.className='pvw';
-    w.innerHTML='<div class="pvx">'+pvBodyHtml(PROV[pid])+'</div>';
+    w.innerHTML='<div class="pvx">'+(pid==='_search'?searchGroupBodyHtml():pvBodyHtml(PROV[pid]))+'</div>';
     pv.appendChild(w);
   }
   void w.offsetHeight;   // фиксируем начальное состояние (0fr), иначе переход не запустится
@@ -553,8 +650,11 @@ onSet('input',e=>{
     if(t.dataset.g==='maxTokens')S.maxTokens=Math.max(0,parseInt(t.value)||4096);else S[t.dataset.g]=t.value;
     save();return;
   }
+  const sp=t.closest('[data-spid]');
   const pv=t.closest('[data-pv]');if(!pv||!t.dataset.f)return;
-  const pid=pv.dataset.pv,c=S.providers[pid],f=t.dataset.f;
+  const pid=sp?sp.dataset.spid:pv.dataset.pv;
+  const c=S.providers[pid],f=t.dataset.f;
+  if(!c)return;
   if(f==='mfilter'){
     t.size=Math.max(6,t.value.length+1);
     const q=t.value.trim().toLowerCase();
@@ -567,7 +667,8 @@ onSet('input',e=>{
   else if(f==='name'){c.name=t.value.trim().slice(0,40);const hn=pv.querySelector('.pvn');if(hn)hn.textContent=provName(pid)}
   else if(f==='limit')c.limit=Math.max(0,parseInt(t.value)||0);
   save();
-  const d=pv.querySelector('.dot');if(d)d.classList.toggle('on',isAvail(pid));
+  if(sp){const sd=sp.querySelector('.dot');if(sd)sd.classList.toggle('on',isAvail(pid));syncSearchCardHead(pv)}
+  else{const d=pv.querySelector('.dot');if(d)d.classList.toggle('on',isAvail(pid))}
   renderUsage();
 });
 onSet('keydown',e=>{
@@ -585,28 +686,41 @@ onSet('change',e=>{
     return;
   }
   if(t.dataset.f!=='key')return;
+  const sp=t.closest('[data-spid]');
   const pv=t.closest('[data-pv]');if(!pv)return;
-  const pid=pv.dataset.pv,key=t.value.trim();
+  const pid=sp?sp.dataset.spid:pv.dataset.pv,key=t.value.trim();
+  if(!S.providers[pid])return;
   S.providers[pid].key=key;
   saveCloudKey(pid,key);
-  const d=pv.querySelector('.dot');if(d)d.classList.toggle('on',isAvail(pid));
+  if(sp){const sd=sp.querySelector('.dot');if(sd)sd.classList.toggle('on',isAvail(pid));syncSearchCardHead(pv)}
+  else{const d=pv.querySelector('.dot');if(d)d.classList.toggle('on',isAvail(pid))}
   renderUsage();
   renderByokRoutingSafe();
 });
 onSet('click',async e=>{
-  const b=e.target.closest('[data-act]');if(!b)return;
-  const a=b.dataset.act,pv=b.closest('[data-pv]'),pu=b.closest('[data-pid]');
-  const pid=pv?pv.dataset.pv:(pu?pu.dataset.pid:'');
+  const b=e.target.closest('[data-act]');
+  if(!b){
+    const uc=e.target.closest('#usage .uc.uc-expandable[data-pid]');
+    if(uc){
+      const upid=uc.dataset.pid;
+      const open=!openUsage.has(upid);
+      if(open)openUsage.add(upid);else openUsage.delete(upid);
+      uc.classList.toggle('open',open);
+      uc.setAttribute('aria-expanded',String(open));
+      const wrap=uc.querySelector('.uc-models-wrap');
+      if(wrap){wrap.classList.toggle('on',open);wrap.setAttribute('aria-hidden',String(!open))}
+      hap('light');
+    }
+    return;
+  }
+  const a=b.dataset.act,sp=b.closest('[data-spid]'),pv=b.closest('[data-pv]'),pu=b.closest('[data-pid]');
+  const pid=sp?sp.dataset.spid:(pv?pv.dataset.pv:(pu?pu.dataset.pid:''));
   if(a==='general'){toggleSettingsGeneral(b)}
   else if(a==='byokrtog'){
-    S.byokRouting=normByokRouting(S.byokRouting);
-    S.byokRouting.enabled=!S.byokRouting.enabled;
-    save();
-    if(typeof pushCloudSettings==='function')pushCloudSettings();
-    renderByokRouting();
+    toggleByokRouting(b);
     hap();
   }
-  else if(a==='tog'){if(pv)pvToggle(pv,pid)}
+  else if(a==='tog'){if(pv)pvToggle(pv,pv.dataset.pv)}
   else if(a==='eye'){const i=b.parentElement.querySelector('input');i.type=i.type==='password'?'text':'password'}
   else if(a==='load'){b.disabled=true;b.innerHTML=ic('refresh',18);b.classList.add('spin');await loadModels(pid);pvRefresh(pid)}
   else if(a==='mtog'){
@@ -1184,7 +1298,7 @@ function renderMemoryPage(keepDraft){
   '</div>'+
   '<div class="mem-meta"><span>Что я о вас помню</span><b id="memLineCnt">'+lineCount+' / 80</b></div>'+
   '<div class="gb mem-box">'+
-    '<textarea id="memTextEd" class="mem-textarea" rows="8" placeholder="Каждый факт с новой строки, например:\nИмя: Саша\nПредпочитаю краткие ответы без воды\nМой проект: Telegram-бот на Cloudflare Workers">'+esc(draft)+'</textarea>'+
+    '<textarea id="memTextEd" class="mem-textarea" rows="8" placeholder="Можете добавлять и редактировать информацию о себе">'+esc(draft)+'</textarea>'+
     '<div class="mem-save-row"><span>Один факт — одна строка. Редактируйте прямо здесь.</span></div>'+
   '</div>'+
   '<div class="mem-danger-zone">'+

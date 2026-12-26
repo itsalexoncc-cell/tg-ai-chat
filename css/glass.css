@@ -235,7 +235,48 @@
 .sh > .ib:active{background:var(--flt-btn)}
 #top .circle,.sh > .ib{border-radius:50%}
 #top .pill,.sh h2,.sh .tsw{border-radius:999px}
-#top .pill{padding:0 14px 0 18px;font-size:14.5px;font-weight:600}
+#top .pill,
+:root[data-theme="light"] #top .pill,
+:root[data-season] #top .pill,
+:root[data-season][data-theme="light"] #top .pill{
+  position:fixed;
+  left:50%;
+  top:calc(max(12px,var(--sat)) + 20px);
+  transform:translate(-50%,-50%);
+  z-index:12;
+  height:32px;
+  max-width:calc(100vw - 184px);
+  padding:0 10px;
+  gap:4px;
+  font-size:14.5px;
+  font-weight:500;
+  letter-spacing:.005em;
+  background:transparent!important;
+  box-shadow:none!important;
+  border:0!important;
+  color:var(--muted)!important;
+  text-shadow:none!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+  transition:opacity .14s ease;
+}
+:root[data-tg-csa="1"] #top .pill{
+  top:var(--model-top,calc(max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px)) + (var(--tg-content-safe-area-inset-top,0px) / 2)));
+  max-width:calc(100vw - 216px);
+}
+#top .pill::before,#top .pill::after{content:none!important;display:none!important}
+#top .pill:active{opacity:.6;filter:none!important;transform:translate(-50%,-50%)}
+#top .pill i{display:inline-flex;align-items:center;opacity:.8;flex:none}
+#pop .pcard{
+  left:0;
+  right:0;
+  margin:0 auto;
+  transform:none;
+  top:calc(max(12px,var(--sat)) + 44px);
+}
+:root[data-tg-csa="1"] #pop .pcard{
+  top:calc(var(--model-top,var(--sat)) + 22px);
+}
 .sh h2{font-size:15px;font-weight:600;padding:0 16px}
 #settings .manbtn{border-radius:999px}
 
@@ -396,7 +437,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   animation:dlgIn .24s cubic-bezier(.2,.8,.2,1) backwards;will-change:transform,opacity}
 #dlg.finance-dialog .dcard.fin-dialog{
   animation:finDialogIn .24s cubic-bezier(.2,.8,.2,1) both;will-change:transform,opacity}
-#pop.on .pcard{transform-origin:top right;animation:popIn .28s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity}
+#pop.on .pcard{transform-origin:top center;animation:popIn .28s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity}
 
 /* ===== Кнопки-иконки: ровно по центру ===== */
 .btn.sm.pk-dl,.btn.sm.rc-del,.btn.sm.rc-ico,.btn.sm.rc-tr{padding:0!important;display:grid;place-items:center;line-height:0;min-width:0}
@@ -525,7 +566,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
    Панель управления (#upd, #fbPage, #finPage, #relPage) и её модальные окна
    всегда используют дизайн V2 вне зависимости от выбранной темы пользователей.
    ===================================================================== */
-#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,#app #voiceCfgPage,#app #catalogPage,#app #userAdminPage,
+#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,#app #routingTextPage,#app #voiceCfgPage,#app #catalogPage,#app #userAdminPage,
 :root[data-admin-open="1"] #dlg,
 :root[data-admin-open="1"] #dlg2,
 :root[data-admin-open="1"] #toast{
@@ -560,18 +601,18 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   --deb-sh:var(--base-deb-sh);
   color:var(--base-text);
 }
-#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,#app #voiceCfgPage,#app #catalogPage,#app #userAdminPage{
+#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,#app #routingTextPage,#app #voiceCfgPage,#app #catalogPage,#app #userAdminPage{
   background:var(--base-amb),var(--base-bg);
 }
 
 /* Заголовки секций и табличные цифры в админке */
-#updBody h3,#fbPageBody h3,#finBody h3,#relPageBody h3,#voicePageBody h3,#voiceCfgBody h3,#catBody h3,#uaBody h3{
+#updBody h3,#fbPageBody h3,#finBody h3,#relPageBody h3,#voicePageBody h3,#routingTextBody h3,#voiceCfgBody h3,#catBody h3,#uaBody h3{
   font-size:11.5px;
   font-weight:600;
   letter-spacing:.07em;
   color:var(--base-muted);
 }
-#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,#voiceCfgPage .sh h2,#catalogPage .sh h2,#userAdminPage .sh h2,
+#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,#routingTextPage .sh h2,#voiceCfgPage .sh h2,#catalogPage .sh h2,#userAdminPage .sh h2,
 #finPage .fin-big,#finPage .fin-stat b,#finPage .pk-adm-cr,#finPage .wal-num,
 :root[data-admin-open="1"] .dcard h4{
   letter-spacing:-.015em;
@@ -585,14 +626,14 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 }
 
 /* Шапки страниц админки и закреплённые панели вкладок */
-#upd .sh > .ib,#fbPage .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib,#voicePage .sh > .ib,#voiceCfgPage .sh > .ib,#catalogPage .sh > .ib,#userAdminPage .sh > .ib,
-#voicePage .sh-acts > .ib,#voiceCfgPage .sh-acts > .ib,#catalogPage .sh-acts > .ib{
+#upd .sh > .ib,#fbPage .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib,#voicePage .sh > .ib,#routingTextPage .sh > .ib,#voiceCfgPage .sh > .ib,#catalogPage .sh > .ib,#userAdminPage .sh > .ib,
+#voicePage .sh-acts > .ib,#routingTextPage .sh-acts > .ib,#voiceCfgPage .sh-acts > .ib,#catalogPage .sh-acts > .ib{
   border-radius:50%;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
   color:var(--base-text);
 }
-#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,#voiceCfgPage .sh h2,#catalogPage .sh h2,#userAdminPage .sh h2{
+#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,#routingTextPage .sh h2,#voiceCfgPage .sh h2,#catalogPage .sh h2,#userAdminPage .sh h2{
   border-radius:999px;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
@@ -601,7 +642,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   font-weight:600;
   padding:0 16px;
 }
-#upd .sh::before,#voicePage .sh::before,#voiceCfgPage .sh::before,#catalogPage .sh::before,#userAdminPage .sh::before{
+#upd .sh::before,#voicePage .sh::before,#routingTextPage .sh::before,#voiceCfgPage .sh::before,#catalogPage .sh::before,#userAdminPage .sh::before{
   -webkit-backdrop-filter:blur(14px);
   backdrop-filter:blur(14px);
 }
@@ -626,7 +667,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #fbPage .uc,#fbPage .gb,#fbPage .sk,
 #finPage .fin-card,#finPage .wal-prev,#finPage .pkg,#finPage .uc,#finPage .gb,#finPage .sk,
 #relPage .uc,#relPage .gb,#relPage .sk,
-#voicePage .gb,#voiceCfgPage .gb,#catalogPage .gb,
+#voicePage .gb,#routingTextPage .gb,#voiceCfgPage .gb,#catalogPage .gb,
 #userAdminPage .gb,#userAdminPage .sk{
   border-radius:26px;
 }
@@ -665,7 +706,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 }
 
 /* Кнопки админки и админских модалок — полукруглые капсулы */
-#upd .btn,#fbPage .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,#voicePage .btn,#voiceCfgPage .btn,#catalogPage .btn,#userAdminPage .btn,
+#upd .btn,#fbPage .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,#voicePage .btn,#routingTextPage .btn,#voiceCfgPage .btn,#catalogPage .btn,#userAdminPage .btn,
 :root[data-admin-open="1"] #dlg .btn,
 :root[data-admin-open="1"] #dlg2 .btn,
 :root[data-admin-open="1"] .nt-btns .btn,
@@ -674,7 +715,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   font-weight:600;
   text-shadow:none;
 }
-#upd .btn.pri,#fbPage .btn.pri,#finPage .btn.pri,#finPage .pkg-st,#relPage .btn.pri,#voicePage .btn.pri,#voiceCfgPage .btn.pri,#catalogPage .btn.pri,#userAdminPage .btn.pri,
+#upd .btn.pri,#fbPage .btn.pri,#finPage .btn.pri,#finPage .pkg-st,#relPage .btn.pri,#voicePage .btn.pri,#routingTextPage .btn.pri,#voiceCfgPage .btn.pri,#catalogPage .btn.pri,#userAdminPage .btn.pri,
 :root[data-admin-open="1"] #dlg .btn.pri,
 :root[data-admin-open="1"] #dlg2 .btn.pri,
 :root[data-admin-open="1"] .fb-type.on,

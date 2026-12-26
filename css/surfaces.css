@@ -364,6 +364,21 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .dr-wal b{display:block;font-size:14.5px;font-weight:600}
 .dr-wal b.inf{font-size:22px;line-height:1;color:var(--acc)}
 .dr-wal small{display:block;font-size:12px;color:var(--muted)}
+.dr-wal-rings{display:inline-flex;align-items:center;gap:10px;min-width:0;flex:1}
+.dr-wal-meta{display:flex;flex-direction:column;min-width:0}
+.dr-ring-pair{display:inline-flex;align-items:center;gap:14px}
+.dr-ring{position:relative;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;flex:none;width:42px}
+.dr-ring-svg{width:42px;height:42px;transform:rotate(-90deg);display:block}
+.dr-ring-tr{fill:none;stroke:rgba(148,163,184,.24);stroke-width:3.4}
+:root[data-theme="light"] .dr-ring-tr{stroke:rgba(15,23,42,.12)}
+.dr-ring-val{fill:none;stroke:#4ade80;stroke-width:3.4;stroke-linecap:round;transition:stroke-dashoffset .38s ease}
+.dr-ring.mid .dr-ring-val{stroke:#f59e0b}
+.dr-ring.low .dr-ring-val{stroke:#ef4444}
+.dr-ring.inf .dr-ring-val{stroke:var(--acc,#60a5fa)}
+:root[data-theme="light"] .dr-ring.ok .dr-ring-val{stroke:#16a34a}
+.dr-ring-txt{position:absolute;top:0;left:0;width:42px;height:42px;display:grid;place-items:center;font-size:10.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text);line-height:1}
+.dr-ring.inf .dr-ring-txt{font-size:17px}
+.dr-ring-lbl{margin-top:3px;font-size:10px!important;line-height:1;font-weight:600;color:var(--muted)}
 .dr-wal .dr-topup{flex:none;padding:5px 11px;border-radius:999px;font-size:12px;font-weight:600;background:var(--pri-bg);color:#121212;box-shadow:var(--pri-sh)}
 :root[data-theme="light"] .dr-wal .dr-topup{color:#fff}
 .wal-hero{position:relative;padding:18px 18px 16px;text-align:center}
@@ -1045,8 +1060,8 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 #relPageBody .atts:empty{display:none}
 :root.has-tg-back #relBack{display:none}
 
-/* Отдельные страницы «Коэффициенты» (#voicePage), «Голосовой чат» (#voiceCfgPage), «Каталог моделей» (#catalogPage) */
-#app #voicePage,#app #voiceCfgPage,#app #catalogPage{
+/* Отдельные страницы «Коэффициенты» (#voicePage), «Routing Text» (#routingTextPage), «Голосовой чат» (#voiceCfgPage), «Каталог моделей» (#catalogPage) */
+#app #voicePage,#app #routingTextPage,#app #voiceCfgPage,#app #catalogPage{
   position:absolute;
   inset:0;
   background:var(--base-amb,var(--amb)),var(--base-bg,var(--bg));
@@ -1075,38 +1090,38 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   --dan-sh:var(--base-dan-sh);
   --deb-sh:var(--base-deb-sh);
 }
-#app #voiceCfgPage,#app #catalogPage{z-index:39}
-#app #voicePage.open,#app #voiceCfgPage.open,#app #catalogPage.open{
+#app #routingTextPage,#app #voiceCfgPage,#app #catalogPage{z-index:39}
+#app #voicePage.open,#app #routingTextPage.open,#app #voiceCfgPage.open,#app #catalogPage.open{
   transform:none;
   visibility:visible;
   transition-delay:0s,0s;
 }
-#voicePage .sh,#voiceCfgPage .sh,#catalogPage .sh{
+#voicePage .sh,#routingTextPage .sh,#voiceCfgPage .sh,#catalogPage .sh{
   position:absolute;top:0;left:0;right:0;z-index:8;
   display:flex;align-items:center;gap:8px;
   padding:max(12px,var(--sat)) 16px 10px;
   pointer-events:none;background:transparent;
 }
-#voicePage .sh::before,#voiceCfgPage .sh::before,#catalogPage .sh::before{
+#voicePage .sh::before,#routingTextPage .sh::before,#voiceCfgPage .sh::before,#catalogPage .sh::before{
   content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
   background:linear-gradient(to bottom,var(--fade) 78%,transparent);
   -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
   -webkit-mask-image:linear-gradient(to bottom,#000 76%,transparent);mask-image:linear-gradient(to bottom,#000 76%,transparent);
 }
-#voicePage .sh > *,#voiceCfgPage .sh > *,#catalogPage .sh > *{pointer-events:auto}
-#voicePageBody,#voiceCfgBody,#catBody{
+#voicePage .sh > *,#routingTextPage .sh > *,#voiceCfgPage .sh > *,#catalogPage .sh > *{pointer-events:auto}
+#voicePageBody,#routingTextBody,#voiceCfgBody,#catBody{
   position:absolute;inset:0;overflow-y:auto;
   padding:calc(max(12px,var(--sat)) + 64px) 16px max(34px,var(--sab));
   overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
 }
-#voicePageBody h3,#voiceCfgBody h3,#catBody h3{
+#voicePageBody h3,#routingTextBody h3,#voiceCfgBody h3,#catBody h3{
   margin:20px 0 8px 6px;
   font-size:13px;color:#8a8a8a;font-weight:600;
   text-transform:uppercase;letter-spacing:.05em;
 }
-#voicePageBody > h3:first-child,#voiceCfgBody > h3:first-child,#catBody > h3:first-child{margin-top:4px}
-:root[data-theme="light"] #voicePageBody h3,:root[data-theme="light"] #voiceCfgBody h3,:root[data-theme="light"] #catBody h3{color:var(--muted)}
-:root.has-tg-back #voiceBack,:root.has-tg-back #voiceCfgBack,:root.has-tg-back #catBack{display:none}
+#voicePageBody > h3:first-child,#routingTextBody > h3:first-child,#voiceCfgBody > h3:first-child,#catBody > h3:first-child{margin-top:4px}
+:root[data-theme="light"] #voicePageBody h3,:root[data-theme="light"] #routingTextBody h3,:root[data-theme="light"] #voiceCfgBody h3,:root[data-theme="light"] #catBody h3{color:var(--muted)}
+:root.has-tg-back #voiceBack,:root.has-tg-back #routingTextBack,:root.has-tg-back #voiceCfgBack,:root.has-tg-back #catBack{display:none}
 
 /* Патчер GitHub во вкладке «Патчи» */
 .pt-st{
@@ -1206,8 +1221,8 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .fin-u-delact:active{opacity:.78}
 .fin-u-name{display:flex;align-items:center;gap:7px;min-width:0}
 .fin-u-name b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fin-u-foot{display:flex;align-items:center;justify-content:flex-end;margin-top:9px}
-.fin-u-setbtn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 13px;font-size:12.5px}
+.fin-u-right{flex:none;display:flex;align-items:center;gap:10px}
+.fin-u-setbtn{width:34px;height:34px;padding:0;border-radius:50%;display:grid;place-items:center;flex:none}
 
 /* Отдельная страница настроек пользователя в админке (#userAdminPage) */
 #app #userAdminPage{
@@ -1318,7 +1333,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
   background:linear-gradient(180deg,var(--bg) 60%,transparent);
 }
-#memoryPage .sh h2{font-size:17px;font-weight:700;margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#memoryPage .sh h2{font-size:17px;font-weight:700;margin:0;flex:0 1 auto;height:38px;padding:0 16px;display:inline-flex;align-items:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #memoryPage .sh-acts{display:flex;align-items:center;gap:8px;margin-left:auto}
 #memoryPage .sh-acts > .ib{width:38px;height:38px;border:0;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);border-radius:999px;display:grid;place-items:center}
 #memBody{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:8px 16px max(36px,var(--sab))}

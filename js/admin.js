@@ -1136,6 +1136,8 @@ const CF_SLOTS=[
   {id:'stt',           label:'Распознавание речи (STT)', types:['stt'],              hint:'Расшифровка голоса в текст'},
   {id:'tts',           label:'Озвучка речи (TTS)',       types:['tts'],              hint:'Синтез голоса из текста'}
 ];
+const CF_TEXT_IDS=['simple_chat','coding','deep_reasoning'];
+const CF_TEXT_SLOTS=CF_SLOTS.filter(s=>CF_TEXT_IDS.indexOf(s.id)>=0);
 const CF_MAIN_SLOTS=CF_SLOTS.filter(s=>s.id!=='stt'&&s.id!=='tts');
 const CF_VOICE_SLOTS=CF_SLOTS.filter(s=>s.id==='stt'||s.id==='tts');
 const CF_TYPES=[
@@ -1259,12 +1261,11 @@ function cfPickBtnHtml(slotId,field,mid,isAuto,warnObj,emptyLbl){
   (isWarn?'<div class="cf-warn-line">⚠ '+esc(warnObj.message)+': <code>'+esc(warnObj.model)+'</code></div>':'');
 }
 
-function cfSlotCardHtml(def){
+function cfSlotInnerHtml(def){
   const c=VA.cfg,sl=(c&&c.slots)||{},ib=(c&&c.image_billing)||{},v=(c&&c.voice)||{},k=VA.keys||{};
   const s=sl[def.id]||{mode:'auto',model:'auto',fallback:''};
   const isAuto=s.mode==='auto'||s.model==='auto';
   const sw=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot[def.id])||{};
-  const hasWarn=!!(sw.model||sw.fallback);
   const addVoiceBtn=(def.id==='stt'||def.id==='tts')
     ?'<button type="button" class="btn sm cf-add-mini" data-cf="addmodel" data-type="'+def.id+'">+ '+def.id.toUpperCase()+'</button>'
     :'';
@@ -1305,8 +1306,7 @@ function cfSlotCardHtml(def){
        '<input type="number" inputmode="decimal" min="0" max="1000" step="0.01" class="cf-maxp-in" data-cfmaxp="'+def.id+'" value="'+esc(mpVal)+'" placeholder="∞">'+
      '</div>'
     :'';
-  return '<div class="gb va-card cf-slot'+(hasWarn?' warn':'')+'">'+
-    '<div class="cf-slot-top">'+
+  return '<div class="cf-slot-top">'+
       '<div class="cf-slot-title"><b>'+esc(def.label)+'</b><small>'+esc(def.hint)+'</small></div>'+
       '<button type="button" class="va-auto" data-cf="slotauto" data-slot="'+def.id+'" role="switch" aria-checked="'+isAuto+'"><span>Авто</span><span class="ntf-sw'+(isAuto?' on':'')+'"><i></i></span></button>'+
     '</div>'+
@@ -1316,8 +1316,27 @@ function cfSlotCardHtml(def){
     cfPickBtnHtml(def.id,'fallback',s.fallback,false,sw.fallback,'Не задана')+
     maxPriceHtml+
     imgFields+
-    ttsVoicesHtml+
-  '</div>';
+    ttsVoicesHtml;
+}
+function cfSlotCardHtml(def){
+  const sw=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot[def.id])||{};
+  const hasWarn=!!(sw.model||sw.fallback);
+  return '<div class="gb va-card cf-slot'+(hasWarn?' warn':'')+'">'+cfSlotInnerHtml(def)+'</div>';
+}
+function bindMaxPriceInputs(scope){
+  if(!scope)return;
+  scope.querySelectorAll('[data-cfmaxp]').forEach(inp=>{
+    inp.addEventListener('input',()=>{
+      if(!VA.cfg||!VA.cfg.slots)return;
+      const sid=inp.dataset.cfmaxp;
+      const slObj=VA.cfg.slots[sid]||(VA.cfg.slots[sid]={mode:'auto',model:'auto',fallback:'',max_price:null});
+      const raw=inp.value.trim();
+      if(!raw){slObj.max_price=null;markVaDirty();return}
+      const n=Number(raw);
+      slObj.max_price=(Number.isFinite(n)&&n>0)?Math.min(1000,n):null;
+      markVaDirty();
+    });
+  });
 }
 
 function renderVoiceAdmin(){
@@ -1334,9 +1353,11 @@ function renderVoiceAdmin(){
   const depCnt=(VA.models||[]).filter(m=>m.status==='deprecated').length;
   const mainIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot!=='stt'&&it.slot!=='tts');
   const voiceIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot==='stt'||it.slot==='tts');
+  const textIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>CF_TEXT_IDS.indexOf(it.slot)>=0);
   const voiceBadge=voiceIssues.length
     ?('⚠ '+voiceIssues.length)
     :(v.enabled===false?'Выкл':('Вкл · ×'+(v.multiplier!=null?v.multiplier:1)));
+  const textBadge=textIssues.length?('⚠ '+textIssues.length):'3 слота';
   const catBadge=depCnt?(actCnt+' · ⚠ '+depCnt):(actCnt+' акт.');
 
   const warnBanner=mainIssues.length
@@ -1346,24 +1367,15 @@ function renderVoiceAdmin(){
      '</div>'
     :'';
 
+  const imgDef=CF_SLOTS.find(s=>s.id==='image');
+  const decDef=CF_SLOTS.find(s=>s.id==='decisions');
+  const decWarn=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot.decisions)||{};
   const searchWarn=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot.search)||{};
   const rt=c.routing||{classifier_mode:'hybrid'};
   const gr=c.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
 
   box.innerHTML=
     warnBanner+
-    '<h3>Разделы</h3>'+
-    '<div class="cf-nav-list">'+
-      '<button type="button" class="manbtn cf-nav-btn" data-cf="openvoicecfg">'+
-        '<span>Голосовой чат</span>'+
-        '<span class="mright"><span class="th-acc-cur'+(voiceIssues.length?' warn':'')+'">'+esc(voiceBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
-      '</button>'+
-      '<button type="button" class="manbtn cf-nav-btn" data-cf="opencatalog">'+
-        '<span>Каталог моделей</span>'+
-        '<span class="mright"><span class="th-acc-cur'+(depCnt?' warn':'')+'">'+esc(catBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
-      '</button>'+
-    '</div>'+
-
     '<h3>Коэффициенты за текст</h3>'+
     '<div class="gb va-card cf-tier-card">'+
       '<div class="cf-tier-grid">'+
@@ -1378,31 +1390,24 @@ function renderVoiceAdmin(){
       '<p class="hint" style="margin:0 2px">1.0 = базовый расчёт (1 токен = 1 кредит). ×1.5 увеличивает списание на 50%.</p>'+
     '</div>'+
 
-    '<h3>Слоты моделей</h3>'+
-    CF_MAIN_SLOTS.map(cfSlotCardHtml).join('')+
-
-    '<h3>Маршрутизация и защита</h3>'+
-    '<div class="gb va-card">'+
-      '<div class="cf-field-lbl"><span>Классификатор Decisions</span></div>'+
-      '<div class="va-opts">'+
-        '<button type="button" class="va-opt'+(rt.classifier_mode!=='local'?' on':'')+'" data-cf="classmode" data-v="hybrid"><b>Облачная Decisions</b><small>Лёгкая модель + локальный резерв</small></button>'+
-        '<button type="button" class="va-opt'+(rt.classifier_mode==='local'?' on':'')+'" data-cf="classmode" data-v="local"><b>Локальный (0 ток.)</b><small>Мгновенно без вызова API</small></button>'+
-      '</div>'+
-      '<div class="ntf-row va-tog" style="border-top:1px solid var(--line);padding-top:10px">'+
-        '<div class="ntf-lbl"><b>Бесплатный fallback (openrouter/free)</b><small>Если платные модели дороже «Макс. цены»</small></div>'+
-        '<button type="button" class="ntf-sw'+(rt.allow_free_fallback!==false?' on':'')+'" data-cf="freefbtog" role="switch" aria-checked="'+(rt.allow_free_fallback!==false)+'"><i></i></button>'+
-      '</div>'+
-      '<div class="ntf-row va-tog" style="border-top:1px solid var(--line);padding-top:10px">'+
-        '<div class="ntf-lbl"><b>Pre-flight Guardrails</b><small>Защита мастер-ключей от спама и абьюза</small></div>'+
-        '<button type="button" class="ntf-sw'+(gr.enabled?' on':'')+'" data-cf="guardtog" role="switch" aria-checked="'+!!gr.enabled+'"><i></i></button>'+
-      '</div>'+
-      (gr.enabled
-        ?'<div class="va-grid cf-grid2">'+
-           '<div class="va-field"><span>Макс. символов</span><input type="number" inputmode="numeric" min="2000" max="200000" step="1000" id="cfGuardMax" value="'+(gr.max_chars||32000)+'"></div>'+
-           '<div class="va-field"><span>Стоп-фразы (через ,)</span><input type="text" id="cfGuardPat" value="'+esc(gr.blocked_patterns||'')+'" placeholder="необязательно" autocomplete="off"></div>'+
-         '</div>'
-        :'')+
+    '<h3>Разделы</h3>'+
+    '<div class="cf-nav-list">'+
+      '<button type="button" class="manbtn cf-nav-btn" data-cf="openroutingtext">'+
+        '<span>Routing Text</span>'+
+        '<span class="mright"><span class="th-acc-cur'+(textIssues.length?' warn':'')+'">'+esc(textBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
+      '</button>'+
+      '<button type="button" class="manbtn cf-nav-btn" data-cf="openvoicecfg">'+
+        '<span>Голосовой чат</span>'+
+        '<span class="mright"><span class="th-acc-cur'+(voiceIssues.length?' warn':'')+'">'+esc(voiceBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
+      '</button>'+
+      '<button type="button" class="manbtn cf-nav-btn" data-cf="opencatalog">'+
+        '<span>Каталог моделей</span>'+
+        '<span class="mright"><span class="th-acc-cur'+(depCnt?' warn':'')+'">'+esc(catBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
+      '</button>'+
     '</div>'+
+
+    '<h3>Генерация изображений</h3>'+
+    (imgDef?cfSlotCardHtml(imgDef):'')+
 
     '<h3>Веб-поиск</h3>'+
     '<div class="gb va-card cf-slot'+(searchWarn.model||searchWarn.fallback?' warn':'')+'">'+
@@ -1423,6 +1428,31 @@ function renderVoiceAdmin(){
         '<div class="va-field"><span>Лимит рез.</span><input type="number" inputmode="numeric" min="1" max="15" step="1" id="cfSrMax" value="'+(sr.max_results!=null?sr.max_results:6)+'"></div>'+
         '<div class="va-field"><span>Лимит ток.</span><input type="number" inputmode="numeric" min="400" max="12000" step="200" id="cfSrMaxTok" value="'+(sr.max_tokens!=null?sr.max_tokens:2400)+'"></div>'+
       '</div>'+
+    '</div>'+
+
+    '<h3>Decisions и защита</h3>'+
+    '<div class="gb va-card cf-slot'+(decWarn.model||decWarn.fallback?' warn':'')+'">'+
+      (decDef?cfSlotInnerHtml(decDef):'')+
+      '<div class="cf-sec-sep"></div>'+
+      '<div class="cf-field-lbl"><span>Классификатор Decisions</span></div>'+
+      '<div class="va-opts">'+
+        '<button type="button" class="va-opt'+(rt.classifier_mode!=='local'?' on':'')+'" data-cf="classmode" data-v="hybrid"><b>Облачная Decisions</b><small>Лёгкая модель + локальный резерв</small></button>'+
+        '<button type="button" class="va-opt'+(rt.classifier_mode==='local'?' on':'')+'" data-cf="classmode" data-v="local"><b>Локальный (0 ток.)</b><small>Мгновенно без вызова API</small></button>'+
+      '</div>'+
+      '<div class="ntf-row va-tog" style="border-top:1px solid var(--line);padding-top:10px">'+
+        '<div class="ntf-lbl"><b>Бесплатный fallback (openrouter/free)</b><small>Если платные модели дороже «Макс. цены»</small></div>'+
+        '<button type="button" class="ntf-sw'+(rt.allow_free_fallback!==false?' on':'')+'" data-cf="freefbtog" role="switch" aria-checked="'+(rt.allow_free_fallback!==false)+'"><i></i></button>'+
+      '</div>'+
+      '<div class="ntf-row va-tog" style="border-top:1px solid var(--line);padding-top:10px">'+
+        '<div class="ntf-lbl"><b>Pre-flight Guardrails</b><small>Защита мастер-ключей от спама и абьюза</small></div>'+
+        '<button type="button" class="ntf-sw'+(gr.enabled?' on':'')+'" data-cf="guardtog" role="switch" aria-checked="'+!!gr.enabled+'"><i></i></button>'+
+      '</div>'+
+      (gr.enabled
+        ?'<div class="va-grid cf-grid2">'+
+           '<div class="va-field"><span>Макс. символов</span><input type="number" inputmode="numeric" min="2000" max="200000" step="1000" id="cfGuardMax" value="'+(gr.max_chars||32000)+'"></div>'+
+           '<div class="va-field"><span>Стоп-фразы (через ,)</span><input type="text" id="cfGuardPat" value="'+esc(gr.blocked_patterns||'')+'" placeholder="необязательно" autocomplete="off"></div>'+
+         '</div>'
+        :'')+
     '</div>';
 
   box.querySelectorAll('[data-cftier]').forEach(inp=>{
@@ -1432,18 +1462,7 @@ function renderVoiceAdmin(){
       markVaDirty();
     });
   });
-  box.querySelectorAll('[data-cfmaxp]').forEach(inp=>{
-    inp.addEventListener('input',()=>{
-      if(!VA.cfg||!VA.cfg.slots)return;
-      const sid=inp.dataset.cfmaxp;
-      const slObj=VA.cfg.slots[sid]||(VA.cfg.slots[sid]={mode:'auto',model:'auto',fallback:'',max_price:null});
-      const raw=inp.value.trim();
-      if(!raw){slObj.max_price=null;markVaDirty();return}
-      const n=Number(raw);
-      slObj.max_price=(Number.isFinite(n)&&n>0)?Math.min(1000,n):null;
-      markVaDirty();
-    });
-  });
+  bindMaxPriceInputs(box);
   const syncImgFields=()=>{
     if(!VA.cfg)return;
     const b=Math.max(0,Math.round(Number($('#cfImgBase').value)||0));
@@ -1475,6 +1494,25 @@ function renderVoiceAdmin(){
       markVaDirty();
     });
   });
+}
+
+function renderRoutingTextPage(){
+  cfComputeWarnings();
+  const box=$('#routingTextBody');
+  if(!box)return;
+  if(!VA.cfg){
+    box.innerHTML='<div class="gb"><p class="hint" style="margin:6px 2px">'+(VA.loading?'Загрузка настроек…':'Не удалось загрузить настройки. Нажмите «Обновить» сверху.')+'</p></div>';
+    return;
+  }
+  const textIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>CF_TEXT_IDS.indexOf(it.slot)>=0);
+  const warnBanner=textIssues.length
+    ?'<div class="cf-alert">'+
+       '<b>⚠ Проблема с текстовыми слотами ('+textIssues.length+')</b>'+
+       '<ul>'+textIssues.map(it=>'<li><b>'+esc(it.label)+'</b> ('+(it.field==='fallback'?'резерв':'основная')+'): <code>'+esc(it.model)+'</code></li>').join('')+'</ul>'+
+     '</div>'
+    :'';
+  box.innerHTML=warnBanner+'<h3>Текстовые слоты</h3>'+CF_TEXT_SLOTS.map(cfSlotCardHtml).join('');
+  bindMaxPriceInputs(box);
 }
 
 function renderVoiceCfgPage(){
@@ -1616,6 +1654,7 @@ function renderCatalogPage(){
 
 function renderCfAll(){
   renderVoiceAdmin();
+  if($('#routingTextPage')&&$('#routingTextPage').classList.contains('open'))renderRoutingTextPage();
   if($('#voiceCfgPage')&&$('#voiceCfgPage').classList.contains('open'))renderVoiceCfgPage();
   if($('#catalogPage')&&$('#catalogPage').classList.contains('open'))renderCatalogPage();
 }
@@ -1867,9 +1906,10 @@ async function loadVoiceAdmin(silent,force){
   if(!isAdmin||VA.loading||VA.saving)return;
   if(VA.dirty&&!force)return;
   VA.loading=true;
-  const rf=$('#voiceRefresh'),rf2=$('#voiceCfgRefresh');
+  const rf=$('#voiceRefresh'),rf2=$('#voiceCfgRefresh'),rf3=$('#routingTextRefresh');
   if(rf)rf.classList.add('spin');
   if(rf2)rf2.classList.add('spin');
+  if(rf3)rf3.classList.add('spin');
   if(!VA.cfg)renderCfAll();
   try{
     const j=await upApi('GET','/admin/coefficients');
@@ -1894,6 +1934,7 @@ async function loadVoiceAdmin(silent,force){
     VA.loading=false;
     if(rf)rf.classList.remove('spin');
     if(rf2)rf2.classList.remove('spin');
+    if(rf3)rf3.classList.remove('spin');
     renderCfAll();
   }
 }
@@ -1908,7 +1949,7 @@ async function saveVoiceAdmin(btn){
     if(Number.isFinite(v)&&v>=0)payload.tier_multipliers[inp.dataset.cftier]=v;
   });
   payload.slots=payload.slots||{};
-  document.querySelectorAll('#voicePageBody [data-cfmaxp]').forEach(inp=>{
+  document.querySelectorAll('#voicePageBody [data-cfmaxp],#routingTextBody [data-cfmaxp]').forEach(inp=>{
     const sid=inp.dataset.cfmaxp;
     const slObj=payload.slots[sid]||(payload.slots[sid]={mode:'auto',model:'auto',fallback:'',max_price:null});
     const raw=inp.value.trim();
@@ -1930,7 +1971,7 @@ async function saveVoiceAdmin(btn){
   payload.guardrails=payload.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
   if($('#cfGuardMax'))payload.guardrails.max_chars=Math.max(2000,Math.min(200000,Math.round(Number($('#cfGuardMax').value)||32000)));
   if($('#cfGuardPat'))payload.guardrails.blocked_patterns=$('#cfGuardPat').value.trim();
-  const btns=[$('#voiceSave'),$('#voiceCfgSave')].filter(Boolean);
+  const btns=[$('#voiceSave'),$('#voiceCfgSave'),$('#routingTextSave')].filter(Boolean);
   if(btn&&btns.indexOf(btn)<0)btns.push(btn);
   btns.forEach(b=>{b.disabled=true;b.textContent='Сохранение…'});
   try{
@@ -1973,6 +2014,21 @@ function closeVoicePage(){
   pg.classList.remove('open');
   popLayer(closeVoicePage);
 }
+function openRoutingTextPage(){
+  if(!isAdmin)return;
+  const pg=$('#routingTextPage');if(!pg)return;
+  if(!pg.classList.contains('open')){
+    pg.classList.add('open');
+    pushLayer(closeRoutingTextPage);
+  }
+  try{renderRoutingTextPage()}catch(e){console.error(e)}
+  if(!VA.loaded)loadVoiceAdmin(false,false);
+}
+function closeRoutingTextPage(){
+  const pg=$('#routingTextPage');if(!pg||!pg.classList.contains('open'))return;
+  pg.classList.remove('open');
+  popLayer(closeRoutingTextPage);
+}
 function openVoiceCfgPage(){
   if(!isAdmin)return;
   const pg=$('#voiceCfgPage');if(!pg)return;
@@ -2011,6 +2067,13 @@ if(_vRef){_vRef.innerHTML=ic('refresh',20);_vRef.addEventListener('click',()=>{h
 const _vSave=$('#voiceSave');
 if(_vSave){_vSave.addEventListener('click',()=>{hap();saveVoiceAdmin(_vSave)})}
 
+const _rtBack=$('#routingTextBack');
+if(_rtBack){_rtBack.innerHTML=ic('back',24);_rtBack.addEventListener('click',closeRoutingTextPage)}
+const _rtRef=$('#routingTextRefresh');
+if(_rtRef){_rtRef.innerHTML=ic('refresh',20);_rtRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false,true)})}
+const _rtSave=$('#routingTextSave');
+if(_rtSave){_rtSave.addEventListener('click',()=>{hap();saveVoiceAdmin(_rtSave)})}
+
 const _vcBack=$('#voiceCfgBack');
 if(_vcBack){_vcBack.innerHTML=ic('back',24);_vcBack.addEventListener('click',closeVoiceCfgPage)}
 const _vcRef=$('#voiceCfgRefresh');
@@ -2029,6 +2092,7 @@ function handleCfClick(e){
   const cf=e.target.closest('[data-cf]');
   if(cf&&VA.cfg){
     const act=cf.dataset.cf;
+    if(act==='openroutingtext'){hap();openRoutingTextPage();return}
     if(act==='openvoicecfg'){hap();openVoiceCfgPage();return}
     if(act==='opencatalog'){hap();openCatalogPage();return}
     if(act==='sync'){hap();syncCatalogAdmin(cf);return}
@@ -2083,7 +2147,7 @@ function handleCfClick(e){
   else if(a==='defvoice'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.voice_id=VA_DEF_VOICE;markVaDirty();hap();renderCfAll()}}
   else if(a==='save'){hap();saveVoiceAdmin(b)}
 }
-['#voicePageBody','#voiceCfgBody','#catBody'].forEach(sel=>{
+['#voicePageBody','#routingTextBody','#voiceCfgBody','#catBody'].forEach(sel=>{
   const el=$(sel);
   if(el)el.addEventListener('click',handleCfClick);
 });

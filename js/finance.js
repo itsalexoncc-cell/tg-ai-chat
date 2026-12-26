@@ -48,10 +48,10 @@ function renderFinUsers(forceFade){
                 '<div class="fin-u-name"><b>'+esc(nm)+'</b>'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(dispTier,'sz-xs'):'')+'</div>'+
                 '<small>'+esc(sub)+'</small>'+
               '</div>'+
-              '<div class="fin-u-bal">'+(isInf?'<span class="inf-sym" aria-label="Безлимит">∞</span>':fmtCr(u.balance))+'<small>потр. '+fmt(u.total_spent)+'</small></div>'+
-            '</div>'+
-            '<div class="fin-u-foot">'+
-              '<button type="button" class="btn sm fin-u-setbtn" data-fin="usettings" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'">'+ic('set',14)+'<span>Настройки</span></button>'+
+              '<div class="fin-u-right">'+
+                '<div class="fin-u-bal">'+(isInf?'<span class="inf-sym" aria-label="Безлимит">∞</span>':fmtCr(u.balance))+'<small>потр. '+fmt(u.total_spent)+'</small></div>'+
+                '<button type="button" class="btn sm fin-u-setbtn" data-fin="usettings" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" aria-label="Настройки">'+ic('set',16)+'</button>'+
+              '</div>'+
             '</div>'+
           '</div>'+
         '</div>';
