@@ -318,6 +318,7 @@
   opacity:1;
   pointer-events:auto;
   transform:translateX(0) scale(1);
+  transition:opacity .24s ease,transform .3s cubic-bezier(.22,1,.36,1),top .24s cubic-bezier(.22,1,.36,1);
 }
 .psub-h{
   display:flex;align-items:center;gap:6px;flex:none;
