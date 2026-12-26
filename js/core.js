@@ -1106,6 +1106,21 @@ function newChat(){
 
 /* ---------- helpers ---------- */
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2600)}
+function getTopSafePx(){
+  const sa=Math.max(0,Number(tg&&tg.safeAreaInset&&tg.safeAreaInset.top)||0);
+  const csa=Math.max(0,Number(tg&&tg.contentSafeAreaInset&&tg.contentSafeAreaInset.top)||0);
+  const fromTg=sa+csa;
+  const topEl=$('#top');
+  const fromCss=topEl?(parseFloat(getComputedStyle(topEl).paddingTop)||0):0;
+  return Math.ceil(Math.max(fromTg,fromCss));
+}
+function getBotSafePx(){
+  const sb=Math.max(0,Number(tg&&tg.safeAreaInset&&tg.safeAreaInset.bottom)||0);
+  const csb=Math.max(0,Number(tg&&tg.contentSafeAreaInset&&tg.contentSafeAreaInset.bottom)||0);
+  const botEl=$('#bottom');
+  const fromCss=botEl?(parseFloat(getComputedStyle(botEl).paddingBottom)||0):0;
+  return Math.ceil(Math.max(sb+csb,fromCss));
+}
 function fit(){
   const v=window.visualViewport;
   const h=(tg&&tg.viewportHeight)||(v&&v.height)||window.innerHeight;
@@ -1121,8 +1136,15 @@ function fit(){
       delete root.dataset.tgCsa;
       root.style.removeProperty('--model-top');
     }
+    const satPx=getTopSafePx();
+    if(satPx>0)root.style.setProperty('--sat-px',satPx+'px');
+    else root.style.removeProperty('--sat-px');
   }catch(e){}
   window.scrollTo(0,0);
+  if(typeof kbFix==='function'){
+    const d=$('#dlg');
+    if(d&&d.classList.contains('on')&&!d.classList.contains('context'))kbFix();
+  }
   if(busy&&anchored)anchorLast();
   else if(stick&&!busy)box.scrollTop=box.scrollHeight;
 }

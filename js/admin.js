@@ -1688,7 +1688,8 @@ function openModelPickerModal(slotId,field){
       '<div id="mpList" class="fin-dialog-content cf-mp-list"></div>'+
     '</div>';
   d.classList.add('finance-dialog','on');
-  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.oninput=null;d.style.paddingBottom='';d.style.paddingTop='';popLayer(close)};
+  if(typeof kbFix==='function')kbFix(true);
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.oninput=null;d.style.paddingBottom='';d.style.paddingTop='';d.style.alignItems='';popLayer(close)};
   pushLayer(close);
 
   const renderList=()=>{
@@ -1821,7 +1822,8 @@ function openCatalogModelModal(modelObj,defType,onSaved){
       '</div>'+
     '</div>';
   d.classList.add('finance-dialog','on');
-  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.onchange=null;d.style.paddingBottom='';d.style.paddingTop='';popLayer(close)};
+  if(typeof kbFix==='function')kbFix(true);
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.onchange=null;d.style.paddingBottom='';d.style.paddingTop='';d.style.alignItems='';popLayer(close)};
   pushLayer(close);
   d.onchange=e=>{
     if(e.target.id==='cmFree'){const w=$('#cmPriceWrap');if(w)w.hidden=!!e.target.checked}

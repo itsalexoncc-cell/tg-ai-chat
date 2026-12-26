@@ -589,11 +589,11 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 /* Модальные окна Финансов (включая «Балансы → Модели» и кнопку «Сохранить») */
 .dcard.fb{padding:20px 20px 26px}
 .dcard.fb.fin-user-dialog{
-  display:flex;flex-direction:column;height:auto;max-height:min(80vh,650px);
-  overflow:hidden;padding:20px;
+  display:flex;flex-direction:column;height:auto;max-height:min(100%,650px);
+  overflow:hidden;padding:20px;min-height:0;
 }
 .fin-dialog-content{
-  flex:1;min-height:72px;max-height:60vh;overflow-y:auto;
+  flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;
   margin:10px -20px -20px;padding:4px 20px 30px;
   -webkit-overflow-scrolling:touch;overscroll-behavior:contain;
 }

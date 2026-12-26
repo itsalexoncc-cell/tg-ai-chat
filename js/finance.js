@@ -520,7 +520,8 @@ function openAdjustDialog(uid,name,dir,isInf){
       (inf?'<button class="btn dan cn-b" data-fa="uninf" style="margin-top:8px">Снять безлимит (∞)</button>':'')+
     '</div>';
   d.classList.add('finance-dialog','on');
-  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';popLayer(close)};
+  if(typeof kbFix==='function')kbFix(true);
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';d.style.paddingTop='';d.style.alignItems='';popLayer(close)};
   pushLayer(close);
   d.onclick=async e=>{
     if(e.target===d){close();return}
@@ -566,7 +567,8 @@ async function openUserTxModal(uid,name){
   d.classList.remove('context');
   d.innerHTML='<div class="dcard fb fin-user-dialog fin-dialog" role="dialog" aria-modal="true"><div class="fb-h"><h4>История: '+esc(name)+'</h4><button class="ib" data-ft="close">'+ic('x',20)+'</button></div><div id="ftList" class="fin-dialog-content"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
   d.classList.add('finance-dialog','on');
-  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;popLayer(close)};
+  if(typeof kbFix==='function')kbFix(true);
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.style.paddingBottom='';d.style.paddingTop='';d.style.alignItems='';popLayer(close)};
   pushLayer(close);
   d.onclick=e=>{
     const tgBtn=e.target.closest('[data-txg]');
@@ -583,7 +585,8 @@ async function openUserModelsModal(uid,name){
   d.classList.remove('context');
   d.innerHTML='<div class="dcard fb fin-user-dialog fin-dialog um-dialog" role="dialog" aria-modal="true"><div class="fb-h"><h4>Настройки: '+esc(name)+'</h4><button class="ib" data-um="close">'+ic('x',20)+'</button></div><div id="umBody" class="fin-dialog-content"><div class="hint" style="text-align:center">Загрузка…</div></div></div>';
   d.classList.add('finance-dialog','on');
-  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.oninput=null;d.onchange=null;d.onkeydown=null;d.style.paddingBottom='';popLayer(close)};
+  if(typeof kbFix==='function')kbFix(true);
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.oninput=null;d.onchange=null;d.onkeydown=null;d.style.paddingBottom='';d.style.paddingTop='';d.style.alignItems='';popLayer(close)};
   pushLayer(close);
 
   const st={
