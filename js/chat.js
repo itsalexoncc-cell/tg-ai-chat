@@ -1449,6 +1449,8 @@ function canTransientRetry(e,g){
   if(e.cloud&&e.code!=='upstream'&&e.code!=='server')return false;
   const st=e.status||0;
   if(st===401||st===402||st===403||st===404||st===413||st===422)return false;
+  const rawTxt=String((e&&(e.raw||e.message))||'');
+  if(st===429&&/free-models-per-day|дневной\s+лимит/i.test(rawTxt))return false;
   const k=classify(e,genCtx(g));
   if(k==='server'||k==='timeout'||k==='empty'||k==='rate')return true;
   if(k==='network'&&!e.cloud)return true;
@@ -1645,11 +1647,11 @@ async function generate(opts){
     let decSearchRoute='';
     const applySearchRes=sr=>{
       if(!sr)return;
-      if(Array.isArray(sr.results)&&sr.results.length){
-        sr.results.forEach(item=>{if(item&&item.url)addSource(g,item.url,item.title)});
-      }
       if(Array.isArray(sr.sources)){
         sr.sources.forEach(item=>{if(item&&item.url)addSource(g,item.url,item.title)});
+      }
+      if(Array.isArray(sr.results)&&sr.results.length){
+        sr.results.forEach(item=>{if(item&&item.url)addSource(g,item.url,item.title)});
       }
       // Бэкенд уже собрал структурированный ответ по найденным данным → показываем его сразу, без второго вызова модели
       if(sr.synthesized&&sr.route&&sr.route!=='default'&&typeof sr.summary==='string'&&sr.summary.trim()){

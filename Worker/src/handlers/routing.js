@@ -21,8 +21,8 @@ import {
   normSearchRoute,
   pickModelForSlot
 } from "../services/routing.js";
-import { SEARCH_PROVIDERS, runWebSearchGateway } from "../services/search.js";
-import { synthesizeSearchWidgetResponse } from "../services/widgets.js";
+import { SEARCH_PROVIDERS, fetchLiveWeatherFromOpenMeteo, runWebSearchGateway } from "../services/search.js";
+import { synthesizeSearchWidgetResponse, validateWidgetResponse } from "../services/widgets.js";
 
 const STT_MAX_BODY = 10 * 1024 * 1024;
 const TTS_MAX_BODY = 65536;
@@ -264,7 +264,12 @@ export async function handleRouting(request, env, url, ctx) {
       }
 
       const preRoute = typeof body.route === "string" ? body.route.trim() : "";
-      const [decRoute, res] = await Promise.all([
+      const localRouteHint = preRoute ? normSearchRoute(preRoute) : classifySearchRouteLocal(query);
+      const liveWeatherP = localRouteHint === "weather"
+        ? fetchLiveWeatherFromOpenMeteo(query).catch(() => null)
+        : Promise.resolve(null);
+
+      const [decRoute, res, preLiveWeather] = await Promise.all([
         decideSearchRoute(env, { cfg, models: catModels, text: query, tier, preRoute }),
         runWebSearchGateway({
           query,
@@ -274,25 +279,69 @@ export async function handleRouting(request, env, url, ctx) {
           fallback: searchCfg.fallback || "",
           maxResults: searchCfg.max_results || 6,
           maxTokens: searchCfg.max_tokens || 2400,
-          appUrl: env.APP_URL || ""
-        })
+          appUrl: env.APP_URL || "",
+          route: localRouteHint
+        }),
+        liveWeatherP
       ]);
-      if (!res.ok) {
+
+      const resolvedRoute = normSearchRoute(decRoute.route);
+      const liveWeather = resolvedRoute === "weather"
+        ? (preLiveWeather || await fetchLiveWeatherFromOpenMeteo(query).catch(() => null))
+        : null;
+
+      if (!res.ok && !(liveWeather && liveWeather.ok)) {
         return response({ error: res.error, code: res.code }, res.status || 502);
       }
 
       const billed = await chargeFixedCredits(env, a.userId, managed, cost, {
         kind: "web_search",
-        provider: res.provider,
-        model: "Веб-поиск (" + (res.model || res.provider) + ")",
-        results: res.results.length
+        provider: (liveWeather && liveWeather.ok) ? "open-meteo" : res.provider,
+        model: (liveWeather && liveWeather.ok) ? "Погода (Open-Meteo)" : ("Веб-поиск (" + (res.model || res.provider) + ")"),
+        results: (res.ok && Array.isArray(res.results)) ? res.results.length : 1
       }, a.isAdmin);
       if (!billed.ok) {
         return response({ error: "Недостаточно VC на балансе.", code: "no_credits", balance: billed.balance }, 402);
       }
 
+      // Для погоды приоритетно используем актуальные метеоданные Open-Meteo в реальном времени (исключает летние кэши поисковиков)
+      if (resolvedRoute === "weather" && liveWeather && liveWeather.ok && body.synthesize !== false) {
+        const webSources = (res.ok && Array.isArray(res.results))
+          ? res.results.slice(0, 3).map(r => ({ title: r.title, url: r.url }))
+          : [];
+        const weatherSources = [liveWeather.source].concat(webSources);
+        const validated = validateWidgetResponse({
+          route: "weather",
+          widget_type: "weather",
+          summary: liveWeather.summary,
+          data: liveWeather.data,
+          sources: weatherSources
+        }, "weather", weatherSources, [], liveWeather.summary);
+        if (validated && validated.widget_type === "weather") {
+          return response({
+            route: validated.route,
+            widget_type: validated.widget_type,
+            summary: validated.summary,
+            data: validated.data,
+            sources: validated.sources,
+            ok: true,
+            synthesized: true,
+            decision_engine: decRoute.engine,
+            decision_model: decRoute.decision_model || "",
+            llm_provider: "open-meteo",
+            llm_model: "open-meteo",
+            provider: "open-meteo",
+            model: "open-meteo",
+            query,
+            results: (res.ok && Array.isArray(res.results)) ? res.results : [],
+            context_text: res.ok ? res.context_text : liveWeather.summary,
+            credits_charged: billed.charged || 0
+          });
+        }
+      }
+
       // Синтез карточки — только для «карточных» маршрутов (погода/финансы/…); для default отвечает выбранная пользователем модель с контекстом поиска
-      const wantSynthesize = body.synthesize === true || (body.synthesize !== false && CARD_SEARCH_ROUTES.has(normSearchRoute(decRoute.route)));
+      const wantSynthesize = body.synthesize === true || (body.synthesize !== false && CARD_SEARCH_ROUTES.has(resolvedRoute));
       const llmCandidates = wantSynthesize
         ? buildSystemSearchLlmCandidates(env, {
             isAdmin: a.isAdmin,
@@ -308,7 +357,7 @@ export async function handleRouting(request, env, url, ctx) {
 
       const synth = await synthesizeSearchWidgetResponse({
         query,
-        route: decRoute.route,
+        route: resolvedRoute,
         searchRes: res,
         llmCandidates,
         history: Array.isArray(body.history) ? body.history : [],
@@ -381,18 +430,54 @@ export async function handleRouting(request, env, url, ctx) {
       const preRoute = typeof body.route === "string" && body.route.trim() ? normSearchRoute(body.route) : classifySearchRouteLocal(query);
       const maxResults = Math.max(1, Math.min(10, Math.round(Number(body.max_results) || 6)));
       const maxTokens = Math.max(400, Math.min(8000, Math.round(Number(body.max_tokens) || 2400)));
-      const res = await runWebSearchGateway({
-        query,
-        keys,
-        mode: "auto",
-        provider: typeof body.provider === "string" ? body.provider : "auto",
-        fallback: "",
-        maxResults,
-        maxTokens,
-        appUrl: env.APP_URL || ""
-      });
-      if (!res.ok) {
+      const [res, liveWeather] = await Promise.all([
+        runWebSearchGateway({
+          query,
+          keys,
+          mode: "auto",
+          provider: typeof body.provider === "string" ? body.provider : "auto",
+          fallback: "",
+          maxResults,
+          maxTokens,
+          appUrl: env.APP_URL || "",
+          route: preRoute
+        }),
+        preRoute === "weather" ? fetchLiveWeatherFromOpenMeteo(query).catch(() => null) : Promise.resolve(null)
+      ]);
+      if (!res.ok && !(liveWeather && liveWeather.ok)) {
         return response({ error: res.error, code: res.code }, res.status || 502);
+      }
+
+      if (preRoute === "weather" && liveWeather && liveWeather.ok && body.synthesize !== false) {
+        const webSources = (res.ok && Array.isArray(res.results))
+          ? res.results.slice(0, 3).map(r => ({ title: r.title, url: r.url }))
+          : [];
+        const weatherSources = [liveWeather.source].concat(webSources);
+        const validated = validateWidgetResponse({
+          route: "weather",
+          widget_type: "weather",
+          summary: liveWeather.summary,
+          data: liveWeather.data,
+          sources: weatherSources
+        }, "weather", weatherSources, [], liveWeather.summary);
+        if (validated && validated.widget_type === "weather") {
+          return response({
+            route: validated.route,
+            widget_type: validated.widget_type,
+            summary: validated.summary,
+            data: validated.data,
+            sources: validated.sources,
+            ok: true,
+            synthesized: true,
+            llm_provider: "open-meteo",
+            llm_model: "open-meteo",
+            provider: "open-meteo",
+            model: "open-meteo",
+            query,
+            results: (res.ok && Array.isArray(res.results)) ? res.results : [],
+            context_text: res.ok ? res.context_text : liveWeather.summary
+          });
+        }
       }
 
       const wantSynthesize = body.synthesize === true || (body.synthesize !== false && CARD_SEARCH_ROUTES.has(preRoute));

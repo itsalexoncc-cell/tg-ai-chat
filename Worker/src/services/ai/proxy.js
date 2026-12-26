@@ -92,6 +92,7 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
   let model = url.searchParams.get("model") || "";
   const voiceTurn = url.searchParams.get("vturn") || "";
   let target, init;
+  let genParsed = null;
   let billing = { enabled: false, hold: 0, freeMode: false };
   let reqChars = 0;
 
@@ -267,6 +268,7 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
         }
       }
       if (changed) bodyBuf = encoder.encode(JSON.stringify(parsed)).buffer;
+      genParsed = parsed;
     }
 
     const headers = { "Content-Type": "application/json" };
@@ -401,6 +403,83 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
   } catch {
     if (billing.enabled) await releaseHold(env, userId, billing.hold);
     return response({ error: "Провайдер ИИ недоступен", code: "upstream" }, 502);
+  }
+
+  // Авто-переключение при исчерпании дневного/минутного лимита бесплатных моделей OpenRouter (openrouter/free, *:free)
+  const isOrFreeChat = op === "chat" && d.provider === "openrouter" && (model === "openrouter/free" || /:free$/i.test(model));
+  if (isOrFreeChat && !up.ok && (up.status === 429 || up.status === 502 || up.status === 503 || up.status === 529) && genParsed) {
+    let origErrText = "";
+    try { origErrText = await up.text(); } catch {}
+    const fbCands = [];
+    const groqKey = getProviderSecret(env, "groq");
+    if (groqKey && PROVIDER_META.groq) {
+      fbCands.push({ provider: "groq", model: "llama-3.3-70b-versatile", key: groqKey, base: PROVIDER_META.groq.base });
+    }
+    if (d.key && PROVIDER_META.openrouter) {
+      fbCands.push({ provider: "openrouter", model: "google/gemini-2.5-flash-lite", key: d.key, base: PROVIDER_META.openrouter.base });
+      fbCands.push({ provider: "openrouter", model: "openai/gpt-4.1-nano", key: d.key, base: PROVIDER_META.openrouter.base });
+      fbCands.push({ provider: "openrouter", model: "openai/gpt-4o-mini", key: d.key, base: PROVIDER_META.openrouter.base });
+    }
+    const oaiKey = getProviderSecret(env, "openai");
+    if (oaiKey && PROVIDER_META.openai) {
+      fbCands.push({ provider: "openai", model: "gpt-4o-mini", key: oaiKey, base: PROVIDER_META.openai.base });
+    }
+
+    let recovered = false;
+    for (const cand of fbCands) {
+      try {
+        const fbBody = Object.assign({}, genParsed, { model: cand.model });
+        delete fbBody.provider;
+        delete fbBody.cost_tier;
+        if (cand.provider !== "openrouter") {
+          delete fbBody.reasoning;
+          delete fbBody.plugins;
+          delete fbBody.transforms;
+          delete fbBody.route;
+          delete fbBody.models;
+          delete fbBody.modalities;
+          if (!STREAM_USAGE_PROVS.has(cand.provider)) delete fbBody.stream_options;
+        }
+        const fbHeaders = { "Content-Type": "application/json", Authorization: "Bearer " + cand.key };
+        if (cand.provider === "openrouter" && env.APP_URL) {
+          fbHeaders["HTTP-Referer"] = env.APP_URL;
+          fbHeaders["X-Title"] = "AI Chat";
+        }
+        const fbUp = await fetch(cand.base.replace(/\/+$/, "") + "/chat/completions", {
+          method: "POST",
+          headers: fbHeaders,
+          body: JSON.stringify(fbBody)
+        });
+        if (fbUp.ok && fbUp.body) {
+          up = fbUp;
+          d = Object.assign({}, d, { provider: cand.provider });
+          model = cand.model;
+          recovered = true;
+          break;
+        }
+      } catch {}
+    }
+
+    if (!recovered) {
+      if (billing.enabled) await releaseHold(env, userId, billing.hold);
+      if (/free-models-per-day/i.test(origErrText)) {
+        return response({
+          error: "Исчерпан дневной лимит бесплатных моделей OpenRouter (50 запросов/день при балансе < $5). Пополните баланс OpenRouter или выберите другую модель.",
+          code: "rate"
+        }, 429);
+      }
+      return new Response(origErrText, {
+        status: up.status,
+        headers: {
+          "Content-Type": up.headers.get("Content-Type") || "application/json",
+          "Cache-Control": "no-store",
+          "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+          "Access-Control-Allow-Methods": CORS_METHODS,
+          "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+          "Vary": "Origin"
+        }
+      });
+    }
   }
 
   const corsHeaders = {
