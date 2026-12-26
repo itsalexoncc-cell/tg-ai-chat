@@ -1073,8 +1073,8 @@ function renderWallet(){
     '<div class="uc wal-hero">'+
       (!isInf?'<div class="wal-hero-tier">'+tierBadgeHtml(activeTier,'sz-hero')+'</div>':'')+
       '<div class="wal-lbl">Текущий баланс</div>'+
-      '<div class="wal-num'+(isInf?' inf':'')+'">'+(isInf?'∞':fmtCr(bal))+'</div>'+
-      '<div class="wal-unit">'+(isInf?'VC (VEYRA Coin) · Бесконечность':'VC (VEYRA Coin)')+'</div>'+
+      '<div class="wal-num'+(isInf?' inf':'')+'">'+(isInf?'∞':fmtCr(bal))+'<span class="wal-vc">VC</span></div>'+
+      '<div class="wal-unit">'+(isInf?'(VEYRA Coin) · Бесконечность':'(VEYRA Coin)')+'</div>'+
       '<div class="wal-sub"><span>'+(isInf?'Лимит: без ограничений':'Начислено: '+fmtCr(cr.total_granted))+'</span><span>Потрачено: '+fmtCr(cr.total_spent)+'</span></div>'+
       (isInf||gr>0?'<div class="bar" style="margin-top:12px"><i class="'+(!isInf&&(pc<15||bal<=0)?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>':'')+
       freeBoxHtml+

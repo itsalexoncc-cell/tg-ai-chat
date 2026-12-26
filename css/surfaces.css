@@ -375,16 +375,17 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .dr-ring.low .dr-ring-val{stroke:#ef4444}
 .dr-ring.inf .dr-ring-val{stroke:var(--acc,#60a5fa)}
 :root[data-theme="light"] .dr-ring.ok .dr-ring-val{stroke:#16a34a}
-.dr-ring-info{display:flex;flex-direction:column;justify-content:center;line-height:1.1}
-.dr-ring-txt{display:block;font-size:13.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text);line-height:1.1}
+.dr-ring-info{display:inline-flex;flex-direction:row;align-items:baseline;gap:4px;line-height:1}
+.dr-ring-txt{display:inline;font-size:13.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--text);line-height:1}
 .dr-ring.inf .dr-ring-txt{font-size:18px;line-height:.95;color:var(--acc)}
-.dr-ring-lbl{display:block;margin-top:2px;font-size:10.5px!important;line-height:1;font-weight:500;color:var(--muted)}
+.dr-ring-lbl{display:inline;margin-top:0;font-size:11px!important;line-height:1;font-weight:600;color:var(--muted)}
 .dr-wal .dr-topup{flex:none;padding:5px 11px;border-radius:999px;font-size:12px;font-weight:600;background:var(--pri-bg);color:#121212;box-shadow:var(--pri-sh)}
 :root[data-theme="light"] .dr-wal .dr-topup{color:#fff}
 .wal-hero{position:relative;padding:18px 18px 16px;text-align:center}
 .wal-hero-tier{position:absolute;top:14px;right:16px;z-index:2;pointer-events:none}
 .wal-lbl{font-size:13px;color:var(--muted);font-weight:500}
 .wal-num{font-size:32px;font-weight:800;letter-spacing:-.02em;margin:4px 0 2px;line-height:1.15}
+.wal-num .wal-vc{font-size:17px;font-weight:700;color:var(--muted);letter-spacing:0;margin-left:4px;vertical-align:baseline}
 .wal-num.inf{font-size:46px;line-height:1.02;color:var(--acc)}
 .wal-zero{margin-top:12px;padding:9px 12px;border-radius:16px;background:rgba(255,107,107,.14);color:#ff8a8a;font-size:12.5px;line-height:1.35;text-align:center}
 :root[data-theme="light"] .wal-zero{background:#fde8e8;color:#b4232b}
@@ -1354,4 +1355,11 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .mem-danger-zone{margin-top:14px;display:flex;flex-direction:column;gap:8px}
 #memoryPage .sh-save:disabled{opacity:.48;pointer-events:none}
 
+/* Выравнивание отступов карточек (перекрывает базовые .gb и .ntf-row выше) */
+#byokRoutingBox .sr-card{padding:12px 16px}
+#byokRoutingBox .sr-card > .ntf-row{padding:0;min-height:38px;align-items:center}
+#memBody .gb:not(.mem-box){padding:6px 16px}
+#memBody .gb:not(.mem-box) .ntf-row{padding:10px 0}
+#voicePageBody .ntf-row.va-tog,#voiceCfgBody .ntf-row.va-tog,#routingTextBody .ntf-row.va-tog{padding:0}
+#voicePageBody .ntf-row.va-tog[style*="border-top"],#voiceCfgBody .ntf-row.va-tog[style*="border-top"]{padding-top:10px}
 

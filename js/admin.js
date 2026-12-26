@@ -1393,7 +1393,7 @@ function renderVoiceAdmin(){
     '<h3>Разделы</h3>'+
     '<div class="cf-nav-list">'+
       '<button type="button" class="manbtn cf-nav-btn" data-cf="openroutingtext">'+
-        '<span>Routing Text</span>'+
+        '<span>Настройка текста</span>'+
         '<span class="mright"><span class="th-acc-cur'+(textIssues.length?' warn':'')+'">'+esc(textBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
       '</button>'+
       '<button type="button" class="manbtn cf-nav-btn" data-cf="openvoicecfg">'+
