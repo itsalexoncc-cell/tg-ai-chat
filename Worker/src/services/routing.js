@@ -157,8 +157,16 @@ function parseDecisionJson(raw) {
   }
 }
 
-/* Вызов облачной Decisions-модели СТРОГО для системных запросов (подписка / админ) с соблюдением max_price */
+function isSlowThinkingModel(m) {
+  const id = String((m && m.id) || "").toLowerCase();
+  if (!id) return false;
+  return /(?:deepseek-r1|\bqwq\b|thinking|reasoner|(^|\/)(?:o1|o3|o4)(?:$|-|:)|-r1(?:$|-|:))/.test(id);
+}
+
+/* Вызов облачной Decisions-модели СТРОГО для системных запросов (подписка / админ) с соблюдением max_price и быстрым каскадом */
 async function classifyWithCloudDecision(env, cfg, models, text, tier) {
+  const sl = (cfg.slots && cfg.slots.decisions) || { mode: "auto", model: "auto", fallback: "", max_price: null };
+  const maxPrice = sl.mode === "manual" ? null : (sl.max_price != null && Number(sl.max_price) > 0 ? Number(sl.max_price) : null);
   const picked = pickModelForSlot(env, cfg, models, "decisions", tier);
   if (!picked || picked.error || !picked.model) return null;
 
@@ -166,93 +174,129 @@ async function classifyWithCloudDecision(env, cfg, models, text, tier) {
   const groqKey = getProviderSecret(env, "groq");
   const gemKey = getProviderSecret(env, "gemini");
 
-  const prov = picked.provider || (picked.model.includes("/") ? "openrouter" : (/^gemini/i.test(picked.model) ? "gemini" : "groq"));
-  const model = picked.model;
-  const maxPrice = picked.max_price != null && Number(picked.max_price) > 0 ? Number(picked.max_price) : null;
+  // Формируем до 2 быстрых кандидатов (primary + быстрый резерв в пределах max_price),
+  // чтобы сбой/404 одной модели не отключал облачную Decisions
+  const attempts = [];
+  const seen = new Set();
+  const pushAttempt = (prov, mdl, mp) => {
+    if (!prov || !mdl || mdl === "auto") return;
+    const key = prov + "|" + mdl;
+    if (seen.has(key)) return;
+    seen.add(key);
+    attempts.push({ provider: prov, model: mdl, maxPrice: mp });
+  };
+
+  const p0 = picked.provider || (picked.model.includes("/") ? "openrouter" : (/^gemini/i.test(picked.model) ? "gemini" : "groq"));
+  pushAttempt(p0, picked.model, picked.max_price != null && Number(picked.max_price) > 0 ? Number(picked.max_price) : null);
+
+  if (sl.mode !== "manual" && orKey) {
+    const fastOr = (models || [])
+      .filter(m =>
+        m.provider === "openrouter" &&
+        m.type === "text" &&
+        m.status !== "deprecated" &&
+        !isDynamicPriceModel(m) &&
+        !isSlowThinkingModel(m) &&
+        isModelWithinMaxPrice(m, maxPrice, "decisions")
+      )
+      .sort((a, b) => (Number(a.price_sort) || 0) - (Number(b.price_sort) || 0));
+    const prefFast = ["openai/gpt-4o-mini", "openai/gpt-4.1-nano", "google/gemini-2.5-flash-lite", "meta-llama/llama-3.3-70b-instruct"];
+    for (const id of prefFast) {
+      if (attempts.length >= 2) break;
+      const hit = fastOr.find(x => x.id === id);
+      if (hit) pushAttempt("openrouter", hit.id, maxPrice);
+    }
+    if (attempts.length < 2 && fastOr.length) {
+      pushAttempt("openrouter", fastOr[0].id, maxPrice);
+    }
+  }
 
   const sysMsg = "Classify the user message strictly as JSON: {\"task\":\"simple_chat|coding|deep_reasoning\",\"intents\":[]}. Allowed intents: \"generate_image\" (any request to draw/create/generate a picture, photo, logo, art, e.g. нарисуй, сделай картинку/фото, создай изображение), \"generate_document\" (e.g. составь заявление/договор/жалобу/pdf/docx), \"web_search\" (current news, prices, weather, search web). Reply with JSON only.";
   const userSnippet = String(text || "").slice(0, 1200);
 
-  try {
-    if (prov === "openrouter" && orKey) {
-      const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
-      if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
-      const isThinking = /gemini-2\.5|gemini-3|deepseek-r1|qwq|qwen3|o1|o3|o4|openrouter\/free/i.test(model);
-      const makeBody = (withReason) => {
-        const body = {
-          model,
-          temperature: 0,
-          max_tokens: 150,
-          messages: [{ role: "system", content: sysMsg }, { role: "user", content: userSnippet }]
+  for (let ai = 0; ai < attempts.length; ai++) {
+    const { provider: prov, model, maxPrice: mp } = attempts[ai];
+    const timeoutMs = ai === 0 ? 3400 : 2400;
+    try {
+      if (prov === "openrouter" && orKey) {
+        const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
+        if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
+        const makeBody = (withReason) => {
+          const body = {
+            model,
+            temperature: 0,
+            max_tokens: 120,
+            messages: [{ role: "system", content: sysMsg }, { role: "user", content: userSnippet }]
+          };
+          if (mp) body.provider = { max_price: { prompt: mp, completion: mp } };
+          if (model === "openrouter/auto") body.cost_tier = "low";
+          if (withReason) body.reasoning = { effort: "none", exclude: true };
+          return body;
         };
-        if (maxPrice) body.provider = { max_price: { prompt: maxPrice, completion: maxPrice } };
-        if (model === "openrouter/auto") body.cost_tier = "low";
-        if (withReason && isThinking) body.reasoning = { effort: "none", exclude: true };
-        return body;
-      };
-      let r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers,
-        signal: AbortSignal.timeout(4500),
-        body: JSON.stringify(makeBody(true))
-      });
-      if (r.status === 400 && isThinking) {
-        r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        let r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
           method: "POST",
           headers,
-          signal: AbortSignal.timeout(4500),
-          body: JSON.stringify(makeBody(false))
+          signal: AbortSignal.timeout(timeoutMs),
+          body: JSON.stringify(makeBody(true))
         });
+        if (r.status === 400) {
+          r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+            method: "POST",
+            headers,
+            signal: AbortSignal.timeout(timeoutMs),
+            body: JSON.stringify(makeBody(false))
+          });
+        }
+        if (r.ok) {
+          const j = await r.json();
+          const txt = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+          const parsed = parseDecisionJson(txt);
+          if (parsed) return Object.assign(parsed, { decision_model: model });
+        }
+      } else if (prov === "groq" && groqKey) {
+        const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + groqKey },
+          signal: AbortSignal.timeout(2500),
+          body: JSON.stringify({
+            model,
+            temperature: 0,
+            max_tokens: 120,
+            messages: [{ role: "system", content: sysMsg }, { role: "user", content: userSnippet }]
+          })
+        });
+        if (r.ok) {
+          const j = await r.json();
+          const txt = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+          const parsed = parseDecisionJson(txt);
+          if (parsed) return Object.assign(parsed, { decision_model: model });
+        }
+      } else if (prov === "gemini" && gemKey) {
+        const genCfg = { temperature: 0, maxOutputTokens: 120 };
+        if (/gemini-2\.5|gemini-3/i.test(model)) {
+          genCfg.thinkingConfig = { thinkingBudget: 0 };
+        }
+        const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": gemKey },
+          signal: AbortSignal.timeout(2500),
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: sysMsg }] },
+            contents: [{ role: "user", parts: [{ text: userSnippet }] }],
+            generationConfig: genCfg
+          })
+        });
+        if (r.ok) {
+          const j = await r.json();
+          const parts = (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+          const txt = parts.filter(p => p && p.text && !p.thought).map(p => p.text).join(" ");
+          const parsed = parseDecisionJson(txt);
+          if (parsed) return Object.assign(parsed, { decision_model: model });
+        }
       }
-      if (r.ok) {
-        const j = await r.json();
-        const txt = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-        const parsed = parseDecisionJson(txt);
-        if (parsed) return Object.assign(parsed, { decision_model: model });
-      }
-    } else if (prov === "groq" && groqKey) {
-      const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + groqKey },
-        signal: AbortSignal.timeout(4000),
-        body: JSON.stringify({
-          model,
-          temperature: 0,
-          max_tokens: 150,
-          messages: [{ role: "system", content: sysMsg }, { role: "user", content: userSnippet }]
-        })
-      });
-      if (r.ok) {
-        const j = await r.json();
-        const txt = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-        const parsed = parseDecisionJson(txt);
-        if (parsed) return Object.assign(parsed, { decision_model: model });
-      }
-    } else if (prov === "gemini" && gemKey) {
-      const genCfg = { temperature: 0, maxOutputTokens: 150 };
-      if (/gemini-2\.5|gemini-3/i.test(model)) {
-        genCfg.thinkingConfig = { thinkingBudget: 0 };
-      }
-      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": gemKey },
-        signal: AbortSignal.timeout(4000),
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: sysMsg }] },
-          contents: [{ role: "user", parts: [{ text: userSnippet }] }],
-          generationConfig: genCfg
-        })
-      });
-      if (r.ok) {
-        const j = await r.json();
-        const parts = (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
-        const txt = parts.filter(p => p && p.text && !p.thought).map(p => p.text).join(" ");
-        const parsed = parseDecisionJson(txt);
-        if (parsed) return Object.assign(parsed, { decision_model: model });
-      }
+    } catch (e) {
+      logErr("routing_decision", e);
     }
-  } catch (e) {
-    logErr("routing_decision", e);
   }
   return null;
 }
@@ -289,7 +333,8 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
   }
 
   // 2. Режим «Авто»: отфильтровываем модели, превышающие max_price, и исключаем динамические роутеры (-1) из сортировки по цене
-  const wantTypes = slotId === "image" ? ["image"] : (slotId === "decisions" ? ["decision", "text"] : ["text"]);
+  // Для decisions в «Авто» берём только chat-совместимые text-модели (спец. decision-модели не поддерживают /chat/completions)
+  const wantTypes = slotId === "image" ? ["image"] : ["text"];
   const activePool = (models || [])
     .filter(m =>
       wantTypes.includes(m.type) &&
@@ -317,13 +362,24 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
     : !!m.is_free;
   const paidPool = activePool.filter(m => !isRealFree(m));
   const freePool = activePool.filter(m => isRealFree(m));
+  // Для быстрого чата, кода/документов и Decisions избегаем медленных thinking-моделей (deepseek-r1, qwq, o1/o3 и т.п.)
+  const fastPaidPool = (slotId === "simple_chat" || slotId === "coding" || slotId === "decisions")
+    ? paidPool.filter(m => !isSlowThinkingModel(m))
+    : paidPool;
+  const effectivePaidPool = fastPaidPool.length ? fastPaidPool : paidPool;
 
-  // Предпочтительные модели по слотам
+  // Предпочтительные модели по слотам (для simple_chat и decisions — быстрые не-thinking модели в приоритете!)
   const prefBySlot = {
-    simple_chat:    tier === "free" ? ["openrouter/free", "meta-llama/llama-3.3-70b-instruct:free", "google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"] : ["google/gemini-2.5-flash", "openai/gpt-4o-mini", "google/gemini-2.5-flash-lite", "gemini-2.5-flash"],
-    coding:         tier === "free" ? ["qwen/qwen3-coder:free", "openrouter/free", "deepseek/deepseek-chat-v3-0324"] : ["anthropic/claude-sonnet-4", "openai/gpt-4.1", "deepseek/deepseek-chat-v3-0324", "gemini-2.5-pro"],
-    deep_reasoning: tier === "free" ? ["openrouter/free", "deepseek/deepseek-r1", "google/gemini-2.5-flash"] : ["deepseek/deepseek-r1", "google/gemini-2.5-pro", "anthropic/claude-sonnet-4", "gemini-2.5-pro"],
-    decisions:      ["google/gemini-2.5-flash-lite", "openai/gpt-4o-mini", "llama-3.3-70b-versatile", "gemini-2.5-flash-lite", "openrouter/free"],
+    simple_chat:    tier === "free"
+      ? ["openrouter/free", "meta-llama/llama-3.3-70b-instruct:free", "openai/gpt-4o-mini", "google/gemini-2.5-flash-lite"]
+      : ["openai/gpt-4o-mini", "openai/gpt-4.1-mini", "openai/gpt-4.1-nano", "deepseek/deepseek-chat-v3-0324", "anthropic/claude-haiku-4.5", "google/gemini-2.5-flash-lite", "google/gemini-2.5-flash", "gemini-2.5-flash"],
+    coding:         tier === "free"
+      ? ["qwen/qwen3-coder:free", "openrouter/free", "deepseek/deepseek-chat-v3-0324"]
+      : ["anthropic/claude-sonnet-4", "openai/gpt-4.1", "deepseek/deepseek-chat-v3-0324", "openai/gpt-4.1-mini", "openai/gpt-4o-mini", "gemini-2.5-pro"],
+    deep_reasoning: tier === "free"
+      ? ["openrouter/free", "deepseek/deepseek-r1", "google/gemini-2.5-flash"]
+      : ["deepseek/deepseek-r1", "google/gemini-2.5-pro", "anthropic/claude-sonnet-4", "gemini-2.5-pro"],
+    decisions:      ["openai/gpt-4o-mini", "openai/gpt-4.1-nano", "google/gemini-2.5-flash-lite", "meta-llama/llama-3.3-70b-instruct", "deepseek/deepseek-chat-v3-0324", "llama-3.3-70b-versatile", "openrouter/free"],
     image:          ["openai/gpt-image-2", "black-forest-labs/flux.2-klein-4b", "google/gemini-2.5-flash-image", "google/gemini-2.5-flash-image-preview", "google/gemini-3.1-flash-image-preview", "black-forest-labs/flux.2-flex", "openai/gpt-5-image-mini", "openai/gpt-image-1", "gemini-2.5-flash-image", "gpt-image-1-mini"]
   };
   const prefs = prefBySlot[slotId] || [];
@@ -356,15 +412,15 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
   }
 
   const fb = usable(sl.fallback, true);
-  if (fb && !isDynamicPriceModel(fb)) {
+  if (fb && !isDynamicPriceModel(fb) && !((slotId === "simple_chat" || slotId === "decisions") && isSlowThinkingModel(fb) && fastPaidPool.length)) {
     return { provider: fb.provider, model: fb.id, fallback_used: true, max_price: maxPrice, meta: fb.meta || {} };
   }
 
   // Если есть платные модели, укладывающиеся в лимит max_price
-  if (paidPool.length && tier !== "free") {
+  if (effectivePaidPool.length && tier !== "free") {
     const pick = (slotId === "simple_chat" || slotId === "image" || slotId === "decisions")
-      ? paidPool[0]
-      : paidPool[Math.min(paidPool.length - 1, Math.floor(paidPool.length / 2))];
+      ? effectivePaidPool[0]
+      : effectivePaidPool[Math.min(effectivePaidPool.length - 1, Math.floor(effectivePaidPool.length / 2))];
     return { provider: pick.provider, model: pick.id, fallback_used: false, max_price: maxPrice, meta: pick.meta || {} };
   }
 
@@ -384,7 +440,9 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
     }
   }
   if (freePool.length) {
-    return { provider: freePool[0].provider, model: freePool[0].id, fallback_used: true, free_fallback: true, max_price: maxPrice, meta: freePool[0].meta || {} };
+    const fastFree = (slotId === "simple_chat" || slotId === "decisions") ? freePool.filter(m => !isSlowThinkingModel(m)) : freePool;
+    const fp = fastFree.length ? fastFree[0] : freePool[0];
+    return { provider: fp.provider, model: fp.id, fallback_used: true, free_fallback: true, max_price: maxPrice, meta: fp.meta || {} };
   }
 
   if (maxPrice != null) {
@@ -538,6 +596,13 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
   let decision = null;
   if (forced === "generate_image") {
     decision = { task: "simple_chat", intents: ["generate_image"], engine: "explicit" };
+  } else if (forced === "generate_document") {
+    decision = { task: "coding", intents: ["generate_document"], engine: "explicit" };
+  } else if (forced === "web_search") {
+    const localDec = classifyLocal(text);
+    const baseTask = localDec.task === "coding" ? "coding" : (REASON_RE.test(String(text || "")) ? "deep_reasoning" : "simple_chat");
+    const intents = Array.from(new Set((localDec.intents || []).concat(["web_search"])));
+    decision = { task: baseTask, intents, engine: "explicit" };
   } else {
     const localDec = classifyLocal(text);
     if (mode !== "local") {
@@ -564,16 +629,20 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
 
   const wantImgAllowed = decision.intents.includes("generate_image") && !blockedIntents.some(x => x.intent === "generate_image");
   const wantDocAllowed = decision.intents.includes("generate_document") && !blockedIntents.some(x => x.intent === "generate_document");
+  const wantWebAllowed = decision.intents.includes("web_search") && !blockedIntents.some(x => x.intent === "web_search");
 
-  // Для генерации официальных документов выбираем слот deep_reasoning (сильная модель), чтобы качество текста было высоким
+  // Для документов используем слот coding (сильные и БЫСТРЫЕ модели для структурированного JSON без 30с размышлений deep_reasoning),
+  // для обычных поисковых запросов — быстрый simple_chat, чтобы после поиска ответ приходил сразу.
   const targetSlot = wantImgAllowed
     ? "image"
-    : (wantDocAllowed ? "deep_reasoning" : decision.task);
+    : (wantDocAllowed
+      ? "coding"
+      : (wantWebAllowed && decision.task === "deep_reasoning" && !REASON_RE.test(String(text || "")) ? "simple_chat" : decision.task));
 
   let picked = pickModelForSlot(env, cfg, models, targetSlot, tier);
   if (wantDocAllowed && (!picked || picked.error)) {
-    const fbCoding = pickModelForSlot(env, cfg, models, "coding", tier);
-    if (fbCoding && !fbCoding.error) picked = fbCoding;
+    const fbSimple = pickModelForSlot(env, cfg, models, "simple_chat", tier);
+    if (fbSimple && !fbSimple.error) picked = fbSimple;
   }
   if (picked && picked.error) {
     return {

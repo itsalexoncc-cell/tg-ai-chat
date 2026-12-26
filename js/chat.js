@@ -1498,7 +1498,7 @@ async function generate(opts){
   const wm=(ws&&isWebOn(pid,model))?ws.mode:null;
   const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:activeHist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
     status:'',webMode:null,webTier:'',opts:opts,kinds:[],saves:[],err:null,
-    routed:false,maxPrice:null,byokImgDirect:null,sysImgGen:false,docGenMode:false,docFormat:'',docBuffer:'',sysOverride:'',searchContext:'',
+    routed:false,slot:'',maxPrice:null,byokImgDirect:null,sysImgGen:false,docGenMode:false,docFormat:'',docBuffer:'',sysOverride:'',searchContext:'',
     pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,foldSystem:false,voiceReasoningLow:false,noVoiceFast:false,
     got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
   G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
@@ -1520,6 +1520,16 @@ async function generate(opts){
     let wantImg=explicitTool==='img';
     let wantDoc=explicitTool==='doc';
     let wantWeb=explicitTool==='web';
+    let webDone=false;
+    const applySearchRes=sr=>{
+      if(!sr)return;
+      if(Array.isArray(sr.results)&&sr.results.length){
+        sr.results.forEach(item=>{if(item&&item.url)addSource(g,item.url,item.title)});
+      }
+      if(sr.context_text){
+        g.searchContext='[Актуальные результаты поиска в сети ('+(sr.model||sr.provider||'web')+'):]\n'+sr.context_text+'\n\n[Инструкция: опирайся на эти актуальные факты при ответе и указывай ссылки на источники там, где это уместно.]';
+      }
+    };
     const hasProAccess=()=>{
       if(!useProxy)return true;
       if(isAdmin)return true;
@@ -1548,14 +1558,30 @@ async function generate(opts){
         const forceIntent=explicitTool==='doc'||locAutoIntents.indexOf('generate_document')>=0
           ?'generate_document'
           :(explicitTool==='web'||locAutoIntents.indexOf('web_search')>=0?'web_search':'');
-        const dec=await cloudJson('POST','/route/decide',forceIntent?{text:lastText,force_intent:forceIntent}:{text:lastText});
+        // Если веб-поиск уже известен заранее, запускаем /route/decide и /search/web ПАРАЛЛЕЛЬНО!
+        const canParallelWeb=forceIntent==='web_search'&&!opts.noWeb&&hasProAccess();
+        if(canParallelWeb)setGenStatus(g,'searching');
+        const decP=cloudJson('POST','/route/decide',forceIntent?{text:lastText,force_intent:forceIntent}:{text:lastText});
+        const webP=canParallelWeb
+          ?cloudJson('POST','/search/web',{query:lastText}).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
+          :null;
+        const dec=await decP;
         if(signal.aborted)return;
+        if(webP){
+          const wr=await webP;
+          if(signal.aborted)return;
+          webDone=true;
+          if(wr.ok)applySearchRes(wr.r);
+          else if(explicitTool==='web')toast((wr.e&&wr.e.raw)||'Не удалось выполнить поиск в сети, отвечаю без поиска');
+          setGenStatus(g,'');
+        }
         const decIntents=Array.isArray(dec.intents)?dec.intents:[];
         if(!explicitTool&&!opts.allowTextFallback&&!opts.voice){
           if(decIntents.indexOf('generate_image')>=0)wantImg=true;
           if(decIntents.indexOf('generate_document')>=0||locAutoIntents.indexOf('generate_document')>=0)wantDoc=true;
           if(decIntents.indexOf('web_search')>=0||locAutoIntents.indexOf('web_search')>=0)wantWeb=true;
         }
+        g.slot=dec.slot||'';
         if(dec.route&&dec.route.model){
           const rProv=dec.route.provider||'';
           model=dec.route.model;
@@ -1586,6 +1612,7 @@ async function generate(opts){
         if(decIntents.indexOf('generate_document')>=0)wantDoc=true;
         if(decIntents.indexOf('web_search')>=0)wantWeb=true;
       }
+      g.slot=dec.task||'';
       if(!wantImg){
         const targetSpec=dec.task==='simple_chat'?br.simple:br.coding;
         if(targetSpec){
@@ -1645,7 +1672,7 @@ async function generate(opts){
     }
 
     /* ---------- Обработка интента: Единый поисковый шлюз ---------- */
-    if(wantWeb&&!wantImg&&!opts.noWeb){
+    if(wantWeb&&!wantImg&&!opts.noWeb&&!webDone){
       if(useProxy&&!hasProAccess()){
         if(explicitTool==='web'){
           const resGate=await promptProGate('Поиск в сети — на Pro / Ultra','Единый системный поиск в сети доступен на тарифах Pro, Ultra и Бесконечность.');
@@ -1674,14 +1701,7 @@ async function generate(opts){
             ?await cloudJson('POST','/search/web',{query:lastText})
             :await cloudJson('POST','/byok/search',{query:lastText,keys:(typeof byokSearchKeys==='function'?byokSearchKeys():{})});
           if(signal.aborted)return;
-          if(sr){
-            if(Array.isArray(sr.results)&&sr.results.length){
-              sr.results.forEach(item=>{if(item&&item.url)addSource(g,item.url,item.title)});
-            }
-            if(sr.context_text){
-              g.searchContext='[Актуальные результаты поиска в сети ('+(sr.model||sr.provider||'web')+'):]\n'+sr.context_text+'\n\n[Инструкция: опирайся на эти актуальные факты при ответе и указывай ссылки на источники там, где это уместно.]';
-            }
-          }
+          applySearchRes(sr);
         }catch(se){
           if(explicitTool==='web')toast((se&&se.raw)||'Не удалось выполнить поиск в сети, отвечаю без поиска');
         }
@@ -1721,7 +1741,7 @@ async function generate(opts){
         onConvert:()=>setGenStatus(g,'converting')
       });
       if(signal.aborted)return false;
-      setGenStatus(g,(g.webMode&&g.webMode!=='native')?'searching':'');
+      setGenStatus(g,(g.webMode&&g.webMode!=='native')?'searching':(g.docGenMode?'docgen':''));
       if(!isFallback){
         const lost=built.info.missing.filter(x=>x.last);
         if(lost.length){
@@ -1808,6 +1828,7 @@ async function generate(opts){
         think.end();
         return;
       }
+      const fastNoThink=!!(opts.voice||g.docGenMode||g.searchContext||g.slot==='simple_chat');
       if(p.type==='oai'){
         const msgs=W.map(m=>m.files.length
           ?{role:m.role,content:(m.text?[{type:'text',text:m.text}]:[]).concat(m.files.map(f=>f.kind==='pdf'
@@ -1829,7 +1850,7 @@ async function generate(opts){
         const body={model:model,messages:oaiMsgs,stream:true};
         if(p.usage&&!g.noStreamUsage)body.stream_options={include_usage:true};
         if(p.id==='openrouter'&&/image/i.test(model))body.modalities=['image','text'];   // модели, которые умеют рисовать
-        if(opts.voice&&!g.noVoiceFast){
+        if(fastNoThink&&!g.noVoiceFast){
           if(p.id==='openrouter'||/openrouter\.ai/i.test(base))body.reasoning={effort:g.voiceReasoningLow?'low':'none',exclude:true};
           else if(p.id==='openai'&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning_effort='low';
         }
@@ -1894,7 +1915,7 @@ async function generate(opts){
             parts:m.files.map(f=>({inline_data:{mime_type:f.type,data:f.data}})).concat(m.files.length&&!m.text?[]:[{text:m.text}])})),
           generationConfig:{maxOutputTokens:Math.max(256,+S.maxTokens||4096)}};
         if(/image/i.test(model))body.generationConfig.responseModalities=['TEXT','IMAGE'];   // модели, которые умеют рисовать
-        if(opts.voice&&!g.noVoiceFast&&/gemini-2\.5|gemini-3/i.test(model)){
+        if(fastNoThink&&!g.noVoiceFast&&/gemini-2\.5|gemini-3/i.test(model)){
           body.generationConfig.thinkingConfig={thinkingBudget:/pro/i.test(model)?128:0};
         }
         if(effSys())body.systemInstruction={parts:[{text:effSys()}]};
@@ -2004,8 +2025,8 @@ async function generate(opts){
             continue;
           }
         }
-        /* 3.5) Голосовой режим: если модель не позволяет отключить размышление — понижаем до low или убираем параметр */
-        if(opts.voice&&!g.noVoiceFast&&(errKind==='badreq'||/reason|think|budget|effort|mandatory|unsupported|unknown|extra_forbidden/i.test(rawMsg))){
+        /* 3.5) Быстрый режим (голос / Авто-чат / документы / после поиска): если модель не позволяет отключить размышление — понижаем до low или убираем параметр */
+        if((opts.voice||g.docGenMode||g.searchContext||g.slot==='simple_chat')&&!g.noVoiceFast&&(errKind==='badreq'||/reason|think|budget|effort|mandatory|unsupported|unknown|extra_forbidden/i.test(rawMsg))){
           if((p.id==='openrouter'||/openrouter\.ai/i.test(base))&&!g.voiceReasoningLow){
             g.voiceReasoningLow=true;
             continue;
