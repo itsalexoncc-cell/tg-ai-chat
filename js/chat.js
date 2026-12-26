@@ -1385,13 +1385,58 @@ function canTransientRetry(e,g){
   if(k==='network'&&!e.cloud)return true;
   return st===502||st===503||st===504||st===529;
 }
-function trimHistForContext(h){
+function trimHistForContext(h,g){
   if(!h||h.length<=2)return null;
   let cut=Math.max(1,Math.floor(h.length*0.45));
   while(cut<h.length-1&&h[cut].role!=='user')cut++;
   if(cut>=h.length)cut=h.length-1;
+  const dropped=h.slice(0,cut);
   const next=h.slice(cut);
-  return next.length<h.length?next:null;
+  if(next.length>=h.length)return null;
+  if(g&&typeof clientSummarizeLocal==='function'){
+    const comp=clientSummarizeLocal(dropped,g.chatSummary||'');
+    if(comp)g.chatSummary=comp;
+  }
+  return next;
+}
+/* Рабочая память диалога: применяет сохранённое резюме + контролирует бюджет токенов,
+   оставляя «вживую» последние N сообщений и сжимая вытесненную часть в резюме. */
+function applyWorkingMemory(chat,hist,model,g){
+  if(!Array.isArray(hist)||hist.length<=4)return hist;
+  const keepLive=8;
+  let startIdx=0;
+  let summary=String((g&&g.chatSummary)||(chat&&chat.summary)||'').trim();
+  const covered=Math.max(0,Number((g&&g.summaryCovered)||(chat&&chat.summaryCovered))||0);
+  if(summary&&covered>=4&&hist.length>keepLive+1){
+    startIdx=Math.min(covered,hist.length-keepLive);
+    while(startIdx>0&&hist[startIdx].role!=='user')startIdx--;
+  }
+  let live=hist.slice(startIdx);
+  const budget=(typeof ctxCharBudget==='function'?ctxCharBudget(model):28000);
+  let chars=live.reduce((s,m)=>s+String(m.content||'').length,0);
+  if(chars>budget&&live.length>4){
+    let cut=0;
+    const minKeep=Math.min(4,live.length);
+    while(live.length-cut>minKeep&&chars>budget){
+      chars-=String(live[cut].content||'').length;
+      cut++;
+    }
+    while(cut<live.length-minKeep&&live[cut].role!=='user'){
+      chars-=String(live[cut].content||'').length;
+      cut++;
+    }
+    if(cut>0){
+      if(typeof clientSummarizeLocal==='function'){
+        summary=clientSummarizeLocal(live.slice(0,cut),summary);
+      }
+      live=live.slice(cut);
+    }
+  }
+  if(g&&summary)g.chatSummary=summary;
+  if(live.length&&live[0].role!=='user'){
+    live=[{role:'user',content:'…',attachments:undefined}].concat(live);
+  }
+  return live;
 }
 function sleepSignal(ms,signal){
   return new Promise((res,rej)=>{
@@ -1499,6 +1544,7 @@ async function generate(opts){
   const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:activeHist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
     status:'',webMode:null,webTier:'',opts:opts,kinds:[],saves:[],err:null,
     routed:false,slot:'',maxPrice:null,byokImgDirect:null,sysImgGen:false,docGenMode:false,docFormat:'',docBuffer:'',sysOverride:'',searchContext:'',
+    memoryPrompt:'',pastContext:'',chatSummary:String(chat.summary||''),summaryCovered:Math.max(0,Number(chat.summaryCovered)||0),lastUserText:String(lastUserMsg.content||''),
     pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,foldSystem:false,voiceReasoningLow:false,noVoiceFast:false,
     got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
   G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
@@ -1516,6 +1562,12 @@ async function generate(opts){
 
     /* ---------- Двухуровневая маршрутизация и определение интентов ---------- */
     const lastText=String(lastUserMsg.content||'');
+    const memP=(tg&&tg.initData&&!opts.voice)
+      ?Promise.race([
+        cloudJson('POST','/memory/context',{query:lastText.slice(0,1800),chat_id:String(chat.id||'')}).catch(()=>null),
+        new Promise(r=>setTimeout(()=>r(null),1600))
+      ])
+      :Promise.resolve(null);
     const explicitTool=String(opts.tool||'');
     let wantImg=explicitTool==='img';
     let wantDoc=explicitTool==='doc';
@@ -1723,6 +1775,27 @@ async function generate(opts){
       }
     }
 
+    const memRes=await memP;
+    if(signal.aborted)return;
+    if(memRes&&memRes.ok){
+      if(typeof MEM==='object'){
+        MEM.settings={auto_remember:memRes.auto_remember!==false,cross_chat:memRes.cross_chat!==false};
+        if(typeof memRes.facts_count==='number')MEM.count=memRes.facts_count;
+      }
+      if(memRes.facts_prompt)g.memoryPrompt=memRes.facts_prompt;
+      if(memRes.past_context)g.pastContext=memRes.past_context;
+      if(memRes.summary&&(Number(memRes.summary_covered)||0)>=g.summaryCovered){
+        g.chatSummary=memRes.summary;
+        g.summaryCovered=Number(memRes.summary_covered)||0;
+        chat.summary=memRes.summary;
+        chat.summaryCovered=g.summaryCovered;
+      }
+    }
+    if(!g.sysImgGen){
+      activeHist=applyWorkingMemory(chat,activeHist,model,g);
+      g.hist=activeHist;
+    }
+
     const limitMb=p.type==='anthropic'?28:p.type==='gemini'?18:24;
     const prepareWire=async(pdfAsText,isFallback)=>{
       const skip=(a,isLast)=>{
@@ -1798,7 +1871,11 @@ async function generate(opts){
         lastW.text=(lastW.text?(lastW.text+'\n\n'):'')+g.searchContext;
       }
     }
-    const effSys=()=>g.sysOverride||sysPrompt();
+    const effSys=()=>{
+      if(g.sysOverride)return g.sysOverride;
+      const sumBlk=g.chatSummary?('[Краткое резюме предыдущей части диалога:]\n'+g.chatSummary):'';
+      return [sysPrompt(),g.memoryPrompt,sumBlk,g.pastContext].filter(Boolean).join('\n\n').trim();
+    };
 
     const runProvider=async activeWm=>{
       const think=thinkFilter(push,()=>setGenStatus(g,'thinking'));
@@ -2016,7 +2093,7 @@ async function generate(opts){
         }
         /* 3) Переполнение контекста → разово подрезаем старую часть истории */
         if(!g.ctxTrimmed&&errKind==='context'&&activeHist.length>2){
-          const trimmed=trimHistForContext(activeHist);
+          const trimmed=trimHistForContext(activeHist,g);
           if(trimmed){
             g.ctxTrimmed=true;activeHist=trimmed;g.hist=activeHist;
             if(!(await prepareWire(g.pdfConverted,true)))return;

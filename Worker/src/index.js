@@ -19,6 +19,7 @@ import { handleFeedback } from "./handlers/feedback.js";
 import { handleFiles } from "./handlers/files.js";
 import { handleFinance } from "./handlers/finance.js";
 import { handleKeys } from "./handlers/keys.js";
+import { handleMemory } from "./handlers/memory.js";
 import { handlePatches } from "./handlers/patches.js";
 import { handlePayments } from "./handlers/payments.js";
 import { handleRouting } from "./handlers/routing.js";
@@ -102,6 +103,10 @@ export default {
 
     if (url.pathname.startsWith("/admin/finance/")) {
       return handleFinance(request, env, url);
+    }
+
+    if (url.pathname === "/memory" || url.pathname.startsWith("/memory/")) {
+      return handleMemory(request, env, url);
     }
 
     if (url.pathname === "/sync" || url.pathname.startsWith("/sync/")) {

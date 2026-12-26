@@ -206,9 +206,12 @@ export async function handleSync(request, env, url) {
     // DELETE /sync/chats — пометить все чаты пользователя удалёнными (синхронная очистка на всех устройствах)
     if (p === "/sync/chats" && m === "DELETE") {
       const now = Date.now();
-      await env.DB.prepare(
-        "UPDATE user_chats SET deleted = 1, payload = '', iv = '', updated_at = ? WHERE telegram_user_id = ? AND deleted = 0"
-      ).bind(now, uid).run();
+      await env.DB.batch([
+        env.DB.prepare(
+          "UPDATE user_chats SET deleted = 1, payload = '', iv = '', updated_at = ? WHERE telegram_user_id = ? AND deleted = 0"
+        ).bind(now, uid),
+        env.DB.prepare("DELETE FROM chat_summaries WHERE user_id = ?").bind(uid)
+      ]);
       return response({ ok: true, updated_at: now });
     }
 
@@ -217,15 +220,18 @@ export async function handleSync(request, env, url) {
     if (mdc && m === "DELETE") {
       const chatId = mdc[1];
       const now = Date.now();
-      await env.DB.prepare(`
-        INSERT INTO user_chats (telegram_user_id, chat_id, payload, iv, updated_at, deleted)
-        VALUES (?, ?, '', '', ?, 1)
-        ON CONFLICT(telegram_user_id, chat_id) DO UPDATE SET
-          payload = '',
-          iv = '',
-          updated_at = excluded.updated_at,
-          deleted = 1
-      `).bind(uid, chatId, now).run();
+      await env.DB.batch([
+        env.DB.prepare(`
+          INSERT INTO user_chats (telegram_user_id, chat_id, payload, iv, updated_at, deleted)
+          VALUES (?, ?, '', '', ?, 1)
+          ON CONFLICT(telegram_user_id, chat_id) DO UPDATE SET
+            payload = '',
+            iv = '',
+            updated_at = excluded.updated_at,
+            deleted = 1
+        `).bind(uid, chatId, now),
+        env.DB.prepare("DELETE FROM chat_summaries WHERE user_id = ? AND chat_id = ?").bind(uid, chatId)
+      ]);
       return response({ ok: true, updated_at: now });
     }
 

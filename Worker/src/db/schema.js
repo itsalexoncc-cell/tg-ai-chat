@@ -3,7 +3,7 @@ import { logErr } from "../core/http.js";
 /* ---------- схема БД (создаётся автоматически при первом обращении) ---------- */
 let schemaReady = false;
 let schemaPromise = null;
-const SCHEMA_MARKER_KEY = "schema_v26";
+const SCHEMA_MARKER_KEY = "schema_v27";
 
 async function initSchema(env) {
   // Быстрый путь: если миграции уже выполнены в этой БД — один лёгкий SELECT вместо 40+ запросов на каждом холодном старте
@@ -45,7 +45,11 @@ async function initSchema(env) {
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_chats_user_time ON user_chats (telegram_user_id, updated_at DESC)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS system_models (id TEXT PRIMARY KEY, provider TEXT NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', price_input REAL NOT NULL DEFAULT 0, price_output REAL NOT NULL DEFAULT 0, price_unit TEXT NOT NULL DEFAULT '1m_tokens', price_sort REAL NOT NULL DEFAULT 0, is_free INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active', source TEXT NOT NULL DEFAULT 'seed', price_manual INTEGER NOT NULL DEFAULT 0, meta TEXT NOT NULL DEFAULT '{}', last_seen_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_system_models_type_status ON system_models (type, status, price_sort)"),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_system_models_provider ON system_models (provider, type)")
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_system_models_provider ON system_models (provider, type)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'detail', payload TEXT NOT NULL, iv TEXT NOT NULL, source_chat_id TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_memories_user_time ON user_memories (user_id, updated_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS chat_summaries (user_id TEXT NOT NULL, chat_id TEXT NOT NULL, payload TEXT NOT NULL, iv TEXT NOT NULL, covered_count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, chat_id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memory_settings (user_id TEXT PRIMARY KEY, auto_remember INTEGER NOT NULL DEFAULT 1, cross_chat INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)")
   ]);
   // однократный перенос уже существующих пользователей (у кого сохранены ключи)
   try {

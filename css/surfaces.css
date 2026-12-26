@@ -1300,3 +1300,55 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   .fin-u-swipe .fin-u,.tx-swipe > .tx,.tx-swipe > .tx-sub{transition:none}
 }
 
+/* ---- Страница «Память» (#memoryPage) ---- */
+#app #memoryPage{
+  position:absolute;inset:0;z-index:34;
+  display:flex;flex-direction:column;overflow:hidden;
+  background:var(--bg);
+  transform:translateX(102%);
+  transition:transform .28s cubic-bezier(.2,.8,.2,1);
+  pointer-events:none;
+}
+#app #memoryPage.open{transform:none;pointer-events:auto}
+#memoryPage .sh{
+  position:relative;display:flex;align-items:center;gap:10px;
+  padding:max(12px,var(--sat)) 16px 10px;flex-shrink:0;z-index:2;
+}
+#memoryPage .sh::before{
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(180deg,var(--bg) 60%,transparent);
+}
+#memoryPage .sh h2{font-size:17px;font-weight:700;margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#memoryPage .sh-acts{display:flex;align-items:center;gap:8px;margin-left:auto}
+#memoryPage .sh-acts > .ib{width:38px;height:38px;border:0;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);border-radius:999px;display:grid;place-items:center}
+#memBody{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:8px 16px max(36px,var(--sab))}
+.mem-meta{font-size:12.5px;color:var(--muted);margin:14px 4px 6px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mem-list{display:flex;flex-direction:column;gap:10px;margin:8px 0 14px}
+.mem-card{
+  background:var(--flt-bg);box-shadow:var(--flt-sh-sm);
+  border-radius:20px;padding:12px 14px;
+  display:flex;flex-direction:column;gap:8px;
+}
+.mem-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mem-cat{
+  display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;
+  font-size:11px;font-weight:600;letter-spacing:.01em;
+  background:var(--sel-bg);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);color:var(--text);
+}
+.mem-date{font-size:11px;color:var(--muted);white-space:nowrap}
+.mem-txt{font-size:14px;line-height:1.42;color:var(--text);word-break:break-word}
+.mem-acts{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.mem-empty{
+  background:var(--deb-bg);box-shadow:var(--deb-sh);
+  border-radius:22px;padding:22px 16px;text-align:center;color:var(--muted);font-size:13.5px;line-height:1.45;margin:10px 0 14px;
+}
+.mem-btn-meta{font-size:12px;color:var(--muted);font-weight:500;margin-left:auto;margin-right:8px;white-space:nowrap}
+.mem-sep{height:1px;background:rgba(255,255,255,.07);margin:10px 0}
+:root[data-theme="light"] .mem-sep{background:rgba(15,23,42,.08)}
+.mem-danger-zone{margin-top:14px;display:flex;flex-direction:column;gap:8px}
+.dcard textarea.mem-ed-ta{
+  width:100%;font-size:15px;color:var(--text);resize:vertical;min-height:84px;
+  background:var(--deb-bg);border:0;box-shadow:var(--deb-sh);border-radius:18px;padding:12px 14px;margin-bottom:10px;
+}
+
+

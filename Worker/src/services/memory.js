@@ -1,0 +1,691 @@
+import { getProviderSecret } from "../config/secrets.js";
+import { decryptKey, encryptKey } from "../core/crypto.js";
+import { logErr } from "../core/http.js";
+import { getCoefficientsConfig, listCatalogModels } from "./catalog.js";
+import { getUserCredits, normTierId } from "./credits.js";
+import { pickModelForSlot } from "./routing.js";
+
+export const MAX_FACTS_PER_USER = 80;
+export const MAX_FACT_LEN = 280;
+export const MAX_SUMMARY_LEN = 1200;
+export const MEMORY_PROMPT_MAX_CHARS = 950;
+export const PAST_CONTEXT_MAX_CHARS = 1500;
+
+export const MEMORY_CATEGORIES = new Set(["profile", "preference", "style", "task", "detail"]);
+export const CATEGORY_LABELS = {
+  profile: "Профиль",
+  preference: "Предпочтения",
+  style: "Стиль общения",
+  task: "Задачи",
+  detail: "Детали"
+};
+
+const STOP_WORDS = new Set([
+  "что", "это", "как", "где", "когда", "почему", "зачем", "какой", "какая", "какие",
+  "который", "которая", "которые", "меня", "мне", "мной", "мой", "моя", "моё", "мои",
+  "тебя", "тебе", "твой", "твоя", "твое", "наш", "наша", "наши", "ваш", "ваша", "ваши",
+  "или", "для", "про", "при", "под", "над", "без", "уже", "еще", "ещё", "тоже", "так",
+  "вот", "тут", "там", "если", "чтобы", "было", "будет", "быть", "есть", "нет", "очень",
+  "просто", "нужно", "надо", "можно", "хочу", "могу", "давай", "пожалуйста", "спасибо",
+  "the", "and", "for", "that", "this", "with", "from", "have", "has", "had", "not", "but",
+  "you", "your", "are", "was", "were", "can", "will", "would", "could", "should", "about",
+  "into", "just", "like", "what", "when", "where", "which", "who", "how", "why"
+]);
+
+const CROSS_CHAT_RE = /(?:^|[\s,.;:!?])(?:мы\s+(?:уже\s+)?обсуждали|обсуждали\s+раньше|в\s+прошл(?:ом|ых)\s+(?:чате|чатах|диалог|разговор|раз)|помнишь|ранее\s+(?:ты|мы)|раньше\s+(?:ты|мы|говорили|писали)|как\s+мы\s+решили|на\s+ч[её]м\s+(?:мы\s+)?остановились|из\s+прошл(?:ого|ых)\s+(?:чата|диалога|обсуждени)|напомни\s+(?:про|что|о|как)|remember\s+when|we\s+discussed|last\s+chat|previous\s+(?:chat|conversation)|earlier\s+we|what\s+did\s+we\s+decide)/i;
+
+export function normCategory(cat) {
+  const c = String(cat || "").trim().toLowerCase();
+  if (MEMORY_CATEGORIES.has(c)) return c;
+  return "detail";
+}
+
+export function normFactText(raw) {
+  const s = String(raw || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[-•*\d.)\s]+/, "")
+    .trim();
+  if (s.length < 3) return "";
+  if (s.length <= MAX_FACT_LEN) return s;
+  return s.slice(0, MAX_FACT_LEN - 1).trimEnd() + "…";
+}
+
+export function tokenize(text) {
+  const s = String(text || "").toLowerCase().replace(/[^а-яёa-z0-9]+/gi, " ");
+  const out = new Set();
+  for (const w of s.split(" ")) {
+    if (w.length < 3) continue;
+    if (STOP_WORDS.has(w)) continue;
+    // Лёгкий стемминг: отбрасываем частые окончания, чтобы совпадали формы русских слов
+    out.add(w.length >= 6 ? w.slice(0, 5) : w);
+  }
+  return out;
+}
+
+export function isDuplicateFact(aText, bText) {
+  const na = String(aText || "").toLowerCase().replace(/[^а-яёa-z0-9]+/gi, " ").trim();
+  const nb = String(bText || "").toLowerCase().replace(/[^а-яёa-z0-9]+/gi, " ").trim();
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (na.length > 10 && nb.length > 10 && (na.includes(nb) || nb.includes(na))) {
+    const ratio = Math.min(na.length, nb.length) / Math.max(na.length, nb.length);
+    if (ratio >= 0.72) return true;
+  }
+  const ta = tokenize(na);
+  const tb = tokenize(nb);
+  if (!ta.size || !tb.size) return false;
+  let inter = 0;
+  for (const t of ta) if (tb.has(t)) inter++;
+  const union = ta.size + tb.size - inter;
+  return union > 0 && (inter / union) >= 0.75;
+}
+
+export function needsCrossChatContext(query) {
+  const s = String(query || "").trim();
+  if (s.length < 6) return false;
+  return CROSS_CHAT_RE.test(s);
+}
+
+/* Быстрое локальное извлечение устойчивых фактов (0 токенов, работает и для BYOK, и для подписки) */
+export function extractFactsLocal(userText) {
+  const s = String(userText || "").trim();
+  if (!s || s.length < 6) return [];
+  const found = [];
+  const push = (category, content) => {
+    const c = normFactText(content);
+    if (!c || c.length < 5) return;
+    if (found.some(x => isDuplicateFact(x.content, c))) return;
+    found.push({ category: normCategory(category), content: c });
+  };
+
+  // Не сохраняем вопросы (например: «как меня зовут?» или «где я живу?»)
+  const clauses = s.split(/(?<=[.!?\n;])\s+/).map(x => x.trim()).filter(x => x && !x.endsWith("?"));
+
+  for (const cl of clauses) {
+    // 1. Явная просьба «запомни ...»
+    let m = /^(?:пожалуйста[,\s]+)?запомни(?:\s*,\s*что|\s*:|\s+что)?\s+(.{4,200})$/i.exec(cl);
+    if (m) {
+      push("detail", m[1].replace(/[.!]+$/, ""));
+      continue;
+    }
+    m = /^(?:please\s+)?remember(?:\s+that|\s*:)?\s+(.{4,200})$/i.exec(cl);
+    if (m) {
+      push("detail", m[1].replace(/[.!]+$/, ""));
+      continue;
+    }
+    // 2. Имя
+    m = /(?:^|[\s,])(?:[Мм]еня\s+зовут|[Зз]ови\s+меня|[Оо]бращайся\s+ко\s+мне(?:\s+как)?)\s+([А-ЯЁA-Z][а-яёa-zA-Z-]{1,28})/u.exec(cl);
+    if (m) push("profile", "Имя пользователя: " + m[1]);
+    m = /(?:^|[\s,])(?:[Mm]y\s+name\s+is|[Cc]all\s+me)\s+([A-Z][a-zA-Z-]{1,28})/.exec(cl);
+    if (m) push("profile", "Имя пользователя: " + m[1]);
+
+    // 3. Город / страна проживания
+    m = /(?:^|[\s,])я\s+(?:живу|нахожусь)\s+в\s+(?:городе\s+|стране\s+)?([А-ЯЁA-Zа-яёa-z-]{3,32}(?:\s+[А-ЯЁA-Zа-яёa-z-]{2,24})?)/i.exec(cl);
+    if (m && !/^(?:этом|том|нём|нем|доме|офисе|чате)/i.test(m[1])) {
+      push("profile", "Место проживания: " + m[1].trim());
+    }
+
+    // 4. Профессия / работа
+    m = /(?:^|[\s,])я\s+работаю\s+(?:как\s+)?([а-яёa-zA-Z0-9-]{3,32}(?:\s+[а-яёa-zA-Z0-9-]{2,24}){0,2})/i.exec(cl);
+    if (m && !/^(?:над|с\s|в\s+этом|сегодня|сейчас)/i.test(m[1])) {
+      push("profile", "Работает: " + m[1].trim());
+    }
+
+    // 5. Стиль общения
+    if (/(?:отвечай|пиши|общайся)\s+(?:всегда\s+)?(?:кратко|лаконично|коротко|без\s+воды|по\s+сути)/i.test(cl)) {
+      push("style", "Предпочитает краткие и лаконичные ответы без лишней воды");
+    } else if (/(?:отвечай|пиши|общайся)\s+(?:всегда\s+)?(?:подробно|развёрнуто|развернуто|детально)/i.test(cl)) {
+      push("style", "Предпочитает подробные и развёрнутые ответы");
+    }
+    if (/(?:обращайся|пиши|общайся)\s+(?:ко\s+мне\s+)?на\s+[«"']?ты[»"']?(?:$|[\s,.!])/i.test(cl)) {
+      push("style", "Предпочитает обращение на «ты»");
+    } else if (/(?:обращайся|пиши|общайся)\s+(?:ко\s+мне\s+)?на\s+[«"']?вы[»"']?(?:$|[\s,.!])/i.test(cl)) {
+      push("style", "Предпочитает обращение на «вы»");
+    }
+    m = /(?:всегда\s+)?(?:отвечай|пиши)\s+(?:мне\s+)?на\s+(английском|русском|немецком|испанском|французском|итальянском|польском|украинском|китайском|турецком)/i.exec(cl);
+    if (m) push("style", "Предпочитаемый язык ответов: " + m[1].toLowerCase());
+
+    // 6. Предпочтения
+    m = /(?:^|[\s,])я\s+(?:всегда\s+)?(предпочитаю|люблю|обожаю|не\s+люблю|не\s+переношу|терпеть\s+не\s+могу)\s+([^,.!?\n]{4,100})/i.exec(cl);
+    if (m) {
+      const verb = m[1].toLowerCase();
+      const val = m[2].trim();
+      const prefix = /не\s+/.test(verb) ? "Не любит: " : "Предпочитает: ";
+      push("preference", prefix + val);
+    }
+
+    // 7. Текущие проекты и задачи
+    m = /(?:^|[\s,])(?:мой\s+проект|работаю\s+над\s+проектом|делаю\s+проект|моя\s+цель|моя\s+задача)\s*[:—-]?\s*([^.!?\n]{5,120})/i.exec(cl);
+    if (m) push("task", "Проект / задача: " + m[1].trim());
+  }
+
+  return found.slice(0, 5);
+}
+
+/* Отбор самых релевантных фактов с жёстким лимитом длины (экономия токенов) */
+export function selectRelevantFacts(facts, query, maxChars = MEMORY_PROMPT_MAX_CHARS) {
+  if (!Array.isArray(facts) || !facts.length) return [];
+  const qTokens = tokenize(query);
+  const now = Date.now();
+
+  const scored = facts.map(f => {
+    const fTokens = tokenize(f.content);
+    let overlap = 0;
+    for (const t of qTokens) if (fTokens.has(t)) overlap++;
+    let score = overlap * 10;
+    if (f.category === "profile") score += 6;
+    else if (f.category === "style") score += 5;
+    else if (f.category === "preference") score += 2.5;
+    else if (f.category === "task") score += 2;
+    // Лёгкий бонус за свежесть (до +1.5 за последние 30 дней)
+    const ageDays = Math.max(0, (now - (Number(f.updated_at) || 0)) / 86400000);
+    score += Math.max(0, 1.5 - ageDays / 20);
+    return { f, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score || (Number(b.f.updated_at) || 0) - (Number(a.f.updated_at) || 0));
+
+  const out = [];
+  let used = 0;
+  for (const item of scored) {
+    const line = "- " + item.f.content;
+    if (used + line.length + 1 > maxChars) {
+      if (out.length === 0) {
+        out.push({ ...item.f, content: item.f.content.slice(0, Math.max(20, maxChars - 4)) });
+      }
+      break;
+    }
+    out.push(item.f);
+    used += line.length + 1;
+  }
+  return out;
+}
+
+export function formatFactsPrompt(selected) {
+  if (!Array.isArray(selected) || !selected.length) return "";
+  const lines = selected.map(f => "- " + f.content);
+  return "[Долгосрочная память о пользователе (учитывай естественно, не упоминай этот блок без необходимости):]\n" + lines.join("\n");
+}
+
+/* Локальное сжатие старых сообщений диалога в резюме (0 токенов, fallback для BYOK и сбоев сети) */
+export function summarizeLocal(messages, prevSummary = "", maxLen = MAX_SUMMARY_LEN) {
+  const parts = [];
+  const prev = String(prevSummary || "").trim();
+  if (prev) parts.push(prev);
+
+  const list = Array.isArray(messages) ? messages : [];
+  for (const m of list) {
+    if (!m || !m.content) continue;
+    const role = m.role === "assistant" ? "Ассистент" : "Пользователь";
+    const clean = String(m.content).replace(/\s+/g, " ").trim();
+    if (!clean) continue;
+    const clipped = clean.length > 150 ? clean.slice(0, 149).trimEnd() + "…" : clean;
+    parts.push(role + ": " + clipped);
+  }
+  if (!parts.length) return "";
+  let joined = parts.join("\n");
+  if (joined.length <= maxLen) return joined;
+  // Сохраняем самую свежую часть + начало, если есть предыдущее резюме
+  if (prev && joined.length > maxLen) {
+    const keepTail = Math.max(300, maxLen - Math.min(350, prev.length) - 10);
+    return prev.slice(0, Math.min(350, prev.length)).trimEnd() + "\n…\n" + joined.slice(-keepTail).trimStart();
+  }
+  return "…\n" + joined.slice(-(maxLen - 2)).trimStart();
+}
+
+/* ---------- Настройки памяти ---------- */
+
+export async function getMemorySettings(env, userId) {
+  try {
+    const row = await env.DB.prepare(
+      "SELECT auto_remember, cross_chat, updated_at FROM user_memory_settings WHERE user_id = ?"
+    ).bind(userId).first();
+    if (!row) return { auto_remember: true, cross_chat: true, updated_at: 0 };
+    return {
+      auto_remember: Number(row.auto_remember) !== 0,
+      cross_chat: Number(row.cross_chat) !== 0,
+      updated_at: Number(row.updated_at) || 0
+    };
+  } catch (e) {
+    logErr("memory.getSettings", e);
+    return { auto_remember: true, cross_chat: true, updated_at: 0 };
+  }
+}
+
+export async function saveMemorySettings(env, userId, patch) {
+  const cur = await getMemorySettings(env, userId);
+  const next = {
+    auto_remember: typeof patch.auto_remember === "boolean" ? patch.auto_remember : cur.auto_remember,
+    cross_chat: typeof patch.cross_chat === "boolean" ? patch.cross_chat : cur.cross_chat,
+    updated_at: Date.now()
+  };
+  await env.DB.prepare(`
+    INSERT INTO user_memory_settings (user_id, auto_remember, cross_chat, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      auto_remember = excluded.auto_remember,
+      cross_chat = excluded.cross_chat,
+      updated_at = excluded.updated_at
+  `).bind(userId, next.auto_remember ? 1 : 0, next.cross_chat ? 1 : 0, next.updated_at).run();
+  return next;
+}
+
+/* ---------- CRUD для долгосрочных фактов (D1, AES-GCM) ---------- */
+
+export async function listMemories(env, userId) {
+  const res = await env.DB.prepare(
+    "SELECT id, category, payload, iv, source_chat_id, created_at, updated_at FROM user_memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?"
+  ).bind(userId, MAX_FACTS_PER_USER + 20).all();
+
+  const rows = res.results || [];
+  const items = await Promise.all(rows.map(async r => {
+    try {
+      const content = normFactText(await decryptKey(r.payload, r.iv, env.ENCRYPTION_SECRET));
+      if (!content) return null;
+      return {
+        id: r.id,
+        category: normCategory(r.category),
+        content,
+        source_chat_id: r.source_chat_id || "",
+        created_at: Number(r.created_at) || 0,
+        updated_at: Number(r.updated_at) || 0
+      };
+    } catch (e) {
+      logErr("memory.decrypt", e);
+      return null;
+    }
+  }));
+  return items.filter(Boolean);
+}
+
+export async function addMemory(env, userId, { category, content, source_chat_id = "" }) {
+  const text = normFactText(content);
+  if (!text) return null;
+  const cat = normCategory(category);
+  const existing = await listMemories(env, userId);
+  const dup = existing.find(x => isDuplicateFact(x.content, text));
+  const now = Date.now();
+  const enc = await encryptKey(text, env.ENCRYPTION_SECRET);
+
+  if (dup) {
+    await env.DB.prepare(
+      "UPDATE user_memories SET category = ?, payload = ?, iv = ?, updated_at = ? WHERE id = ? AND user_id = ?"
+    ).bind(cat, enc.encrypted_key, enc.iv, now, dup.id, userId).run();
+    return { id: dup.id, category: cat, content: text, source_chat_id: dup.source_chat_id || source_chat_id, created_at: dup.created_at, updated_at: now, updated: true };
+  }
+
+  const id = crypto.randomUUID();
+  const ops = [
+    env.DB.prepare(
+      "INSERT INTO user_memories (id, user_id, category, payload, iv, source_chat_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(id, userId, cat, enc.encrypted_key, enc.iv, String(source_chat_id || "").slice(0, 80), now, now),
+    env.DB.prepare(
+      "DELETE FROM user_memories WHERE user_id = ? AND id NOT IN (SELECT id FROM user_memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?)"
+    ).bind(userId, userId, MAX_FACTS_PER_USER)
+  ];
+  await env.DB.batch(ops);
+  return { id, category: cat, content: text, source_chat_id: String(source_chat_id || "").slice(0, 80), created_at: now, updated_at: now, updated: false };
+}
+
+export async function upsertMemories(env, userId, candidates, sourceChatId = "") {
+  const list = (Array.isArray(candidates) ? candidates : [])
+    .map(c => ({ category: normCategory(c && c.category), content: normFactText(c && c.content) }))
+    .filter(c => c.content);
+  if (!list.length) return [];
+
+  const existing = await listMemories(env, userId);
+  const now = Date.now();
+  const saved = [];
+  const ops = [];
+
+  for (const cand of list.slice(0, 6)) {
+    const dup = existing.find(x => isDuplicateFact(x.content, cand.content));
+    const enc = await encryptKey(cand.content, env.ENCRYPTION_SECRET);
+    if (dup) {
+      // Обновляем дату/текст только если новый вариант информативнее или отличается
+      if (dup.content !== cand.content || dup.category !== cand.category) {
+        ops.push(
+          env.DB.prepare(
+            "UPDATE user_memories SET category = ?, payload = ?, iv = ?, updated_at = ? WHERE id = ? AND user_id = ?"
+          ).bind(cand.category, enc.encrypted_key, enc.iv, now, dup.id, userId)
+        );
+        dup.category = cand.category;
+        dup.content = cand.content;
+        dup.updated_at = now;
+        saved.push({ ...dup, updated: true });
+      }
+      continue;
+    }
+    const id = crypto.randomUUID();
+    const rec = { id, category: cand.category, content: cand.content, source_chat_id: String(sourceChatId || "").slice(0, 80), created_at: now, updated_at: now };
+    existing.unshift(rec);
+    ops.push(
+      env.DB.prepare(
+        "INSERT INTO user_memories (id, user_id, category, payload, iv, source_chat_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      ).bind(id, userId, rec.category, enc.encrypted_key, enc.iv, rec.source_chat_id, now, now)
+    );
+    saved.push({ ...rec, updated: false });
+  }
+
+  if (!ops.length) return [];
+  ops.push(
+    env.DB.prepare(
+      "DELETE FROM user_memories WHERE user_id = ? AND id NOT IN (SELECT id FROM user_memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?)"
+    ).bind(userId, userId, MAX_FACTS_PER_USER)
+  );
+  await env.DB.batch(ops);
+  return saved;
+}
+
+export async function updateMemory(env, userId, id, { category, content }) {
+  const text = normFactText(content);
+  if (!text) return null;
+  const cat = normCategory(category);
+  const now = Date.now();
+  const enc = await encryptKey(text, env.ENCRYPTION_SECRET);
+  const r = await env.DB.prepare(
+    "UPDATE user_memories SET category = ?, payload = ?, iv = ?, updated_at = ? WHERE id = ? AND user_id = ?"
+  ).bind(cat, enc.encrypted_key, enc.iv, now, id, userId).run();
+  if (!r.meta || !r.meta.changes) return null;
+  return { id, category: cat, content: text, updated_at: now };
+}
+
+export async function deleteMemory(env, userId, id) {
+  const r = await env.DB.prepare("DELETE FROM user_memories WHERE id = ? AND user_id = ?").bind(id, userId).run();
+  return !!(r.meta && r.meta.changes);
+}
+
+export async function clearMemories(env, userId, includeSummaries = false) {
+  const ops = [env.DB.prepare("DELETE FROM user_memories WHERE user_id = ?").bind(userId)];
+  if (includeSummaries) {
+    ops.push(env.DB.prepare("DELETE FROM chat_summaries WHERE user_id = ?").bind(userId));
+  }
+  await env.DB.batch(ops);
+}
+
+/* ---------- Резюме диалогов (chat_summaries, AES-GCM) ---------- */
+
+export async function getChatSummary(env, userId, chatId) {
+  if (!chatId) return null;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT payload, iv, covered_count, updated_at FROM chat_summaries WHERE user_id = ? AND chat_id = ?"
+    ).bind(userId, chatId).first();
+    if (!row || !row.payload || !row.iv) return null;
+    const summary = String(await decryptKey(row.payload, row.iv, env.ENCRYPTION_SECRET) || "").trim();
+    if (!summary) return null;
+    return {
+      summary,
+      covered_count: Math.max(0, Number(row.covered_count) || 0),
+      updated_at: Number(row.updated_at) || 0
+    };
+  } catch (e) {
+    logErr("memory.getSummary", e);
+    return null;
+  }
+}
+
+export async function saveChatSummary(env, userId, chatId, { summary, covered_count }) {
+  const text = String(summary || "").trim().slice(0, MAX_SUMMARY_LEN);
+  if (!chatId || !text) return null;
+  const covered = Math.max(0, Math.round(Number(covered_count) || 0));
+  const now = Date.now();
+  const enc = await encryptKey(text, env.ENCRYPTION_SECRET);
+  await env.DB.prepare(`
+    INSERT INTO chat_summaries (user_id, chat_id, payload, iv, covered_count, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, chat_id) DO UPDATE SET
+      payload = excluded.payload,
+      iv = excluded.iv,
+      covered_count = excluded.covered_count,
+      updated_at = excluded.updated_at
+  `).bind(userId, String(chatId).slice(0, 80), enc.encrypted_key, enc.iv, covered, now).run();
+  return { summary: text, covered_count: covered, updated_at: now };
+}
+
+export async function deleteChatSummary(env, userId, chatId) {
+  try {
+    await env.DB.prepare("DELETE FROM chat_summaries WHERE user_id = ? AND chat_id = ?").bind(userId, chatId).run();
+  } catch {}
+}
+
+/* ---------- Подтягивание релевантного контекста из прошлых диалогов ---------- */
+
+export async function searchPastChats(env, userId, query, excludeChatId = "", limit = 3) {
+  const qTokens = tokenize(query);
+  if (!qTokens.size) return { text: "", chats: [] };
+
+  try {
+    const [chatRes, sumRes] = await Promise.all([
+      env.DB.prepare(
+        "SELECT chat_id, payload, iv, updated_at FROM user_chats WHERE telegram_user_id = ? AND deleted = 0 AND chat_id != ? ORDER BY updated_at DESC LIMIT 35"
+      ).bind(userId, String(excludeChatId || "")).all(),
+      env.DB.prepare(
+        "SELECT chat_id, payload, iv, updated_at FROM chat_summaries WHERE user_id = ? AND chat_id != ? ORDER BY updated_at DESC LIMIT 35"
+      ).bind(userId, String(excludeChatId || "")).all()
+    ]);
+
+    const sumMap = new Map();
+    for (const r of (sumRes.results || [])) {
+      try {
+        const s = String(await decryptKey(r.payload, r.iv, env.ENCRYPTION_SECRET) || "").trim();
+        if (s) sumMap.set(r.chat_id, s);
+      } catch {}
+    }
+
+    const candidates = [];
+    for (const r of (chatRes.results || [])) {
+      try {
+        const obj = JSON.parse(await decryptKey(r.payload, r.iv, env.ENCRYPTION_SECRET));
+        if (!obj || typeof obj !== "object") continue;
+        const title = String(obj.title || "Диалог");
+        const msgs = Array.isArray(obj.messages) ? obj.messages : [];
+        const sumTxt = sumMap.get(r.chat_id) || "";
+
+        const titleToks = tokenize(title);
+        const sumToks = tokenize(sumTxt);
+        let score = 0;
+        for (const t of qTokens) {
+          if (titleToks.has(t)) score += 5;
+          if (sumToks.has(t)) score += 3;
+        }
+
+        const matchedMsgs = [];
+        for (const m of msgs) {
+          if (!m || !m.content) continue;
+          const mt = tokenize(m.content);
+          let hit = 0;
+          for (const t of qTokens) if (mt.has(t)) hit++;
+          if (hit > 0) {
+            score += hit * 1.5;
+            matchedMsgs.push({ hit, role: m.role === "assistant" ? "Ассистент" : "Пользователь", text: String(m.content).replace(/\s+/g, " ").trim() });
+          }
+        }
+
+        if (score >= 2.5) {
+          matchedMsgs.sort((a, b) => b.hit - a.hit);
+          const snippetParts = [];
+          if (sumTxt) snippetParts.push("Резюме: " + sumTxt.slice(0, 320));
+          for (const mm of matchedMsgs.slice(0, 2)) {
+            snippetParts.push(mm.role + ": " + (mm.text.length > 220 ? mm.text.slice(0, 219).trimEnd() + "…" : mm.text));
+          }
+          if (snippetParts.length) {
+            candidates.push({
+              id: r.chat_id,
+              title,
+              updated_at: Number(r.updated_at) || Number(obj.updated) || 0,
+              score,
+              snippet: snippetParts.join(" | ")
+            });
+          }
+        }
+      } catch {}
+    }
+
+    candidates.sort((a, b) => b.score - a.score || b.updated_at - a.updated_at);
+    const chosen = candidates.slice(0, limit);
+    if (!chosen.length) return { text: "", chats: [] };
+
+    const lines = [];
+    let used = 0;
+    const usedMeta = [];
+    for (const c of chosen) {
+      const dateStr = c.updated_at ? new Date(c.updated_at).toLocaleDateString("ru-RU") : "";
+      const block = "«" + c.title + "»" + (dateStr ? " (" + dateStr + ")" : "") + ": " + c.snippet;
+      if (used + block.length + 2 > PAST_CONTEXT_MAX_CHARS) {
+        if (!lines.length) lines.push(block.slice(0, PAST_CONTEXT_MAX_CHARS - 2) + "…");
+        break;
+      }
+      lines.push(block);
+      used += block.length + 2;
+      usedMeta.push({ id: c.id, title: c.title });
+    }
+    const text = "[Релевантный контекст из прошлых диалогов пользователя:]\n" + lines.join("\n\n");
+    return { text, chats: usedMeta };
+  } catch (e) {
+    logErr("memory.searchPastChats", e);
+    return { text: "", chats: [] };
+  }
+}
+
+/* ---------- Вспомогательный вызов быстрой системной LLM (СТРОГО для подписки / админа, не BYOK) ---------- */
+
+async function callFastSystemLlm(env, userId, managed, isAdmin, sysMsg, userMsg, maxTokens = 260, timeoutMs = 4500) {
+  if (!isAdmin && !managed) return "";
+  try {
+    const [cfg, credits, models] = await Promise.all([
+      getCoefficientsConfig(env),
+      getUserCredits(env, userId, managed, isAdmin),
+      listCatalogModels(env)
+    ]);
+    const tier = isAdmin ? "infinity" : normTierId(credits && credits.tier, "basic");
+    let picked = pickModelForSlot(env, cfg, models, "decisions", tier);
+    if (!picked || picked.error || !picked.model) {
+      picked = pickModelForSlot(env, cfg, models, "simple_chat", tier);
+    }
+    if (!picked || picked.error || !picked.model) return "";
+
+    const prov = picked.provider || (picked.model.includes("/") ? "openrouter" : (/^gemini/i.test(picked.model) ? "gemini" : "groq"));
+    const mp = picked.max_price != null && Number(picked.max_price) > 0 ? Number(picked.max_price) : null;
+
+    if (prov === "openrouter") {
+      const key = getProviderSecret(env, "openrouter");
+      if (!key) return "";
+      const headers = { "Content-Type": "application/json", Authorization: "Bearer " + key };
+      if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
+      const makeBody = (withReason) => {
+        const b = {
+          model: picked.model,
+          temperature: 0.1,
+          max_tokens: maxTokens,
+          messages: [{ role: "system", content: sysMsg }, { role: "user", content: userMsg }]
+        };
+        if (mp) b.provider = { max_price: { prompt: mp, completion: mp } };
+        if (picked.model === "openrouter/auto") b.cost_tier = "low";
+        if (withReason) b.reasoning = { effort: "none", exclude: true };
+        return b;
+      };
+      let r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST", headers, signal: AbortSignal.timeout(timeoutMs), body: JSON.stringify(makeBody(true))
+      });
+      if (r.status === 400) {
+        r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST", headers, signal: AbortSignal.timeout(timeoutMs), body: JSON.stringify(makeBody(false))
+        });
+      }
+      if (!r.ok) return "";
+      const j = await r.json();
+      return String((j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "").trim();
+    }
+
+    if (prov === "groq") {
+      const key = getProviderSecret(env, "groq");
+      if (!key) return "";
+      const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({
+          model: picked.model,
+          temperature: 0.1,
+          max_tokens: maxTokens,
+          messages: [{ role: "system", content: sysMsg }, { role: "user", content: userMsg }]
+        })
+      });
+      if (!r.ok) return "";
+      const j = await r.json();
+      return String((j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "").trim();
+    }
+
+    if (prov === "gemini") {
+      const key = getProviderSecret(env, "gemini");
+      if (!key) return "";
+      const genCfg = { temperature: 0.1, maxOutputTokens: maxTokens };
+      if (/gemini-2\.5|gemini-3/i.test(picked.model)) genCfg.thinkingConfig = { thinkingBudget: 0 };
+      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(picked.model) + ":generateContent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: sysMsg }] },
+          contents: [{ role: "user", parts: [{ text: userMsg }] }],
+          generationConfig: genCfg
+        })
+      });
+      if (!r.ok) return "";
+      const j = await r.json();
+      const parts = (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+      return parts.filter(p => p && p.text && !p.thought).map(p => p.text).join(" ").trim();
+    }
+  } catch (e) {
+    logErr("memory.fastLlm", e);
+  }
+  return "";
+}
+
+/* Автоматическое извлечение устойчивых фактов из реплики пользователя (только для системных ключей) */
+export async function extractFactsWithCloud(env, userId, managed, isAdmin, userText, assistantText = "") {
+  const u = String(userText || "").trim();
+  if (!u || u.length < 16) return [];
+  const sysMsg =
+    "Ты экстрактор долгосрочной памяти о пользователе. Извлеки ТОЛЬКО устойчивые личные факты (имя, город, профессия, предпочтения, стиль общения, текущие проекты/задачи, важные детали), которые пользователь сообщил о себе или попросил запомнить. " +
+    "НЕ сохраняй одноразовые вопросы, приветствия, догадки и чувствительные секреты (пароли, ключи API, номера карт). " +
+    "Ответь строго JSON-массивом вида [{\"category\":\"profile|preference|style|task|detail\",\"content\":\"краткий факт на русском\"}]. Если фактов нет — верни [].";
+  const userMsg = "Сообщение пользователя:\n" + u.slice(0, 1200) + (assistantText ? ("\n\nКонтекст ответа:\n" + String(assistantText).slice(0, 400)) : "");
+  const raw = await callFastSystemLlm(env, userId, managed, isAdmin, sysMsg, userMsg, 240, 4200);
+  if (!raw) return [];
+  const m = raw.match(/\[[\s\S]*\]/);
+  if (!m) return [];
+  try {
+    const arr = JSON.parse(m[0]);
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .map(x => ({ category: normCategory(x && x.category), content: normFactText(x && x.content) }))
+      .filter(x => x.content && x.content.length >= 5)
+      .slice(0, 4);
+  } catch {
+    return [];
+  }
+}
+
+/* Сжатие старой части диалога в краткое резюме (для системных ключей — LLM с fallback на локальное сжатие) */
+export async function summarizeWithCloud(env, userId, managed, isAdmin, messages, prevSummary = "") {
+  const list = (Array.isArray(messages) ? messages : [])
+    .filter(m => m && typeof m.content === "string" && m.content.trim())
+    .map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content.trim().slice(0, 1200) }));
+  if (!list.length) return String(prevSummary || "").trim();
+
+  if (isAdmin || managed) {
+    const sysMsg =
+      "Сожми историю диалога в очень краткое, фактическое резюме на русском языке (до 900 символов). " +
+      "Сохрани ключевые факты, цели пользователя, принятые решения, названия проектов/файлов и открытые вопросы. Без воды и вступлений.";
+    const transcript = (prevSummary ? ("Предыдущее резюме:\n" + prevSummary.slice(0, 600) + "\n\nНовые сообщения:\n") : "") +
+      list.map(m => (m.role === "assistant" ? "Ассистент: " : "Пользователь: ") + m.content).join("\n").slice(0, 4500);
+    const llmSum = await callFastSystemLlm(env, userId, managed, isAdmin, sysMsg, transcript, 320, 6000);
+    if (llmSum && llmSum.length >= 20) {
+      return llmSum.replace(/\s+/g, " ").trim().slice(0, MAX_SUMMARY_LEN);
+    }
+  }
+  return summarizeLocal(list, prevSummary, MAX_SUMMARY_LEN);
+}

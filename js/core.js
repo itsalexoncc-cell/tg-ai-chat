@@ -349,6 +349,64 @@ const sysPrompt=()=>{
   const v=voiceMode?VOICE_SYSTEM_ADDON:'';
   return [base,u,v].filter(Boolean).join('\n\n').trim();
 };
+/* ---------- Система контекста и памяти (D1, привязка к пользователю) ---------- */
+const MEM_CAT_LABELS={profile:'Профиль',preference:'Предпочтения',style:'Стиль общения',task:'Задачи',detail:'Детали'};
+const MEM={loaded:false,loading:false,settings:{auto_remember:true,cross_chat:true},facts:[],count:0,ts:0};
+async function loadMemory(force){
+  if(!tg||!tg.initData)return MEM;
+  if(MEM.loading)return MEM;
+  if(!force&&MEM.loaded&&Date.now()-MEM.ts<45000)return MEM;
+  MEM.loading=true;
+  try{
+    const j=await cloudJson('GET','/memory');
+    if(j&&j.ok){
+      MEM.settings={
+        auto_remember:!(j.settings&&j.settings.auto_remember===false),
+        cross_chat:!(j.settings&&j.settings.cross_chat===false)
+      };
+      MEM.facts=Array.isArray(j.facts)?j.facts:[];
+      MEM.count=typeof j.count==='number'?j.count:MEM.facts.length;
+      MEM.loaded=true;
+      MEM.ts=Date.now();
+    }
+  }catch(e){}
+  finally{MEM.loading=false}
+  return MEM;
+}
+function clientSummarizeLocal(messages,prevSummary,maxLen){
+  maxLen=maxLen||1100;
+  const parts=[];
+  const prev=String(prevSummary||'').trim();
+  if(prev)parts.push(prev);
+  (Array.isArray(messages)?messages:[]).forEach(m=>{
+    if(!m||!m.content)return;
+    const role=m.role==='assistant'?'Ассистент':'Пользователь';
+    const clean=String(m.content).replace(/\s+/g,' ').trim();
+    if(!clean)return;
+    parts.push(role+': '+(clean.length>140?clean.slice(0,139).trimEnd()+'…':clean));
+  });
+  if(!parts.length)return '';
+  const joined=parts.join('\n');
+  if(joined.length<=maxLen)return joined;
+  if(prev){
+    const headLen=Math.min(320,prev.length);
+    const tailLen=Math.max(260,maxLen-headLen-8);
+    return prev.slice(0,headLen).trimEnd()+'\n…\n'+joined.slice(-tailLen).trimStart();
+  }
+  return '…\n'+joined.slice(-(maxLen-2)).trimStart();
+}
+function clientMayContainFact(text){
+  const s=String(text||'').trim();
+  if(s.length<12)return false;
+  if(s.endsWith('?')&&s.length<60)return false;
+  return /(?:^|[\s,])(?:меня\s+зовут|зови\s+меня|я\s+(?:живу|работаю|учусь|занимаюсь|делаю|пишу|использую|люблю|не\s+люблю|предпочитаю|не\s+переношу|хочу|планирую)|мой\s+(?:проект|бизнес|город|возраст|опыт|стек)|моя\s+(?:работа|профессия|цель|задача|компания|команда)|мои\s+(?:предпочтения|интересы|цели)|запомни|отвечай\s+(?:кратко|подробно|на\s+)|пиши\s+(?:кратко|подробно|на\s+)|обращайся\s+|my\s+name|call\s+me|i\s+(?:live|work|use|prefer|like|hate|am\s+a)|remember\s+that|my\s+(?:project|goal|job))/i.test(s)||s.length>=70;
+}
+function ctxCharBudget(model){
+  const m=String(model||'').toLowerCase();
+  if(/(claude|gemini-2\.5|gemini-3|gpt-4\.1|gpt-5|o3|o4|grok-4)/.test(m))return 48000;
+  if(/(gpt-4o|deepseek|mistral-large|qwen)/.test(m))return 32000;
+  return 22000;
+}
 let configLoaded=false,configInFlight=null;
 function loadConfig(){
   if(configLoaded)return Promise.resolve();
