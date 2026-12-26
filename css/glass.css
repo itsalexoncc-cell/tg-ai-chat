@@ -207,10 +207,10 @@
   background:linear-gradient(to bottom,var(--fade),transparent);
   -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
   -webkit-mask-image:linear-gradient(to bottom,#000 45%,transparent);mask-image:linear-gradient(to bottom,#000 45%,transparent)}
-#bottom::before{bottom:0;top:-34px;
-  background:linear-gradient(to top,var(--fade),transparent);
-  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
-  -webkit-mask-image:linear-gradient(to top,#000 50%,transparent);mask-image:linear-gradient(to top,#000 50%,transparent)}
+#bottom::before{bottom:0;top:-28px;
+  background:linear-gradient(to top,var(--fade) 72%,transparent);
+  -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+  -webkit-mask-image:linear-gradient(to top,#000 76%,transparent);mask-image:linear-gradient(to top,#000 76%,transparent)}
 .empty{color:var(--muted)}
 .empty-t{color:var(--text);opacity:.86}
 

@@ -147,12 +147,22 @@ export function extractFactsLocal(userText) {
     if (m) push("style", "Предпочитаемый язык ответов: " + m[1].toLowerCase());
 
     // 6. Предпочтения
-    m = /(?:^|[\s,])я\s+(?:всегда\s+)?(предпочитаю|люблю|обожаю|не\s+люблю|не\s+переношу|терпеть\s+не\s+могу)\s+([^,.!?\n]{4,100})/i.exec(cl);
+    m = /(?:^|[\s,])я\s+(?:(?:всегда|очень|сильно|безумно|просто|дико|обычно)\s+){0,2}(предпочитаю|люблю|обожаю|ненавижу|не\s+люблю|не\s+переношу|терпеть\s+не\s+могу)\s+([^,.!?\n]{3,100})/i.exec(cl);
     if (m) {
       const verb = m[1].toLowerCase();
       const val = m[2].trim();
-      const prefix = /не\s+/.test(verb) ? "Не любит: " : "Предпочитает: ";
-      push("preference", prefix + val);
+      const prefix = /не\s+|ненавижу/.test(verb) ? "Не любит: " : "Предпочитает: ";
+      if (val && !/^(?:ли\b|бы\b|когда\s+ты\s+не)/i.test(val)) {
+        push("preference", prefix + val);
+      }
+    }
+    m = /(?:^|[\s,])мне\s+(?:(?:очень|сильно|безумно|просто|дико)\s+)?(нравится|не\s+нравится)\s+([^,.!?\n]{3,100})/i.exec(cl);
+    if (m) {
+      const verb = m[1].toLowerCase();
+      const val = m[2].trim();
+      if (val && !/^(?:ли\b|как\s+ты)/i.test(val)) {
+        push("preference", (/не\s+/.test(verb) ? "Не любит: " : "Нравится: ") + val);
+      }
     }
 
     // 7. Текущие проекты и задачи
@@ -647,7 +657,7 @@ async function callFastSystemLlm(env, userId, managed, isAdmin, sysMsg, userMsg,
 /* Автоматическое извлечение устойчивых фактов из реплики пользователя (только для системных ключей) */
 export async function extractFactsWithCloud(env, userId, managed, isAdmin, userText, assistantText = "") {
   const u = String(userText || "").trim();
-  if (!u || u.length < 16) return [];
+  if (!u || u.length < 12) return [];
   const sysMsg =
     "Ты экстрактор долгосрочной памяти о пользователе. Извлеки ТОЛЬКО устойчивые личные факты (имя, город, профессия, предпочтения, стиль общения, текущие проекты/задачи, важные детали), которые пользователь сообщил о себе или попросил запомнить. " +
     "НЕ сохраняй одноразовые вопросы, приветствия, догадки и чувствительные секреты (пароли, ключи API, номера карт). " +

@@ -145,7 +145,7 @@ export async function handleMemory(request, env, url) {
       }
 
       // 3. Облачное извлечение СТРОГО для системных ключей (админ / подписка) — BYOK баланс админа не трогает
-      if (!body.is_byok && userText.length >= 20) {
+      if (!body.is_byok && userText.length >= 12) {
         const managed = isAdmin ? null : await loadManaged(env, uid);
         if (isAdmin || managed) {
           const cloudFacts = await extractFactsWithCloud(env, uid, managed, isAdmin, userText, assistantText);

@@ -397,9 +397,9 @@ function clientSummarizeLocal(messages,prevSummary,maxLen){
 }
 function clientMayContainFact(text){
   const s=String(text||'').trim();
-  if(s.length<12)return false;
-  if(s.endsWith('?')&&s.length<60)return false;
-  return /(?:^|[\s,])(?:меня\s+зовут|зови\s+меня|я\s+(?:живу|работаю|учусь|занимаюсь|делаю|пишу|использую|люблю|не\s+люблю|предпочитаю|не\s+переношу|хочу|планирую)|мой\s+(?:проект|бизнес|город|возраст|опыт|стек)|моя\s+(?:работа|профессия|цель|задача|компания|команда)|мои\s+(?:предпочтения|интересы|цели)|запомни|отвечай\s+(?:кратко|подробно|на\s+)|пиши\s+(?:кратко|подробно|на\s+)|обращайся\s+|my\s+name|call\s+me|i\s+(?:live|work|use|prefer|like|hate|am\s+a)|remember\s+that|my\s+(?:project|goal|job))/i.test(s)||s.length>=70;
+  if(s.length<10)return false;
+  if(s.endsWith('?')&&s.length<45)return false;
+  return /(?:^|[\s,])(?:меня\s+зовут|зови\s+меня|я\s+(?:(?:всегда|очень|сильно|безумно|просто|обычно)\s+){0,2}(?:живу|работаю|учусь|занимаюсь|делаю|пишу|использую|люблю|обожаю|ненавижу|не\s+люблю|предпочитаю|не\s+переношу|хочу|планирую)|мне\s+(?:очень\s+|сильно\s+)?(?:нравится|не\s+нравится)|мой\s+(?:проект|бизнес|город|возраст|опыт|стек)|моя\s+(?:работа|профессия|цель|задача|компания|команда)|мои\s+(?:предпочтения|интересы|цели)|запомни|отвечай\s+(?:кратко|подробно|на\s+)|пиши\s+(?:кратко|подробно|на\s+)|обращайся\s+|my\s+name|call\s+me|i\s+(?:really\s+)?(?:live|work|use|prefer|like|love|hate|am\s+a)|remember\s+that|my\s+(?:project|goal|job))/i.test(s)||s.length>=60;
 }
 function ctxCharBudget(model){
   const m=String(model||'').toLowerCase();

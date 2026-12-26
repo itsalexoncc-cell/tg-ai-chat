@@ -442,6 +442,67 @@ function paint(){
   requestAnimationFrame(step);
 }
 
+/* Фоновое извлечение устойчивых фактов и сжатие длинного диалога (не блокирует UI) */
+function scheduleMemoryExtract(chat,userText,assistantText,isByok){
+  if(!tg||!tg.initData||!chat||!userText)return;
+  if(typeof MEM==='object'&&MEM.loaded&&MEM.settings&&MEM.settings.auto_remember===false)return;
+  if(typeof clientMayContainFact==='function'&&!clientMayContainFact(userText))return;
+  setTimeout(()=>{
+    cloudJson('POST','/memory/extract',{
+      chat_id:String(chat.id||''),
+      user_text:String(userText||'').slice(0,2000),
+      assistant_text:String(assistantText||'').slice(0,700),
+      is_byok:!!isByok
+    }).then(r=>{
+      if(r&&Array.isArray(r.saved)&&r.saved.length&&typeof MEM==='object'){
+        const existing=Array.isArray(MEM.facts)?MEM.facts.slice():[];
+        r.saved.forEach(sf=>{
+          if(!sf||!sf.id)return;
+          const idx=existing.findIndex(x=>String(x.id)===String(sf.id));
+          if(idx>=0)existing[idx]=sf;
+          else existing.unshift(sf);
+        });
+        MEM.facts=existing;
+        MEM.count=existing.length;
+        MEM.ts=0;
+        if(typeof updMemBadge==='function')updMemBadge();
+      }
+    }).catch(()=>{});
+  },200);
+}
+function scheduleChatSummarize(chat,isByok){
+  if(!tg||!tg.initData||!chat||!Array.isArray(chat.messages))return;
+  const keepLive=8;
+  const msgs=chat.messages.filter(m=>m&&(m.content||(m.files&&m.files.length)));
+  if(msgs.length<14)return;
+  const targetCovered=msgs.length-keepLive;
+  const prevCovered=Math.max(0,Number(chat.summaryCovered)||0);
+  const totalChars=msgs.reduce((s,m)=>s+String(m.content||'').length,0);
+  // Сжимаем, когда накопилось ≥ 8 новых старых сообщений ИЛИ диалог разросся выше 16 000 символов
+  if(targetCovered<prevCovered+8&&!(totalChars>16000&&targetCovered>prevCovered+2))return;
+  const sliceToSum=msgs.slice(prevCovered,targetCovered).map(m=>({
+    role:m.role==='assistant'?'assistant':'user',
+    content:String(m.content||'').slice(0,1200)
+  }));
+  if(!sliceToSum.length)return;
+  const prevSum=String(chat.summary||'');
+  setTimeout(()=>{
+    cloudJson('POST','/memory/summarize',{
+      chat_id:String(chat.id||''),
+      prev_summary:prevSum,
+      covered_count:targetCovered,
+      messages:sliceToSum,
+      is_byok:!!isByok
+    }).then(r=>{
+      if(r&&r.ok&&r.summary){
+        chat.summary=r.summary;
+        chat.summaryCovered=Number(r.covered_count)||targetCovered;
+        saveLocalOnly();
+      }
+    }).catch(()=>{});
+  },420);
+}
+
 /* Завершает генерацию (один раз): учёт токенов, сохранение, кнопки под ответом, окно с ошибкой */
 function finishGen(g){
   if(g.done)return;
@@ -462,6 +523,12 @@ function finishGen(g){
   chat.updated=Date.now();save();
   if(chat.messages.length&&typeof syncPushChat==='function')syncPushChat(chat);
   if(g.pid==='managed'){WAL.ts=0;FIN.ts.stats=0;FIN.ts.users=0;setTimeout(()=>{loadWallet(true).catch(()=>{})},450)}
+
+  if(!failed&&!g.stopped&&!removed&&!(g.opts&&g.opts.voice)&&g.lastUserText){
+    const isByok=!(g.pid==='managed'||isAdminServerProv(g.pid));
+    scheduleMemoryExtract(chat,g.lastUserText,msg.content||'',isByok);
+    scheduleChatSummarize(chat,isByok);
+  }
 
   if(cur!==chat)return;
   renderTop();
