@@ -1271,9 +1271,9 @@ function cfSlotInnerHtml(def){
     :'';
   const imgFin=ib.multiplier&&ib.base_credits?Math.max(1,Math.round(ib.base_credits*ib.multiplier)):0;
   const imgFields=def.id==='image'
-    ?'<div class="cf-compact-list" style="margin-top:6px">'+
-       '<div class="cf-compact-row"><span>База за изобр. (кр.)</span><input type="number" inputmode="numeric" min="0" max="1000000" step="10" id="cfImgBase" class="cf-num-in md" value="'+(ib.base_credits!=null?ib.base_credits:500)+'"></div>'+
-       '<div class="cf-compact-row"><span>Коэффициент</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfImgMult" class="cf-num-in sm" value="'+(ib.multiplier!=null?ib.multiplier:1)+'"></div></div>'+
+    ?'<div class="cf-inline-bar cols-2" style="margin-top:8px">'+
+       '<div class="cf-inline-pair"><span>База (кр.)</span><input type="number" inputmode="numeric" min="0" max="1000000" step="10" id="cfImgBase" class="cf-num-in md" value="'+(ib.base_credits!=null?ib.base_credits:500)+'"></div>'+
+       '<div class="cf-inline-pair"><span>Коэфф.</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfImgMult" class="cf-num-in sm" value="'+(ib.multiplier!=null?ib.multiplier:1)+'"></div></div>'+
      '</div>'+
      '<div class="cf-inline-note" id="cfImgPrev">Списание за 1 изображение: <b>'+fmtCr(imgFin)+' кр.</b></div>'
     :'';
@@ -1378,16 +1378,16 @@ function renderVoiceAdmin(){
     warnBanner+
     '<h3>Коэффициенты за текст</h3>'+
     '<div class="gb va-card cf-tier-card">'+
-      '<div class="cf-compact-list cf-tier-rows">'+
+      '<div class="cf-inline-bar cols-5">'+
         ALL_TIERS.map(t=>{
           const val=tm[t.id]!=null?tm[t.id]:(t.id==='infinity'?0:1);
-          return '<div class="cf-compact-row cf-tier-row">'+
-            '<div class="cf-tier-lbl">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(t.id,'sz-sm'):esc(t.title))+(t.id==='infinity'?'<small>Бесконечность</small>':'')+'</div>'+
-            '<div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" class="cf-num-in sm" data-cftier="'+t.id+'" value="'+val+'"></div>'+
+          return '<div class="cf-inline-cell">'+
+            '<div class="cf-inline-lbl">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(t.id,'sz-sm'):esc(t.title))+'</div>'+
+            '<input type="number" inputmode="decimal" min="0" max="100" step="0.1" class="cf-num-in sm" data-cftier="'+t.id+'" value="'+val+'">'+
           '</div>';
         }).join('')+
       '</div>'+
-      '<p class="hint" style="margin:2px 2px 0">1.0 = базовый расчёт (1 токен = 1 кредит). ×1.5 увеличивает списание на 50%.</p>'+
+      '<p class="hint" style="margin:4px 2px 0">1.0 = базовый расчёт (1 токен = 1 кредит). ×1.5 увеличивает списание на 50%.</p>'+
     '</div>'+
 
     '<h3>Разделы</h3>'+
@@ -1422,11 +1422,11 @@ function renderVoiceAdmin(){
       cfPickBtnHtml('search','model',sr.provider||'auto',!sr.provider||sr.provider==='auto',searchWarn.model,'Авто')+
       '<div class="cf-field-lbl"><span>Резервный провайдер</span></div>'+
       cfPickBtnHtml('search','fallback',sr.fallback||'',false,searchWarn.fallback,'Не задан')+
-      '<div class="cf-compact-list" style="margin-top:6px">'+
-        '<div class="cf-compact-row"><span>База за запрос (кр.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="10" id="cfSrBase" class="cf-num-in md" value="'+(sr.base_credits!=null?sr.base_credits:400)+'"></div>'+
-        '<div class="cf-compact-row"><span>Коэффициент</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfSrMult" class="cf-num-in sm" value="'+(sr.multiplier!=null?sr.multiplier:1)+'"></div></div>'+
-        '<div class="cf-compact-row"><span>Лимит результатов</span><input type="number" inputmode="numeric" min="1" max="15" step="1" id="cfSrMax" class="cf-num-in sm" value="'+(sr.max_results!=null?sr.max_results:6)+'"></div>'+
-        '<div class="cf-compact-row"><span>Лимит токенов</span><input type="number" inputmode="numeric" min="400" max="12000" step="200" id="cfSrMaxTok" class="cf-num-in md" value="'+(sr.max_tokens!=null?sr.max_tokens:2400)+'"></div>'+
+      '<div class="cf-inline-bar cols-4" style="margin-top:8px">'+
+        '<div class="cf-inline-cell"><span>База (кр.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="10" id="cfSrBase" class="cf-num-in" value="'+(sr.base_credits!=null?sr.base_credits:400)+'"></div>'+
+        '<div class="cf-inline-cell"><span>Коэфф.</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfSrMult" class="cf-num-in" value="'+(sr.multiplier!=null?sr.multiplier:1)+'"></div>'+
+        '<div class="cf-inline-cell"><span>Рез.</span><input type="number" inputmode="numeric" min="1" max="15" step="1" id="cfSrMax" class="cf-num-in" value="'+(sr.max_results!=null?sr.max_results:6)+'"></div>'+
+        '<div class="cf-inline-cell"><span>Токены</span><input type="number" inputmode="numeric" min="400" max="12000" step="200" id="cfSrMaxTok" class="cf-num-in" value="'+(sr.max_tokens!=null?sr.max_tokens:2400)+'"></div>'+
       '</div>'+
     '</div>'+
 

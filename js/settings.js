@@ -302,10 +302,10 @@ function byokRoutingHtml(){
     '</div>'+
     '<div class="pvw sr-panel'+(br.enabled?' on':'')+'" id="byokRoutingPanel"'+(br.enabled?'':' inert aria-hidden="true"')+'><div class="pvx">'+
       '<div class="sr-table">'+
-        '<div class="sr-row"><label>Модель-диспетчер</label><select data-byokr="dispatcher">'+dispOpts()+'</select></div>'+
-        '<div class="sr-row"><label>Модель для простых задач</label><select data-byokr="simple">'+modelOpts(br.simple,'Текущая модель чата')+'</select></div>'+
-        '<div class="sr-row"><label>Модель для кода</label><select data-byokr="coding">'+modelOpts(br.coding,'Текущая модель чата')+'</select></div>'+
-        '<div class="sr-row"><label>Провайдер картинок</label><select data-byokr="image">'+imgOpts+'</select></div>'+
+        '<div class="sr-row"><label>Диспетчер</label><select data-byokr="dispatcher">'+dispOpts()+'</select></div>'+
+        '<div class="sr-row"><label>Простые задачи</label><select data-byokr="simple">'+modelOpts(br.simple,'Текущая модель')+'</select></div>'+
+        '<div class="sr-row"><label>Для кода</label><select data-byokr="coding">'+modelOpts(br.coding,'Текущая модель')+'</select></div>'+
+        '<div class="sr-row"><label>Картинки</label><select data-byokr="image">'+imgOpts+'</select></div>'+
       '</div>'+
       (models.length?'':'<p class="hint" style="margin:8px 0 0">'+(isAdmin?'Для аккаунта администратора системная маршрутизация настраивается в разделе «Коэффициенты». Для личных BYOK-ключей добавьте ключ в «Ручной настройке API».':'Добавьте свои API-ключи в «Ручной настройке API», чтобы выбрать конкретные модели для слотов.')+'</p>')+
       '<p class="hint" style="margin:8px 0 0">Работает локально или через ваш ключ-диспетчер. Системная Decisions-модель никогда не расходуется на BYOK-запросы.</p>'+
@@ -351,7 +351,7 @@ function renderSettings(){
    '<button class="manbtn general-toggle'+(settingsGeneralOpen?' open':'')+'" data-act="general" aria-expanded="'+settingsGeneralOpen+'" aria-controls="generalPanel"><span>Промт и Чаты</span><span class="chev" id="generalChev">'+ic('chev',18)+'</span></button>'+
    '<div class="pvw general-panel'+(settingsGeneralOpen?' on':'')+'" id="generalPanel"'+(settingsGeneralOpen?'':' inert aria-hidden="true"')+'><div class="pvx"><div class="gb"><label>Свой промпт (для всех чатов)</label><textarea rows="3" data-g="system" placeholder="Например: отвечай на английском">'+esc(S.system)+'</textarea>'+
    '<p class="hint" style="margin:6px 0 0">Добавляется ко всем запросам.</p>'+
-   '<label>Максимум токенов в ответе (Claude, Gemini)</label><input inputmode="numeric" data-g="maxTokens" value="'+esc(S.maxTokens)+'">'+
+   '<div class="cf-compact-row gen-tok-row"><span>Максимум токенов в ответе<small>Claude, Gemini</small></span><input type="number" inputmode="numeric" class="cf-num-in md" data-g="maxTokens" value="'+esc(S.maxTokens)+'"></div>'+
    '<div class="btns general-actions"><button class="btn" data-act="resetall">Сбросить все счётчики</button><button class="btn dan" data-act="clearchats">Удалить все чаты</button></div></div></div></div>'+
    (!isAdmin?'<h3>Обратная связь</h3><button class="manbtn" data-act="openfb"><span>Отзыв или предложение</span><span class="chev" id="fbChev"></span></button>'+
    '<p class="hint">Отзывы, идеи и сообщения об ошибках.</p>':'')+adminHtml();
