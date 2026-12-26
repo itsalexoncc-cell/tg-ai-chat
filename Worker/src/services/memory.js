@@ -63,14 +63,25 @@ export function tokenize(text) {
   return out;
 }
 
+function stripFactPrefix(s) {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/^(?:имя\s+пользователя|имя|пользователь\s+(?:очень\s+)?(?:любит|предпочитает|не\s+любит|жив[её]т\s+в|работает|хочет)|предпочитает|нравится|не\s+любит|место\s+проживания|проживает\s+в|жив[её]т\s+в|работает(?:\s+как)?|проект\s*\/\s*задача|проект|задача|цель|предпочитаемый\s+язык\s+ответов|стиль\s+ответов)\s*[:—-]?\s*/i, "")
+    .replace(/[^а-яёa-z0-9]+/gi, " ")
+    .trim();
+}
+
 export function isDuplicateFact(aText, bText) {
-  const na = String(aText || "").toLowerCase().replace(/[^а-яёa-z0-9]+/gi, " ").trim();
-  const nb = String(bText || "").toLowerCase().replace(/[^а-яёa-z0-9]+/gi, " ").trim();
-  if (!na || !nb) return false;
+  const rawA = String(aText || "").toLowerCase().replace(/[^а-яёa-z0-9]+/gi, " ").trim();
+  const rawB = String(bText || "").toLowerCase().replace(/[^а-яёa-z0-9]+/gi, " ").trim();
+  if (!rawA || !rawB) return false;
+  if (rawA === rawB) return true;
+  const na = stripFactPrefix(aText) || rawA;
+  const nb = stripFactPrefix(bText) || rawB;
   if (na === nb) return true;
-  if (na.length > 10 && nb.length > 10 && (na.includes(nb) || nb.includes(na))) {
+  if (na.length >= 3 && nb.length >= 3 && (na.includes(nb) || nb.includes(na))) {
     const ratio = Math.min(na.length, nb.length) / Math.max(na.length, nb.length);
-    if (ratio >= 0.72) return true;
+    if (ratio >= 0.65) return true;
   }
   const ta = tokenize(na);
   const tb = tokenize(nb);
@@ -78,7 +89,19 @@ export function isDuplicateFact(aText, bText) {
   let inter = 0;
   for (const t of ta) if (tb.has(t)) inter++;
   const union = ta.size + tb.size - inter;
-  return union > 0 && (inter / union) >= 0.75;
+  if (union > 0 && (inter / union) >= 0.6) return true;
+  const minSz = Math.min(ta.size, tb.size);
+  return minSz >= 2 && (inter / minSz) >= 0.85;
+}
+
+export function dedupeMemories(items) {
+  const out = [];
+  for (const item of (Array.isArray(items) ? items : [])) {
+    if (!item || !item.content) continue;
+    if (out.some(x => isDuplicateFact(x.content, item.content))) continue;
+    out.push(item);
+  }
+  return out;
 }
 
 export function needsCrossChatContext(query) {
@@ -412,6 +435,52 @@ export async function clearMemories(env, userId, includeSummaries = false) {
     ops.push(env.DB.prepare("DELETE FROM chat_summaries WHERE user_id = ?").bind(userId));
   }
   await env.DB.batch(ops);
+}
+
+function guessFactCategory(text) {
+  const s = String(text || "").toLowerCase();
+  if (/(?:имя|зовут|жив[её]т|прожива|работает|професс|возраст|город|стран)/.test(s)) return "profile";
+  if (/(?:отвеча|стиль|кратк|подробн|на «?ты|на «?вы|язык ответов|формат)/.test(s)) return "style";
+  if (/(?:проект|задач|цель|планиру|разрабатыва)/.test(s)) return "task";
+  if (/(?:любит|предпочит|нравитс|обожа|ненавид|не любит)/.test(s)) return "preference";
+  return "detail";
+}
+
+export async function replaceMemories(env, userId, rawLines) {
+  const existing = await listMemories(env, userId);
+  const cleaned = [];
+  for (const line of (Array.isArray(rawLines) ? rawLines : [])) {
+    const content = normFactText(line);
+    if (!content) continue;
+    if (cleaned.some(x => isDuplicateFact(x.content, content))) continue;
+    const prev = existing.find(x => isDuplicateFact(x.content, content));
+    cleaned.push({
+      id: prev ? prev.id : crypto.randomUUID(),
+      category: prev ? prev.category : guessFactCategory(content),
+      content,
+      source_chat_id: prev ? (prev.source_chat_id || "") : "",
+      created_at: prev ? prev.created_at : 0
+    });
+    if (cleaned.length >= MAX_FACTS_PER_USER) break;
+  }
+
+  const now = Date.now();
+  const ops = [env.DB.prepare("DELETE FROM user_memories WHERE user_id = ?").bind(userId)];
+  const out = [];
+  for (let i = 0; i < cleaned.length; i++) {
+    const item = cleaned[i];
+    const ts = now - i; // сохраняем порядок строк пользователя при SELECT ... ORDER BY updated_at DESC
+    const created = item.created_at || ts;
+    const enc = await encryptKey(item.content, env.ENCRYPTION_SECRET);
+    ops.push(
+      env.DB.prepare(
+        "INSERT INTO user_memories (id, user_id, category, payload, iv, source_chat_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      ).bind(item.id, userId, item.category, enc.encrypted_key, enc.iv, item.source_chat_id, created, ts)
+    );
+    out.push({ id: item.id, category: item.category, content: item.content, source_chat_id: item.source_chat_id, created_at: created, updated_at: ts });
+  }
+  await env.DB.batch(ops);
+  return out;
 }
 
 /* ---------- Резюме диалогов (chat_summaries, AES-GCM) ---------- */

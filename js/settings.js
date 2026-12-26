@@ -1142,23 +1142,36 @@ $('#walBody').addEventListener('click',async e=>{
   }
 });
 
-/* ---------- страница «Память» (долгосрочные факты + контекст диалогов) ---------- */
+/* ---------- страница «Память» (единое компактное текстовое окно + D1) ---------- */
+let memDirty=false,memSavedText='';
+function memFactsToText(facts){
+  return (Array.isArray(facts)?facts:[]).map(f=>String((f&&f.content)||'').trim()).filter(Boolean).join('\n');
+}
+function syncMemSaveBtn(){
+  const btn=$('#memSaveBtn');
+  if(btn)btn.disabled=!memDirty;
+  const cnt=$('#memLineCnt');
+  const ta=$('#memTextEd');
+  if(cnt&&ta){
+    const n=ta.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).length;
+    cnt.textContent=n+' / 80';
+  }
+}
 function updMemBadge(){
   const el=$('#memMeta');
   if(!el||typeof MEM!=='object')return;
   if(!MEM.loaded){el.textContent='';return}
   el.textContent=MEM.settings.auto_remember?(MEM.count+' факт.'):'Выкл.';
 }
-function renderMemoryPage(){
+function renderMemoryPage(keepDraft){
   const body=$('#memBody');if(!body)return;
   const st=MEM.settings||{auto_remember:true,cross_chat:true};
   const facts=Array.isArray(MEM.facts)?MEM.facts:[];
-  const catLbl=c=>(typeof MEM_CAT_LABELS==='object'&&MEM_CAT_LABELS[c])||'Детали';
-  const fmtDt=ts=>{
-    if(!ts)return '';
-    try{return new Date(ts).toLocaleDateString('ru-RU',{day:'numeric',month:'short'})}catch(e){return ''}
-  };
-  let h='<div class="gb">'+
+  const prevTa=$('#memTextEd');
+  const draft=(keepDraft&&memDirty&&prevTa)?prevTa.value:memFactsToText(facts);
+  if(!keepDraft||!memDirty){memSavedText=memFactsToText(facts);memDirty=false}
+  const lineCount=draft.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).length;
+  const h='<div class="gb">'+
     '<div class="ntf-row">'+
       '<div class="ntf-lbl"><b>Автозапоминание</b><small>Извлекать важные факты из ваших сообщений</small></div>'+
       '<button type="button" class="ntf-sw'+(st.auto_remember?' on':'')+'" data-mem="togauto" role="switch" aria-checked="'+st.auto_remember+'" aria-label="Автозапоминание"><i></i></button>'+
@@ -1168,72 +1181,49 @@ function renderMemoryPage(){
       '<div class="ntf-lbl"><b>Контекст прошлых диалогов</b><small>Подтягивать обсуждения из других чатов по запросу</small></div>'+
       '<button type="button" class="ntf-sw'+(st.cross_chat?' on':'')+'" data-mem="togcross" role="switch" aria-checked="'+st.cross_chat+'" aria-label="Контекст прошлых диалогов"><i></i></button>'+
     '</div>'+
-  '</div>';
-
-  h+='<div class="mem-meta"><span>Сохранённые факты</span><b>'+facts.length+' / 80</b></div>';
-
-  if(!facts.length){
-    h+='<div class="mem-empty">Пока ничего не сохранено.<br>Расскажите о себе (имя, профессия, стиль ответов, проекты) или нажмите «+ Факт» сверху.</div>';
-  }else{
-    h+='<div class="mem-list">';
-    facts.forEach(f=>{
-      h+='<div class="mem-card" data-mid="'+esc(f.id)+'">'+
-        '<div class="mem-card-top"><span class="mem-cat">'+esc(catLbl(f.category))+'</span><span class="mem-date">'+esc(fmtDt(f.updated_at||f.created_at))+'</span></div>'+
-        '<div class="mem-txt">'+esc(f.content)+'</div>'+
-        '<div class="mem-acts">'+
-          '<button type="button" class="btn sm ghost" data-mem="edit" data-id="'+esc(f.id)+'">Изменить</button>'+
-          '<button type="button" class="btn sm dan" data-mem="del" data-id="'+esc(f.id)+'">Удалить</button>'+
-        '</div>'+
-      '</div>';
-    });
-    h+='</div>';
-  }
-
-  h+='<div class="mem-danger-zone">'+
+  '</div>'+
+  '<div class="mem-meta"><span>Что я о вас помню</span><b id="memLineCnt">'+lineCount+' / 80</b></div>'+
+  '<div class="gb mem-box">'+
+    '<textarea id="memTextEd" class="mem-textarea" rows="8" placeholder="Каждый факт с новой строки, например:\nИмя: Саша\nПредпочитаю краткие ответы без воды\nМой проект: Telegram-бот на Cloudflare Workers">'+esc(draft)+'</textarea>'+
+    '<div class="mem-save-row"><span>Один факт — одна строка. Редактируйте прямо здесь.</span></div>'+
+  '</div>'+
+  '<div class="mem-danger-zone">'+
     '<button type="button" class="btn dan" data-mem="clear" style="width:100%">Очистить всю память</button>'+
-    '<p class="hint" style="margin:0 4px">Факты и резюме диалогов хранятся в зашифрованном виде с привязкой к вашему аккаунту Telegram и компактно добавляются в запросы.</p>'+
+    '<p class="hint" style="margin:0 4px">Факты и резюме диалогов хранятся в зашифрованном виде с привязкой к вашему аккаунту Telegram.</p>'+
   '</div>';
-  setHtml(body,h);
+  body.innerHTML=h;
+  syncMemSaveBtn();
   updMemBadge();
 }
-function openMemoryEditor(item){
-  const isEdit=!!(item&&item.id);
-  const curCat=isEdit?(item.category||'detail'):'detail';
-  const curTxt=isEdit?(item.content||''):'';
-  const cats=['profile','preference','style','task','detail'];
-  const opts=cats.map(c=>'<option value="'+c+'"'+(c===curCat?' selected':'')+'>'+esc((typeof MEM_CAT_LABELS==='object'&&MEM_CAT_LABELS[c])||c)+'</option>').join('');
-  return new Promise(res=>{
-    const d=$('#dlg');
-    d.innerHTML='<div class="dcard">'+
-      '<h4>'+(isEdit?'Редактировать факт':'Новый факт')+'</h4>'+
-      '<select id="memCatSel" aria-label="Категория">'+opts+'</select>'+
-      '<textarea id="memTxtIn" class="mem-ed-ta" maxlength="280" placeholder="Например: Отвечай кратко и по существу, мой проект — Telegram-бот на Cloudflare Workers">'+esc(curTxt)+'</textarea>'+
-      '<div class="drow"><button type="button" class="btn" data-r="0">Отмена</button><button type="button" class="btn pri" data-r="1">'+(isEdit?'Сохранить':'Добавить')+'</button></div>'+
-    '</div>';
-    d.classList.add('on');
-    const done=v=>{d.classList.remove('on');d.innerHTML='';popLayer(cancel);res(v)};
-    const cancel=()=>done(null);
-    pushLayer(cancel);
-    d.onclick=e=>{
-      if(e.target===d)return done(null);
-      const b=e.target.closest('[data-r]');if(!b)return;
-      if(b.dataset.r==='0')return done(null);
-      const catEl=$('#memCatSel'),txtEl=$('#memTxtIn');
-      const content=(txtEl?txtEl.value:'').trim();
-      if(!content){toast('Введите текст факта');return}
-      done({category:catEl?catEl.value:'detail',content:content});
-    };
-    const ti=$('#memTxtIn');if(ti)ti.focus();
-  });
+async function saveMemoryText(){
+  const ta=$('#memTextEd');if(!ta)return;
+  const btn=$('#memSaveBtn');if(btn)btn.disabled=true;
+  try{
+    const r=await cloudJson('PUT','/memory/bulk',{text:ta.value});
+    if(r&&r.ok){
+      MEM.facts=Array.isArray(r.facts)?r.facts:[];
+      MEM.count=typeof r.count==='number'?r.count:MEM.facts.length;
+      MEM.loaded=true;MEM.ts=Date.now();
+      memSavedText=memFactsToText(MEM.facts);
+      memDirty=false;
+      renderMemoryPage(false);
+      hap();
+      toast('Память сохранена');
+    }
+  }catch(err){
+    syncMemSaveBtn();
+    showError(err,{where:'memory',title:'Не удалось сохранить память',noNav:true});
+  }
 }
 async function openMemory(){
   const page=$('#memoryPage');if(!page||page.classList.contains('open'))return;
   if(!tg||!tg.initData){infoBox('Недоступно','Память работает внутри Telegram Mini App с привязкой к вашему аккаунту.');return}
-  renderMemoryPage();
+  memDirty=false;
+  renderMemoryPage(false);
   page.classList.add('open');pushLayer(closeMemory);
   try{
     await loadMemory(true);
-    renderMemoryPage();
+    renderMemoryPage(false);
   }catch(err){
     showError(err,{where:'memory',title:'Не удалось загрузить память',noNav:true});
   }
@@ -1241,28 +1231,22 @@ async function openMemory(){
 function closeMemory(){
   const page=$('#memoryPage');if(!page||!page.classList.contains('open'))return;
   page.classList.remove('open');popLayer(closeMemory);
+  memDirty=false;
   updMemBadge();
 }
-$('#memBack').innerHTML=ic('back',24);
-$('#memBack').addEventListener('click',closeMemory);
 $('#memRefresh').innerHTML=ic('refresh',20);
 $('#memRefresh').addEventListener('click',async()=>{
   hap();
   await loadMemory(true);
-  renderMemoryPage();
+  memDirty=false;
+  renderMemoryPage(false);
   toast('Память обновлена');
 });
-$('#memAddBtn').addEventListener('click',async()=>{
-  const res=await openMemoryEditor(null);
-  if(!res)return;
-  try{
-    await cloudJson('POST','/memory',res);
-    await loadMemory(true);
-    renderMemoryPage();
-    hap();
-    toast('Факт сохранён');
-  }catch(err){
-    showError(err,{where:'memory',title:'Не удалось сохранить факт',noNav:true});
+$('#memSaveBtn').addEventListener('click',()=>{saveMemoryText()});
+$('#memBody').addEventListener('input',e=>{
+  if(e.target&&e.target.id==='memTextEd'){
+    memDirty=e.target.value!==memSavedText;
+    syncMemSaveBtn();
   }
 });
 $('#memBody').addEventListener('click',async e=>{
@@ -1272,7 +1256,7 @@ $('#memBody').addEventListener('click',async e=>{
     const key=act==='togauto'?'auto_remember':'cross_chat';
     const next=!MEM.settings[key];
     MEM.settings[key]=next;
-    renderMemoryPage();
+    renderMemoryPage(true);
     hap();
     try{
       const body={};body[key]=next;
@@ -1281,36 +1265,8 @@ $('#memBody').addEventListener('click',async e=>{
       updMemBadge();
     }catch(err){
       MEM.settings[key]=!next;
-      renderMemoryPage();
+      renderMemoryPage(true);
       showError(err,{where:'memory',title:'Не удалось сохранить настройку',noNav:true});
-    }
-  }else if(act==='edit'){
-    const id=b.dataset.id;
-    const item=(MEM.facts||[]).find(x=>String(x.id)===String(id));
-    if(!item)return;
-    const res=await openMemoryEditor(item);
-    if(!res)return;
-    try{
-      await cloudJson('PUT','/memory/'+encodeURIComponent(id),res);
-      await loadMemory(true);
-      renderMemoryPage();
-      hap();
-      toast('Изменения сохранены');
-    }catch(err){
-      showError(err,{where:'memory',title:'Не удалось обновить факт',noNav:true});
-    }
-  }else if(act==='del'){
-    const id=b.dataset.id;
-    b.disabled=true;
-    try{
-      await cloudJson('DELETE','/memory/'+encodeURIComponent(id));
-      MEM.facts=(MEM.facts||[]).filter(x=>String(x.id)!==String(id));
-      MEM.count=MEM.facts.length;
-      renderMemoryPage();
-      hap();
-    }catch(err){
-      b.disabled=false;
-      showError(err,{where:'memory',title:'Не удалось удалить факт',noNav:true});
     }
   }else if(act==='clear'){
     const ok=await dialog({
@@ -1323,9 +1279,10 @@ $('#memBody').addEventListener('click',async e=>{
     try{
       await cloudJson('DELETE','/memory?summaries=1');
       MEM.facts=[];MEM.count=0;MEM.loaded=true;MEM.ts=Date.now();
+      memSavedText='';memDirty=false;
       (S.chats||[]).forEach(c=>{delete c.summary;delete c.summaryCovered});
       saveLocalOnly();
-      renderMemoryPage();
+      renderMemoryPage(false);
       hap();
       toast('Память очищена');
     }catch(err){

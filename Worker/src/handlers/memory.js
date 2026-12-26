@@ -6,6 +6,7 @@ import { loadManaged } from "../services/managed.js";
 import {
   addMemory,
   clearMemories,
+  dedupeMemories,
   deleteMemory,
   extractFactsLocal,
   extractFactsWithCloud,
@@ -16,6 +17,7 @@ import {
   needsCrossChatContext,
   normCategory,
   normFactText,
+  replaceMemories,
   saveChatSummary,
   saveMemorySettings,
   searchPastChats,
@@ -38,13 +40,25 @@ export async function handleMemory(request, env, url) {
     const uid = a.userId;
     const isAdmin = !!a.isAdmin;
 
-    // GET /memory — список всех фактов и настроек памяти пользователя
+    // GET /memory — список всех фактов и настроек памяти пользователя (без дублей)
     if (p === "/memory" && m === "GET") {
-      const [settings, facts] = await Promise.all([
+      const [settings, rawFacts] = await Promise.all([
         getMemorySettings(env, uid),
         listMemories(env, uid)
       ]);
+      const facts = dedupeMemories(rawFacts);
       return response({ ok: true, settings, facts, count: facts.length });
+    }
+
+    // PUT /memory/bulk — сохранение отредактированного текста памяти (1 строка = 1 факт)
+    if (p === "/memory/bulk" && m === "PUT") {
+      if (await rateLimited(env, "mem:" + uid)) return response({ error: "Слишком много запросов. Подождите немного.", code: "rate" }, 429);
+      const body = await readJson(request) || {};
+      const lines = Array.isArray(body.items)
+        ? body.items
+        : String(body.text || "").split(/\r?\n/);
+      const facts = await replaceMemories(env, uid, lines);
+      return response({ ok: true, facts, count: facts.length });
     }
 
     // POST /memory — ручное добавление факта
@@ -131,10 +145,23 @@ export async function handleMemory(request, env, url) {
       const chatId = String(body.chat_id || "").slice(0, 80);
       if (!userText || userText.length < 8) return response({ ok: true, saved: [] });
 
-      // 1. Локальное извлечение (0 токенов, работает всегда)
-      let candidates = extractFactsLocal(userText);
+      // 1. Облачное извлечение СТРОГО для системных ключей (админ / подписка) — BYOK баланс админа не трогает.
+      // Если облачная модель вернула факты, НЕ смешиваем их с локальными regex (иначе получаются 2 дубля одной мысли).
+      let candidates = [];
+      if (!body.is_byok && userText.length >= 12) {
+        const managed = isAdmin ? null : await loadManaged(env, uid);
+        if (isAdmin || managed) {
+          const cloudFacts = await extractFactsWithCloud(env, uid, managed, isAdmin, userText, assistantText);
+          if (cloudFacts.length) candidates = cloudFacts;
+        }
+      }
 
-      // 2. Опциональные факты от клиентского BYOK-ключа (если клиент сам извлёк)
+      // 2. Локальное извлечение (0 токенов) — fallback для BYOK или если облако не вернуло фактов
+      if (!candidates.length) {
+        candidates = extractFactsLocal(userText);
+      }
+
+      // 3. Опциональные факты от клиентского BYOK-ключа (если клиент сам извлёк)
       if (Array.isArray(body.client_facts) && body.client_facts.length) {
         candidates = candidates.concat(
           body.client_facts.slice(0, 4).map(x => ({
@@ -142,15 +169,6 @@ export async function handleMemory(request, env, url) {
             content: normFactText(x && x.content)
           })).filter(x => x.content)
         );
-      }
-
-      // 3. Облачное извлечение СТРОГО для системных ключей (админ / подписка) — BYOK баланс админа не трогает
-      if (!body.is_byok && userText.length >= 12) {
-        const managed = isAdmin ? null : await loadManaged(env, uid);
-        if (isAdmin || managed) {
-          const cloudFacts = await extractFactsWithCloud(env, uid, managed, isAdmin, userText, assistantText);
-          if (cloudFacts.length) candidates = cloudFacts.concat(candidates);
-        }
       }
 
       if (!candidates.length) return response({ ok: true, saved: [] });
