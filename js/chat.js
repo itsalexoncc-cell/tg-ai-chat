@@ -96,6 +96,9 @@ function addSource(g,url,title){
   if(lbl.length>30)lbl=lbl.slice(0,29)+'…';
   list.push({url:url,title:lbl});
 }
+/* Структурированная карточка веб-поиска (погода / финансы / расписание / товар / место) */
+function hasWidget(m){return !!(m&&m.widget&&window.WidgetRenderer&&WidgetRenderer.isValidWidget(m.widget))}
+function widgetHtml(m){return WidgetRenderer.render(m.widget,{includeSources:false})}
 function sourcesHtml(m){
   if(!m||!m.sources||!m.sources.length)return '';
   return '<div class="srcs">'+m.sources.filter(s=>s&&/^https?:\/\//i.test(s.url)).map(s=>
@@ -290,7 +293,7 @@ function renderMsgs(){
     const act=(busy&&last)?'':actHtml(m,last);
 
     const waitHtml=(busy&&last&&G&&G.msg===m)?statusHtml(G):'<span class="dots"><i></i><i></i><i></i></span>';
-    return '<div class="m a" data-i="'+i+'"><div class="b">'+(m.content?md(m.content):((m.files&&m.files.length)?'':waitHtml))+'</div>'+filesHtml(m)+(busy&&last?'':sourcesHtml(m))+act+'</div>';
+    return '<div class="m a" data-i="'+i+'"><div class="b">'+(hasWidget(m)?widgetHtml(m):(m.content?md(m.content):((m.files&&m.files.length)?'':waitHtml)))+'</div>'+filesHtml(m)+(busy&&last?'':sourcesHtml(m))+act+'</div>';
   }).join('')+((busy||keepSpaceChat===c)?'<div class="send-space"></div>':'');
 
   hydrateAtts();
@@ -394,7 +397,12 @@ function paint(){
     const i=g.chat.messages.indexOf(m);
     const n=(cur===g.chat&&i>=0)?box.querySelector('.m.a[data-i="'+i+'"] .b'):null;
 
-    if(n){
+    if(n&&hasWidget(m)){
+      // карточка выводится сразу целиком, без посимвольной печати
+      n.innerHTML=widgetHtml(m);
+      g.idx=m.content.length;g.tail=null;
+      updateSendSpace();
+    }else if(n){
       let p=g.idx,len=m.content.length;
       while(p<len&&/\s/.test(m.content[p]))p++;
       while(p<len&&!/\s/.test(m.content[p]))p++;
@@ -760,7 +768,7 @@ box.addEventListener('click',e=>{
 
   if(a==='copy'){
     const i=+b.closest('.m').dataset.i;
-    copyText(cur.messages[i].content);
+    const cm=cur.messages[i];copyText(hasWidget(cm)?WidgetRenderer.toCopyText(cm.widget,cm.content):cm.content);
   }
   else if(a==='dl'){
     answerDownload(+b.closest('.m').dataset.i,b);
@@ -1634,10 +1642,19 @@ async function generate(opts){
     let wantDoc=explicitTool==='doc';
     let wantWeb=explicitTool==='web';
     let webDone=false;
+    let decSearchRoute='';
     const applySearchRes=sr=>{
       if(!sr)return;
       if(Array.isArray(sr.results)&&sr.results.length){
         sr.results.forEach(item=>{if(item&&item.url)addSource(g,item.url,item.title)});
+      }
+      if(Array.isArray(sr.sources)){
+        sr.sources.forEach(item=>{if(item&&item.url)addSource(g,item.url,item.title)});
+      }
+      // Бэкенд уже собрал структурированный ответ по найденным данным → показываем его сразу, без второго вызова модели
+      if(sr.synthesized&&sr.route&&sr.route!=='default'&&typeof sr.summary==='string'&&sr.summary.trim()){
+        const wp={route:sr.route,widget_type:sr.widget_type||null,summary:sr.summary,data:sr.data||null,sources:Array.isArray(sr.sources)?sr.sources:[]};
+        g.synth={payload:wp,widget:(sr.widget_type&&window.WidgetRenderer&&WidgetRenderer.isValidWidget(wp))?wp:null,llm:(sr.llm_model?((sr.llm_provider||'managed')+'|'+sr.llm_model):'')};
       }
       if(sr.context_text){
         g.searchContext='[Актуальные результаты поиска в сети ('+(sr.model||sr.provider||'web')+'):]\n'+sr.context_text+'\n\n[Инструкция: опирайся на эти актуальные факты при ответе и указывай ссылки на источники там, где это уместно.]';
@@ -1676,10 +1693,11 @@ async function generate(opts){
         if(canParallelWeb)setGenStatus(g,'searching');
         const decP=cloudJson('POST','/route/decide',forceIntent?{text:lastText,force_intent:forceIntent}:{text:lastText});
         const webP=canParallelWeb
-          ?cloudJson('POST','/search/web',{query:lastText}).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
+          ?cloudJson('POST','/search/web',{query:lastText,system:sysPrompt()}).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
           :null;
         const dec=await decP;
         if(signal.aborted)return;
+        if(dec&&dec.search_route)decSearchRoute=String(dec.search_route);
         if(webP){
           const wr=await webP;
           if(signal.aborted)return;
@@ -1811,8 +1829,8 @@ async function generate(opts){
         setGenStatus(g,'searching');
         try{
           const sr=useProxy
-            ?await cloudJson('POST','/search/web',{query:lastText})
-            :await cloudJson('POST','/byok/search',{query:lastText,keys:(typeof byokSearchKeys==='function'?byokSearchKeys():{})});
+            ?await cloudJson('POST','/search/web',decSearchRoute?{query:lastText,route:decSearchRoute,system:sysPrompt()}:{query:lastText,system:sysPrompt()})
+            :await cloudJson('POST','/byok/search',{query:lastText,keys:(typeof byokSearchKeys==='function'?byokSearchKeys():{}),system:sysPrompt(),llm:(p&&p.id&&model?{provider:p.id,model:model,key:String((c&&c.key)||'').trim(),base:(c&&c.base&&c.base!==p.base)?String(c.base):''}:undefined)});
           if(signal.aborted)return;
           applySearchRes(sr);
         }catch(se){
@@ -2122,7 +2140,15 @@ async function generate(opts){
       }
     };
 
-    for(let guard=0;guard<6;guard++){
+    if(g.synth&&!g.docGenMode&&!g.sysImgGen&&!g.byokImgDirect){
+      msg.content=g.synth.payload.summary;
+      if(g.synth.widget)msg.widget=g.synth.widget;
+      if(g.synth.llm&&useProxy)msg.model=g.synth.llm;
+      got=true;completed=true;
+      setGenStatus(g,'');
+      paint();
+    }
+    for(let guard=0;guard<6&&!completed;guard++){
       try{
         uIn=0;uOut=0;got=false;filtered=false;
         await runWithWebFallback();

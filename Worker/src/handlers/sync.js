@@ -9,6 +9,7 @@ import { decryptKey, encryptKey } from "../core/crypto.js";
 import { logErr, response } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
+import { sanitizeStoredWidget } from "../services/widgets.js";
 
 /* =====================================================================
    ОБЛАЧНАЯ СИНХРОНИЗАЦИЯ НАСТРОЕК, МОДЕЛЕЙ И ТЕКСТОВОЙ ИСТОРИИ ЧАТОВ
@@ -61,6 +62,10 @@ export function sanitizeSyncChat(raw) {
           size: Math.max(0, Math.round(Number(a.size) || 0))
         }));
       if (!msg.files.length) delete msg.files;
+    }
+    if (m.widget && typeof m.widget === "object") {
+      const cleanWidget = sanitizeStoredWidget(m.widget);
+      if (cleanWidget) msg.widget = cleanWidget;
     }
     messages.push(msg);
   }

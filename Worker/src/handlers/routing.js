@@ -1,20 +1,43 @@
 import { ALLOWED_ORIGIN, CORS_METHODS } from "../config/constants.js";
-import { getProviderSecret } from "../config/secrets.js";
+import { PROVIDER_META } from "../config/providers.js";
+import { getProviderSecret, hasProviderSecret } from "../config/secrets.js";
 import { authUser } from "../core/auth.js";
 import { decryptKey } from "../core/crypto.js";
 import { decoder, logErr, readJson, readLimited, response } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
 import { getCoefficientsConfig, listCatalogModels } from "../services/catalog.js";
-import { chargeFixedCredits, getUserCredits, normTierId } from "../services/credits.js";
+import { chargeFixedCredits, getUserCredits, normTierId, settleUsage } from "../services/credits.js";
 import { runPreflightGuardrails } from "../services/guardrails.js";
 import { loadManaged } from "../services/managed.js";
-import { buildImageCandidates, checkProFeatureAccess, decideSystemRoute } from "../services/routing.js";
+import {
+  buildImageCandidates,
+  checkProFeatureAccess,
+  CARD_SEARCH_ROUTES,
+  classifySearchRouteLocal,
+  decideSearchRoute,
+  decideSystemRoute,
+  isNativeDecisionApiModel,
+  normSearchRoute,
+  pickModelForSlot
+} from "../services/routing.js";
 import { SEARCH_PROVIDERS, runWebSearchGateway } from "../services/search.js";
+import { synthesizeSearchWidgetResponse } from "../services/widgets.js";
 
 const STT_MAX_BODY = 10 * 1024 * 1024;
 const TTS_MAX_BODY = 65536;
 const MIME_MAP = { wav: "audio/wav", mp3: "audio/mpeg", webm: "audio/webm", ogg: "audio/ogg", m4a: "audio/mp4" };
+const BYOK_LLM_PROVS = ["openrouter", "openai", "gemini", "anthropic", "groq", "deepseek", "mistral", "xai"];
+const BYOK_DEFAULT_MODELS = {
+  openrouter: "openai/gpt-4o-mini",
+  openai: "gpt-4o-mini",
+  gemini: "gemini-2.5-flash",
+  anthropic: "claude-haiku-4-5",
+  groq: "llama-3.3-70b-versatile",
+  deepseek: "deepseek-chat",
+  mistral: "mistral-small-latest",
+  xai: "grok-3-mini"
+};
 
 function b64ToUint8(b64) {
   const bin = atob(b64);
@@ -125,7 +148,56 @@ async function loadUserByokKey(env, userId, provider, inlineKey) {
   }
 }
 
-export async function handleRouting(request, env, url) {
+function buildSystemSearchLlmCandidates(env, { isAdmin, managed, cfg, catModels, tier, targetProvider, targetModel, maxPrice }) {
+  const out = [];
+  const seen = new Set();
+  const push = (prov, mdl, mp, customKey = "", customBase = "") => {
+    const p = String(prov || "").trim().toLowerCase();
+    const m = String(mdl || "").trim();
+    if (!p || !m || m === "auto" || !PROVIDER_META[p]) return;
+    if (isNativeDecisionApiModel(null, m)) return;
+    const key = customKey || getProviderSecret(env, p);
+    if (!key) return;
+    const sig = p + "|" + m;
+    if (seen.has(sig)) return;
+    seen.add(sig);
+    out.push({ provider: p, model: m, apiKey: key, base: customBase || PROVIDER_META[p].base, maxPrice: mp });
+  };
+
+  const reqProv = String(targetProvider || "").trim().toLowerCase();
+  const reqModel = String(targetModel || "").trim();
+  if (reqModel && reqModel !== "auto") {
+    if (isAdmin && reqProv && hasProviderSecret(env, reqProv)) {
+      push(reqProv, reqModel, maxPrice);
+    } else if (managed) {
+      const catHit = (catModels || []).find(m => m.id === reqModel && m.type === "text" && m.status !== "deprecated" && (!reqProv || m.provider === reqProv));
+      if (catHit && hasProviderSecret(env, catHit.provider)) {
+        push(catHit.provider, catHit.id, maxPrice);
+      } else if ((!reqProv || reqProv === "managed" || reqProv === managed.provider) && Array.isArray(managed.models) && (managed.models.length === 0 || managed.models.includes(reqModel))) {
+        const mKey = (managed.use_worker_key || !managed.key) ? getProviderSecret(env, managed.provider) : managed.key;
+        push(managed.provider, reqModel, maxPrice, mKey, managed.base || "");
+      }
+    }
+  }
+
+  const slotPick = pickModelForSlot(env, cfg, catModels, "simple_chat", tier);
+  if (slotPick && slotPick.model && !slotPick.error) {
+    push(slotPick.provider, slotPick.model, slotPick.max_price);
+  }
+
+  const slSimple = (cfg && cfg.slots && cfg.slots.simple_chat) || {};
+  const fallbackMp = slSimple.max_price != null && Number(slSimple.max_price) > 0 ? Number(slSimple.max_price) : null;
+  if (hasProviderSecret(env, "openrouter")) {
+    push("openrouter", "google/gemini-2.5-flash-lite", fallbackMp);
+    push("openrouter", "openai/gpt-4o-mini", fallbackMp);
+  }
+  if (hasProviderSecret(env, "gemini")) {
+    push("gemini", "gemini-2.5-flash", null);
+  }
+  return out;
+}
+
+export async function handleRouting(request, env, url, ctx) {
   try {
     const a = await authUser(request, env);
     if (a.error) return a.error;
@@ -147,7 +219,7 @@ export async function handleRouting(request, env, url) {
       return response(res);
     }
 
-    /* ---------- POST /search/web — единый системный поисковый шлюз (Pro / Ultra / Infinity / Admin) ---------- */
+    /* ---------- POST /search/web — единый системный поисковый шлюз + структурированные виджеты (Pro / Ultra / Infinity / Admin) ---------- */
     if (p === "/search/web") {
       const body = await readJson(request);
       if (!body) return response({ error: "Некорректный формат запроса" }, 400);
@@ -166,7 +238,10 @@ export async function handleRouting(request, env, url) {
         return response({ error: "Слишком много поисковых запросов. Подождите немного.", code: "rate" }, 429);
       }
 
-      const cfg = await getCoefficientsConfig(env);
+      const [cfg, catModels] = await Promise.all([
+        getCoefficientsConfig(env),
+        listCatalogModels(env)
+      ]);
       const guard = runPreflightGuardrails(query, cfg.guardrails);
       if (!guard.allowed) {
         return response({ error: guard.reason, code: guard.code }, 400);
@@ -188,16 +263,20 @@ export async function handleRouting(request, env, url) {
         if (k) keys[sp] = k;
       }
 
-      const res = await runWebSearchGateway({
-        query,
-        keys,
-        mode: searchCfg.mode || "auto",
-        provider: searchCfg.provider || "auto",
-        fallback: searchCfg.fallback || "",
-        maxResults: searchCfg.max_results || 6,
-        maxTokens: searchCfg.max_tokens || 2400,
-        appUrl: env.APP_URL || ""
-      });
+      const preRoute = typeof body.route === "string" ? body.route.trim() : "";
+      const [decRoute, res] = await Promise.all([
+        decideSearchRoute(env, { cfg, models: catModels, text: query, tier, preRoute }),
+        runWebSearchGateway({
+          query,
+          keys,
+          mode: searchCfg.mode || "auto",
+          provider: searchCfg.provider || "auto",
+          fallback: searchCfg.fallback || "",
+          maxResults: searchCfg.max_results || 6,
+          maxTokens: searchCfg.max_tokens || 2400,
+          appUrl: env.APP_URL || ""
+        })
+      ]);
       if (!res.ok) {
         return response({ error: res.error, code: res.code }, res.status || 502);
       }
@@ -212,8 +291,64 @@ export async function handleRouting(request, env, url) {
         return response({ error: "Недостаточно VC на балансе.", code: "no_credits", balance: billed.balance }, 402);
       }
 
+      // Синтез карточки — только для «карточных» маршрутов (погода/финансы/…); для default отвечает выбранная пользователем модель с контекстом поиска
+      const wantSynthesize = body.synthesize === true || (body.synthesize !== false && CARD_SEARCH_ROUTES.has(normSearchRoute(decRoute.route)));
+      const llmCandidates = wantSynthesize
+        ? buildSystemSearchLlmCandidates(env, {
+            isAdmin: a.isAdmin,
+            managed,
+            cfg,
+            catModels,
+            tier,
+            targetProvider: body.target_provider,
+            targetModel: body.target_model,
+            maxPrice: body.max_price != null && Number(body.max_price) > 0 ? Number(body.max_price) : null
+          })
+        : [];
+
+      const synth = await synthesizeSearchWidgetResponse({
+        query,
+        route: decRoute.route,
+        searchRes: res,
+        llmCandidates,
+        history: Array.isArray(body.history) ? body.history : [],
+        userSystemPrompt: typeof body.system === "string" ? body.system.slice(0, 3000) : "",
+        appUrl: env.APP_URL || ""
+      });
+
+      if (synth.usage && synth.llm && !a.isAdmin && managed && managed.billing !== false) {
+        const settleP = settleUsage(env, {
+          userId: a.userId,
+          hold: 0,
+          unlimited: !!credits.unlimited,
+          freeMode: !!credits.free_active,
+          tier,
+          provider: synth.llm.provider,
+          model: synth.llm.model,
+          promptTokens: synth.usage.promptTokens,
+          completionTokens: synth.usage.completionTokens,
+          reqChars: synth.usage.reqChars,
+          outChars: synth.usage.outChars,
+          gotUsage: synth.usage.gotUsage,
+          status: "ok",
+          voiceTurn: ""
+        });
+        if (ctx && ctx.waitUntil) ctx.waitUntil(settleP);
+        else await settleP;
+      }
+
       return response({
+        route: synth.payload.route,
+        widget_type: synth.payload.widget_type,
+        summary: synth.payload.summary,
+        data: synth.payload.data,
+        sources: synth.payload.sources,
         ok: true,
+        synthesized: synth.synthesized,
+        decision_engine: decRoute.engine,
+        decision_model: decRoute.decision_model || "",
+        llm_provider: synth.llm ? synth.llm.provider : "",
+        llm_model: synth.llm ? synth.llm.model : "",
         provider: res.provider,
         model: res.model || res.provider,
         query: res.query,
@@ -223,7 +358,7 @@ export async function handleRouting(request, env, url) {
       });
     }
 
-    /* ---------- POST /byok/search — BYOK поисковый шлюз ТОЛЬКО на личных ключах пользователя (без списания баланса админа) ---------- */
+    /* ---------- POST /byok/search — BYOK поисковый шлюз + виджеты ТОЛЬКО на личных ключах пользователя (без списания баланса админа) ---------- */
     if (p === "/byok/search") {
       const body = await readJson(request);
       if (!body) return response({ error: "Некорректный формат запроса" }, 400);
@@ -243,6 +378,7 @@ export async function handleRouting(request, env, url) {
         }, 403);
       }
 
+      const preRoute = typeof body.route === "string" && body.route.trim() ? normSearchRoute(body.route) : classifySearchRouteLocal(query);
       const maxResults = Math.max(1, Math.min(10, Math.round(Number(body.max_results) || 6)));
       const maxTokens = Math.max(400, Math.min(8000, Math.round(Number(body.max_tokens) || 2400)));
       const res = await runWebSearchGateway({
@@ -258,8 +394,56 @@ export async function handleRouting(request, env, url) {
       if (!res.ok) {
         return response({ error: res.error, code: res.code }, res.status || 502);
       }
+
+      const wantSynthesize = body.synthesize === true || (body.synthesize !== false && CARD_SEARCH_ROUTES.has(preRoute));
+      const llmCandidates = [];
+      if (wantSynthesize) {
+        const seenLlm = new Set();
+        const pushByokLlm = (prov, mdl, apiKey, baseUrl = "") => {
+          const lp = String(prov || "").trim().toLowerCase();
+          const lm = String(mdl || "").trim();
+          const lk = String(apiKey || "").trim();
+          if (!lp || !lm || !lk || !PROVIDER_META[lp]) return;
+          const sig = lp + "|" + lm;
+          if (seenLlm.has(sig)) return;
+          seenLlm.add(sig);
+          llmCandidates.push({ provider: lp, model: lm, apiKey: lk, base: baseUrl || PROVIDER_META[lp].base, maxPrice: null });
+        };
+
+        const reqLlm = (body.llm && typeof body.llm === "object") ? body.llm : null;
+        if (reqLlm && reqLlm.provider && reqLlm.model && PROVIDER_META[String(reqLlm.provider).toLowerCase()]) {
+          const rProv = String(reqLlm.provider).toLowerCase();
+          const rKey = await loadUserByokKey(env, a.userId, rProv, reqLlm.key || inlineKeys[rProv]);
+          const rBase = typeof reqLlm.base === "string" && /^https:\/\//i.test(reqLlm.base.trim()) ? reqLlm.base.trim() : "";
+          pushByokLlm(rProv, reqLlm.model, rKey, rBase);
+        }
+        for (const lp of BYOK_LLM_PROVS) {
+          if (llmCandidates.length >= 2) break;
+          const lk = keys[lp] || (await loadUserByokKey(env, a.userId, lp, inlineKeys[lp]));
+          if (lk) pushByokLlm(lp, BYOK_DEFAULT_MODELS[lp], lk);
+        }
+      }
+
+      const synth = await synthesizeSearchWidgetResponse({
+        query,
+        route: preRoute,
+        searchRes: res,
+        llmCandidates,
+        history: Array.isArray(body.history) ? body.history : [],
+        userSystemPrompt: typeof body.system === "string" ? body.system.slice(0, 3000) : "",
+        appUrl: env.APP_URL || ""
+      });
+
       return response({
+        route: synth.payload.route,
+        widget_type: synth.payload.widget_type,
+        summary: synth.payload.summary,
+        data: synth.payload.data,
+        sources: synth.payload.sources,
         ok: true,
+        synthesized: synth.synthesized,
+        llm_provider: synth.llm ? synth.llm.provider : "",
+        llm_model: synth.llm ? synth.llm.model : "",
         provider: res.provider,
         model: res.model || res.provider,
         query: res.query,

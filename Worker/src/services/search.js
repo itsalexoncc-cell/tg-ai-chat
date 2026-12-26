@@ -64,6 +64,11 @@ export function parseSearchSpec(spec) {
   return null;
 }
 
+function normHttpsImg(u) {
+  const s = String(u || "").trim();
+  return /^https:\/\/[^\s"'<>]{6,600}$/i.test(s) ? s : "";
+}
+
 /* ---------- Dedicated Search APIs ---------- */
 
 async function searchSerper(query, apiKey, maxResults) {
@@ -75,26 +80,88 @@ async function searchSerper(query, apiKey, maxResults) {
   if (!r.ok) { const e = new Error("Serper HTTP " + r.status); e.status = r.status; throw e; }
   const j = await r.json();
   const out = [];
-  if (j && j.answerBox && (j.answerBox.answer || j.answerBox.snippet)) {
-    const u = normUrl(j.answerBox.link || "");
-    if (u) {
+  const summaryParts = [];
+  const images = [];
+  const pushImg = (u) => {
+    const clean = normHttpsImg(u);
+    if (clean && !images.includes(clean) && images.length < 6) images.push(clean);
+  };
+
+  if (j && j.answerBox && typeof j.answerBox === "object") {
+    const ab = j.answerBox;
+    const abText = [ab.title, ab.answer, ab.snippet, ab.weather, ab.temperature, ab.unit, ab.date, ab.Forecast]
+      .filter(v => typeof v === "string" || typeof v === "number")
+      .join(" · ");
+    if (abText) summaryParts.push("Быстрый ответ: " + cleanText(abText, 480));
+    const u = normUrl(ab.link || "");
+    if (u && (ab.answer || ab.snippet)) {
       out.push({
-        title: cleanText(j.answerBox.title || "Быстрый ответ", 160),
+        title: cleanText(ab.title || "Быстрый ответ", 160),
         url: u,
-        snippet: cleanText(j.answerBox.answer || j.answerBox.snippet, 500)
+        snippet: cleanText(ab.answer || ab.snippet, 500)
       });
     }
   }
+
+  if (j && j.knowledgeGraph && typeof j.knowledgeGraph === "object") {
+    const kg = j.knowledgeGraph;
+    pushImg(kg.imageUrl);
+    const attrs = (kg.attributes && typeof kg.attributes === "object")
+      ? Object.entries(kg.attributes).slice(0, 8).map(([k, v]) => `${k}: ${v}`).join("; ")
+      : "";
+    const metaBits = [
+      kg.title,
+      kg.type,
+      kg.rating != null ? `Рейтинг: ${kg.rating}${kg.ratingCount ? ` (${kg.ratingCount})` : ""}` : "",
+      kg.description,
+      attrs
+    ].filter(Boolean).join(" · ");
+    if (metaBits) summaryParts.push("Карточка объекта: " + cleanText(metaBits, 650));
+    const kgUrl = normUrl(kg.website || kg.descriptionLink || "");
+    if (kgUrl) {
+      out.push({
+        title: cleanText(kg.title || kgUrl, 160),
+        url: kgUrl,
+        snippet: cleanText(metaBits, 500)
+      });
+    }
+  }
+
+  if (Array.isArray(j && j.places)) {
+    for (const pl of j.places.slice(0, 3)) {
+      if (!pl || !pl.title) continue;
+      const plBits = [
+        pl.title,
+        pl.category,
+        pl.address ? `Адрес: ${pl.address}` : "",
+        pl.rating != null ? `Рейтинг: ${pl.rating}${pl.ratingCount ? ` (${pl.ratingCount})` : ""}` : "",
+        pl.openingHours ? `Часы: ${pl.openingHours}` : "",
+        pl.phoneNumber ? `Тел: ${pl.phoneNumber}` : ""
+      ].filter(Boolean).join(" · ");
+      summaryParts.push("Место: " + cleanText(plBits, 420));
+    }
+  }
+
   for (const item of (Array.isArray(j && j.organic) ? j.organic : [])) {
     const u = normUrl(item && item.link);
     if (!u) continue;
+    pushImg(item.imageUrl || item.thumbnailUrl);
+    const extraMeta = [
+      item.price != null ? `Цена: ${item.price}${item.currency ? " " + item.currency : ""}` : "",
+      item.rating != null ? `Рейтинг: ${item.rating}${item.ratingCount ? ` (${item.ratingCount})` : ""}` : "",
+      (item.attributes && typeof item.attributes === "object")
+        ? Object.entries(item.attributes).slice(0, 4).map(([k, v]) => `${k}: ${v}`).join("; ")
+        : ""
+    ].filter(Boolean).join(" · ");
+    const baseSnip = item.snippet || item.description || "";
     out.push({
       title: cleanText(item.title || u, 160),
       url: u,
-      snippet: cleanText(item.snippet || item.description || "", 500)
+      snippet: cleanText((extraMeta ? extraMeta + " — " : "") + baseSnip, 520),
+      image_url: normHttpsImg(item.imageUrl || item.thumbnailUrl) || undefined
     });
   }
-  return { results: out, summary: "" };
+  return { results: out, summary: summaryParts.join("\n"), images };
 }
 
 async function searchTavily(query, apiKey, maxResults) {
@@ -106,12 +173,18 @@ async function searchTavily(query, apiKey, maxResults) {
       query,
       search_depth: "basic",
       max_results: maxResults,
-      include_answer: false
+      include_answer: true,
+      include_images: true
     })
   });
   if (!r.ok) { const e = new Error("Tavily HTTP " + r.status); e.status = r.status; throw e; }
   const j = await r.json();
   const out = [];
+  const images = [];
+  for (const im of (Array.isArray(j && j.images) ? j.images : [])) {
+    const u = normHttpsImg(typeof im === "string" ? im : (im && im.url));
+    if (u && !images.includes(u) && images.length < 6) images.push(u);
+  }
   for (const item of (Array.isArray(j && j.results) ? j.results : [])) {
     const u = normUrl(item && item.url);
     if (!u) continue;
@@ -121,7 +194,7 @@ async function searchTavily(query, apiKey, maxResults) {
       snippet: cleanText(item.content || item.snippet || "", 500)
     });
   }
-  return { results: out, summary: "" };
+  return { results: out, summary: cleanText((j && j.answer) || "", 1000), images };
 }
 
 async function searchBrave(query, apiKey, maxResults) {
@@ -133,17 +206,29 @@ async function searchBrave(query, apiKey, maxResults) {
   if (!r.ok) { const e = new Error("Brave HTTP " + r.status); e.status = r.status; throw e; }
   const j = await r.json();
   const out = [];
+  const images = [];
+  const summaryParts = [];
+  const ib = j && j.infobox && Array.isArray(j.infobox.results) ? j.infobox.results[0] : null;
+  if (ib && (ib.title || ib.description || ib.long_desc)) {
+    const attrs = Array.isArray(ib.attributes)
+      ? ib.attributes.slice(0, 6).filter(a => Array.isArray(a) && a.length >= 2).map(a => `${a[0]}: ${a[1]}`).join("; ")
+      : "";
+    summaryParts.push(cleanText([ib.title, ib.description || ib.long_desc, attrs].filter(Boolean).join(" · "), 650));
+  }
   for (const item of (Array.isArray(j && j.web && j.web.results) ? j.web.results : [])) {
     const u = normUrl(item && item.url);
     if (!u) continue;
+    const thumb = normHttpsImg(item && item.thumbnail && item.thumbnail.src);
+    if (thumb && !images.includes(thumb) && images.length < 6) images.push(thumb);
     const extra = Array.isArray(item.extra_snippets) ? item.extra_snippets.join(" ") : "";
     out.push({
       title: cleanText(item.title || u, 160),
       url: u,
-      snippet: cleanText((item.description || "") + (extra ? " " + extra : ""), 500)
+      snippet: cleanText((item.description || "") + (extra ? " " + extra : ""), 500),
+      image_url: thumb || undefined
     });
   }
-  return { results: out, summary: "" };
+  return { results: out, summary: summaryParts.join("\n"), images };
 }
 
 async function searchExa(query, apiKey, maxResults) {
@@ -160,17 +245,21 @@ async function searchExa(query, apiKey, maxResults) {
   if (!r.ok) { const e = new Error("Exa HTTP " + r.status); e.status = r.status; throw e; }
   const j = await r.json();
   const out = [];
+  const images = [];
   for (const item of (Array.isArray(j && j.results) ? j.results : [])) {
     const u = normUrl(item && item.url);
     if (!u) continue;
+    const img = normHttpsImg(item && item.image);
+    if (img && !images.includes(img) && images.length < 6) images.push(img);
     const hl = Array.isArray(item.highlights) ? item.highlights.join(" ") : "";
     out.push({
       title: cleanText(item.title || u, 160),
       url: u,
-      snippet: cleanText(hl || item.text || item.summary || "", 500)
+      snippet: cleanText(hl || item.text || item.summary || "", 500),
+      image_url: img || undefined
     });
   }
-  return { results: out, summary: "" };
+  return { results: out, summary: "", images };
 }
 
 /* ---------- AI-Provider Web Search Adapters (OpenRouter, Gemini, OpenAI, Perplexity, xAI, Anthropic) ---------- */
@@ -390,13 +479,19 @@ const ADAPTERS = {
 };
 
 /* Сжимает результаты поиска в лимит количества и токенов и формирует контекст для LLM */
-export function compressSearchResults(rawResults, maxResults = 6, maxTokens = 2400, summary = "") {
+export function compressSearchResults(rawResults, maxResults = 6, maxTokens = 2400, summary = "", rawImages = []) {
   const lim = Math.max(1, Math.min(15, Math.round(Number(maxResults) || 6)));
   const tokBudget = Math.max(400, Math.min(12000, Math.round(Number(maxTokens) || 2400)));
   const charBudget = Math.round(tokBudget * 3.5);
   const seen = new Set();
   const results = [];
+  const images = [];
   let usedChars = 0;
+
+  for (const im of (Array.isArray(rawImages) ? rawImages : [])) {
+    const u = normHttpsImg(im);
+    if (u && !images.includes(u) && images.length < 6) images.push(u);
+  }
 
   const cleanSum = cleanText(summary, Math.min(1800, Math.round(charBudget * 0.55)));
   if (cleanSum) usedChars += cleanSum.length + 24;
@@ -406,11 +501,15 @@ export function compressSearchResults(rawResults, maxResults = 6, maxTokens = 24
     const url = normUrl(item && item.url);
     if (!url || seen.has(url)) continue;
     seen.add(url);
+    const img = normHttpsImg(item && item.image_url);
+    if (img && !images.includes(img) && images.length < 6) images.push(img);
     const title = cleanText(item.title || url, 160);
     const maxSnip = Math.max(80, Math.min(480, charBudget - usedChars - title.length - url.length - 24));
     if (usedChars > 0 && maxSnip < 90 && results.length > 0) break;
     const snippet = cleanText(item.snippet || "", maxSnip);
-    results.push({ title, url, snippet });
+    const entry = { title, url, snippet };
+    if (img) entry.image_url = img;
+    results.push(entry);
     usedChars += title.length + url.length + snippet.length + 20;
     if (usedChars >= charBudget && results.length >= 2) break;
   }
@@ -419,11 +518,16 @@ export function compressSearchResults(rawResults, maxResults = 6, maxTokens = 24
   if (cleanSum) parts.push("Сводка поиска:\n" + cleanSum);
   if (results.length) {
     parts.push(results.map((r, i) =>
-      `[${i + 1}] ${r.title}\nURL: ${r.url}${r.snippet ? "\n" + r.snippet : ""}`
+      `[${i + 1}] ${r.title}\nURL: ${r.url}${r.image_url ? "\nImage: " + r.image_url : ""}${r.snippet ? "\n" + r.snippet : ""}`
     ).join("\n\n"));
+  }
+  if (images.length) {
+    parts.push("Проверенные фото из поиска:\n" + images.slice(0, 4).join("\n"));
   }
   return {
     results,
+    images,
+    summary: cleanSum,
     context_text: parts.join("\n\n")
   };
 }
@@ -499,7 +603,8 @@ export async function runWebSearchGateway({ query, keys = {}, mode = "auto", pro
       const res = await fn(q, key, lim, target.model, { appUrl });
       const rawArr = Array.isArray(res) ? res : ((res && res.results) || []);
       const sum = (res && !Array.isArray(res) && res.summary) ? res.summary : "";
-      const compressed = compressSearchResults(rawArr, lim, maxTokens, sum);
+      const imgs = (res && !Array.isArray(res) && Array.isArray(res.images)) ? res.images : [];
+      const compressed = compressSearchResults(rawArr, lim, maxTokens, sum, imgs);
       if (!compressed.results.length && !compressed.context_text) {
         throw new Error("Empty search results");
       }
@@ -509,6 +614,8 @@ export async function runWebSearchGateway({ query, keys = {}, mode = "auto", pro
         model: target.model || target.provider,
         query: q,
         results: compressed.results,
+        images: compressed.images,
+        raw_summary: compressed.summary,
         context_text: compressed.context_text,
         tried: order.slice(0, i + 1).map(x => x.model ? (x.provider + ":" + x.model) : x.provider)
       };

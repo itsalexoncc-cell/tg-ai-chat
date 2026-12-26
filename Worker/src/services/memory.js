@@ -640,7 +640,12 @@ async function callFastSystemLlm(env, userId, managed, isAdmin, sysMsg, userMsg,
     ]);
     const tier = isAdmin ? "infinity" : normTierId(credits && credits.tier, "basic");
     let picked = pickModelForSlot(env, cfg, models, "decisions", tier);
-    if (!picked || picked.error || !picked.model) {
+    const pickedEntry = picked && picked.model ? (models || []).find(m => m.id === picked.model) : null;
+    const isNativeDec = !!(
+      (pickedEntry && pickedEntry.type === "decision" && picked.model !== "openrouter/auto") ||
+      (picked && Array.isArray(picked.meta && picked.meta.output_modalities) && picked.meta.output_modalities.includes("decisions"))
+    );
+    if (!picked || picked.error || !picked.model || isNativeDec) {
       picked = pickModelForSlot(env, cfg, models, "simple_chat", tier);
     }
     if (!picked || picked.error || !picked.model) return "";

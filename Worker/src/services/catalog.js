@@ -4,7 +4,7 @@ import { logErr } from "../core/http.js";
 export const COEFF_CFG_KEY = "coefficients_config";
 export const VOICE_CFG_KEY = "voice_billing";
 export const CATALOG_SYNC_KEY = "catalog_sync_meta";
-const CATALOG_SEED_FLAG = "catalog_seeded_v3";
+const CATALOG_SEED_FLAG = "catalog_seeded_v4";
 const DAILY_SYNC_MS = 24 * 60 * 60 * 1000;
 
 export const DEFAULT_FISH_VOICE = "6d23d3209d6849e0b24ddae6f734afe9";
@@ -93,7 +93,12 @@ export const SEED_MODELS = [
   { id: "gemini-2.5-pro", provider: "gemini", type: "text", name: "Gemini 2.5 Pro (Direct)", price_input: 1.25, price_output: 10.0, price_unit: "1m_tokens", is_free: 0 },
   { id: "llama-3.3-70b-versatile", provider: "groq", type: "text", name: "Llama 3.3 70B Versatile (Groq)", price_input: 0.59, price_output: 0.79, price_unit: "1m_tokens", is_free: 0 },
 
-  // ---- Decisions ----
+  // ---- Decisions (OpenRouter Decisions API /api/v1/decisions + роутер) ----
+  { id: "cloudflare/clef-flash", provider: "openrouter", type: "decision", name: "Cloudflare Clef Flash (Decisions)", price_input: 0.04, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { output_modalities: ["decisions"], note: "Быстрая маршрутизация Decisions API" } },
+  { id: "inception/mercury-decide", provider: "openrouter", type: "decision", name: "Inception Mercury Decide", price_input: 0.05, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { output_modalities: ["decisions"], note: "Классификация текста Decisions API" } },
+  { id: "liquid/d1.2", provider: "openrouter", type: "decision", name: "Liquid D1.2 (Decisions)", price_input: 0.06, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { output_modalities: ["decisions"], note: "Триаж и маршрутизация Decisions API" } },
+  { id: "typesafe/jev-1.14", provider: "openrouter", type: "decision", name: "TypeSafe Jev 1.14 (Decisions)", price_input: 0.08, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { output_modalities: ["decisions"], note: "Точная System One модель Decisions API" } },
+  { id: "antdigital/lingdt-decision-fast-1.0:free", provider: "openrouter", type: "decision", name: "LingDT Decision Fast 1.0 (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1, meta: { output_modalities: ["decisions"], note: "Бесплатная модель Decisions API" } },
   { id: "openrouter/auto", provider: "openrouter", type: "decision", name: "OpenRouter Auto Router", price_input: -1, price_output: -1, price_unit: "1m_tokens", is_free: 0, meta: { dynamic_price: true, note: "Динамическая цена OpenRouter" } },
 
   // ---- STT (распознавание речи) ----

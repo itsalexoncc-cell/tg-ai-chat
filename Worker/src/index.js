@@ -66,7 +66,7 @@ export default {
     if (url.pathname === "/files/send") return handleFiles(request, env);
 
     if (url.pathname === "/route/decide" || url.pathname === "/search/web" || url.pathname === "/byok/search" || url.pathname === "/byok/voice/stt" || url.pathname === "/byok/voice/tts" || url.pathname === "/images/generate") {
-      return handleRouting(request, env, url);
+      return handleRouting(request, env, url, ctx);
     }
 
     if (url.pathname === "/admin/coefficients" || url.pathname === "/admin/catalog" || url.pathname.startsWith("/admin/catalog/")) {
