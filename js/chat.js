@@ -541,7 +541,7 @@ function finishGen(g){
   if(cur!==chat)return;
   renderTop();
   updateComposer();
-  if(removed||hasFiles)renderMsgs();
+  if(removed||hasFiles||(g.opts&&g.opts.voice))renderMsgs();
   else{
     const last=box.querySelector('.m.a[data-i="'+(chat.messages.length-1)+'"]');
     if(last&&!last.querySelector('.act'))last.insertAdjacentHTML('beforeend',sourcesHtml(msg)+actHtml(msg,true));
@@ -1657,14 +1657,22 @@ async function generate(opts){
       created_at:Date.now()
     },extra||{}));
   };
-  G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
+  G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;
+  if(!opts.voice){renderAll();anchorSoon();}
   const signal=abort.signal;
   let base=useProxy?'':(c.base||p.base).replace(/\/+$/,'');
   let uIn=0,uOut=0,got=false,completed=false,filtered=false,W=[];
   const push=d=>{
     if(g.stopped)return;
     if(g.docGenMode){g.docBuffer+=d;return}
-    msg.content+=d;paint();if(opts.onDelta){try{opts.onDelta(d)}catch(e){}}
+    msg.content+=d;
+    if(opts.voice){
+      g.idx=msg.content.length;
+      if(opts.onDelta){try{opts.onDelta(d)}catch(e){}}
+      return;
+    }
+    paint();
+    if(opts.onDelta){try{opts.onDelta(d)}catch(e){}}
   };
   try{
     await Promise.race([configP,new Promise(r=>setTimeout(r,1500))]);
@@ -2429,8 +2437,8 @@ async function generate(opts){
     g.streamDone=true;
     if(!g.done){
       save();
-      // запрос закончился; если ответ ещё печатается — завершим, когда допечатается (кнопка «Стоп» всё это время активна)
-      if(g.idx>=msg.content.length)finishGen(g);
+      // запрос закончился; в голосе завершаем сразу (чтобы мгновенно доозвучить хвост), в тексте — когда допечатается
+      if(opts.voice||g.idx>=msg.content.length){g.idx=msg.content.length;finishGen(g);}
       else paint();
     }
   }

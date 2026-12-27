@@ -671,21 +671,41 @@
     const ticks=(V.textBuf.match(/```/g)||[]).length;
     if(ticks%2===1)return;
 
-    const minFirst=45,minNext=120,maxLen=220;
-    const minNeed=V.firstChunkSent?minNext:minFirst;
-
-    while(V.textBuf.length>=minNeed){
+    while(V.textBuf.length){
       let cut=-1;
-      const re=/[.!?…]+(?:\s+|\n|$)|\n+/g;
-      let m;
-      while((m=re.exec(V.textBuf))!==null){
-        const end=m.index+m[0].length;
-        if(end>=minNeed){cut=end;break}
-      }
-      if(cut<0&&V.textBuf.length>=maxLen){
-        const comma=V.textBuf.lastIndexOf(',',maxLen);
-        const space=V.textBuf.lastIndexOf(' ',maxLen);
-        cut=comma>=minNeed?comma+1:(space>=minNeed?space+1:maxLen);
+      if(!V.firstChunkSent){
+        // Первую фразу отправляем в TTS максимально рано, чтобы убрать паузу «Думаю…»
+        const sentRe=/[.!?…]+(?:\s+|\n|$)|\n+/g;
+        let m;
+        while((m=sentRe.exec(V.textBuf))!==null){
+          const end=m.index+m[0].length;
+          if(end>=8){cut=end;break}
+        }
+        if(cut<0&&V.textBuf.length>=24){
+          const clauseRe=/[,;:—–]+(?:\s+|$)/g;
+          while((m=clauseRe.exec(V.textBuf))!==null){
+            const end=m.index+m[0].length;
+            if(end>=20){cut=end;break}
+          }
+        }
+        if(cut<0&&V.textBuf.length>=65){
+          const space=V.textBuf.lastIndexOf(' ',65);
+          cut=space>=24?space+1:65;
+        }
+      }else{
+        const minNext=80,maxNext=180;
+        if(V.textBuf.length<minNext)break;
+        const sentRe=/[.!?…]+(?:\s+|\n|$)|\n+/g;
+        let m;
+        while((m=sentRe.exec(V.textBuf))!==null){
+          const end=m.index+m[0].length;
+          if(end>=minNext){cut=end;break}
+        }
+        if(cut<0&&V.textBuf.length>=maxNext){
+          const comma=V.textBuf.lastIndexOf(',',maxNext);
+          const space=V.textBuf.lastIndexOf(' ',maxNext);
+          cut=comma>=minNext?comma+1:(space>=minNext?space+1:maxNext);
+        }
       }
       if(cut<0)break;
       const piece=cleanForSpeech(V.textBuf.slice(0,cut));
@@ -1157,6 +1177,37 @@
     pushLayer(closeVoice);
     setState('idle','Включаю микрофон…');
     hap('medium');
+
+    try{
+      if(cur&&cur.model==='managed|auto'&&typeof cloudJson==='function'){
+        const vKey=(typeof isAdmin!=='undefined'&&isAdmin)?'admin':(typeof getActiveTier==='function'?getActiveTier():'basic');
+        if(!window._voiceAutoCache||window._voiceAutoCache.key!==vKey||(Date.now()-window._voiceAutoCache.ts>=180000)){
+          cloudJson('POST','/route/decide',{text:'привет',fast_voice:true}).then(dec=>{
+            if(dec&&dec.route&&dec.route.model)window._voiceAutoCache={key:vKey,ts:Date.now(),dec:dec};
+          }).catch(()=>{});
+        }
+      }else{
+        // Для вручную выбранной модели: прогреваем соединение с Worker/D1 (для прокси, STT и TTS) без списания токенов
+        if(typeof CLOUD_API==='string'&&CLOUD_API){
+          fetch(CLOUD_API+'/health',{method:'GET',cache:'no-store'}).catch(()=>{});
+        }
+        // Для прямой BYOK-модели заранее открываем DNS+TLS (preconnect) к хосту провайдера
+        const mPid=pm[0];
+        if(mPid&&mPid!=='managed'&&!(typeof isAdminServerProv==='function'&&isAdminServerProv(mPid))){
+          const mp=typeof provOf==='function'?provOf(mPid):null;
+          const mc=S.providers&&S.providers[mPid];
+          const rawBase=(mc&&mc.base)||(mp&&mp.base)||'';
+          if(/^https:\/\//i.test(rawBase)){
+            const origin=new URL(rawBase).origin;
+            if(!document.head.querySelector('link[rel="preconnect"][href="'+origin+'"]')){
+              const l=document.createElement('link');
+              l.rel='preconnect';l.href=origin;l.crossOrigin='anonymous';
+              document.head.appendChild(l);
+            }
+          }
+        }
+      }
+    }catch(e){}
 
     try{
       await initAudioGraph();
