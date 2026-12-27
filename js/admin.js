@@ -76,7 +76,7 @@ function upHist(){
     const name=(s.title||s.preview||(s.media?'Медиа-сообщение':'Без заголовка')).replace(/\s+/g,' ').slice(0,60);
     const d=new Date(s.created_at).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
     const act=(s.status==='sending'&&!UP.running)?'<div class="btns"><button class="btn pri sm" data-u="resume" data-id="'+esc(s.id)+'">Продолжить</button><button class="btn dan sm" data-u="cancel" data-id="'+esc(s.id)+'">Отменить</button></div>':'';
-    const del=s.status!=='sending'?'<button class="btn dan sm" data-u="bdel" data-id="'+esc(s.id)+'" aria-label="Удалить из истории" style="flex:none;padding:0;width:32px;height:32px;display:grid;place-items:center">'+ic('trash',16)+'</button>':'';
+    const del=s.status!=='sending'?'<button class="btn dan sm" data-u="bdel" data-id="'+esc(s.id)+'" aria-label="Удалить из истории" style="flex:none;padding:0;width:32px;height:32px;display:grid;place-items:center">'+ic('minus',16)+'</button>':'';
     return '<div class="uc"><div class="uh"><b>'+esc(name)+'</b>'+del+'</div><div class="ul sub">'+d+' · '+(lbl[s.status]||s.status)+(s.media?' · вложений: '+s.media:'')+'</div><div class="ul">'+statLine(s)+'</div>'+act+'</div>';
   }).join('');
 }
@@ -533,7 +533,7 @@ function fbEntryCard(e,now){
   const reqIds=e.reqs.map(r=>String(r.id)).join(',');
   const codeIds=e.codes.map(c=>c.code).join(',');
   const firstReqId=e.reqs[0]?String(e.reqs[0].id):'';
-  const delBtn='<button class="btn dan sm rc-del" data-fba="delentry" data-reqids="'+esc(reqIds)+'" data-codes="'+esc(codeIds)+'" aria-label="Удалить">'+ic('trash',15)+'</button>';
+  const delBtn='<button class="btn dan sm rc-del" data-fba="delentry" data-reqids="'+esc(reqIds)+'" data-codes="'+esc(codeIds)+'" aria-label="Удалить">'+ic('minus',15)+'</button>';
   const hasActs=live||!!e.user_id||e.unread;
   let actsHtml='';
   if(live){
@@ -552,7 +552,7 @@ function fbEntryCard(e,now){
   const pCr=primary?Math.max(0,Number(primary.initial_credits)||0):0;
   const codeBar=primary
     ?'<div class="rc-codebar"><b>'+esc(primary.code)+'</b><small>'+esc(primary.provider)+(pCr?' · '+fmt(pCr)+' Cr':'')+' · '+primary.uses+'/'+primary.max_uses+'</small>'+
-      (!hasActs?'<button class="btn dan sm rc-tr" data-fba="delentry" data-reqids="'+esc(reqIds)+'" data-codes="'+esc(codeIds)+'" aria-label="Удалить">'+ic('trash',14)+'</button>':'')+'</div>'
+      (!hasActs?'<button class="btn dan sm rc-tr" data-fba="delentry" data-reqids="'+esc(reqIds)+'" data-codes="'+esc(codeIds)+'" aria-label="Удалить">'+ic('minus',14)+'</button>':'')+'</div>'
     :'';
   const extrasHtml=extras.map(c=>
     '<div class="rc-old"><span><b>'+esc(c.code)+'</b> · '+esc(c.provider)+' · '+codeStatusLbl(c,now)+'</span>'+
@@ -642,7 +642,7 @@ function fbRender(){
         '<div class="btns">'+
           (isNew?'<button class="btn sm" data-fba="read" data-id="'+esc(x.id)+'">Прочитано</button>':'')+
           '<button class="btn sm" data-fba="copy" data-id="'+esc(x.id)+'">Копировать</button>'+
-          '<button class="btn dan sm" data-fba="del" data-id="'+esc(x.id)+'" aria-label="Удалить обращение" style="margin-left:auto;padding:0;width:32px;height:32px;display:grid;place-items:center">'+ic('trash',16)+'</button>'+
+          '<button class="btn dan sm" data-fba="del" data-id="'+esc(x.id)+'" aria-label="Удалить обращение" style="margin-left:auto;padding:0;width:32px;height:32px;display:grid;place-items:center">'+ic('minus',16)+'</button>'+
         '</div></div>';
     }).join(''),fadeMode);
   }

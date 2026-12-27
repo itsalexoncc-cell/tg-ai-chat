@@ -10,7 +10,7 @@ function renderFinTabs(){
   if(!el.firstChild)el.innerHTML=tabs.map(t=>'<button class="fin-tab" data-fin="tab" data-t="'+t[0]+'">'+t[1]+'</button>').join('');
   el.querySelectorAll('.fin-tab').forEach(b=>b.classList.toggle('on',b.dataset.t===FIN.tab));
 }
-const FIN_SWIPE={w:96,el:null,card:null,pid:null,sx:0,sy:0,base:0,tx:0,drag:false,locked:false,lastDragAt:0};
+const FIN_SWIPE={w:58,el:null,card:null,pid:null,sx:0,sy:0,base:0,tx:0,drag:false,locked:false,lastDragAt:0};
 function finSwipeCloseAll(except){
   document.querySelectorAll('#fbBalPane .fin-u-swipe.sw-open').forEach(el=>{
     if(el===except)return;
@@ -40,7 +40,7 @@ function renderFinUsers(forceFade){
         const sub=[u.username?'@'+String(u.username).replace(/^@/,''):'','ID '+u.user_id,u.has_managed?'системный API':'свой API'].filter(Boolean).join(' · ');
         return '<div class="fin-u-swipe" data-uid="'+esc(u.user_id)+'">'+
           '<div class="fin-u-back">'+
-            '<button type="button" class="fin-u-delact" data-fin="udel" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" aria-label="Удалить пользователя">'+ic('trash',16)+'<span>Удалить</span></button>'+
+            '<button type="button" class="fin-u-delact" data-fin="udel" data-uid="'+esc(u.user_id)+'" data-nm="'+esc(nm)+'" aria-label="Удалить пользователя">'+ic('minus',20)+'</button>'+
           '</div>'+
           '<div class="fin-u">'+
             '<div class="fin-u-top">'+
@@ -1465,7 +1465,7 @@ function closeUserAdminPage(){
   });
 
   // Свайп влево для удаления записей и целых блоков в истории операций
-  const TX_SW={el:null,fg:null,w:88,pid:null,sx:0,sy:0,base:0,tx:0,drag:false,locked:false};
+  const TX_SW={el:null,fg:null,w:54,pid:null,sx:0,sy:0,base:0,tx:0,drag:false,locked:false};
   const txCloseAll=except=>{
     page.querySelectorAll('.tx-swipe.sw-open').forEach(el=>{
       if(el===except)return;
@@ -1484,7 +1484,7 @@ function closeUserAdminPage(){
     const sw=e.target.closest('.tx-swipe');
     if(!sw){txCloseAll();return}
     const fg=sw.querySelector(':scope > .tx, :scope > .tx-grp');if(!fg)return;
-    TX_SW.el=sw;TX_SW.fg=fg;TX_SW.w=88;
+    TX_SW.el=sw;TX_SW.fg=fg;TX_SW.w=54;
     TX_SW.pid=e.pointerId;TX_SW.sx=e.clientX;TX_SW.sy=e.clientY;
     TX_SW.base=sw.classList.contains('sw-open')?-TX_SW.w:0;
     TX_SW.tx=TX_SW.base;TX_SW.drag=false;TX_SW.locked=false;

@@ -541,7 +541,7 @@ function pvBodyHtml(p){
     '<div class="lf"><label>Лимит</label><input inputmode="numeric" data-f="limit" value="'+(c.limit||'')+'" placeholder="0"></div></div>'+
     '<label>Base URL'+(p.custom?' (обязательно)':' (необязательно)')+'</label><input data-f="base" autocapitalize="off" spellcheck="false" placeholder="'+esc(p.base||'https://example.com/v1')+'" value="'+esc(c.base)+'">'+
     modelsHtml(p)+
-    '<div class="btns">'+(p.balance?'<button class="btn sm" data-act="bal">Проверить баланс</button>':'')+'<button class="btn ghost sm" data-act="resetu">Сбросить счётчик</button><button class="btn dan sm" data-act="clearkey" aria-label="Очистить поля ключа" style="margin-left:auto;padding:0;width:36px;height:36px;display:grid;place-items:center">'+ic('trash',18)+'</button></div></div>';
+    '<div class="btns">'+(p.balance?'<button class="btn sm" data-act="bal">Проверить баланс</button>':'')+'<button class="btn ghost sm" data-act="resetu">Сбросить счётчик</button><button class="btn dan sm" data-act="clearkey" aria-label="Очистить поля ключа" style="margin-left:auto;padding:0;width:36px;height:36px;display:grid;place-items:center">'+ic('minus',18)+'</button></div></div>';
 }
 function syncSearchCardHead(pv){
   if(!pv)return;
@@ -978,7 +978,7 @@ function renderTxList(list,opts){
     if(!adminDel||!txId)return inner;
     return '<div class="tx-swipe" data-txid="'+esc(txId)+'">'+
       '<div class="tx-back">'+
-        '<button type="button" class="tx-delact" data-ua="deltx" data-txid="'+esc(txId)+'" aria-label="Удалить запись">'+ic('trash',15)+'<span>Удалить</span></button>'+
+        '<button type="button" class="tx-delact" data-ua="deltx" data-txid="'+esc(txId)+'" aria-label="Удалить запись">'+ic('minus',18)+'</button>'+
       '</div>'+
       inner+
     '</div>';
@@ -988,7 +988,7 @@ function renderTxList(list,opts){
     const joined=ids.join(',');
     return '<div class="tx-swipe grp" data-txids="'+esc(joined)+'">'+
       '<div class="tx-back">'+
-        '<button type="button" class="tx-delact" data-ua="deltxgrp" data-txids="'+esc(joined)+'" data-nm="'+esc(name)+'" aria-label="Удалить блок операций">'+ic('trash',15)+'<span>Удалить</span></button>'+
+        '<button type="button" class="tx-delact" data-ua="deltxgrp" data-txids="'+esc(joined)+'" data-nm="'+esc(name)+'" aria-label="Удалить блок операций">'+ic('minus',18)+'</button>'+
       '</div>'+
       inner+
     '</div>';
@@ -1126,10 +1126,10 @@ function renderWallet(){
     '<h3>Быстрая настройка</h3><div class="gb"><label>Промокод или ссылка</label>'+
     '<input id="walCode" class="cn-promo" placeholder="Промокод" autocomplete="off" autocapitalize="off" spellcheck="false">'+
     '<div class="btns" style="flex-wrap:nowrap;align-items:center"><button class="btn pri" data-w="redeem" style="flex:1;text-align:center">Применить код</button>'+
-    (isAvail('managed')?'<button class="btn dan" data-w="resetmanaged" aria-label="Сбросить системное подключение" title="Сбросить системное подключение" style="flex:none;width:40px;height:40px;padding:0;border-radius:50%;display:grid;place-items:center">'+ic('trash',18)+'</button>':'')+
+    (isAvail('managed')?'<button class="btn dan" data-w="resetmanaged" aria-label="Сбросить системное подключение" title="Сбросить системное подключение" style="flex:none;width:40px;height:40px;padding:0;border-radius:50%;display:grid;place-items:center">'+ic('minus',18)+'</button>':'')+
     '</div>'+
     (!isAdmin?'<div class="btns" style="margin-top:8px"><button class="btn" data-w="reqcode" style="width:100%;text-align:center">Отправить заявку на код</button></div>':'')+
-    '<p class="hint" style="margin:8px 0 0">'+(isAvail('managed')?'Активно системное подключение ('+esc(provName('managed'))+'). Нажмите на корзину, чтобы сбросить его.':'Данные сохраняются в скрытое системное подключение.')+'</p></div>';
+    '<p class="hint" style="margin:8px 0 0">'+(isAvail('managed')?'Активно системное подключение ('+esc(provName('managed'))+'). Нажмите «–», чтобы сбросить его.':'Данные сохраняются в скрытое системное подключение.')+'</p></div>';
 
   el.innerHTML=
     '<div class="uc wal-hero">'+

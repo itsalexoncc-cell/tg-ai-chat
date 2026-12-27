@@ -778,6 +778,11 @@ box.addEventListener('click',e=>{
   }
 });
 
+function canShowChatTools(){
+  if(typeof isAdmin!=='undefined'&&isAdmin)return true;
+  const t=typeof getActiveTier==='function'?getActiveTier():'basic';
+  return t==='pro'||t==='ultra'||t==='infinity';
+}
 let _ctShown=false,_ctChatId=null;
 function updateComposer(){
   const has=$('#inp').value.trim().length>0||pending.length>0;
@@ -786,7 +791,9 @@ function updateComposer(){
   s.disabled=!has&&!busy;
   const bar=$('#chatTools');
   if(bar){
-    const showTools=cur.messages.length===0&&!busy;
+    const allowTools=canShowChatTools();
+    if(!allowTools&&activeTool){activeTool='';if(typeof syncWebBtn==='function')syncWebBtn();}
+    const showTools=allowTools&&cur.messages.length===0&&!busy;
     const cid=cur&&cur.id;
     const replay=showTools&&(!_ctShown||_ctChatId!==cid);
     bar.classList.toggle('hide',!showTools);
@@ -2724,6 +2731,7 @@ function walRingHtml(pct,valTxt,label,cls){
   '</span>';
 }
 function syncDrawerWal(){
+  if(typeof updateComposer==='function')updateComposer();
   const b=$('#btnDrawerWal');if(!b)return;
   const c=S.providers.managed,cr=(typeof WAL==='object'&&WAL&&WAL.data)||c.credits,show=!isAdmin&&(isAvail('managed')||(cr&&cr.enabled));
   b.hidden=!show;
@@ -2799,7 +2807,7 @@ function menuSheet(chat,anchor){
     const d=$('#dlg');
     d.innerHTML='<div class="dcard" style="padding:10px"><div class="pg" style="text-transform:none;letter-spacing:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(chat.title)+'</div>'+
       '<button class="pi" data-r="ren">'+ic('edit',18)+'<span style="flex:1;margin-left:10px">Переименовать</span></button>'+
-      '<button class="pi" data-r="del" style="color:#ff8a8a">'+ic('trash',18)+'<span style="flex:1;margin-left:10px">Удалить</span></button></div>';
+      '<button class="pi" data-r="del" style="color:#ff8a8a">'+ic('minus',18)+'<span style="flex:1;margin-left:10px">Удалить</span></button></div>';
     d.classList.add('context');
     d.classList.add('on');
     positionContextMenu(anchor);
