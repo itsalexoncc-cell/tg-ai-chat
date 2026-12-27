@@ -121,19 +121,27 @@ export async function handleTraces(request, env, url, ctx) {
       const sql =
         `SELECT trace_id, source_mode, routing_type, classifier_engine, classifier_skip_reason, ` +
         `initial_provider, initial_model, final_provider, final_model, status, total_ms, ` +
-        `query_preview, error_reason, has_fallback, event_count, created_at, updated_at ` +
+        `query_preview, error_reason, has_fallback, event_count, created_at, updated_at, ` +
+        `(SELECT e.operation FROM admin_trace_events e WHERE e.trace_id = admin_traces.trace_id AND (e.operation LIKE 'slot:%' OR e.operation LIKE 'byok_slot:%') ORDER BY e.seq ASC, e.created_at ASC LIMIT 1) AS slot_operation, ` +
+        `(SELECT e.provider FROM admin_trace_events e WHERE e.trace_id = admin_traces.trace_id AND (e.operation LIKE 'slot:%' OR e.operation LIKE 'byok_slot:%') ORDER BY e.seq ASC, e.created_at ASC LIMIT 1) AS slot_provider, ` +
+        `(SELECT e.model FROM admin_trace_events e WHERE e.trace_id = admin_traces.trace_id AND (e.operation LIKE 'slot:%' OR e.operation LIKE 'byok_slot:%') ORDER BY e.seq ASC, e.created_at ASC LIMIT 1) AS slot_model, ` +
+        `(SELECT GROUP_CONCAT(DISTINCT e.operation) FROM admin_trace_events e WHERE e.trace_id = admin_traces.trace_id AND e.operation != '' AND e.operation NOT IN ('finalize', '/route/decide', '/search/web', '/byok/search', '/images/generate', 'preflight_guardrails', 'chat_message', 'voice_turn') AND e.operation NOT LIKE 'slot:%' AND e.operation NOT LIKE 'byok_slot:%' AND e.operation NOT LIKE 'tool:%') AS aux_ops ` +
         `FROM admin_traces WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT ?`;
 
       const [listRes, provRes, modelRes, countsRes] = await Promise.all([
         env.DB.prepare(sql).bind(...binds, limit).all(),
         env.DB.prepare(
           "SELECT DISTINCT final_provider AS p FROM admin_traces WHERE admin_user_id = ? AND final_provider != '' " +
+          "UNION SELECT DISTINCT initial_provider AS p FROM admin_traces WHERE admin_user_id = ? AND initial_provider != '' " +
           "UNION SELECT DISTINCT e.provider AS p FROM admin_trace_events e " +
           "INNER JOIN admin_traces t ON t.trace_id = e.trace_id WHERE t.admin_user_id = ? AND e.provider != '' LIMIT 40"
-        ).bind(String(a.userId), String(a.userId)).all(),
+        ).bind(String(a.userId), String(a.userId), String(a.userId)).all(),
         env.DB.prepare(
-          "SELECT DISTINCT final_model AS m FROM admin_traces WHERE admin_user_id = ? AND final_model != '' ORDER BY final_model ASC LIMIT 80"
-        ).bind(String(a.userId)).all(),
+          "SELECT DISTINCT m FROM (" +
+          "SELECT initial_model AS m FROM admin_traces WHERE admin_user_id = ? AND initial_model != '' " +
+          "UNION SELECT final_model AS m FROM admin_traces WHERE admin_user_id = ? AND final_model != ''" +
+          ") ORDER BY m ASC LIMIT 80"
+        ).bind(String(a.userId), String(a.userId)).all(),
         env.DB.prepare(
           "SELECT COUNT(*) AS total, " +
           "SUM(CASE WHEN source_mode = 'managed' THEN 1 ELSE 0 END) AS managed_cnt, " +
@@ -181,7 +189,10 @@ export async function handleTraces(request, env, url, ctx) {
           env.DB.prepare(
             "SELECT trace_id, admin_user_id, source_mode, routing_type, classifier_engine, classifier_skip_reason, " +
             "initial_provider, initial_model, final_provider, final_model, status, total_ms, " +
-            "query_preview, error_reason, has_fallback, event_count, created_at, updated_at " +
+            "query_preview, error_reason, has_fallback, event_count, created_at, updated_at, " +
+            "(SELECT e.operation FROM admin_trace_events e WHERE e.trace_id = admin_traces.trace_id AND (e.operation LIKE 'slot:%' OR e.operation LIKE 'byok_slot:%') ORDER BY e.seq ASC, e.created_at ASC LIMIT 1) AS slot_operation, " +
+            "(SELECT e.provider FROM admin_trace_events e WHERE e.trace_id = admin_traces.trace_id AND (e.operation LIKE 'slot:%' OR e.operation LIKE 'byok_slot:%') ORDER BY e.seq ASC, e.created_at ASC LIMIT 1) AS slot_provider, " +
+            "(SELECT e.model FROM admin_trace_events e WHERE e.trace_id = admin_traces.trace_id AND (e.operation LIKE 'slot:%' OR e.operation LIKE 'byok_slot:%') ORDER BY e.seq ASC, e.created_at ASC LIMIT 1) AS slot_model " +
             "FROM admin_traces WHERE trace_id = ? AND admin_user_id = ?"
           ).bind(traceId, String(a.userId)).first(),
           env.DB.prepare(

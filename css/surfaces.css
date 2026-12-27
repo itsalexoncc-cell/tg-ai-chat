@@ -249,6 +249,11 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   padding:calc(max(12px,var(--sat)) + 60px) 16px max(34px,var(--sab));
   overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
 }
+#updBody{
+  display:flex;flex-direction:column;
+  padding-bottom:max(18px,calc(var(--sab) + 6px));
+}
+#updBody > *{flex:none}
 #fbPage .fb-sticky,#finPage .fin-sticky{
   position:absolute;top:0;left:0;right:0;z-index:8;
   padding:max(12px,var(--sat)) 16px 6px;
@@ -1223,7 +1228,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .fin-u-name{display:flex;align-items:center;gap:7px;min-width:0}
 .fin-u-name b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fin-u-right{flex:none;display:flex;align-items:center;gap:10px}
-.fin-u-setbtn{width:34px;height:34px;padding:0;border-radius:50%;display:grid;place-items:center;flex:none}
+.btn.sm.fin-u-setbtn,.fin-u-setbtn{width:34px;height:34px;min-width:34px;padding:0!important;border-radius:50%;display:grid;place-items:center;line-height:0;flex:none}
 
 /* Отдельная страница настроек пользователя в админке (#userAdminPage) */
 #app #userAdminPage{
@@ -1309,7 +1314,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 #uaTxBox .tx-gd{gap:0;padding:2px 12px 8px}
 #uaTxBox .tx-sub{padding:8px 2px}
 #uaTxBox .tx-sub + .tx-sub{border-top:1px dashed var(--line)}
-.upd-logs-link{display:block;width:auto;margin:20px auto 6px;padding:8px 16px;background:transparent!important;border:0!important;box-shadow:none!important;color:var(--muted);font-size:13.5px;font-weight:500;text-align:center;transition:opacity .15s ease}
+.upd-logs-link{display:block;width:auto;margin:auto auto 0;padding:18px 20px 6px;background:transparent!important;border:0!important;box-shadow:none!important;color:var(--muted);font-size:13.5px;font-weight:500;text-align:center;transition:opacity .15s ease}
 .upd-logs-link:active{opacity:.55}
 @media (prefers-reduced-motion:reduce){
   .fin-u-swipe .fin-u,.tx-swipe > .tx,.tx-swipe > .tx-grp{transition:none}

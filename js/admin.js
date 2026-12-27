@@ -2765,11 +2765,23 @@ function renderTraceCard(it){
   const stTxt=st==='ok'&&it.has_fallback?'Успешно · Fallback':(TR_STATUS_LABELS[st]||st);
   const rtLbl=TR_ROUTING_LABELS[it.routing_type]||it.routing_type||'—';
   const engLbl=TR_ENGINE_LABELS[it.classifier_engine]||it.classifier_engine||'—';
-  const provMdl=[it.final_provider||it.initial_provider||'—',it.final_model||it.initial_model||'—'].join(' · ');
-  const switched=(it.initial_model&&it.final_model&&it.initial_model!==it.final_model)
-    ?('Переключено: '+it.initial_model+' → '+it.final_model)
+  const slotOp=String(it.slot_operation||'').trim();
+  const isAuxFinal=it.final_model==='open-meteo'||it.final_provider==='open-meteo';
+  const primProv=it.slot_provider||it.initial_provider||(!isAuxFinal?it.final_provider:'')||it.final_provider||'—';
+  const primModel=it.slot_model||it.initial_model||(!isAuxFinal?it.final_model:'')||it.final_model||'—';
+  const provMdl=[primProv,primModel].join(' · ');
+  const cmpInit=it.slot_model||it.initial_model||'';
+  const switched=(cmpInit&&it.final_model&&!isAuxFinal&&cmpInit!==it.final_model)
+    ?('Переключено: '+cmpInit+' → '+it.final_model)
     :'';
-  return '<button type="button" class="tr-card" data-tr="open" data-id="'+esc(it.trace_id)+'">'+
+  const auxList=String(it.aux_ops||'').split(',').map(s=>s.trim()).filter(Boolean);
+  const auxHtml=auxList.length
+    ?('<details class="tr-ops-drop" onclick="event.stopPropagation()">'+
+        '<summary>Доп. операции ('+auxList.length+')</summary>'+
+        '<div class="tr-ops-list">'+auxList.map(op=>'<span class="tr-op-chip">'+esc(op)+'</span>').join('')+'</div>'+
+      '</details>')
+    :'';
+  return '<div role="button" tabindex="0" class="tr-card" data-tr="open" data-id="'+esc(it.trace_id)+'">'+
     '<div class="tr-top">'+
       '<div class="tr-badges">'+
         '<span class="tr-mode '+(isByok?'byok':'mg')+'">'+(isByok?'BYOK':'Managed')+'</span>'+
@@ -2777,6 +2789,7 @@ function renderTraceCard(it){
       '</div>'+
       '<span class="tr-time">'+esc(fmtTraceTime(it.created_at))+' · '+esc(fmtTraceMs(it.total_ms))+'</span>'+
     '</div>'+
+    (slotOp?'<div class="tr-slot-tag">'+esc(slotOp)+'</div>':'')+
     '<div class="tr-mdl">'+esc(provMdl)+'</div>'+
     (it.query_preview?'<div class="tr-q">'+esc(it.query_preview)+'</div>':'')+
     '<div class="tr-meta">'+
@@ -2787,8 +2800,9 @@ function renderTraceCard(it){
     (switched?'<div class="tr-note warn">'+esc(switched)+'</div>':'')+
     (it.classifier_skip_reason&&it.classifier_engine==='skipped'?'<div class="tr-note">'+esc(it.classifier_skip_reason)+'</div>':'')+
     (it.error_reason?'<div class="tr-note err">'+esc(it.error_reason)+'</div>':'')+
+    auxHtml+
     '<div class="tr-id"><code>'+esc(it.trace_id)+'</code></div>'+
-  '</button>';
+  '</div>';
 }
 
 function renderTraceListHtml(){
@@ -2938,7 +2952,7 @@ async function openTraceDetailModal(traceId){
             '<span class="tr-st '+evCls+'">'+esc(TR_STATUS_LABELS[evSt]||evSt)+'</span>'+
           '</div>'+
           '<div class="tr-step-sub">'+
-            (ev.operation?'<span>Операция: <code>'+esc(ev.operation)+'</code></span>':'')+
+            (ev.operation&&ev.operation!=='finalize'?'<span>Операция: <code>'+esc(ev.operation)+'</code></span>':'')+
             (pm?'<span>'+esc(pm)+'</span>':'')+
             (ev.duration_ms?'<span>'+esc(fmtTraceMs(ev.duration_ms))+'</span>':'')+
             '<span>'+esc(new Date(ev.created_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}))+'</span>'+
@@ -2948,6 +2962,13 @@ async function openTraceDetailModal(traceId){
         '</div>'+
       '</div>';
     }).join(''):'<div class="hint">События для этого запроса не найдены.</div>';
+
+    const slotOp=String(t.slot_operation||'').trim();
+    const isAuxFinal=t.final_model==='open-meteo'||t.final_provider==='open-meteo';
+    const primProv=t.slot_provider||t.initial_provider||(!isAuxFinal?t.final_provider:'')||t.final_provider||'';
+    const primModel=t.slot_model||t.initial_model||(!isAuxFinal?t.final_model:'')||t.final_model||'';
+    const finProv=isAuxFinal?primProv:(t.final_provider||primProv);
+    const finModel=isAuxFinal?primModel:(t.final_model||primModel);
 
     host.innerHTML=
       '<div class="tr-sum">'+
@@ -2963,8 +2984,8 @@ async function openTraceDetailModal(traceId){
         '<div class="tr-kv">'+
           '<div><small>Тип маршрутизации</small><b>'+esc(TR_ROUTING_LABELS[t.routing_type]||t.routing_type||'—')+'</b></div>'+
           '<div><small>Классификатор</small><b>'+esc(TR_ENGINE_LABELS[t.classifier_engine]||t.classifier_engine||'—')+'</b></div>'+
-          '<div><small>Начальная модель</small><b>'+esc([t.initial_provider,t.initial_model].filter(Boolean).join(' · ')||'—')+'</b></div>'+
-          '<div><small>Итоговая модель</small><b>'+esc([t.final_provider,t.final_model].filter(Boolean).join(' · ')||'—')+'</b></div>'+
+          '<div><small>'+(slotOp?'Операция ('+esc(slotOp)+')':'Модель слота')+'</small><b>'+esc([primProv,primModel].filter(Boolean).join(' · ')||'—')+'</b></div>'+
+          '<div><small>Итоговая модель</small><b>'+esc([finProv,finModel].filter(Boolean).join(' · ')||'—')+'</b></div>'+
         '</div>'+
         (t.classifier_skip_reason?'<div class="tr-note">'+esc(t.classifier_skip_reason)+'</div>':'')+
         (t.error_reason?'<div class="tr-note err">Причина ошибки: '+esc(t.error_reason)+'</div>':'')+
@@ -2981,6 +3002,7 @@ async function openTraceDetailModal(traceId){
 const _trBody=$('#traceBody');
 if(_trBody){
   _trBody.addEventListener('click',e=>{
+    if(e.target.closest('.tr-ops-drop'))return;
     const b=e.target.closest('[data-tr]');if(!b)return;
     const act=b.dataset.tr;
     if(act==='src'){
@@ -2991,6 +3013,12 @@ if(_trBody){
     if(act==='open'){
       hap();openTraceDetailModal(b.dataset.id||'');
     }
+  });
+  _trBody.addEventListener('keydown',e=>{
+    if(e.key!=='Enter'&&e.key!==' ')return;
+    if(e.target.closest('.tr-ops-drop'))return;
+    const b=e.target.closest('.tr-card[data-tr="open"]');if(!b)return;
+    e.preventDefault();hap();openTraceDetailModal(b.dataset.id||'');
   });
   _trBody.addEventListener('input',e=>{
     if(e.target.id==='trSearchInp'){

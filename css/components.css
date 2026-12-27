@@ -1031,6 +1031,16 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .tr-q{font-size:13px;color:var(--muted);line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .tr-q.full{display:block;-webkit-line-clamp:unset;margin-top:6px;padding:8px 10px;border-radius:12px;background:rgba(127,127,140,.1);color:var(--text)}
 .tr-meta{display:flex;flex-wrap:wrap;gap:6px 10px;font-size:11.5px;color:var(--muted)}
+.tr-slot-tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;font-weight:600;background:rgba(124,138,255,.14);color:var(--accent);width:fit-content;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:root[data-theme="light"] .tr-slot-tag{background:rgba(79,70,229,.1);color:#4338ca}
+.tr-ops-drop{margin-top:2px;border-top:1px dashed var(--line);padding-top:6px}
+.tr-ops-drop summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:500;color:var(--muted);padding:2px 0;user-select:none;-webkit-user-select:none}
+.tr-ops-drop summary::-webkit-details-marker{display:none}
+.tr-ops-drop summary::after{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:-2px 0 0 2px;transition:transform .16s ease;opacity:.75}
+.tr-ops-drop[open] summary::after{transform:rotate(-135deg);margin-top:3px}
+.tr-ops-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.tr-op-chip{display:inline-flex;align-items:center;padding:2px 7px;border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;background:rgba(255,255,255,.06);color:var(--muted);border:1px solid var(--line)}
+:root[data-theme="light"] .tr-op-chip{background:rgba(15,23,42,.04);color:#475569}
 .tr-note{font-size:12px;line-height:1.35;padding:6px 9px;border-radius:10px;background:rgba(127,127,140,.12);color:var(--muted)}
 .tr-note.warn{background:rgba(251,191,36,.14);color:#fbbf24}
 .tr-note.err{background:rgba(255,107,107,.14);color:var(--danger)}

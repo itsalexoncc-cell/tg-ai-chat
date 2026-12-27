@@ -373,7 +373,6 @@ export async function handleRouting(request, env, url, ctx) {
               duration_ms: Date.now() - tWeather0,
               meta: { location: validated.data && validated.data.location }
             });
-            trace.setSummary({ final_provider: "open-meteo", final_model: "open-meteo" });
             await trace.flush(ctx);
           }
           return response({
@@ -562,7 +561,6 @@ export async function handleRouting(request, env, url, ctx) {
               duration_ms: Date.now() - tWeather0,
               meta: { location: validated.data && validated.data.location }
             });
-            trace.setSummary({ final_provider: "open-meteo", final_model: "open-meteo" });
             await trace.flush(ctx);
           }
           return response({

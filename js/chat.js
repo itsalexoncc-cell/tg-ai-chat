@@ -1760,6 +1760,7 @@ async function generate(opts){
           if(decIntents.indexOf('web_search')>=0||locAutoIntents.indexOf('web_search')>=0)wantWeb=true;
         }
         g.slot=dec.slot||'';
+        if(g.traceId&&g.slot)g.traceSummary.slot_operation='slot:'+g.slot;
         if(dec.route&&dec.route.model){
           const rProv=dec.route.provider||'';
           model=dec.route.model;
@@ -1770,6 +1771,10 @@ async function generate(opts){
           g.routed=true;
           g.maxPrice=(dec.route.max_price!=null&&Number(dec.route.max_price)>0)?Number(dec.route.max_price):null;
           msg.model=(rProv||'managed')+'|'+model;
+          if(g.traceId){
+            if(!g.traceSummary.initial_provider)g.traceSummary.initial_provider=rProv||'managed';
+            if(!g.traceSummary.initial_model)g.traceSummary.initial_model=model;
+          }
         }else{
           const fb=avail().find(x=>x!=='managed|auto'&&(x.indexOf('managed|')===0||(isAdmin&&isAdminServerProv(splitM(x)[0]))));
           if(fb){
@@ -2277,8 +2282,10 @@ async function generate(opts){
       if(g.synth.llm&&useProxy){
         msg.model=g.synth.llm;
         const sm=splitM(g.synth.llm);
-        g.traceSummary.final_provider=sm[0]||'managed';
-        g.traceSummary.final_model=sm[1]||g.synth.llm;
+        if(sm[0]!=='open-meteo'&&sm[1]!=='open-meteo'){
+          g.traceSummary.final_provider=sm[0]||'managed';
+          g.traceSummary.final_model=sm[1]||g.synth.llm;
+        }
       }
       got=true;completed=true;
       setGenStatus(g,'');
@@ -2376,13 +2383,17 @@ async function generate(opts){
     if(completed&&!g.err&&g.kinds.length)capSet(pid,model,g.kinds,true);   // модель приняла файлы — запоминаем
     if(g.traceId&&!g.cancelled&&typeof sendAdminTraceEvents==='function'){
       const totalMs=Math.max(0,Date.now()-g.traceStart);
-      const finProv=g.traceSummary.final_provider||proxyProv||pid||'';
-      const finModel=g.traceSummary.final_model||model||'';
+      const rawFinProv=g.traceSummary.final_provider||proxyProv||pid||'';
+      const rawFinModel=g.traceSummary.final_model||model||'';
+      const isAuxFin=rawFinProv==='open-meteo'||rawFinModel==='open-meteo';
+      const finProv=isAuxFin?(g.traceSummary.initial_provider||proxyProv||pid||''):rawFinProv;
+      const finModel=isAuxFin?(g.traceSummary.initial_model||model||''):rawFinModel;
       const finStatus=g.stopped?'cancelled':(g.err?'error':'ok');
       const errReason=g.err?String((g.err&&(g.err.raw||g.err.message))||'Ошибка запроса').slice(0,240):(g.stopped?'Остановлено администратором':'');
+      const doneOp=g.slot?('slot:'+g.slot):(g.traceSummary.slot_operation||'');
       trEv('completed',{
         seq:900,
-        operation:'finalize',
+        operation:doneOp,
         provider:finProv,
         model:finModel,
         status:finStatus,
