@@ -439,14 +439,122 @@ export function normVoiceTurn(raw) {
   return /^[a-zA-Z0-9_-]{8,48}$/.test(s) ? s : "";
 }
 
-/* Объединяет списания одного голосового хода (STT + LLM + TTS) в одну строку credit_transactions.
+function appendTxOp(meta, entry) {
+  if (!entry || !entry.op) return;
+  const ops = Array.isArray(meta.ops) ? meta.ops.slice() : [];
+  const keyOp = String(entry.op);
+  const keyMdl = String(entry.model || "");
+  const idx = ops.findIndex(x => x && x.op === keyOp && (keyOp === "llm" || keyOp === "decisions" || String(x.model || "") === keyMdl));
+  if (idx >= 0) {
+    const cur = Object.assign({}, ops[idx]);
+    if (entry.label) cur.label = entry.label;
+    if (entry.model) cur.model = entry.model;
+    if (entry.in) cur.in = (Number(cur.in) || 0) + (Number(entry.in) || 0);
+    if (entry.out) cur.out = (Number(cur.out) || 0) + (Number(entry.out) || 0);
+    if (entry.cost != null) cur.cost = (Number(cur.cost) || 0) + (Number(entry.cost) || 0);
+    if (entry.free) cur.free = true;
+    ops[idx] = cur;
+  } else {
+    const clean = { op: keyOp, label: String(entry.label || keyOp) };
+    if (keyMdl) clean.model = keyMdl;
+    if (entry.in) clean.in = Number(entry.in) || 0;
+    if (entry.out) clean.out = Number(entry.out) || 0;
+    if (entry.cost != null && Number(entry.cost) > 0) clean.cost = Number(entry.cost);
+    if (entry.free) clean.free = true;
+    ops.push(clean);
+  }
+  meta.ops = ops;
+}
+
+function applyPartToMeta(nextMeta, part, credits, unlimited) {
+  if (unlimited) nextMeta.unlimited = true;
+  if (!part) return;
+  if (part.slot && (!nextMeta.slot || part.kind === "llm")) {
+    nextMeta.slot = String(part.slot).slice(0, 48);
+  }
+  if (part.decision_model || part.decision_engine) {
+    const dm = String(part.decision_model || part.decision_engine).slice(0, 120);
+    nextMeta.decision_model = dm;
+    appendTxOp(nextMeta, { op: "decisions", label: "Decisions", model: dm });
+  }
+  if (part.kind === "llm") {
+    nextMeta.has_llm = true;
+    nextMeta.provider = part.provider || nextMeta.provider || "";
+    nextMeta.model = part.model || nextMeta.model || "";
+    nextMeta.in = (Number(nextMeta.in) || 0) + (Number(part.in) || 0);
+    nextMeta.out = (Number(nextMeta.out) || 0) + (Number(part.out) || 0);
+    nextMeta.llm_credits = (Number(nextMeta.llm_credits) || 0) + credits;
+    if (part.free) nextMeta.free = true;
+    appendTxOp(nextMeta, {
+      op: "llm",
+      label: nextMeta.slot ? ("LLM · slot:" + nextMeta.slot) : "LLM",
+      model: part.model || "",
+      in: Number(part.in) || 0,
+      out: Number(part.out) || 0,
+      cost: credits,
+      free: !!part.free
+    });
+  } else if (part.kind === "web_search") {
+    nextMeta.search_credits = (Number(nextMeta.search_credits) || 0) + credits;
+    const isWeather = part.aux === "open-meteo" || part.provider === "open-meteo";
+    const auxName = String(part.aux || part.provider || "").slice(0, 80);
+    if (part.target_model && !nextMeta.has_llm) {
+      nextMeta.model = String(part.target_model);
+      if (part.target_provider) nextMeta.provider = String(part.target_provider);
+    } else if (!nextMeta.model) {
+      nextMeta.model = part.model || (isWeather ? "Погода (Open-Meteo)" : "Веб-поиск");
+    }
+    appendTxOp(nextMeta, {
+      op: isWeather ? "weather" : "web_search",
+      label: isWeather ? "Погода (Open-Meteo)" : "Поиск в интернете",
+      model: auxName,
+      cost: credits
+    });
+  } else if (part.kind === "image_generation") {
+    nextMeta.image_credits = (Number(nextMeta.image_credits) || 0) + credits;
+    if (!nextMeta.has_llm && !nextMeta.model) {
+      nextMeta.model = part.model || "Генерация изображения";
+      nextMeta.provider = part.provider || nextMeta.provider || "";
+    }
+    appendTxOp(nextMeta, {
+      op: "image_generation",
+      label: "Генерация изображения",
+      model: part.model || "",
+      cost: credits
+    });
+  } else if (part.kind === "stt") {
+    nextMeta.voice = true;
+    nextMeta.voice_stt = (Number(nextMeta.voice_stt) || 0) + credits;
+    nextMeta.stt_model = part.model || nextMeta.stt_model || "";
+    if (!nextMeta.has_llm && !nextMeta.model) nextMeta.model = "Голосовой ассистент";
+    appendTxOp(nextMeta, {
+      op: "stt",
+      label: "STT (голос)",
+      model: part.model || "",
+      cost: credits
+    });
+  } else if (part.kind === "tts") {
+    nextMeta.voice = true;
+    nextMeta.voice_tts = (Number(nextMeta.voice_tts) || 0) + credits;
+    nextMeta.tts_model = part.model || nextMeta.tts_model || "";
+    if (!nextMeta.has_llm && !nextMeta.model) nextMeta.model = "Голосовой ассистент";
+    appendTxOp(nextMeta, {
+      op: "tts",
+      label: "TTS (озвучка)",
+      model: part.model || "",
+      cost: credits
+    });
+  }
+}
+
+/* Объединяет списания одного хода (LLM + Decisions + поиск/погода + изображения + голос) в одну строку credit_transactions.
    Если turnId пустой — создаёт обычную отдельную запись. */
 export async function recordTurnSpendTx(env, { userId, turnId, credits, balAfter, unlimited, now, part }) {
   const tid = normVoiceTurn(turnId);
   if (!tid) {
     const meta = Object.assign({}, part || {});
     delete meta.kind;
-    if (unlimited) meta.unlimited = true;
+    applyPartToMeta(meta, part, credits, unlimited);
     await env.DB.prepare(
       "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, ?, ?, ?)"
     ).bind(crypto.randomUUID(), userId, -credits, balAfter, JSON.stringify(meta), now).run();
@@ -454,7 +562,8 @@ export async function recordTurnSpendTx(env, { userId, turnId, credits, balAfter
   }
 
   const txId = "vt:" + userId + ":" + tid;
-  const initMeta = { voice: true };
+  const initMeta = {};
+  if (part && (part.kind === "stt" || part.kind === "tts")) initMeta.voice = true;
   if (unlimited) initMeta.unlimited = true;
   await env.DB.prepare(
     "INSERT OR IGNORE INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', 0, ?, ?, ?)"
@@ -466,32 +575,15 @@ export async function recordTurnSpendTx(env, { userId, turnId, credits, balAfter
     if (row && row.meta) curMeta = JSON.parse(row.meta) || {};
   } catch {}
 
-  const nextMeta = Object.assign({}, curMeta, { voice: true });
-  if (unlimited) nextMeta.unlimited = true;
-
-  if (part && part.kind === "llm") {
-    nextMeta.has_llm = true;
-    nextMeta.provider = part.provider || nextMeta.provider || "";
-    nextMeta.model = part.model || nextMeta.model || "";
-    nextMeta.in = (Number(nextMeta.in) || 0) + (Number(part.in) || 0);
-    nextMeta.out = (Number(nextMeta.out) || 0) + (Number(part.out) || 0);
-    nextMeta.llm_credits = (Number(nextMeta.llm_credits) || 0) + credits;
-  } else if (part && part.kind === "stt") {
-    nextMeta.voice_stt = (Number(nextMeta.voice_stt) || 0) + credits;
-    nextMeta.stt_model = part.model || nextMeta.stt_model || "";
-    if (!nextMeta.has_llm && !nextMeta.model) nextMeta.model = "Голосовой ассистент";
-  } else if (part && part.kind === "tts") {
-    nextMeta.voice_tts = (Number(nextMeta.voice_tts) || 0) + credits;
-    nextMeta.tts_model = part.model || nextMeta.tts_model || "";
-    if (!nextMeta.has_llm && !nextMeta.model) nextMeta.model = "Голосовой ассистент";
-  }
+  const nextMeta = Object.assign({}, curMeta);
+  applyPartToMeta(nextMeta, part, credits, unlimited);
 
   await env.DB.prepare(
     "UPDATE credit_transactions SET amount = amount - ?, balance_after = ?, meta = ?, created_at = CASE WHEN created_at > ? THEN created_at ELSE ? END WHERE id = ?"
   ).bind(credits, balAfter, JSON.stringify(nextMeta), now, now, txId).run();
 }
 
-export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status, voiceTurn }) {
+export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status, voiceTurn, slot, decisionModel, decisionEngine }) {
   try {
     let inTok = Math.max(0, Math.round(Number(promptTokens) || 0));
     let outTok = Math.max(0, Math.round(Number(completionTokens) || 0));
@@ -556,6 +648,13 @@ export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier
       "INSERT INTO usage_logs (id, user_id, provider, model, prompt_tokens, completion_tokens, credits_charged, cost_usd, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).bind(crypto.randomUUID(), userId, String(provider || ""), String(model || ""), inTok, outTok, credits, costUsd, status || "ok", now).run();
 
+    const part = Object.assign(
+      { kind: "llm", provider, model, in: inTok, out: outTok },
+      freeMode ? { free: true } : {},
+      slot ? { slot } : {},
+      decisionModel ? { decision_model: decisionModel } : {},
+      decisionEngine ? { decision_engine: decisionEngine } : {}
+    );
     await recordTurnSpendTx(env, {
       userId,
       turnId: voiceTurn,
@@ -563,7 +662,7 @@ export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier
       balAfter,
       unlimited,
       now,
-      part: Object.assign({ kind: "llm", provider, model, in: inTok, out: outTok }, freeMode ? { free: true } : {})
+      part
     });
   } catch (e) {
     logErr("settleUsage", e);
@@ -580,13 +679,23 @@ export async function chargeFixedCredits(env, userId, managedData, amount, metaO
   }
   const cr = await getUserCredits(env, userId, managedData, false);
   const now = Date.now();
+  const mObj = Object.assign({}, metaObj || {});
+  const turnId = normVoiceTurn(mObj.turn_id || mObj.turnId || "");
+  delete mObj.turn_id;
+  delete mObj.turnId;
   if (cr.unlimited) {
     await env.DB.prepare(
       "UPDATE user_balances SET total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
     ).bind(cost, now, userId).run();
-    await env.DB.prepare(
-      "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, -1, ?, ?)"
-    ).bind(crypto.randomUUID(), userId, -cost, JSON.stringify(Object.assign({}, metaObj || {}, { unlimited: true })), now).run();
+    if (turnId) {
+      await recordTurnSpendTx(env, { userId, turnId, credits: cost, balAfter: -1, unlimited: true, now, part: mObj });
+    } else {
+      const mOut = Object.assign({}, mObj, { unlimited: true });
+      applyPartToMeta(mOut, mObj, cost, true);
+      await env.DB.prepare(
+        "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, -1, ?, ?)"
+      ).bind(crypto.randomUUID(), userId, -cost, JSON.stringify(mOut), now).run();
+    }
     return { ok: true, charged: cost, unlimited: true, balance: -1 };
   }
   if (cr.free_active || cr.available < cost) {
@@ -600,8 +709,13 @@ export async function chargeFixedCredits(env, userId, managedData, amount, metaO
   }
   const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
   const balAfter = row ? Math.max(0, Number(row.balance) || 0) : 0;
-  await env.DB.prepare(
-    "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, ?, ?, ?)"
-  ).bind(crypto.randomUUID(), userId, -cost, balAfter, JSON.stringify(metaObj || {}), now).run();
+  if (turnId) {
+    await recordTurnSpendTx(env, { userId, turnId, credits: cost, balAfter, unlimited: false, now, part: mObj });
+  } else {
+    applyPartToMeta(mObj, mObj, cost, false);
+    await env.DB.prepare(
+      "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), userId, -cost, balAfter, JSON.stringify(mObj), now).run();
+  }
   return { ok: true, charged: cost, unlimited: false, balance: balAfter };
 }

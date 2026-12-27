@@ -2952,7 +2952,7 @@ async function openTraceDetailModal(traceId){
             '<span class="tr-st '+evCls+'">'+esc(TR_STATUS_LABELS[evSt]||evSt)+'</span>'+
           '</div>'+
           '<div class="tr-step-sub">'+
-            (ev.operation&&ev.operation!=='finalize'?'<span>Операция: <code>'+esc(ev.operation)+'</code></span>':'')+
+            (ev.operation?'<span>Операция: <code>'+esc(ev.operation)+'</code></span>':'')+
             (pm?'<span>'+esc(pm)+'</span>':'')+
             (ev.duration_ms?'<span>'+esc(fmtTraceMs(ev.duration_ms))+'</span>':'')+
             '<span>'+esc(new Date(ev.created_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}))+'</span>'+

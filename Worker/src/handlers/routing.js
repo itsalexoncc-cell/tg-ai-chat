@@ -335,14 +335,39 @@ export async function handleRouting(request, env, url, ctx) {
         return response({ error: res.error, code: res.code }, res.status || 502);
       }
 
-      const primaryModel = typeof body.target_model === "string" && body.target_model.trim()
+      const reqTurnId = typeof body.turn_id === "string" ? body.turn_id.trim() : "";
+      const reqSlot = typeof body.slot === "string" ? body.slot.trim() : "";
+      const reqDecModel = typeof body.decision_model === "string" && body.decision_model.trim()
+        ? body.decision_model.trim()
+        : (decRoute.decision_model || "");
+      const reqDecEngine = typeof body.decision_engine === "string" && body.decision_engine.trim()
+        ? body.decision_engine.trim()
+        : (decRoute.engine && decRoute.engine !== "precomputed" && decRoute.engine !== "local" ? decRoute.engine : "");
+      let primaryModel = typeof body.target_model === "string" && body.target_model.trim()
         ? body.target_model.trim()
         : (typeof body.model === "string" && body.model.trim() ? body.model.trim() : "");
+      let primaryProvider = typeof body.target_provider === "string" ? body.target_provider.trim() : "";
+      let primarySlot = reqSlot;
+      if (!primaryModel) {
+        const fbSlot = pickModelForSlot(env, cfg, catModels, reqSlot || "simple_chat", tier);
+        if (fbSlot && !fbSlot.error && fbSlot.model) {
+          primaryModel = fbSlot.model;
+          primaryProvider = fbSlot.provider || primaryProvider;
+          if (!primarySlot) primarySlot = reqSlot || "simple_chat";
+        }
+      }
+      const isWeatherHit = !!(liveWeather && liveWeather.ok);
       const billed = await chargeFixedCredits(env, a.userId, managed, cost, {
         kind: "web_search",
-        provider: (liveWeather && liveWeather.ok) ? "open-meteo" : res.provider,
-        model: primaryModel || ((liveWeather && liveWeather.ok) ? "Погода (Open-Meteo)" : ("Веб-поиск (" + (res.model || res.provider) + ")")),
-        aux: (liveWeather && liveWeather.ok) ? "open-meteo" : (res.model || res.provider),
+        turn_id: reqTurnId,
+        slot: primarySlot,
+        target_model: primaryModel,
+        target_provider: primaryProvider,
+        decision_model: reqDecModel,
+        decision_engine: reqDecEngine,
+        provider: isWeatherHit ? "open-meteo" : res.provider,
+        model: primaryModel || (isWeatherHit ? "Погода (Open-Meteo)" : ("Веб-поиск (" + (res.model || res.provider) + ")")),
+        aux: isWeatherHit ? "open-meteo" : (res.model || res.provider),
         results: (res.ok && Array.isArray(res.results)) ? res.results.length : 1
       }, a.isAdmin);
       if (!billed.ok) {
@@ -373,6 +398,7 @@ export async function handleRouting(request, env, url, ctx) {
               duration_ms: Date.now() - tWeather0,
               meta: { location: validated.data && validated.data.location }
             });
+            trace.setSummary({ final_provider: "open-meteo", final_model: "open-meteo" });
             await trace.flush(ctx);
           }
           return response({
@@ -444,7 +470,10 @@ export async function handleRouting(request, env, url, ctx) {
           outChars: synth.usage.outChars,
           gotUsage: synth.usage.gotUsage,
           status: "ok",
-          voiceTurn: ""
+          voiceTurn: reqTurnId,
+          slot: primarySlot,
+          decisionModel: reqDecModel,
+          decisionEngine: reqDecEngine
         });
         if (ctx && ctx.waitUntil) ctx.waitUntil(settleP);
         else await settleP;
@@ -561,6 +590,7 @@ export async function handleRouting(request, env, url, ctx) {
               duration_ms: Date.now() - tWeather0,
               meta: { location: validated.data && validated.data.location }
             });
+            trace.setSummary({ final_provider: "open-meteo", final_model: "open-meteo" });
             await trace.flush(ctx);
           }
           return response({
@@ -1054,6 +1084,10 @@ export async function handleRouting(request, env, url, ctx) {
 
       const billed = await chargeFixedCredits(env, a.userId, managed, imgCost, {
         kind: "image_generation",
+        turn_id: typeof body.turn_id === "string" ? body.turn_id.trim() : "",
+        slot: typeof body.slot === "string" && body.slot.trim() ? body.slot.trim() : "image",
+        decision_model: typeof body.decision_model === "string" ? body.decision_model.trim() : "",
+        decision_engine: typeof body.decision_engine === "string" ? body.decision_engine.trim() : "",
         provider: usedProv,
         model: usedModel
       }, a.isAdmin);

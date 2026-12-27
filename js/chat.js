@@ -1633,6 +1633,7 @@ async function generate(opts){
     routed:false,slot:'',maxPrice:null,byokImgDirect:null,sysImgGen:false,docGenMode:false,docFormat:'',docBuffer:'',sysOverride:'',searchContext:'',
     memoryPrompt:'',pastContext:'',chatSummary:String(chat.summary||''),summaryCovered:Math.max(0,Number(chat.summaryCovered)||0),lastUserText:String(lastUserMsg.content||''),
     pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,foldSystem:false,voiceReasoningLow:false,noVoiceFast:false,
+    turnId:opts.voiceTurn||('t_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8)),decisionModel:'',decisionEngine:'',
     got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
   const trEv=(stage,extra)=>{
     if(!g.traceId)return;
@@ -1740,11 +1741,13 @@ async function generate(opts){
         if(canParallelWeb)setGenStatus(g,'searching');
         const decP=cloudJson('POST','/route/decide',forceIntent?{text:lastText,force_intent:forceIntent}:{text:lastText},g.traceId);
         const webP=canParallelWeb
-          ?cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt()},model&&model!=='auto'?{target_model:model}:{}),g.traceId).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
+          ?cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt(),turn_id:g.turnId},model&&model!=='auto'?{target_model:model}:{}),g.traceId).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
           :null;
         const dec=await decP;
         if(signal.aborted)return;
         if(dec&&dec.search_route)decSearchRoute=String(dec.search_route);
+        if(dec&&dec.decision_model)g.decisionModel=String(dec.decision_model);
+        if(dec&&dec.engine)g.decisionEngine=String(dec.engine);
         if(webP){
           const wr=await webP;
           if(signal.aborted)return;
@@ -1921,7 +1924,7 @@ async function generate(opts){
         setGenStatus(g,'searching');
         try{
           const sr=useProxy
-            ?await cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt()},decSearchRoute?{route:decSearchRoute}:{},model&&model!=='auto'?{target_model:model}:{}),g.traceId)
+            ?await cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt(),turn_id:g.turnId},decSearchRoute?{route:decSearchRoute}:{},g.slot?{slot:g.slot}:{},g.decisionModel?{decision_model:g.decisionModel}:{},g.decisionEngine?{decision_engine:g.decisionEngine}:{},model&&model!=='auto'?{target_model:model}:{}),g.traceId)
             :await cloudJson('POST','/byok/search',{query:lastText,keys:(typeof byokSearchKeys==='function'?byokSearchKeys():{}),system:sysPrompt(),llm:(p&&p.id&&model?{provider:p.id,model:model,key:String((c&&c.key)||'').trim(),base:(c&&c.base&&c.base!==p.base)?String(c.base):''}:undefined)},g.traceId);
           if(signal.aborted)return;
           applySearchRes(sr);
@@ -2052,7 +2055,7 @@ async function generate(opts){
     const runProvider=async activeWm=>{
       const think=thinkFilter(push,()=>setGenStatus(g,'thinking'));
       if(g.sysImgGen){
-        const j=await cloudJson('POST','/images/generate',{prompt:lastText.slice(0,4000)},g.traceId);
+        const j=await cloudJson('POST','/images/generate',Object.assign({prompt:lastText.slice(0,4000),turn_id:g.turnId,slot:g.slot||'image'},g.decisionModel?{decision_model:g.decisionModel}:{},g.decisionEngine?{decision_engine:g.decisionEngine}:{}),g.traceId);
         if(signal.aborted)return;
         if(j&&j.model){
           msg.model=(j.provider||'managed')+'|'+j.model;
@@ -2126,7 +2129,7 @@ async function generate(opts){
           if(p.id==='openrouter'||/openrouter\.ai/i.test(base))body.reasoning={effort:g.voiceReasoningLow?'low':'none',exclude:true};
           else if(p.id==='openai'&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning_effort='low';
         }
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed,g.maxPrice,g.traceId)
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine})
           :await fetch(base+'/chat/completions',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         noteProxySwitch(res);
@@ -2170,7 +2173,7 @@ async function generate(opts){
           :{role:m.role,content:m.text});
         const body={model:model,max_tokens:Math.max(256,+S.maxTokens||4096),messages:wh,stream:true};
         if(effSys())body.system=effSys();
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed,g.maxPrice,g.traceId):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine}):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
           headers:{'Content-Type':'application/json','x-api-key':c.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)});
         noteProxySwitch(res);
         if(!res.ok){
@@ -2203,7 +2206,7 @@ async function generate(opts){
           body.generationConfig.thinkingConfig={thinkingBudget:/pro/i.test(model)?128:0};
         }
         if(effSys())body.systemInstruction={parts:[{text:effSys()}]};
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed,g.maxPrice,g.traceId):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine}):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
           {method:'POST',signal:signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
         noteProxySwitch(res);
         if(!res.ok){
@@ -2282,10 +2285,8 @@ async function generate(opts){
       if(g.synth.llm&&useProxy){
         msg.model=g.synth.llm;
         const sm=splitM(g.synth.llm);
-        if(sm[0]!=='open-meteo'&&sm[1]!=='open-meteo'){
-          g.traceSummary.final_provider=sm[0]||'managed';
-          g.traceSummary.final_model=sm[1]||g.synth.llm;
-        }
+        g.traceSummary.final_provider=sm[0]||'managed';
+        g.traceSummary.final_model=sm[1]||g.synth.llm;
       }
       got=true;completed=true;
       setGenStatus(g,'');
@@ -2383,17 +2384,13 @@ async function generate(opts){
     if(completed&&!g.err&&g.kinds.length)capSet(pid,model,g.kinds,true);   // модель приняла файлы — запоминаем
     if(g.traceId&&!g.cancelled&&typeof sendAdminTraceEvents==='function'){
       const totalMs=Math.max(0,Date.now()-g.traceStart);
-      const rawFinProv=g.traceSummary.final_provider||proxyProv||pid||'';
-      const rawFinModel=g.traceSummary.final_model||model||'';
-      const isAuxFin=rawFinProv==='open-meteo'||rawFinModel==='open-meteo';
-      const finProv=isAuxFin?(g.traceSummary.initial_provider||proxyProv||pid||''):rawFinProv;
-      const finModel=isAuxFin?(g.traceSummary.initial_model||model||''):rawFinModel;
+      const finProv=g.traceSummary.final_provider||proxyProv||pid||'';
+      const finModel=g.traceSummary.final_model||model||'';
       const finStatus=g.stopped?'cancelled':(g.err?'error':'ok');
       const errReason=g.err?String((g.err&&(g.err.raw||g.err.message))||'Ошибка запроса').slice(0,240):(g.stopped?'Остановлено администратором':'');
-      const doneOp=g.slot?('slot:'+g.slot):(g.traceSummary.slot_operation||'');
       trEv('completed',{
         seq:900,
-        operation:doneOp,
+        operation:'finalize',
         provider:finProv,
         model:finModel,
         status:finStatus,

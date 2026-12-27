@@ -92,6 +92,9 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
   const isGenOp = op === "chat" || op === "responses" || op === "conversations";
   let model = url.searchParams.get("model") || "";
   const voiceTurn = url.searchParams.get("vturn") || "";
+  const slotName = (url.searchParams.get("slot") || "").trim().slice(0, 48);
+  const decModel = (url.searchParams.get("dec_model") || "").trim().slice(0, 120);
+  const decEngine = (url.searchParams.get("dec_engine") || "").trim().slice(0, 48);
   let target, init;
   let genParsed = null;
   let billing = { enabled: false, hold: 0, freeMode: false };
@@ -644,7 +647,8 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     const settleP = settleUsage(env, {
       userId, hold: billing.hold, unlimited: !!billing.unlimited, freeMode: !!billing.freeMode, tier: billing.tier, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
-      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok", voiceTurn
+      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok", voiceTurn,
+      slot: slotName, decisionModel: decModel, decisionEngine: decEngine
     });
     if (ctx && ctx.waitUntil) ctx.waitUntil(settleP);
     else await settleP;
@@ -676,7 +680,8 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     const p = settleUsage(env, {
       userId, hold: billing.hold, unlimited: !!billing.unlimited, freeMode: !!billing.freeMode, tier: billing.tier, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
-      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok", voiceTurn
+      reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok", voiceTurn,
+      slot: slotName, decisionModel: decModel, decisionEngine: decEngine
     });
     if (ctx && ctx.waitUntil) ctx.waitUntil(p);
   };

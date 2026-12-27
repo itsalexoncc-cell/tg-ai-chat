@@ -991,13 +991,18 @@ async function cloudJson(method,path,body,traceId){
   return j;
 }
 /* запрос к провайдеру через воркер: ключ подставляется на сервере */
-function managedFetch(op,model,body,signal,vturn,provider,routed,maxPrice,traceId){
+function managedFetch(op,model,body,signal,vturn,provider,routed,maxPrice,traceId,txMeta){
   if(!tg||!tg.initData)return Promise.reject(needTg());
   const h={'X-Telegram-Init-Data':tg.initData},hasBody=body!==undefined;
   if(hasBody)h['Content-Type']='application/json';
   if(isAdmin&&traceId)h['X-Trace-Id']=String(traceId);
   const mp=(maxPrice!==undefined&&maxPrice!==null&&Number(maxPrice)>0)?'&max_price='+encodeURIComponent(String(maxPrice)):'';
-  const q='?op='+op+(provider?'&provider='+encodeURIComponent(provider):'')+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'')+(routed?'&routed=1':'')+mp;
+  const tm=(txMeta&&typeof txMeta==='object')
+    ?((txMeta.slot?'&slot='+encodeURIComponent(String(txMeta.slot)):'')
+      +(txMeta.decModel?'&dec_model='+encodeURIComponent(String(txMeta.decModel)):'')
+      +(txMeta.decEngine?'&dec_engine='+encodeURIComponent(String(txMeta.decEngine)):''))
+    :'';
+  const q='?op='+op+(provider?'&provider='+encodeURIComponent(provider):'')+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'')+(routed?'&routed=1':'')+mp+tm;
   return fetch(CLOUD_API+'/managed/proxy'+q,
     {method:'POST',signal:signal,headers:h,body:hasBody?body:undefined});
 }

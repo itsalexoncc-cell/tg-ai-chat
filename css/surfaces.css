@@ -719,15 +719,18 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .tx-gh:active{background:rgba(127,127,127,.08)}
 .tx-chev{flex:none;color:var(--muted);display:grid;place-items:center;transition:transform .2s ease}
 .tx-grp.open .tx-chev{transform:rotate(180deg)}
-.tx-gd{border-top:1px solid var(--line);padding:6px 14px 10px;display:flex;flex-direction:column;gap:6px}
-.tx-sub{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;padding:3px 0}
-.tx-sub+.tx-sub{border-top:1px dashed var(--line);padding-top:6px}
-.tx-sl{min-width:0;flex:1;color:var(--muted)}
-.tx-sl span{display:block;color:var(--text);font-size:12.5px}
-.tx-sl small{display:block;font-size:11.5px;color:var(--muted)}
-.tx-sr{flex:none;text-align:right}
-.tx-sr b{display:block;font-size:13px;font-weight:600}
-.tx-sr small{display:block;font-size:11px;color:var(--muted)}
+.tx-gd{border-top:1px solid var(--line);padding:4px 12px 7px;display:flex;flex-direction:column;gap:0}
+.tx-sub{display:flex;flex-direction:column;gap:2px;font-size:11px;padding:4px 0;color:var(--muted)}
+.tx-sub+.tx-sub{border-top:1px dashed var(--line);padding-top:5px}
+.tx-sub-top{display:flex;align-items:center;justify-content:space-between;gap:8px;line-height:1.25}
+.tx-sub-dt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:10.5px}
+.tx-sub-sum{flex:none;display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tx-sub-sum b{font-size:11.5px;font-weight:600;color:var(--text);opacity:.82}
+.tx-sub-sum small{font-size:10px;color:var(--muted)}
+.tx-ops{display:flex;flex-direction:column;gap:1.5px;margin-top:2px;padding-left:7px;border-left:1.5px solid var(--line)}
+.tx-op{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:10.5px;line-height:1.28;color:var(--muted)}
+.tx-op>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tx-op-v{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--muted)}
 /* Финансовая админка */
 .fin-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:2px 0 8px;padding:4px 0 10px}
 .fin-tab{height:38px;padding:0 6px;border:0;border-radius:999px;font-size:13px;font-weight:600;color:var(--muted);background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:transform .14s ease,background .16s ease,color .16s ease}
@@ -1311,8 +1314,8 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .tx-delact{width:88px;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:#fff;font-size:11.5px;font-weight:600;padding:0 6px;transition:opacity .15s ease}
 .tx-delact:active{opacity:.78}
 .tx-delact:disabled{opacity:.5}
-#uaTxBox .tx-gd{gap:0;padding:2px 12px 8px}
-#uaTxBox .tx-sub{padding:8px 2px}
+#uaTxBox .tx-gd{gap:0;padding:2px 12px 6px}
+#uaTxBox .tx-sub{padding:4px 2px}
 #uaTxBox .tx-sub + .tx-sub{border-top:1px dashed var(--line)}
 .upd-logs-link{display:block;width:auto;margin:auto auto 0;padding:18px 20px 6px;background:transparent!important;border:0!important;box-shadow:none!important;color:var(--muted);font-size:13.5px;font-weight:500;text-align:center;transition:opacity .15s ease}
 .upd-logs-link:active{opacity:.55}

@@ -891,6 +891,57 @@ function toggleTxGroup(btn){
   if(det)det.hidden=!open;
   hap();
 }
+function isAuxTxModel(m){
+  const s=String(m||'').trim();
+  return !s||/^(Погода \(Open-Meteo\)|Веб-поиск|Голосовой ассистент|open-meteo)$/i.test(s);
+}
+function buildTxOpsList(it){
+  const ops=[];
+  const m=it.meta||{};
+  if(Array.isArray(m.ops)&&m.ops.length){
+    m.ops.forEach(o=>{
+      if(!o||!o.op)return;
+      const lbl=String(o.label||o.op);
+      const mdl=o.model?String(o.model).split('/').pop():'';
+      const detailParts=[];
+      if(o.in||o.out)detailParts.push(fmt(Number(o.in)||0)+'/'+fmt(Number(o.out)||0)+' ток.');
+      if(mdl&&mdl!==lbl)detailParts.push(mdl);
+      if(o.free)detailParts.push('Free');
+      const cost=(o.cost!=null&&Number(o.cost)>0)?('−'+fmtCr(o.cost)):'';
+      ops.push({t:lbl+(detailParts.length?' · '+detailParts.join(' · '):''),v:cost});
+    });
+    return ops;
+  }
+  const kind=String(m.kind||'');
+  if(kind==='web_search'){
+    const isW=m.aux==='open-meteo'||m.provider==='open-meteo'||/open-meteo|погода/i.test(String(m.model||''));
+    const src=m.aux||m.provider||'';
+    ops.push({t:(isW?'Погода (Open-Meteo)':'Поиск в интернете')+(src?' · '+src:''),v:it.amt>0?'−'+fmtCr(it.amt):''});
+    return ops;
+  }
+  if(kind==='image_generation'){
+    const im=m.model?String(m.model).split('/').pop():'';
+    ops.push({t:'Генерация изображения'+(im?' · '+im:''),v:it.amt>0?'−'+fmtCr(it.amt):''});
+    return ops;
+  }
+  if(m.decision_model){
+    ops.push({t:'Decisions · '+String(m.decision_model).split('/').pop(),v:''});
+  }
+  if(it.inTok||it.outTok){
+    const llmLbl=m.slot?('LLM · slot:'+m.slot):'LLM';
+    const llmC=Number(m.llm_credits)||((it.vCr>0)?0:it.amt);
+    ops.push({t:llmLbl+' · '+fmt(it.inTok)+'/'+fmt(it.outTok)+' ток.'+(it.free?' · Free':''),v:llmC>0?'−'+fmtCr(llmC):''});
+  }
+  if(Number(m.voice_stt)>0){
+    const sm=m.stt_model?String(m.stt_model).split('/').pop():'';
+    ops.push({t:'STT (голос)'+(sm?' · '+sm:''),v:'−'+fmtCr(m.voice_stt)});
+  }
+  if(Number(m.voice_tts)>0){
+    const tm=m.tts_model?String(m.tts_model).split('/').pop():'';
+    ops.push({t:'TTS (озвучка)'+(tm?' · '+tm:''),v:'−'+fmtCr(m.voice_tts)});
+  }
+  return ops;
+}
 function renderTxList(list,opts){
   const adminDel=!!(opts&&opts.adminDelete);
   const src=Array.isArray(list)
@@ -901,21 +952,23 @@ function renderTxList(list,opts){
   src.forEach(tx=>{
     if(tx.type==='spend'){
       let meta={};try{meta=JSON.parse(tx.meta||'{}')||{}}catch(e){}
-      const rawM=meta.initial_model||meta.target_model||meta.model||'Модель';
+      const slotM=meta.slot_model||meta.initial_model||meta.target_model||'';
+      const rawM=slotM||(!isAuxTxModel(meta.model)?meta.model:'')||meta.model||'Модель';
       const fullM=String(rawM);
       const shortM=fullM.split('/').pop()||'Модель';
       let g=groups.get(fullM);
       if(!g){
-        g={kind:'group',key:fullM,name:shortM,credits:0,inTok:0,outTok:0,count:0,ts:Number(tx.created_at)||0,items:[]};
+        g={kind:'group',key:fullM,name:shortM,slot:meta.slot||'',credits:0,inTok:0,outTok:0,count:0,ts:Number(tx.created_at)||0,items:[]};
         groups.set(fullM,g);
         rows.push(g);
       }
+      if(!g.slot&&meta.slot)g.slot=String(meta.slot);
       const amt=Math.abs(Number(tx.amount)||0);
       const inT=Number(meta.in)||0,outT=Number(meta.out)||0;
       const vCr=(Number(meta.voice_stt)||0)+(Number(meta.voice_tts)||0);
       g.credits+=amt;g.inTok+=inT;g.outTok+=outT;g.count++;
       if((Number(tx.created_at)||0)>g.ts)g.ts=Number(tx.created_at)||0;
-      g.items.push({id:tx.id,amt:amt,inTok:inT,outTok:outT,vCr:vCr,free:!!meta.free,bal:tx.balance_after,ts:tx.created_at});
+      g.items.push({id:tx.id,amt:amt,inTok:inT,outTok:outT,vCr:vCr,free:!!meta.free,bal:tx.balance_after,ts:tx.created_at,meta:meta});
     }else{
       rows.push({kind:'tx',tx:tx,ts:Number(tx.created_at)||0});
     }
@@ -943,16 +996,15 @@ function renderTxList(list,opts){
   return '<div class="tx-list">'+rows.map(r=>{
     if(r.kind==='group'){
       const totTok=r.inTok+r.outTok;
-      const sub=[r.count+' запр.',totTok?(fmt(totTok)+' ток.'):''].filter(Boolean).join(' · ');
+      const sub=[r.slot?('slot:'+r.slot):'',r.count+' запр.',totTok?(fmt(totTok)+' ток.'):''].filter(Boolean).join(' · ');
       const det=r.items.map(it=>{
-        const ioParts=[];
-        if(it.inTok||it.outTok)ioParts.push(fmt(it.inTok)+' / '+fmt(it.outTok)+' ток.');
-        if(it.vCr>0)ioParts.push('голос +'+fmtCr(it.vCr));
-        if(it.free)ioParts.push('Free');
-        const io=ioParts.join(' · ');
         const balTxt=Number(it.bal)<0?'∞':fmtCr(it.bal);
-        return '<div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+(io?'<small>'+esc(io)+'</small>':'')+'</div>'+
-          '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></div></div>';
+        const ops=buildTxOpsList(it);
+        const opsHtml=ops.length
+          ?('<div class="tx-ops">'+ops.map(o=>'<div class="tx-op"><span>'+esc(o.t)+'</span>'+(o.v?'<span class="tx-op-v">'+esc(o.v)+'</span>':'')+'</div>').join('')+'</div>')
+          :'';
+        return '<div class="tx-sub"><div class="tx-sub-top"><span class="tx-sub-dt">'+esc(fbDate(it.ts))+'</span>'+
+          '<span class="tx-sub-sum"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></span></div>'+opsHtml+'</div>';
       }).join('');
       const grpHtml='<div class="tx-grp">'+
         '<button class="tx-gh" data-txg aria-expanded="false">'+
