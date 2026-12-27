@@ -344,7 +344,6 @@ function renderSettings(){
    '<h3>Токены и баланс</h3><div id="usage"></div>'+
    '<h3>Свои API-ключи</h3><button class="manbtn" data-act="openmanual"><span>Ручная настройка API</span><span class="chev" id="manChev"></span></button>'+
    '<p class="hint">Вставьте ключ — чат, голос (STT/TTS), картинки и поиск определятся автоматически.</p>'+
-   '<div id="byokRoutingBox"></div>'+
    '<h3>Память</h3><button class="manbtn" data-act="openmem"><span>Память и контекст</span><span class="mem-btn-meta" id="memMeta">'+(typeof MEM==='object'&&MEM.loaded?(MEM.settings.auto_remember?(MEM.count+' факт.'):'Выкл.'):'')+'</span><span class="chev" id="memChev"></span></button>'+
    '<p class="hint">Сохранённые факты о вас, автозапоминание и контекст из прошлых диалогов.</p>'+
    '<button class="manbtn general-toggle'+(settingsGeneralOpen?' open':'')+'" data-act="general" aria-expanded="'+settingsGeneralOpen+'" aria-controls="generalPanel"><span>Промт и Чаты</span><span class="chev" id="generalChev">'+ic('chev',18)+'</span></button>'+
@@ -356,7 +355,6 @@ function renderSettings(){
    '<p class="hint">Отзывы, идеи и сообщения об ошибках.</p>':'')+adminHtml();
 
   renderUsage();
-  renderByokRouting();
   const ch=$('#manChev');if(ch)ch.innerHTML=ic('next',18);
   const mc=$('#memChev');if(mc)mc.innerHTML=ic('next',18);
   const fc=$('#fbChev');if(fc)fc.innerHTML=ic('next',18);
@@ -382,8 +380,9 @@ let manualFromConn=false;
 function openManual(fromConn){
   if($('#manual').classList.contains('open'))return;
   manualFromConn=fromConn===true;
-  $('#manBody').innerHTML='<div id="provs"></div>'+
+  $('#manBody').innerHTML='<div id="byokRoutingBox"></div><div id="provs"></div>'+
    '<p class="hint">Вставьте API-ключ — поддерживаемые функции (чат, STT, TTS, изображения, поиск) подключатся автоматически. Ключи шифруются и хранятся в облаке.</p>';
+  renderByokRouting();
   renderProvs();
   $('#manual').classList.add('open');pushLayer(closeManual);
   VISIBLE.forEach(p=>{if(p.balance&&(S.providers[p.id].key||isAdminServerProv(p.id)))fetchBal(p.id,true)});
