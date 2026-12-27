@@ -292,7 +292,7 @@ function renderMsgs(){
     const last=i===c.messages.length-1;
     const act=(busy&&last)?'':actHtml(m,last);
 
-    const waitHtml=(busy&&last&&G&&G.msg===m)?statusHtml(G):'<span class="dots"><i></i><i></i><i></i></span>';
+    const waitHtml=(busy&&last&&G&&G.msg===m)?statusHtml(G):'<div class="gstat"><span>Думаю</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
     return '<div class="m a" data-i="'+i+'"><div class="b">'+(hasWidget(m)?widgetHtml(m):(m.content?md(m.content):((m.files&&m.files.length)?'':waitHtml)))+'</div>'+filesHtml(m)+(busy&&last?'':sourcesHtml(m))+act+'</div>';
   }).join('')+((busy||keepSpaceChat===c)?'<div class="send-space"></div>':'');
 
@@ -314,8 +314,8 @@ function statusHtml(g){
   if(g&&g.status==='imggen')return '<div class="gstat"><span class="gstat-ic no-spin">'+ic('img',16)+'</span><span>Генерирую изображение</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='retrying')return '<div class="gstat"><span>Переподключаюсь</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='searching')return '<div class="gstat"><span class="gstat-ic">'+ic('lang',16)+'</span><span>Ищу в интернете</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
-  if(g&&g.status==='thinking')return '<div class="gstat"><span>Думает</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
-  return '<span class="dots"><i></i><i></i><i></i></span>';
+  if(g&&g.status==='thinking')return '<div class="gstat"><span>Размышляю</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
+  return '<div class="gstat"><span>Думаю</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
 }
 function setGenStatus(g,st){
   if(G!==g||g.msg.content||g.status===st)return;
@@ -1996,7 +1996,7 @@ async function generate(opts){
         onConvert:()=>setGenStatus(g,'converting')
       });
       if(signal.aborted)return false;
-      setGenStatus(g,(g.webMode&&g.webMode!=='native')?'searching':(g.docGenMode?'docgen':''));
+      setGenStatus(g,(g.sysImgGen||g.byokImgDirect)?'imggen':((g.webMode&&g.webMode!=='native')?'searching':(g.docGenMode?'docgen':'')));
       if(!isFallback){
         const lost=built.info.missing.filter(x=>x.last);
         if(lost.length){
@@ -2374,7 +2374,7 @@ async function generate(opts){
           setGenStatus(g,'retrying');
           await sleepSignal(errKind==='rate'?2000:1400,signal);
           if(signal.aborted)return;
-          setGenStatus(g,(g.webMode&&g.webMode!=='native')?'searching':'');
+          setGenStatus(g,(g.sysImgGen||g.byokImgDirect)?'imggen':((g.webMode&&g.webMode!=='native')?'searching':(g.docGenMode?'docgen':'')));
           continue;
         }
         throw e;
