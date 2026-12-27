@@ -914,7 +914,7 @@ export function buildImageCandidates(env, cfg, models, tier) {
   return { candidates: out, max_price: maxPrice };
 }
 
-export async function decideSystemRoute(env, { userId, isAdmin, text, forceIntent = "", fastVoice = false, trace = null }) {
+export async function decideSystemRoute(env, { userId, isAdmin, text, forceIntent = "", fastVoice = false, fastRoute = false, preferredAdded = null, trace = null }) {
   const tStart = Date.now();
   const managed = isAdmin ? null : await loadManaged(env, userId);
   const hasManaged = !!managed;
@@ -961,16 +961,19 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
   const forced = INTENT_TYPES.has(forceIntent) ? forceIntent : "";
 
   let decision = null;
-  if (fastVoice && !forced) {
-    decision = { task: "simple_chat", intents: [], search_route: "default", engine: "fast_voice" };
+  if ((fastVoice || fastRoute) && !forced) {
+    const loc = fastVoice ? { task: "simple_chat", intents: [], search_route: "default" } : classifyLocal(text);
+    decision = { task: loc.task || "simple_chat", intents: [], search_route: "default", engine: fastVoice ? "fast_voice" : "fast_route" };
     if (trace) {
-      const skipReason = "Облачный Decisions пропущен: быстрый голосовой режим (сразу выбран слот simple_chat)";
-      trace.setSummary({ routing_type: "voice", classifier_engine: "skipped", classifier_skip_reason: skipReason });
+      const skipReason = fastVoice
+        ? "Облачный Decisions пропущен: быстрый голосовой режим (сразу выбран слот simple_chat)"
+        : "Облачный Decisions пропущен: запрос резервного системного API после отказа добавленных моделей";
+      trace.setSummary({ routing_type: fastVoice ? "voice" : "system_auto", classifier_engine: "skipped", classifier_skip_reason: skipReason });
       trace.addEvent({
         stage: "classification_skipped",
-        operation: "fast_voice_route",
+        operation: fastVoice ? "fast_voice_route" : "fast_system_fallback",
         provider: "local",
-        model: "simple_chat",
+        model: decision.task,
         status: "skipped",
         reason: skipReason
       });
@@ -1118,15 +1121,20 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
   }
 
   if (trace && picked && picked.model) {
-    const selReason = picked.free_fallback
-      ? "Выбрана бесплатная резервная модель (free fallback)"
-      : (picked.fallback_used ? "Выбрана резервная модель слота" : "");
+    const usePref = !!(preferredAdded && preferredAdded.model && targetSlot !== "image" && !wantDocAllowed);
+    const logProv = usePref ? (preferredAdded.provider || "managed") : (picked.provider || "managed");
+    const logModel = usePref ? preferredAdded.model : picked.model;
+    const selReason = usePref
+      ? "Выбрана добавленная модель из списка чата (приоритет перед системным API)"
+      : (picked.free_fallback
+        ? "Выбрана бесплатная резервная модель (free fallback)"
+        : (picked.fallback_used ? "Выбрана резервная модель слота" : ""));
     trace.addEvent({
       stage: "model_selected",
       operation: `slot:${targetSlot}`,
-      provider: picked.provider || "managed",
-      model: picked.model,
-      status: picked.fallback_used ? "fallback" : "ok",
+      provider: logProv,
+      model: logModel,
+      status: (!usePref && picked.fallback_used) ? "fallback" : "ok",
       duration_ms: Date.now() - tStart,
       reason: selReason,
       meta: {
@@ -1134,14 +1142,14 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
         task: decision.task,
         intents: decision.intents,
         search_route: wantWebAllowed ? searchRoute : "default",
-        max_price: picked.max_price
+        max_price: usePref ? null : picked.max_price
       }
     });
     trace.setSummary({
-      initial_provider: picked.provider || "managed",
-      initial_model: picked.model,
-      final_provider: picked.provider || "managed",
-      final_model: picked.model
+      initial_provider: logProv,
+      initial_model: logModel,
+      final_provider: logProv,
+      final_model: logModel
     });
   }
 

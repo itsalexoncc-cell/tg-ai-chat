@@ -214,6 +214,11 @@ export async function handleRouting(request, env, url, ctx) {
       const text = typeof body.text === "string" ? body.text : "";
       const forceIntent = typeof body.force_intent === "string" ? body.force_intent.trim() : "";
       const fastVoice = !!body.fast_voice;
+      const fastRoute = !!body.fast_route;
+      const prefRaw = body.preferred_added && typeof body.preferred_added === "object" ? body.preferred_added : null;
+      const preferredAdded = (prefRaw && typeof prefRaw.model === "string" && prefRaw.model.trim())
+        ? { provider: String(prefRaw.provider || "").trim().slice(0, 48), model: prefRaw.model.trim().slice(0, 140) }
+        : null;
       const trace = createAdminTraceRecorder(env, a, {
         traceId: extractRequestTraceId(request, url, body),
         sourceMode: "managed",
@@ -226,10 +231,10 @@ export async function handleRouting(request, env, url, ctx) {
           stage: "route_decide_received",
           operation: "/route/decide",
           status: "ok",
-          meta: Object.assign({}, forceIntent ? { force_intent: forceIntent } : {}, fastVoice ? { fast_voice: true } : {})
+          meta: Object.assign({}, forceIntent ? { force_intent: forceIntent } : {}, fastVoice ? { fast_voice: true } : {}, fastRoute ? { fast_route: true } : {})
         });
       }
-      const res = await decideSystemRoute(env, { userId: a.userId, isAdmin: a.isAdmin, text, forceIntent, fastVoice, trace });
+      const res = await decideSystemRoute(env, { userId: a.userId, isAdmin: a.isAdmin, text, forceIntent, fastVoice, fastRoute, preferredAdded, trace });
       if (trace) await trace.flush(ctx);
       if (!res.ok) {
         return response({ error: res.error, code: res.code }, res.status || 400);

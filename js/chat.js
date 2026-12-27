@@ -1614,6 +1614,11 @@ function isTextAutoCandidate(mid){
   if(!s||s==='auto')return false;
   return !/fish-audio|whisper|transcribe|(^|[\/:-])(tts|dall-e|imagen|flux|embed|rerank|moderation|guard)|-image(-|$|:)|image-preview|decision/i.test(s);
 }
+function mightNeedCloudTools(text){
+  const s=String(text||'').trim();
+  if(!s)return false;
+  return /(погод|температур|дожд|снег|ветер|прогноз|курс|доллар|евро|рубл|юан|биткоин|крипт|акци[яийю]|котировк|новост|сегодня|вчера|завтра|сейчас|нынешн|актуальн|последн(?:ие|ий|яя|их)|свеж(?:ие|ий|ая|их)|202[5-9]|рейс|поезд|расписан|табло|матч|сч[её]т|чемпион|выбор[аы]|президент|мэр|цена|цены|сто[ия]т|купить|адрес|часы\s+работ|режим\s+работ|кафе|ресторан|аптек|магазин|отел|погугл|загугл|интернет|в\s+сети|найд[иу]|поищ|проверь|узнай|нарису|отрису|изображ|картинк|фото|арт|логотип|постер|баннер|аватар|эскиз|иллюстрац|сгенериру|документ|договор|заявлен|жалоб|претензи|доверенност|резюме|расписк|справк|приказ|отч[её]т|акт\b|pdf|docx|word|ворд|pages|файл|weather|forecast|price|rate|exchange|news|today|yesterday|latest|current|recent|flight|schedule|score|match|draw|paint|render|image|photo|picture|logo|document|contract|resume|report|search|google)/i.test(s);
+}
 function buildAutoTextCandidates(dec,slot){
   const now=Date.now();
   const cool=(window._autoFailCool instanceof Map)?window._autoFailCool:(window._autoFailCool=new Map());
@@ -1858,44 +1863,6 @@ async function generate(opts){
           trEv('classification_skipped',{seq:10,operation:'image_shortcut',provider:'local',model:explicitTool==='img'?'explicit_tool':'client_regex',status:'skipped',reason:skipR});
         }
       }else{
-        // Уровень 1: Системная маршрутизация Decisions (ТОЛЬКО подписка / админ)
-        // В голосовом чате tool-интенты отключены: кэшируем быстрый слот simple_chat и не ждём облачный Decisions API
-        const vCacheKey=(isAdmin?'admin':(typeof getActiveTier==='function'?getActiveTier():'basic'));
-        const vCached=(opts.voice&&window._voiceAutoCache&&window._voiceAutoCache.key===vCacheKey&&(Date.now()-window._voiceAutoCache.ts<180000))?window._voiceAutoCache.dec:null;
-        const forceIntent=explicitTool==='doc'||locAutoIntents.indexOf('generate_document')>=0
-          ?'generate_document'
-          :(explicitTool==='web'||locAutoIntents.indexOf('web_search')>=0?'web_search':'');
-        // Если веб-поиск уже известен заранее, запускаем /route/decide и /search/web ПАРАЛЛЕЛЬНО!
-        const canParallelWeb=forceIntent==='web_search'&&!opts.noWeb&&hasProAccess();
-        if(canParallelWeb)setGenStatus(g,'searching');
-        const decP=vCached
-          ?Promise.resolve(vCached)
-          :cloudJson('POST','/route/decide',Object.assign({text:lastText},forceIntent?{force_intent:forceIntent}:{},opts.voice?{fast_voice:true}:{}),g.traceId);
-        const webP=canParallelWeb
-          ?cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt(),turn_id:g.turnId},model&&model!=='auto'?{target_model:model}:{}),g.traceId).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
-          :null;
-        const dec=await decP;
-        if(signal.aborted)return;
-        if(opts.voice&&!vCached&&dec&&dec.route&&dec.route.model){
-          window._voiceAutoCache={key:vCacheKey,ts:Date.now(),dec:dec};
-        }
-        if(dec&&dec.search_route)decSearchRoute=String(dec.search_route);
-        if(dec&&dec.decision_model)g.decisionModel=String(dec.decision_model);
-        if(dec&&dec.engine)g.decisionEngine=String(dec.engine);
-        if(webP){
-          const wr=await webP;
-          if(signal.aborted)return;
-          webDone=true;
-          if(wr.ok)applySearchRes(wr.r);
-          else if(explicitTool==='web')toast((wr.e&&wr.e.raw)||'Не удалось выполнить поиск в сети, отвечаю без поиска');
-          setGenStatus(g,'');
-        }
-        const decIntents=Array.isArray(dec.intents)?dec.intents:[];
-        if(!explicitTool&&!opts.allowTextFallback&&!opts.voice){
-          if(decIntents.indexOf('generate_image')>=0)wantImg=true;
-          if(decIntents.indexOf('generate_document')>=0||locAutoIntents.indexOf('generate_document')>=0)wantDoc=true;
-          if(decIntents.indexOf('web_search')>=0||locAutoIntents.indexOf('web_search')>=0)wantWeb=true;
-        }
         const applyAutoCandidate=cand=>{
           if(!cand)return;
           pid=cand.pid;
@@ -1919,56 +1886,121 @@ async function generate(opts){
           }
         };
         g.applyAutoCandidate=applyAutoCandidate;
-        g.slot=dec.slot||'';
-        if(g.traceId&&g.slot)g.traceSummary.slot_operation='slot:'+g.slot;
-        // Для основного текстового запроса в режиме «Авто» (без картинки/документа/голоса):
-        // сначала пробуем добавленные модели из списка выбора в чате, при отказе — следующую, затем системные API Worker
-        if(!wantImg&&!wantDoc&&!opts.voice){
-          const chain=buildAutoTextCandidates(dec,g.slot||'simple_chat');
-          if(chain.length){
-            g.autoChain=chain;
-            g.autoIdx=0;
-            applyAutoCandidate(chain[0]);
-            if(g.traceId){
-              g.traceSummary.initial_provider=proxyProv||pid;
-              g.traceSummary.initial_model=model;
-              if(chain[0].source==='added'){
-                trEv('model_selected',{
-                  seq:52,
-                  source_mode:useProxy?'managed':'byok',
-                  operation:'auto_added_model',
-                  provider:proxyProv||pid,
-                  model:model,
-                  status:'ok',
-                  reason:'Выбрана добавленная модель из списка чата (приоритет перед системным API)',
-                  meta:{candidates:chain.length}
-                });
+
+        const preSlot=(locAuto&&locAuto.task)||'simple_chat';
+        const preChain=(!opts.voice&&!explicitTool)?buildAutoTextCandidates(null,preSlot):((!opts.voice&&explicitTool==='web')?buildAutoTextCandidates(null,preSlot):[]);
+        const preAdded=preChain.find(x=>x.source==='added')||null;
+        const canDirectAdded=!!(preAdded&&!explicitTool&&!opts.allowTextFallback&&!opts.voice&&!locAutoIntents.length&&!mightNeedCloudTools(lastText));
+
+        if(canDirectAdded){
+          // Обычный текстовый запрос + есть добавленные модели в чате: стартуем мгновенно (0 мс без ожидания Decisions и без переключения с openrouter/free)
+          g.slot=preSlot;
+          g.autoChain=preChain;
+          g.autoIdx=0;
+          g.needLazySysFallback=true;
+          applyAutoCandidate(preChain[0]);
+          if(g.traceId){
+            g.traceSummary.routing_type='system_auto';
+            g.traceSummary.classifier_engine='local';
+            g.traceSummary.slot_operation='slot:'+preSlot;
+            g.traceSummary.initial_provider=proxyProv||pid;
+            g.traceSummary.initial_model=model;
+            trEv('model_selected',{
+              seq:20,
+              source_mode:useProxy?'managed':'byok',
+              operation:'slot:'+preSlot,
+              provider:proxyProv||pid,
+              model:model,
+              status:'ok',
+              reason:'Мгновенный выбор добавленной модели из списка чата (без ожидания Decisions)',
+              meta:{slot:preSlot,task:preSlot,candidates:preChain.length}
+            });
+          }
+        }else{
+          // Уровень 1: Системная маршрутизация Decisions (ТОЛЬКО подписка / админ)
+          // В голосовом чате tool-интенты отключены: кэшируем быстрый слот simple_chat и не ждём облачный Decisions API
+          const vCacheKey=(isAdmin?'admin':(typeof getActiveTier==='function'?getActiveTier():'basic'));
+          const vCached=(opts.voice&&window._voiceAutoCache&&window._voiceAutoCache.key===vCacheKey&&(Date.now()-window._voiceAutoCache.ts<180000))?window._voiceAutoCache.dec:null;
+          const forceIntent=explicitTool==='doc'||locAutoIntents.indexOf('generate_document')>=0
+            ?'generate_document'
+            :(explicitTool==='web'||locAutoIntents.indexOf('web_search')>=0?'web_search':'');
+          // Если веб-поиск уже известен заранее, запускаем /route/decide и /search/web ПАРАЛЛЕЛЬНО!
+          const canParallelWeb=forceIntent==='web_search'&&!opts.noWeb&&hasProAccess();
+          if(canParallelWeb)setGenStatus(g,'searching');
+          const decBody=Object.assign(
+            {text:lastText},
+            forceIntent?{force_intent:forceIntent}:{},
+            opts.voice?{fast_voice:true}:{},
+            (preAdded&&!opts.voice&&forceIntent!=='generate_document')?{preferred_added:{provider:preAdded.proxyProv||preAdded.pid,model:preAdded.model}}:{}
+          );
+          const decP=vCached
+            ?Promise.resolve(vCached)
+            :cloudJson('POST','/route/decide',decBody,g.traceId);
+          const webTargetM=preAdded?preAdded.model:(model&&model!=='auto'?model:'');
+          const webP=canParallelWeb
+            ?cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt(),turn_id:g.turnId},webTargetM?{target_model:webTargetM}:{}),g.traceId).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
+            :null;
+          const dec=await decP;
+          if(signal.aborted)return;
+          if(opts.voice&&!vCached&&dec&&dec.route&&dec.route.model){
+            window._voiceAutoCache={key:vCacheKey,ts:Date.now(),dec:dec};
+          }
+          if(dec&&dec.search_route)decSearchRoute=String(dec.search_route);
+          if(dec&&dec.decision_model)g.decisionModel=String(dec.decision_model);
+          if(dec&&dec.engine)g.decisionEngine=String(dec.engine);
+          if(webP){
+            const wr=await webP;
+            if(signal.aborted)return;
+            webDone=true;
+            if(wr.ok)applySearchRes(wr.r);
+            else if(explicitTool==='web')toast((wr.e&&wr.e.raw)||'Не удалось выполнить поиск в сети, отвечаю без поиска');
+            setGenStatus(g,'');
+          }
+          const decIntents=Array.isArray(dec.intents)?dec.intents:[];
+          if(!explicitTool&&!opts.allowTextFallback&&!opts.voice){
+            if(decIntents.indexOf('generate_image')>=0)wantImg=true;
+            if(decIntents.indexOf('generate_document')>=0||locAutoIntents.indexOf('generate_document')>=0)wantDoc=true;
+            if(decIntents.indexOf('web_search')>=0||locAutoIntents.indexOf('web_search')>=0)wantWeb=true;
+          }
+          g.slot=dec.slot||'';
+          if(g.traceId&&g.slot)g.traceSummary.slot_operation='slot:'+g.slot;
+          // Для основного текстового запроса в режиме «Авто» (без картинки/документа/голоса):
+          // сначала пробуем добавленные модели из списка выбора в чате, при отказе — следующую, затем системные API Worker
+          if(!wantImg&&!wantDoc&&!opts.voice){
+            const chain=buildAutoTextCandidates(dec,g.slot||'simple_chat');
+            if(chain.length){
+              g.autoChain=chain;
+              g.autoIdx=0;
+              applyAutoCandidate(chain[0]);
+              if(g.traceId){
+                g.traceSummary.initial_provider=proxyProv||pid;
+                g.traceSummary.initial_model=model;
               }
             }
           }
-        }
-        if(!g.autoChain){
-          if(dec.route&&dec.route.model){
-            const rProv=dec.route.provider||'';
-            model=dec.route.model;
-            proxyProv=rProv;
-            if(rProv&&PROV[rProv])p=PROV[rProv];
-            caps=capsFor(rProv||'managed',model);
-            g.model=model;
-            g.routed=true;
-            g.maxPrice=(dec.route.max_price!=null&&Number(dec.route.max_price)>0)?Number(dec.route.max_price):null;
-            msg.model=(rProv||'managed')+'|'+model;
-            if(g.traceId){
-              if(!g.traceSummary.initial_provider)g.traceSummary.initial_provider=rProv||'managed';
-              if(!g.traceSummary.initial_model)g.traceSummary.initial_model=model;
-            }
-          }else{
-            const fb=avail().find(x=>x!=='managed|auto'&&(x.indexOf('managed|')===0||(isAdmin&&isAdminServerProv(splitM(x)[0]))));
-            if(fb){
-              const fpm=splitM(fb);
-              pid=fpm[0];model=fpm[1];p=provOf(pid);c=S.providers[pid];mg=pid==='managed';useProxy=mg||isAdminServerProv(pid);proxyProv=mg?'':pid;caps=capsFor(pid,model);
-              g.pid=pid;g.model=model;msg.model=fb;
-              trEv('fallback',{seq:55,operation:'client_route_fallback',provider:proxyProv||pid,model:model,status:'fallback',reason:'/route/decide не вернул модель — выбрана первая доступная системная модель'});
+          if(!g.autoChain){
+            if(dec.route&&dec.route.model){
+              const rProv=dec.route.provider||'';
+              model=dec.route.model;
+              proxyProv=rProv;
+              if(rProv&&PROV[rProv])p=PROV[rProv];
+              caps=capsFor(rProv||'managed',model);
+              g.model=model;
+              g.routed=true;
+              g.maxPrice=(dec.route.max_price!=null&&Number(dec.route.max_price)>0)?Number(dec.route.max_price):null;
+              msg.model=(rProv||'managed')+'|'+model;
+              if(g.traceId){
+                if(!g.traceSummary.initial_provider)g.traceSummary.initial_provider=rProv||'managed';
+                if(!g.traceSummary.initial_model)g.traceSummary.initial_model=model;
+              }
+            }else{
+              const fb=avail().find(x=>x!=='managed|auto'&&(x.indexOf('managed|')===0||(isAdmin&&isAdminServerProv(splitM(x)[0]))));
+              if(fb){
+                const fpm=splitM(fb);
+                pid=fpm[0];model=fpm[1];p=provOf(pid);c=S.providers[pid];mg=pid==='managed';useProxy=mg||isAdminServerProv(pid);proxyProv=mg?'':pid;caps=capsFor(pid,model);
+                g.pid=pid;g.model=model;msg.model=fb;
+                trEv('fallback',{seq:55,operation:'client_route_fallback',provider:proxyProv||pid,model:model,status:'fallback',reason:'/route/decide не вернул модель — выбрана первая доступная системная модель'});
+              }
             }
           }
         }
@@ -2477,12 +2509,12 @@ async function generate(opts){
       setGenStatus(g,'');
       paint();
     }
-    const maxGuard=Math.max(8,(g.autoChain?g.autoChain.length:0)+6);
+    const maxGuard=Math.max(12,(g.autoChain?g.autoChain.length:0)+12);
     for(let guard=0;guard<maxGuard&&!completed;guard++){
       try{
         uIn=0;uOut=0;got=false;filtered=false;
         await runWithWebFallback();
-        if(!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)&&!filtered&&(!g.transientRetried||(g.autoChain&&g.autoIdx+1<g.autoChain.length))){
+        if(!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)&&!filtered&&(!g.transientRetried||g.needLazySysFallback||(g.autoChain&&g.autoIdx+1<g.autoChain.length))){
           const er=new Error('empty');er.kind='empty';throw er;
         }
         completed=true;
@@ -2552,32 +2584,44 @@ async function generate(opts){
           }
         }
         /* 4.5) Режим «Авто»: при отказе модели переходим к следующей добавленной, а затем к системному API Worker */
-        if(g.autoChain&&g.applyAutoCandidate&&g.autoIdx+1<g.autoChain.length){
+        if(g.autoChain&&g.applyAutoCandidate){
           const blockedCloud=!!(e&&e.cloud&&(e.code==='no_credits'||e.code==='guardrail_blocked'||e.code==='pro_required'));
           if(!blockedCloud){
-            const prevCand=g.autoChain[g.autoIdx];
-            if(prevCand&&prevCand.dedupKey&&window._autoFailCool instanceof Map){
-              window._autoFailCool.set(prevCand.dedupKey,Date.now());
-            }
-            g.autoIdx+=1;
-            const nextCand=g.autoChain[g.autoIdx];
-            const prevName=prevCand?((prevCand.proxyProv||prevCand.pid)+'|'+prevCand.model):model;
-            g.applyAutoCandidate(nextCand);
-            trEv('model_switch',{
-              seq:255+guard,
-              source_mode:useProxy?'managed':'byok',
-              operation:nextCand.source==='system'?'auto_system_fallback':'auto_added_failover',
-              provider:proxyProv||pid,
-              model:model,
-              status:'fallback',
-              reason:'Отказ '+prevName+' ('+(e&&(e.status||errKind)||'err')+') → переключение на '+(nextCand.source==='system'?'системный API Worker':'следующую добавленную модель')
-            });
-            if(g.kinds.indexOf('pdf')>=0&&caps.pdf===false&&!g.pdfConverted){
-              g.pdfConverted=true;
-              if(!(await prepareWire(true,true)))return;
+            if(g.autoIdx+1>=g.autoChain.length&&g.needLazySysFallback){
+              g.needLazySysFallback=false;
+              const sysDec=await cloudJson('POST','/route/decide',{text:lastText,fast_route:true},g.traceId).catch(()=>null);
               if(signal.aborted)return;
+              if(sysDec){
+                const seenKeys=new Set(g.autoChain.map(x=>x.dedupKey));
+                const extra=buildAutoTextCandidates(sysDec,g.slot||'simple_chat').filter(x=>x.source==='system'&&!seenKeys.has(x.dedupKey));
+                if(extra.length)g.autoChain=g.autoChain.concat(extra);
+              }
             }
-            continue;
+            if(g.autoIdx+1<g.autoChain.length){
+              const prevCand=g.autoChain[g.autoIdx];
+              if(prevCand&&prevCand.dedupKey&&window._autoFailCool instanceof Map){
+                window._autoFailCool.set(prevCand.dedupKey,Date.now());
+              }
+              g.autoIdx+=1;
+              const nextCand=g.autoChain[g.autoIdx];
+              const prevName=prevCand?((prevCand.proxyProv||prevCand.pid)+'|'+prevCand.model):model;
+              g.applyAutoCandidate(nextCand);
+              trEv('model_switch',{
+                seq:255+guard,
+                source_mode:useProxy?'managed':'byok',
+                operation:nextCand.source==='system'?'auto_system_fallback':'auto_added_failover',
+                provider:proxyProv||pid,
+                model:model,
+                status:'fallback',
+                reason:'Отказ '+prevName+' ('+(e&&(e.status||errKind)||'err')+') → переключение на '+(nextCand.source==='system'?'системный API Worker':'следующую добавленную модель')
+              });
+              if(g.kinds.indexOf('pdf')>=0&&caps.pdf===false&&!g.pdfConverted){
+                g.pdfConverted=true;
+                if(!(await prepareWire(true,true)))return;
+                if(signal.aborted)return;
+              }
+              continue;
+            }
           }
         }
         /* 5) Разовый тихий повтор при временном сбое провайдера (502/503/504/529/429/empty) */
