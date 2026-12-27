@@ -1416,6 +1416,31 @@ function closeUserAdminPage(){
       }
       return;
     }
+    if(a==='deltxgrp'){
+      const ids=String(b.dataset.txids||'').split(',').filter(Boolean);
+      if(!ids.length)return;
+      const nm=b.dataset.nm||'Операции';
+      const ok=await dialog({
+        title:'Удалить блок операций?',
+        text:'Все записи ('+ids.length+') для «'+nm+'» будут удалены из истории пользователя. Текущий баланс при этом не изменится.',
+        ok:'Удалить',
+        danger:true
+      });
+      if(!ok)return;
+      b.disabled=true;
+      try{
+        await Promise.all(ids.map(id=>upApi('DELETE','/admin/finance/users/'+encodeURIComponent(uid)+'/tx/'+encodeURIComponent(id))));
+        const delSet=new Set(ids.map(String));
+        UA.tx=(UA.tx||[]).filter(x=>!delSet.has(String(x.id)));
+        renderUaTx(true);
+        if(user&&String(user.id)===uid){WAL.ts=0;loadWallet(true).catch(()=>{})}
+        hap('medium');toast('Блок удалён ('+ids.length+')');
+      }catch(err){
+        b.disabled=false;
+        showError(err,{where:'cloud',title:'Не удалось удалить блок операций',noNav:true});
+      }
+      return;
+    }
     if(a==='deltx'){
       const txId=b.dataset.txid;if(!txId)return;
       const ok=await dialog({
@@ -1439,13 +1464,13 @@ function closeUserAdminPage(){
     }
   });
 
-  // Свайп влево для удаления отдельных записей в истории операций
+  // Свайп влево для удаления записей и целых блоков в истории операций
   const TX_SW={el:null,fg:null,w:88,pid:null,sx:0,sy:0,base:0,tx:0,drag:false,locked:false};
   const txCloseAll=except=>{
     page.querySelectorAll('.tx-swipe.sw-open').forEach(el=>{
       if(el===except)return;
       el.classList.remove('sw-open');
-      const f=el.querySelector(':scope > .tx, :scope > .tx-sub');
+      const f=el.querySelector(':scope > .tx, :scope > .tx-grp');
       if(f)f.style.transform='';
     });
   };
@@ -1458,8 +1483,8 @@ function closeUserAdminPage(){
     if(e.target.closest('.tx-delact'))return;
     const sw=e.target.closest('.tx-swipe');
     if(!sw){txCloseAll();return}
-    const fg=sw.querySelector(':scope > .tx, :scope > .tx-sub');if(!fg)return;
-    TX_SW.el=sw;TX_SW.fg=fg;TX_SW.w=sw.classList.contains('sub')?64:88;
+    const fg=sw.querySelector(':scope > .tx, :scope > .tx-grp');if(!fg)return;
+    TX_SW.el=sw;TX_SW.fg=fg;TX_SW.w=88;
     TX_SW.pid=e.pointerId;TX_SW.sx=e.clientX;TX_SW.sy=e.clientY;
     TX_SW.base=sw.classList.contains('sw-open')?-TX_SW.w:0;
     TX_SW.tx=TX_SW.base;TX_SW.drag=false;TX_SW.locked=false;

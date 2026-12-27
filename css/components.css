@@ -1007,9 +1007,12 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 :root[data-theme="light"] .sw-h-open svg,:root[data-theme="light"] .sw-h-open span{color:#1f7a3a}
 
 /* ---------- История маршрутизации AI-запросов администратора (#tracePage + .tr-dlg) ---------- */
-.tr-flt-box{padding:10px 14px 14px}
+.tr-flt-box{padding:12px 14px 14px}
+.gb.tr-flt-box label.search{display:flex!important;flex-direction:row!important;align-items:center!important;flex-wrap:nowrap!important;gap:8px!important;margin:0!important;width:100%!important;height:42px!important;min-height:42px!important;padding:0 14px!important;box-sizing:border-box!important}
+.gb.tr-flt-box label.search > span{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--muted);line-height:0}
+.gb.tr-flt-box label.search input{flex:1!important;width:100%!important;min-width:0!important;height:100%!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;font-size:14.5px!important}
 .tr-selects{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
-.tr-selects select{height:36px;padding:0 10px;border-radius:12px;background:var(--deb-bg,var(--card2));border:1px solid var(--border);color:var(--text);font-size:12.5px;min-width:0;width:100%;box-sizing:border-box}
+.gb.tr-flt-box .tr-selects select,.tr-selects select{height:40px!important;padding:0 12px!important;line-height:normal!important;border:0!important;border-radius:14px!important;background:var(--deb-bg,var(--card2))!important;box-shadow:var(--deb-sh)!important;color:var(--text);font-size:13px!important;min-width:0;width:100%;box-sizing:border-box}
 .tr-list{display:flex;flex-direction:column;gap:9px;margin-bottom:8px}
 .tr-card{display:flex;flex-direction:column;gap:6px;width:100%;padding:12px 14px;border:0;border-radius:20px;background:var(--flt-bg,var(--card2));box-shadow:var(--flt-sh-sm);color:var(--text);text-align:left;transition:transform .14s ease,opacity .14s ease}
 .tr-card:active{transform:scale(.988);opacity:.88}

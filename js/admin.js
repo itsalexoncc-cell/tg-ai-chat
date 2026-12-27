@@ -2159,7 +2159,6 @@ function buildUpd(){
   $('#updBody').innerHTML=
    '<h3>Монетизация</h3><button class="manbtn" data-u="openfinpage"><span>Финансы</span><span class="chev" id="finUpdChev"></span></button>'+
    '<h3>Коэффициенты</h3><button class="manbtn" data-u="openvoicepage"><span>Коэффициенты и модели</span><span class="mright"><span class="th-acc-cur" id="vaUpdCur"></span><span class="chev" id="vaUpdChev"></span></span></button>'+
-   '<h3>Диагностика</h3><button class="manbtn" data-u="opentracepage"><span>Маршруты AI</span><span class="mright"><span class="th-acc-cur" id="trUpdCur">Только админ</span><span class="chev" id="trUpdChev"></span></span></button>'+
    '<h3>Пользователи</h3><button class="manbtn" data-u="openfbpage"><span>Пользователи</span><span class="mright"><span class="fb-badge" id="fbBadge" hidden></span><span class="chev" id="fbUpdChev"></span></span></button>'+
    '<h3>Обновления</h3><button class="manbtn" data-u="openrelpage"><span>Обновления</span><span class="chev" id="relUpdChev"></span></button>'+
    '<h3>Оформление</h3>'+
@@ -2173,11 +2172,11 @@ function buildUpd(){
        '<div class="th-acc-bar"><span class="th-acc-cnt" id="thAccCnt">Загрузка…</span><button class="btn sm" id="uThRefresh" data-u="thref" style="display:inline-flex;align-items:center;gap:6px">'+ic('refresh',14)+'<span>Обновить</span></button></div>'+
        '<div id="uThemes"></div>'+
      '</div></div>'+
-   '</div>';
+   '</div>'+
+   '<button type="button" class="upd-logs-link" data-u="opentracepage">Логи</button>';
   const fc=$('#fbUpdChev');if(fc)fc.innerHTML=ic('next',18);
   const fnc=$('#finUpdChev');if(fnc)fnc.innerHTML=ic('next',18);
   const vac=$('#vaUpdChev');if(vac)vac.innerHTML=ic('next',18);
-  const trc=$('#trUpdChev');if(trc)trc.innerHTML=ic('next',18);
   const rlc=$('#relUpdChev');if(rlc)rlc.innerHTML=ic('next',18);
   syncFbBadges();renderThemesAdmin();syncVoiceUpdBadge();
 }

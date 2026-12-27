@@ -335,10 +335,14 @@ export async function handleRouting(request, env, url, ctx) {
         return response({ error: res.error, code: res.code }, res.status || 502);
       }
 
+      const primaryModel = typeof body.target_model === "string" && body.target_model.trim()
+        ? body.target_model.trim()
+        : (typeof body.model === "string" && body.model.trim() ? body.model.trim() : "");
       const billed = await chargeFixedCredits(env, a.userId, managed, cost, {
         kind: "web_search",
         provider: (liveWeather && liveWeather.ok) ? "open-meteo" : res.provider,
-        model: (liveWeather && liveWeather.ok) ? "Погода (Open-Meteo)" : ("Веб-поиск (" + (res.model || res.provider) + ")"),
+        model: primaryModel || ((liveWeather && liveWeather.ok) ? "Погода (Open-Meteo)" : ("Веб-поиск (" + (res.model || res.provider) + ")")),
+        aux: (liveWeather && liveWeather.ok) ? "open-meteo" : (res.model || res.provider),
         results: (res.ok && Array.isArray(res.results)) ? res.results.length : 1
       }, a.isAdmin);
       if (!billed.ok) {

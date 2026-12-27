@@ -901,7 +901,8 @@ function renderTxList(list,opts){
   src.forEach(tx=>{
     if(tx.type==='spend'){
       let meta={};try{meta=JSON.parse(tx.meta||'{}')||{}}catch(e){}
-      const fullM=meta.model?String(meta.model):'Модель';
+      const rawM=meta.initial_model||meta.target_model||meta.model||'Модель';
+      const fullM=String(rawM);
       const shortM=fullM.split('/').pop()||'Модель';
       let g=groups.get(fullM);
       if(!g){
@@ -920,11 +921,21 @@ function renderTxList(list,opts){
     }
   });
   rows.sort((a,b)=>b.ts-a.ts);
-  const wrapSwipe=(inner,txId,isSub)=>{
+  const wrapSwipe=(inner,txId)=>{
     if(!adminDel||!txId)return inner;
-    return '<div class="tx-swipe'+(isSub?' sub':'')+'" data-txid="'+esc(txId)+'">'+
+    return '<div class="tx-swipe" data-txid="'+esc(txId)+'">'+
       '<div class="tx-back">'+
-        '<button type="button" class="tx-delact" data-ua="deltx" data-txid="'+esc(txId)+'" aria-label="Удалить запись">'+ic('trash',isSub?14:15)+(isSub?'':'<span>Удалить</span>')+'</button>'+
+        '<button type="button" class="tx-delact" data-ua="deltx" data-txid="'+esc(txId)+'" aria-label="Удалить запись">'+ic('trash',15)+'<span>Удалить</span></button>'+
+      '</div>'+
+      inner+
+    '</div>';
+  };
+  const wrapGroupSwipe=(inner,ids,name)=>{
+    if(!adminDel||!ids.length)return inner;
+    const joined=ids.join(',');
+    return '<div class="tx-swipe grp" data-txids="'+esc(joined)+'">'+
+      '<div class="tx-back">'+
+        '<button type="button" class="tx-delact" data-ua="deltxgrp" data-txids="'+esc(joined)+'" data-nm="'+esc(name)+'" aria-label="Удалить блок операций">'+ic('trash',15)+'<span>Удалить</span></button>'+
       '</div>'+
       inner+
     '</div>';
@@ -940,11 +951,10 @@ function renderTxList(list,opts){
         if(it.free)ioParts.push('Free');
         const io=ioParts.join(' · ');
         const balTxt=Number(it.bal)<0?'∞':fmtCr(it.bal);
-        const subRow='<div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+(io?'<small>'+esc(io)+'</small>':'')+'</div>'+
+        return '<div class="tx-sub"><div class="tx-sl"><span>'+esc(fbDate(it.ts))+'</span>'+(io?'<small>'+esc(io)+'</small>':'')+'</div>'+
           '<div class="tx-sr"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></div></div>';
-        return wrapSwipe(subRow,it.id,true);
       }).join('');
-      return '<div class="tx-grp">'+
+      const grpHtml='<div class="tx-grp">'+
         '<button class="tx-gh" data-txg aria-expanded="false">'+
           '<div class="tx-l"><b>'+esc(r.name)+'</b><small>'+esc(sub)+'</small></div>'+
           '<div class="tx-r"><b class="neg">−'+fmtCr(r.credits)+'</b><small>всего</small></div>'+
@@ -952,6 +962,7 @@ function renderTxList(list,opts){
         '</button>'+
         '<div class="tx-gd" hidden>'+det+'</div>'+
       '</div>';
+      return wrapGroupSwipe(grpHtml,r.items.map(it=>it.id).filter(Boolean),r.name);
     }
     const tx=r.tx,d=txDesc(tx),amt=Number(tx.amount)||0,pos=amt>=0;
     const balTxt=Number(tx.balance_after)<0?'∞':fmtCr(tx.balance_after);

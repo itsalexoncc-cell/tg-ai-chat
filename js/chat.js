@@ -1740,7 +1740,7 @@ async function generate(opts){
         if(canParallelWeb)setGenStatus(g,'searching');
         const decP=cloudJson('POST','/route/decide',forceIntent?{text:lastText,force_intent:forceIntent}:{text:lastText},g.traceId);
         const webP=canParallelWeb
-          ?cloudJson('POST','/search/web',{query:lastText,system:sysPrompt()},g.traceId).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
+          ?cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt()},model&&model!=='auto'?{target_model:model}:{}),g.traceId).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
           :null;
         const dec=await decP;
         if(signal.aborted)return;
@@ -1916,7 +1916,7 @@ async function generate(opts){
         setGenStatus(g,'searching');
         try{
           const sr=useProxy
-            ?await cloudJson('POST','/search/web',decSearchRoute?{query:lastText,route:decSearchRoute,system:sysPrompt()}:{query:lastText,system:sysPrompt()},g.traceId)
+            ?await cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt()},decSearchRoute?{route:decSearchRoute}:{},model&&model!=='auto'?{target_model:model}:{}),g.traceId)
             :await cloudJson('POST','/byok/search',{query:lastText,keys:(typeof byokSearchKeys==='function'?byokSearchKeys():{}),system:sysPrompt(),llm:(p&&p.id&&model?{provider:p.id,model:model,key:String((c&&c.key)||'').trim(),base:(c&&c.base&&c.base!==p.base)?String(c.base):''}:undefined)},g.traceId);
           if(signal.aborted)return;
           applySearchRes(sr);

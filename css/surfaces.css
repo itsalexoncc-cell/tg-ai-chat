@@ -1299,21 +1299,20 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .ua-bal-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #uaTxBox .tx,#uaTxBox .tx-grp{border:0;border-radius:20px;background:var(--flt-bg);box-shadow:var(--flt-sh-sm)}
 .tx-swipe{position:relative;overflow:hidden;border-radius:20px;touch-action:pan-y}
-.tx-swipe > .tx,.tx-swipe > .tx-sub{position:relative;z-index:2;transition:transform .24s cubic-bezier(.2,.8,.2,1);will-change:transform}
-.tx-swipe.sw-drag > .tx,.tx-swipe.sw-drag > .tx-sub{transition:none}
-.tx-swipe.sw-open > .tx{transform:translate3d(-88px,0,0)}
-.tx-swipe.sub{border-radius:14px}
-.tx-swipe.sub > .tx-sub{background:var(--flt-bg);padding:6px 8px;border-radius:14px}
-.tx-swipe.sub.sw-open > .tx-sub{transform:translate3d(-64px,0,0)}
-.tx-swipe.sub + .tx-swipe.sub{border-top:1px dashed var(--line);padding-top:4px}
-.tx-back{position:absolute;inset:0;z-index:1;display:flex;justify-content:flex-end;align-items:stretch;background:linear-gradient(155deg,#dc2626 0%,#b91c1c 100%);border-radius:inherit}
+.tx-swipe > .tx,.tx-swipe > .tx-grp{position:relative;z-index:2;transition:transform .24s cubic-bezier(.2,.8,.2,1);will-change:transform}
+.tx-swipe.sw-drag > .tx,.tx-swipe.sw-drag > .tx-grp{transition:none}
+.tx-swipe.sw-open > .tx,.tx-swipe.sw-open > .tx-grp{transform:translate3d(-88px,0,0)}
+.tx-back{position:absolute;inset:0;z-index:1;display:flex;justify-content:flex-end;align-items:stretch;background:linear-gradient(155deg,#dc2626 0%,#b91c1c 100%);border-radius:20px}
 .tx-delact{width:88px;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:#fff;font-size:11.5px;font-weight:600;padding:0 6px;transition:opacity .15s ease}
-.tx-swipe.sub .tx-delact{width:64px;flex-direction:row;gap:0}
 .tx-delact:active{opacity:.78}
 .tx-delact:disabled{opacity:.5}
-#uaTxBox .tx-gd{gap:4px;padding:6px 10px 10px}
+#uaTxBox .tx-gd{gap:0;padding:2px 12px 8px}
+#uaTxBox .tx-sub{padding:8px 2px}
+#uaTxBox .tx-sub + .tx-sub{border-top:1px dashed var(--line)}
+.upd-logs-link{display:block;width:auto;margin:20px auto 6px;padding:8px 16px;background:transparent!important;border:0!important;box-shadow:none!important;color:var(--muted);font-size:13.5px;font-weight:500;text-align:center;transition:opacity .15s ease}
+.upd-logs-link:active{opacity:.55}
 @media (prefers-reduced-motion:reduce){
-  .fin-u-swipe .fin-u,.tx-swipe > .tx,.tx-swipe > .tx-sub{transition:none}
+  .fin-u-swipe .fin-u,.tx-swipe > .tx,.tx-swipe > .tx-grp{transition:none}
 }
 
 /* ---- Страница «Память» (#memoryPage) ---- */
