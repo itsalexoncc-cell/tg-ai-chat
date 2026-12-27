@@ -1061,8 +1061,8 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 #relPageBody .atts:empty{display:none}
 :root.has-tg-back #relBack{display:none}
 
-/* Отдельные страницы «Коэффициенты» (#voicePage), «Routing Text» (#routingTextPage), «Голосовой чат» (#voiceCfgPage), «Каталог моделей» (#catalogPage) */
-#app #voicePage,#app #routingTextPage,#app #voiceCfgPage,#app #catalogPage{
+/* Отдельные страницы «Коэффициенты» (#voicePage), «Routing Text» (#routingTextPage), «Голосовой чат» (#voiceCfgPage), «Каталог моделей» (#catalogPage), «Маршруты AI» (#tracePage) */
+#app #voicePage,#app #routingTextPage,#app #voiceCfgPage,#app #catalogPage,#app #tracePage{
   position:absolute;
   inset:0;
   background:var(--base-amb,var(--amb)),var(--base-bg,var(--bg));
@@ -1091,38 +1091,38 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   --dan-sh:var(--base-dan-sh);
   --deb-sh:var(--base-deb-sh);
 }
-#app #routingTextPage,#app #voiceCfgPage,#app #catalogPage{z-index:39}
-#app #voicePage.open,#app #routingTextPage.open,#app #voiceCfgPage.open,#app #catalogPage.open{
+#app #routingTextPage,#app #voiceCfgPage,#app #catalogPage,#app #tracePage{z-index:39}
+#app #voicePage.open,#app #routingTextPage.open,#app #voiceCfgPage.open,#app #catalogPage.open,#app #tracePage.open{
   transform:none;
   visibility:visible;
   transition-delay:0s,0s;
 }
-#voicePage .sh,#routingTextPage .sh,#voiceCfgPage .sh,#catalogPage .sh{
+#voicePage .sh,#routingTextPage .sh,#voiceCfgPage .sh,#catalogPage .sh,#tracePage .sh{
   position:absolute;top:0;left:0;right:0;z-index:8;
   display:flex;align-items:center;gap:8px;
   padding:max(12px,var(--sat)) 16px 10px;
   pointer-events:none;background:transparent;
 }
-#voicePage .sh::before,#routingTextPage .sh::before,#voiceCfgPage .sh::before,#catalogPage .sh::before{
+#voicePage .sh::before,#routingTextPage .sh::before,#voiceCfgPage .sh::before,#catalogPage .sh::before,#tracePage .sh::before{
   content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
   background:linear-gradient(to bottom,var(--fade) 78%,transparent);
   -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
   -webkit-mask-image:linear-gradient(to bottom,#000 76%,transparent);mask-image:linear-gradient(to bottom,#000 76%,transparent);
 }
-#voicePage .sh > *,#routingTextPage .sh > *,#voiceCfgPage .sh > *,#catalogPage .sh > *{pointer-events:auto}
-#voicePageBody,#routingTextBody,#voiceCfgBody,#catBody{
+#voicePage .sh > *,#routingTextPage .sh > *,#voiceCfgPage .sh > *,#catalogPage .sh > *,#tracePage .sh > *{pointer-events:auto}
+#voicePageBody,#routingTextBody,#voiceCfgBody,#catBody,#traceBody{
   position:absolute;inset:0;overflow-y:auto;
   padding:calc(max(12px,var(--sat)) + 64px) 16px max(34px,var(--sab));
   overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
 }
-#voicePageBody h3,#routingTextBody h3,#voiceCfgBody h3,#catBody h3{
+#voicePageBody h3,#routingTextBody h3,#voiceCfgBody h3,#catBody h3,#traceBody h3{
   margin:20px 0 8px 6px;
   font-size:13px;color:#8a8a8a;font-weight:600;
   text-transform:uppercase;letter-spacing:.05em;
 }
-#voicePageBody > h3:first-child,#routingTextBody > h3:first-child,#voiceCfgBody > h3:first-child,#catBody > h3:first-child{margin-top:4px}
-:root[data-theme="light"] #voicePageBody h3,:root[data-theme="light"] #routingTextBody h3,:root[data-theme="light"] #voiceCfgBody h3,:root[data-theme="light"] #catBody h3{color:var(--muted)}
-:root.has-tg-back #voiceBack,:root.has-tg-back #routingTextBack,:root.has-tg-back #voiceCfgBack,:root.has-tg-back #catBack{display:none}
+#voicePageBody > h3:first-child,#routingTextBody > h3:first-child,#voiceCfgBody > h3:first-child,#catBody > h3:first-child,#traceBody > h3:first-child{margin-top:4px}
+:root[data-theme="light"] #voicePageBody h3,:root[data-theme="light"] #routingTextBody h3,:root[data-theme="light"] #voiceCfgBody h3,:root[data-theme="light"] #catBody h3,:root[data-theme="light"] #traceBody h3{color:var(--muted)}
+:root.has-tg-back #voiceBack,:root.has-tg-back #routingTextBack,:root.has-tg-back #voiceCfgBack,:root.has-tg-back #catBack,:root.has-tg-back #traceBack{display:none}
 
 /* Патчер GitHub во вкладке «Патчи» */
 .pt-st{

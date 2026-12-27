@@ -1519,20 +1519,28 @@ function sleepSignal(ms,signal){
 }
 /* Клиентский диспетчер BYOK: использует ТОЛЬКО личный ключ пользователя (или локальный классификатор), НИКОГДА не обращается к системной Decisions-модели */
 async function classifyByokDispatcher(dispSpec,text,signal){
+  const t0=Date.now();
   const localRes=clientClassifyTask(text);
-  if(!dispSpec||dispSpec==='local')return localRes;
+  if(!dispSpec||dispSpec==='local'){
+    return Object.assign({},localRes,{duration_ms:Date.now()-t0,skip_reason:'В Smart Auto-Routing выбран локальный классификатор'});
+  }
   const dm=splitM(dispSpec),dpid=dm[0],dmodel=dm[1];
-  if(!dpid||!dmodel||dpid==='managed'||isAdminServerProv(dpid))return localRes;
+  if(!dpid||!dmodel||dpid==='managed'||isAdminServerProv(dpid)){
+    return Object.assign({},localRes,{duration_ms:Date.now()-t0,skip_reason:'Диспетчер BYOK не настроен — локальный классификатор'});
+  }
   const dp=PROV[dpid],dc=S.providers[dpid];
-  if(!dp||!dc||!dc.key||dp.audioOnly)return localRes;
+  if(!dp||!dc||!dc.key||dp.audioOnly){
+    return Object.assign({},localRes,{duration_ms:Date.now()-t0,skip_reason:'Ключ провайдера диспетчера BYOK отсутствует — локальный fallback',fallback_from:dpid+'|'+dmodel});
+  }
   const dbase=(dc.base||dp.base||'').replace(/\/+$/,'');
-  if(!dbase)return localRes;
+  if(!dbase)return Object.assign({},localRes,{duration_ms:Date.now()-t0});
   const sysMsg='Classify the user message strictly as JSON: {"task":"simple_chat|coding|deep_reasoning","intents":[]}. Allowed intents: "generate_image", "generate_document", "web_search". Reply with JSON only.';
   const snippet=String(text||'').slice(0,1000);
   const ctrl=new AbortController();
   const timer=setTimeout(()=>{try{ctrl.abort()}catch(e){}},4000);
   const onAb=()=>{try{ctrl.abort()}catch(e){}};
   if(signal)signal.addEventListener('abort',onAb,{once:true});
+  let failReason='';
   try{
     let rawTxt='';
     if(dp.type==='oai'){
@@ -1542,6 +1550,7 @@ async function classifyByokDispatcher(dispSpec,text,signal){
         body:JSON.stringify({model:dmodel,temperature:0,max_tokens:70,messages:[{role:'system',content:sysMsg},{role:'user',content:snippet}]})
       });
       if(r.ok){const j=await r.json();rawTxt=(j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||''}
+      else failReason='HTTP '+r.status;
     }else if(dp.type==='gemini'){
       const r=await fetch(dbase+'/models/'+encodeURIComponent(dmodel)+':generateContent?key='+encodeURIComponent(dc.key),{
         method:'POST',signal:ctrl.signal,
@@ -1549,6 +1558,7 @@ async function classifyByokDispatcher(dispSpec,text,signal){
         body:JSON.stringify({systemInstruction:{parts:[{text:sysMsg}]},contents:[{role:'user',parts:[{text:snippet}]}],generationConfig:{temperature:0,maxOutputTokens:70}})
       });
       if(r.ok){const j=await r.json();rawTxt=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts&&j.candidates[0].content.parts[0]&&j.candidates[0].content.parts[0].text)||''}
+      else failReason='HTTP '+r.status;
     }else if(dp.type==='anthropic'){
       const r=await fetch(dbase+'/v1/messages',{
         method:'POST',signal:ctrl.signal,
@@ -1556,6 +1566,7 @@ async function classifyByokDispatcher(dispSpec,text,signal){
         body:JSON.stringify({model:dmodel,max_tokens:70,system:sysMsg,messages:[{role:'user',content:snippet}]})
       });
       if(r.ok){const j=await r.json();rawTxt=(j.content&&j.content[0]&&j.content[0].text)||''}
+      else failReason='HTTP '+r.status;
     }
     const m=String(rawTxt||'').match(/\{[\s\S]*\}/);
     if(m){
@@ -1565,11 +1576,14 @@ async function classifyByokDispatcher(dispSpec,text,signal){
       const task=validT.indexOf(parsed.task)>=0?parsed.task:localRes.task;
       const fromDisp=Array.isArray(parsed.intents)?parsed.intents.filter(x=>validI.indexOf(x)>=0):[];
       const intents=Array.from(new Set(fromDisp.concat(localRes.intents||[])));
-      return {task:task,intents:intents,engine:'byok-dispatcher'};
+      return {task:task,intents:intents,engine:'byok-dispatcher',disp_provider:dpid,disp_model:dmodel,duration_ms:Date.now()-t0};
     }
-  }catch(e){}
+    if(!failReason)failReason='Диспетчер не вернул JSON';
+  }catch(e){
+    failReason=(e&&e.name==='AbortError')?'Таймаут диспетчера (4с)':String((e&&e.message)||'Ошибка сети');
+  }
   finally{clearTimeout(timer);if(signal)signal.removeEventListener('abort',onAb)}
-  return localRes;
+  return Object.assign({},localRes,{duration_ms:Date.now()-t0,disp_failed:true,disp_provider:dpid,disp_model:dmodel,fail_reason:failReason||'Сбой диспетчера BYOK'});
 }
 /* Окно с ошибкой генерации и действиями: повторить, без файлов, без поиска, переход на подписку… */
 async function showGenError(g){
@@ -1612,12 +1626,29 @@ async function generate(opts){
   const abort=new AbortController();
   const ws=opts.noWeb||isSysAuto?null:webSpec(pid,model);
   const wm=(ws&&isWebOn(pid,model))?ws.mode:null;
+  const traceId=(isAdmin&&typeof genAdminTraceId==='function')?genAdminTraceId():'';
   const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:activeHist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
     status:'',webMode:null,webTier:'',opts:opts,kinds:[],saves:[],err:null,
+    traceId:traceId,traceStart:Date.now(),traceSeq:0,traceEvents:[],traceSummary:{source_mode:useProxy?'managed':'byok',routing_type:opts.voice?'voice':(isSysAuto?'system_auto':'manual'),initial_provider:proxyProv||pid,initial_model:model},
     routed:false,slot:'',maxPrice:null,byokImgDirect:null,sysImgGen:false,docGenMode:false,docFormat:'',docBuffer:'',sysOverride:'',searchContext:'',
     memoryPrompt:'',pastContext:'',chatSummary:String(chat.summary||''),summaryCovered:Math.max(0,Number(chat.summaryCovered)||0),lastUserText:String(lastUserMsg.content||''),
     pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,foldSystem:false,voiceReasoningLow:false,noVoiceFast:false,
     got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
+  const trEv=(stage,extra)=>{
+    if(!g.traceId)return;
+    g.traceSeq+=1;
+    g.traceEvents.push(Object.assign({
+      seq:g.traceSeq,
+      stage:stage,
+      source_mode:useProxy?'managed':'byok',
+      provider:proxyProv||pid||'',
+      model:model||'',
+      status:'ok',
+      duration_ms:0,
+      reason:'',
+      created_at:Date.now()
+    },extra||{}));
+  };
   G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
   const signal=abort.signal;
   let base=useProxy?'':(c.base||p.base).replace(/\/+$/,'');
@@ -1633,6 +1664,11 @@ async function generate(opts){
 
     /* ---------- Двухуровневая маршрутизация и определение интентов ---------- */
     const lastText=String(lastUserMsg.content||'');
+    if(g.traceId){
+      g.traceSummary.query_preview=lastText.slice(0,180);
+      g.traceSummary.created_at=g.traceStart;
+      trEv('request_received',{seq:1,operation:opts.voice?'voice_turn':(opts.tool?('tool:'+opts.tool):'chat_message'),meta:{selected:chat.model||''}});
+    }
     const memP=(tg&&tg.initData&&!opts.voice)
       ?Promise.race([
         cloudJson('POST','/memory/context',{query:lastText.slice(0,1800),chat_id:String(chat.id||'')}).catch(()=>null),
@@ -1685,6 +1721,15 @@ async function generate(opts){
       // сразу идём в /images/generate (без риска, что слабая Decisions-модель отправит запрос в текстовый чат)
       if(explicitTool==='img'||locAutoIntents.indexOf('generate_image')>=0){
         wantImg=true;
+        if(g.traceId){
+          const skipR=explicitTool==='img'
+            ?'Облачный классификатор Decisions не запускался: явно выбрана кнопка «Изображение»'
+            :'Облачный классификатор Decisions не запускался: локальный классификатор уверенно распознал генерацию изображения';
+          g.traceSummary.routing_type=explicitTool==='img'?'explicit_tool':'system_auto';
+          g.traceSummary.classifier_engine=explicitTool==='img'?'skipped':'local';
+          g.traceSummary.classifier_skip_reason=skipR;
+          trEv('classification_skipped',{seq:10,operation:'image_shortcut',provider:'local',model:explicitTool==='img'?'explicit_tool':'client_regex',status:'skipped',reason:skipR});
+        }
       }else{
         // Уровень 1: Системная маршрутизация Decisions (ТОЛЬКО подписка / админ)
         const forceIntent=explicitTool==='doc'||locAutoIntents.indexOf('generate_document')>=0
@@ -1693,9 +1738,9 @@ async function generate(opts){
         // Если веб-поиск уже известен заранее, запускаем /route/decide и /search/web ПАРАЛЛЕЛЬНО!
         const canParallelWeb=forceIntent==='web_search'&&!opts.noWeb&&hasProAccess();
         if(canParallelWeb)setGenStatus(g,'searching');
-        const decP=cloudJson('POST','/route/decide',forceIntent?{text:lastText,force_intent:forceIntent}:{text:lastText});
+        const decP=cloudJson('POST','/route/decide',forceIntent?{text:lastText,force_intent:forceIntent}:{text:lastText},g.traceId);
         const webP=canParallelWeb
-          ?cloudJson('POST','/search/web',{query:lastText,system:sysPrompt()}).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
+          ?cloudJson('POST','/search/web',{query:lastText,system:sysPrompt()},g.traceId).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
           :null;
         const dec=await decP;
         if(signal.aborted)return;
@@ -1731,14 +1776,31 @@ async function generate(opts){
             const fpm=splitM(fb);
             pid=fpm[0];model=fpm[1];p=provOf(pid);c=S.providers[pid];mg=pid==='managed';useProxy=mg||isAdminServerProv(pid);proxyProv=mg?'':pid;caps=capsFor(pid,model);
             g.pid=pid;g.model=model;msg.model=fb;
+            trEv('fallback',{seq:55,operation:'client_route_fallback',provider:proxyProv||pid,model:model,status:'fallback',reason:'/route/decide не вернул модель — выбрана первая доступная системная модель'});
           }
         }
       }
     }else if(!useProxy&&S.byokRouting&&S.byokRouting.enabled&&!opts.voice){
       // Уровень 2: BYOK Smart Auto-Routing (НИКОГДА не вызывает системную Decisions-модель за счёт админа)
       const br=normByokRouting(S.byokRouting);
+      if(g.traceId){
+        g.traceSummary.source_mode='byok';
+        g.traceSummary.routing_type='byok_auto';
+        trEv('classification_start',{seq:10,source_mode:'byok',operation:'byok_dispatcher',provider:br.dispatcher==='local'?'local':splitM(br.dispatcher)[0],model:br.dispatcher==='local'?'regex_rules':splitM(br.dispatcher)[1]});
+      }
       const dec=await classifyByokDispatcher(br.dispatcher,lastText,signal);
       if(signal.aborted)return;
+      if(g.traceId){
+        if(dec.disp_failed){
+          trEv('classification_error',{seq:12,source_mode:'byok',operation:'byok_dispatcher',provider:dec.disp_provider||'',model:dec.disp_model||'',status:'error',duration_ms:dec.duration_ms||0,reason:dec.fail_reason||'Сбой BYOK диспетчера'});
+          trEv('fallback',{seq:13,source_mode:'byok',operation:'local_classifier',provider:'local',model:'regex_rules',status:'fallback',reason:'Диспетчер BYOK не ответил — локальный fallback',meta:{task:dec.task,intents:dec.intents||[]}});
+          g.traceSummary.classifier_engine='local';
+        }else{
+          trEv('classification_done',{seq:12,source_mode:'byok',operation:dec.engine==='byok-dispatcher'?'byok_dispatcher':'local_classifier',provider:dec.disp_provider||'local',model:dec.disp_model||'regex_rules',status:dec.fallback_from?'fallback':'ok',duration_ms:dec.duration_ms||0,reason:dec.skip_reason||'',meta:{task:dec.task,intents:dec.intents||[]}});
+          g.traceSummary.classifier_engine=dec.engine||'local';
+          if(dec.skip_reason)g.traceSummary.classifier_skip_reason=dec.skip_reason;
+        }
+      }
       const decIntents=Array.isArray(dec.intents)?dec.intents:[];
       if(!explicitTool&&!opts.allowTextFallback){
         if(decIntents.indexOf('generate_image')>=0)wantImg=true;
@@ -1755,6 +1817,8 @@ async function generate(opts){
             g.pid=pid;g.model=model;msg.model=pid+'|'+model;
           }
         }
+        trEv('model_selected',{seq:18,source_mode:'byok',operation:'byok_slot:'+(dec.task||'simple_chat'),provider:pid,model:model,status:'ok'});
+        g.traceSummary.initial_provider=pid;g.traceSummary.initial_model=model;
       }
     }else if(!explicitTool&&!opts.allowTextFallback&&!opts.voice&&typeof clientClassifyTask==='function'){
       // Авто-детекция интентов даже при ручном выборе конкретной модели
@@ -1763,6 +1827,25 @@ async function generate(opts){
       if(li.indexOf('generate_image')>=0)wantImg=true;
       if(li.indexOf('generate_document')>=0)wantDoc=true;
       if(li.indexOf('web_search')>=0)wantWeb=true;
+      if(g.traceId){
+        const skipReason='Облачный Decisions не запускался: модель выбрана вручную ('+(proxyProv||pid)+'|'+model+')';
+        g.traceSummary.routing_type='manual';
+        g.traceSummary.classifier_engine=li.length?'local_intents':'skipped';
+        g.traceSummary.classifier_skip_reason=skipReason;
+        trEv('classification_skipped',{seq:10,operation:'manual_model',provider:proxyProv||pid,model:model,status:'skipped',reason:skipReason,meta:li.length?{local_intents:li}:{}});
+        trEv('model_selected',{seq:15,operation:'manual_selection',provider:proxyProv||pid,model:model,status:'ok'});
+      }
+    }else if(g.traceId){
+      const skipReason=opts.voice
+        ?'Классификатор не запускался: живой голосовой режим (используется текущая модель чата)'
+        :(explicitTool
+          ?('Классификатор не запускался: явно выбран инструмент «'+explicitTool+'» при ручной модели')
+          :'Классификатор не запускался: повтор с текстовым режимом');
+      g.traceSummary.routing_type=opts.voice?'voice':(explicitTool?'explicit_tool':'manual');
+      g.traceSummary.classifier_engine='skipped';
+      g.traceSummary.classifier_skip_reason=skipReason;
+      trEv('classification_skipped',{seq:10,operation:opts.voice?'voice_mode':'explicit_mode',provider:proxyProv||pid,model:model,status:'skipped',reason:skipReason});
+      trEv('model_selected',{seq:15,operation:'selected_model',provider:proxyProv||pid,model:model,status:'ok'});
     }
 
     /* ---------- Обработка интента: Генерация изображения ---------- */
@@ -1799,6 +1882,8 @@ async function generate(opts){
             pid=chosen.id;model=chosen.model;p=PROV[pid];c=S.providers[pid];base=chosen.base;caps=capsFor(pid,model);
             g.pid=pid;g.model=model;msg.model=pid+'|'+model;
           }
+          trEv('model_selected',{seq:19,source_mode:'byok',operation:'byok_image_selection',provider:pid,model:model,status:'ok'});
+          g.traceSummary.initial_provider=pid;g.traceSummary.initial_model=model;
           setGenStatus(g,'imggen');
         }
       }
@@ -1831,11 +1916,12 @@ async function generate(opts){
         setGenStatus(g,'searching');
         try{
           const sr=useProxy
-            ?await cloudJson('POST','/search/web',decSearchRoute?{query:lastText,route:decSearchRoute,system:sysPrompt()}:{query:lastText,system:sysPrompt()})
-            :await cloudJson('POST','/byok/search',{query:lastText,keys:(typeof byokSearchKeys==='function'?byokSearchKeys():{}),system:sysPrompt(),llm:(p&&p.id&&model?{provider:p.id,model:model,key:String((c&&c.key)||'').trim(),base:(c&&c.base&&c.base!==p.base)?String(c.base):''}:undefined)});
+            ?await cloudJson('POST','/search/web',decSearchRoute?{query:lastText,route:decSearchRoute,system:sysPrompt()}:{query:lastText,system:sysPrompt()},g.traceId)
+            :await cloudJson('POST','/byok/search',{query:lastText,keys:(typeof byokSearchKeys==='function'?byokSearchKeys():{}),system:sysPrompt(),llm:(p&&p.id&&model?{provider:p.id,model:model,key:String((c&&c.key)||'').trim(),base:(c&&c.base&&c.base!==p.base)?String(c.base):''}:undefined)},g.traceId);
           if(signal.aborted)return;
           applySearchRes(sr);
         }catch(se){
+          trEv('fallback',{seq:95,operation:'web_search_fallback',status:'fallback',reason:((se&&se.raw)||'Поиск в сети завершился ошибкой — ответ без поиска')});
           if(explicitTool==='web')toast((se&&se.raw)||'Не удалось выполнить поиск в сети, отвечаю без поиска');
         }
         setGenStatus(g,'');
@@ -1961,9 +2047,13 @@ async function generate(opts){
     const runProvider=async activeWm=>{
       const think=thinkFilter(push,()=>setGenStatus(g,'thinking'));
       if(g.sysImgGen){
-        const j=await cloudJson('POST','/images/generate',{prompt:lastText.slice(0,4000)});
+        const j=await cloudJson('POST','/images/generate',{prompt:lastText.slice(0,4000)},g.traceId);
         if(signal.aborted)return;
-        if(j&&j.model)msg.model=(j.provider||'managed')+'|'+j.model;
+        if(j&&j.model){
+          msg.model=(j.provider||'managed')+'|'+j.model;
+          g.traceSummary.final_provider=j.provider||'managed';
+          g.traceSummary.final_model=j.model;
+        }
         if(j&&Array.isArray(j.images)){
           j.images.forEach(im=>{if(im&&im.b64)addOutFile(g,im.mime||'image/png',im.b64)});
         }
@@ -1973,12 +2063,19 @@ async function generate(opts){
         return;
       }
       if(g.byokImgDirect){
+        const tByokImg=Date.now();
+        trEv('provider_request',{seq:210,source_mode:'byok',operation:'byok_image_generations',provider:g.byokImgDirect.id,model:g.byokImgDirect.model});
         const res=await fetch(g.byokImgDirect.base+'/images/generations',{
           method:'POST',signal:signal,
           headers:{'Content-Type':'application/json',Authorization:'Bearer '+g.byokImgDirect.key},
           body:JSON.stringify({model:g.byokImgDirect.model,prompt:lastText.slice(0,4000),n:1,size:'1024x1024',response_format:'b64_json'})
         });
-        if(!res.ok)throw await apiErr(res);
+        if(!res.ok){
+          const er=await apiErr(res);
+          trEv('provider_error',{seq:215,source_mode:'byok',operation:'byok_image_generations',provider:g.byokImgDirect.id,model:g.byokImgDirect.model,status:'error',duration_ms:Date.now()-tByokImg,reason:'HTTP '+res.status+': '+String(er.raw||er.message||'').slice(0,180)});
+          throw er;
+        }
+        trEv('provider_response',{seq:215,source_mode:'byok',operation:'byok_image_generations',provider:g.byokImgDirect.id,model:g.byokImgDirect.model,status:'ok',duration_ms:Date.now()-tByokImg});
         const j=await res.json();
         const item=j&&Array.isArray(j.data)&&j.data[0];
         if(item&&item.b64_json)addOutFile(g,'image/png',item.b64_json);
@@ -1987,6 +2084,18 @@ async function generate(opts){
         return;
       }
       const fastNoThink=!!(opts.voice||g.docGenMode||g.searchContext||g.slot==='simple_chat');
+      const noteProxySwitch=res=>{
+        if(!useProxy||!res||!res.headers)return;
+        const fp=res.headers.get('x-final-provider')||'';
+        const fm=res.headers.get('x-final-model')||'';
+        if(fm){
+          g.traceSummary.final_provider=fp||proxyProv||pid;
+          g.traceSummary.final_model=fm;
+          if(fm!==model)msg.model=(fp||proxyProv||'managed')+'|'+fm;
+        }
+      };
+      const tProv0=Date.now();
+      if(!useProxy)trEv('provider_request',{seq:210+g.traceSeq,source_mode:'byok',operation:g.docGenMode?'byok_doc_chat':'byok_chat',provider:pid,model:model});
       if(p.type==='oai'){
         const msgs=W.map(m=>m.files.length
           ?{role:m.role,content:(m.text?[{type:'text',text:m.text}]:[]).concat(m.files.map(f=>f.kind==='pdf'
@@ -2012,10 +2121,15 @@ async function generate(opts){
           if(p.id==='openrouter'||/openrouter\.ai/i.test(base))body.reasoning={effort:g.voiceReasoningLow?'low':'none',exclude:true};
           else if(p.id==='openai'&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning_effort='low';
         }
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed,g.maxPrice)
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed,g.maxPrice,g.traceId)
           :await fetch(base+'/chat/completions',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
-        if(!res.ok)throw await apiErr(res);
+        noteProxySwitch(res);
+        if(!res.ok){
+          const er=await apiErr(res);
+          if(!useProxy)trEv('provider_error',{seq:220+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'error',duration_ms:Date.now()-tProv0,reason:'HTTP '+res.status+': '+String(er.raw||er.message||'').slice(0,180)});
+          throw er;
+        }
         const onChunk=j=>{
           if(j&&j.error){const er=new Error(pickMsg(j.error)||'Ошибка API');er.raw=er.message;er.status=+(j.error.code||j.error.status)||0;throw er}
           if(Array.isArray(j.citations))j.citations.forEach(ct=>{
@@ -2042,6 +2156,7 @@ async function generate(opts){
         };
         if(/application\/json/i.test(res.headers.get('content-type')||''))onChunk(await res.json());   // сервис ответил без потока
         else await sse(res,onChunk);
+        if(!useProxy)trEv('provider_response',{seq:225+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'ok',duration_ms:Date.now()-tProv0});
       }else if(p.type==='anthropic'){
         const wh=W.map(m=>m.files.length
           ?{role:m.role,content:m.files.map(f=>f.kind==='pdf'
@@ -2050,9 +2165,14 @@ async function generate(opts){
           :{role:m.role,content:m.text});
         const body={model:model,max_tokens:Math.max(256,+S.maxTokens||4096),messages:wh,stream:true};
         if(effSys())body.system=effSys();
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed,g.maxPrice):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed,g.maxPrice,g.traceId):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
           headers:{'Content-Type':'application/json','x-api-key':c.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)});
-        if(!res.ok)throw await apiErr(res);
+        noteProxySwitch(res);
+        if(!res.ok){
+          const er=await apiErr(res);
+          if(!useProxy)trEv('provider_error',{seq:220+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'error',duration_ms:Date.now()-tProv0,reason:'HTTP '+res.status+': '+String(er.raw||er.message||'').slice(0,180)});
+          throw er;
+        }
         await sse(res,j=>{
           if(j.type==='content_block_start'&&j.content_block){
             const cb=j.content_block;
@@ -2068,6 +2188,7 @@ async function generate(opts){
             throw er;
           }
         });
+        if(!useProxy)trEv('provider_response',{seq:225+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'ok',duration_ms:Date.now()-tProv0});
       }else{
         const body={contents:W.map(m=>({role:m.role==='assistant'?'model':'user',
             parts:m.files.map(f=>({inline_data:{mime_type:f.type,data:f.data}})).concat(m.files.length&&!m.text?[]:[{text:m.text}])})),
@@ -2077,9 +2198,14 @@ async function generate(opts){
           body.generationConfig.thinkingConfig={thinkingBudget:/pro/i.test(model)?128:0};
         }
         if(effSys())body.systemInstruction={parts:[{text:effSys()}]};
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed,g.maxPrice):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn,proxyProv,g.routed,g.maxPrice,g.traceId):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
           {method:'POST',signal:signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-        if(!res.ok)throw await apiErr(res);
+        noteProxySwitch(res);
+        if(!res.ok){
+          const er=await apiErr(res);
+          if(!useProxy)trEv('provider_error',{seq:220+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'error',duration_ms:Date.now()-tProv0,reason:'HTTP '+res.status+': '+String(er.raw||er.message||'').slice(0,180)});
+          throw er;
+        }
         await sse(res,j=>{
           if(j&&j.error){const er=new Error(pickMsg(j.error)||'Ошибка API');er.raw=er.message;er.status=+(j.error.code||j.error.status)||0;throw er}
           const cand=j.candidates&&j.candidates[0],parts=cand&&cand.content&&cand.content.parts;
@@ -2092,6 +2218,7 @@ async function generate(opts){
           if((j.promptFeedback&&j.promptFeedback.blockReason)||(cand&&/SAFETY|PROHIBITED|BLOCKLIST|SPII/.test(cand.finishReason||'')))filtered=true;
           if(j.usageMetadata){uIn=j.usageMetadata.promptTokenCount||uIn;uOut=(j.usageMetadata.candidatesTokenCount||0)+(j.usageMetadata.thoughtsTokenCount||0);got=true}
         });
+        if(!useProxy)trEv('provider_response',{seq:225+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'ok',duration_ms:Date.now()-tProv0});
       }
       think.end();
       if(g.docGenMode&&window.DocGen&&!g.stopped){
@@ -2115,6 +2242,7 @@ async function generate(opts){
       }catch(e){
         /* OpenRouter: если модель не поддерживает инструмент openrouter:web_search, пробуем универсальный плагин web */
         if(!g.stopped&&g.webMode==='openrouter'&&!msg.content&&!(msg.files&&msg.files.length)&&canWebFallback(e,g)){
+          trEv('fallback',{seq:240+g.traceSeq,operation:'openrouter_web_plugin',status:'fallback',reason:'Модель не поддерживает openrouter:web_search — переключение на плагин web'});
           try{
             g.webMode='openrouter-plugin';
             uIn=0;uOut=0;got=false;filtered=false;
@@ -2124,6 +2252,7 @@ async function generate(opts){
         }
         /* Если веб-поиск не прошёл — сразу отправляем обычный запрос, не ломая настройку модели */
         if(!g.stopped&&g.webMode&&g.webMode!=='native'&&!msg.content&&!(msg.files&&msg.files.length)&&canWebFallback(e,g)){
+          trEv('fallback',{seq:245+g.traceSeq,operation:'disable_web_fallback',status:'fallback',reason:'Инструмент веб-поиска отклонён моделью — повтор без веб-поиска'});
           g.webMode=null;g.webTier='';g.status='';
           if(cur===chat){
             const idx=chat.messages.indexOf(msg);
@@ -2145,7 +2274,12 @@ async function generate(opts){
     if(g.synth&&!g.docGenMode&&!g.sysImgGen&&!g.byokImgDirect){
       msg.content=g.synth.payload.summary;
       if(g.synth.widget)msg.widget=g.synth.widget;
-      if(g.synth.llm&&useProxy)msg.model=g.synth.llm;
+      if(g.synth.llm&&useProxy){
+        msg.model=g.synth.llm;
+        const sm=splitM(g.synth.llm);
+        g.traceSummary.final_provider=sm[0]||'managed';
+        g.traceSummary.final_model=sm[1]||g.synth.llm;
+      }
       got=true;completed=true;
       setGenStatus(g,'');
       paint();
@@ -2167,6 +2301,7 @@ async function generate(opts){
         if(canPdfFallback(e,g)){
           if(errKind==='nofiles')capSet(pid,model,['pdf'],false);
           g.pdfConverted=true;
+          trEv('retry',{seq:260+guard,operation:'pdf_to_text_fallback',status:'retry',reason:'Модель не приняла нативный PDF — конвертация PDF в текст и повтор'});
           if(!(await prepareWire(true,true)))return;
           if(signal.aborted)return;
           continue;
@@ -2175,6 +2310,7 @@ async function generate(opts){
         const hasOldFiles=W.some(m=>m.files&&m.files.some(f=>!f.last));
         if(!g.noOldTried&&(errKind==='toomany'||errKind==='toolarge')&&hasOldFiles){
           g.noOldTried=true;opts.noOld=true;
+          trEv('retry',{seq:260+guard,operation:'drop_old_attachments',status:'retry',reason:'Превышен лимит вложений — пропуск старых файлов и повтор'});
           if(!(await prepareWire(g.pdfConverted,true)))return;
           if(signal.aborted)return;
           if(cur===chat)toast('Старые вложения пропущены, чтобы запрос прошёл');
@@ -2185,6 +2321,7 @@ async function generate(opts){
           const trimmed=trimHistForContext(activeHist,g);
           if(trimmed){
             g.ctxTrimmed=true;activeHist=trimmed;g.hist=activeHist;
+            trEv('retry',{seq:260+guard,operation:'trim_context',status:'retry',reason:'Переполнение контекста — сжатие истории и повтор'});
             if(!(await prepareWire(g.pdfConverted,true)))return;
             if(signal.aborted)return;
             if(cur===chat)toast('Часть старой переписки сжата под память модели');
@@ -2195,25 +2332,30 @@ async function generate(opts){
         if((opts.voice||g.docGenMode||g.searchContext||g.slot==='simple_chat')&&!g.noVoiceFast&&(errKind==='badreq'||/reason|think|budget|effort|mandatory|unsupported|unknown|extra_forbidden/i.test(rawMsg))){
           if((p.id==='openrouter'||/openrouter\.ai/i.test(base))&&!g.voiceReasoningLow){
             g.voiceReasoningLow=true;
+            trEv('retry',{seq:260+guard,operation:'reasoning_effort_low',status:'retry',reason:'Модель отклонила reasoning=none — повтор с reasoning=low'});
             continue;
           }
           g.noVoiceFast=true;
+          trEv('retry',{seq:260+guard,operation:'remove_reasoning_param',status:'retry',reason:'Модель отклонила параметр reasoning — повтор без параметра'});
           continue;
         }
         /* 4) Совместимость OpenAI-прокси: отклонение stream_options или роли system */
         if(!g.compatTried&&p.type==='oai'&&errKind==='badreq'){
           if(p.usage&&!g.noStreamUsage&&/stream_options|include_usage|extra_forbidden|unrecognized|unknown field/i.test(rawMsg)){
             g.compatTried=true;g.noStreamUsage=true;
+            trEv('retry',{seq:260+guard,operation:'remove_stream_options',status:'retry',reason:'Провайдер отклонил stream_options — повтор без stream_options'});
             continue;
           }
           if(sysPrompt()&&!g.foldSystem&&/system|developer|role/i.test(rawMsg)){
             g.compatTried=true;g.foldSystem=true;
+            trEv('retry',{seq:260+guard,operation:'fold_system_role',status:'retry',reason:'Модель отклонила роль system — встраивание промпта в user и повтор'});
             continue;
           }
         }
         /* 5) Разовый тихий повтор при временном сбое провайдера (502/503/504/529/429/empty) */
         if(canTransientRetry(e,g)){
           g.transientRetried=true;
+          trEv('retry',{seq:260+guard,operation:'transient_retry',status:'retry',reason:'Временный сбой ('+(e.status||errKind)+') — повторный запрос'});
           setGenStatus(g,'retrying');
           await sleepSignal(errKind==='rate'?2000:1400,signal);
           if(signal.aborted)return;
@@ -2232,6 +2374,29 @@ async function generate(opts){
       const er=new Error('empty');er.kind=filtered?'safety':'empty';g.err=er;   // пустой ответ — тоже ошибка, о которой надо сказать
     }
     if(completed&&!g.err&&g.kinds.length)capSet(pid,model,g.kinds,true);   // модель приняла файлы — запоминаем
+    if(g.traceId&&!g.cancelled&&typeof sendAdminTraceEvents==='function'){
+      const totalMs=Math.max(0,Date.now()-g.traceStart);
+      const finProv=g.traceSummary.final_provider||proxyProv||pid||'';
+      const finModel=g.traceSummary.final_model||model||'';
+      const finStatus=g.stopped?'cancelled':(g.err?'error':'ok');
+      const errReason=g.err?String((g.err&&(g.err.raw||g.err.message))||'Ошибка запроса').slice(0,240):(g.stopped?'Остановлено администратором':'');
+      trEv('completed',{
+        seq:900,
+        operation:'finalize',
+        provider:finProv,
+        model:finModel,
+        status:finStatus,
+        duration_ms:totalMs,
+        reason:errReason,
+        meta:(uIn||uOut)?{prompt_tokens:uIn,completion_tokens:uOut}:{}
+      });
+      g.traceSummary.final_provider=finProv;
+      g.traceSummary.final_model=finModel;
+      g.traceSummary.status=finStatus;
+      g.traceSummary.total_ms=totalMs;
+      g.traceSummary.error_reason=g.err?errReason:'';
+      sendAdminTraceEvents(g.traceId,g.traceSummary,g.traceEvents);
+    }
     try{await Promise.all(g.saves)}catch(e){}
     g.streamDone=true;
     if(!g.done){

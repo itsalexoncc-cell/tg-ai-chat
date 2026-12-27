@@ -23,6 +23,7 @@ import {
 } from "../services/routing.js";
 import { SEARCH_PROVIDERS, fetchLiveWeatherFromOpenMeteo, runWebSearchGateway } from "../services/search.js";
 import { synthesizeSearchWidgetResponse, validateWidgetResponse } from "../services/widgets.js";
+import { createAdminTraceRecorder, extractRequestTraceId } from "../services/adminTrace.js";
 
 const STT_MAX_BODY = 10 * 1024 * 1024;
 const TTS_MAX_BODY = 65536;
@@ -212,11 +213,27 @@ export async function handleRouting(request, env, url, ctx) {
       if (!body) return response({ error: "Некорректный формат запроса" }, 400);
       const text = typeof body.text === "string" ? body.text : "";
       const forceIntent = typeof body.force_intent === "string" ? body.force_intent.trim() : "";
-      const res = await decideSystemRoute(env, { userId: a.userId, isAdmin: a.isAdmin, text, forceIntent });
+      const trace = createAdminTraceRecorder(env, a, {
+        traceId: extractRequestTraceId(request, url, body),
+        sourceMode: "managed",
+        routingType: "system_auto",
+        queryPreview: text,
+        seqBase: 20
+      });
+      if (trace) {
+        trace.addEvent({
+          stage: "route_decide_received",
+          operation: "/route/decide",
+          status: "ok",
+          meta: forceIntent ? { force_intent: forceIntent } : {}
+        });
+      }
+      const res = await decideSystemRoute(env, { userId: a.userId, isAdmin: a.isAdmin, text, forceIntent, trace });
+      if (trace) await trace.flush(ctx);
       if (!res.ok) {
         return response({ error: res.error, code: res.code }, res.status || 400);
       }
-      return response(res);
+      return response(trace ? Object.assign({}, res, { trace_id: trace.traceId }) : res);
     }
 
     /* ---------- POST /search/web — единый системный поисковый шлюз + структурированные виджеты (Pro / Ultra / Infinity / Admin) ---------- */
@@ -225,6 +242,20 @@ export async function handleRouting(request, env, url, ctx) {
       if (!body) return response({ error: "Некорректный формат запроса" }, 400);
       const query = typeof body.query === "string" ? body.query.trim().slice(0, 500) : "";
       if (!query) return response({ error: "Введите поисковый запрос", code: "bad_request" }, 400);
+
+      const trace = createAdminTraceRecorder(env, a, {
+        traceId: extractRequestTraceId(request, url, body),
+        sourceMode: "managed",
+        queryPreview: query,
+        seqBase: 60
+      });
+      if (trace) {
+        trace.addEvent({
+          stage: "provider_request",
+          operation: "/search/web",
+          status: "ok"
+        });
+      }
 
       const managed = a.isAdmin ? null : await loadManaged(env, a.userId);
       const credits = await getUserCredits(env, a.userId, managed, a.isAdmin);
@@ -244,6 +275,10 @@ export async function handleRouting(request, env, url, ctx) {
       ]);
       const guard = runPreflightGuardrails(query, cfg.guardrails);
       if (!guard.allowed) {
+        if (trace) {
+          trace.addEvent({ stage: "guardrails_blocked", operation: "/search/web", status: "error", reason: guard.reason });
+          await trace.flush(ctx);
+        }
         return response({ error: guard.reason, code: guard.code }, 400);
       }
 
@@ -265,12 +300,13 @@ export async function handleRouting(request, env, url, ctx) {
 
       const preRoute = typeof body.route === "string" ? body.route.trim() : "";
       const localRouteHint = preRoute ? normSearchRoute(preRoute) : classifySearchRouteLocal(query);
+      const tWeather0 = Date.now();
       const liveWeatherP = localRouteHint === "weather"
         ? fetchLiveWeatherFromOpenMeteo(query).catch(() => null)
         : Promise.resolve(null);
 
       const [decRoute, res, preLiveWeather] = await Promise.all([
-        decideSearchRoute(env, { cfg, models: catModels, text: query, tier, preRoute }),
+        decideSearchRoute(env, { cfg, models: catModels, text: query, tier, preRoute, trace }),
         runWebSearchGateway({
           query,
           keys,
@@ -280,7 +316,8 @@ export async function handleRouting(request, env, url, ctx) {
           maxResults: searchCfg.max_results || 6,
           maxTokens: searchCfg.max_tokens || 2400,
           appUrl: env.APP_URL || "",
-          route: localRouteHint
+          route: localRouteHint,
+          trace
         }),
         liveWeatherP
       ]);
@@ -291,6 +328,10 @@ export async function handleRouting(request, env, url, ctx) {
         : null;
 
       if (!res.ok && !(liveWeather && liveWeather.ok)) {
+        if (trace) {
+          trace.setSummary({ error_reason: res.error || "Ошибка веб-поиска" });
+          await trace.flush(ctx);
+        }
         return response({ error: res.error, code: res.code }, res.status || 502);
       }
 
@@ -318,6 +359,19 @@ export async function handleRouting(request, env, url, ctx) {
           sources: weatherSources
         }, "weather", weatherSources, [], liveWeather.summary);
         if (validated && validated.widget_type === "weather") {
+          if (trace) {
+            trace.addEvent({
+              stage: "provider_response",
+              operation: "weather_widget",
+              provider: "open-meteo",
+              model: "open-meteo",
+              status: "ok",
+              duration_ms: Date.now() - tWeather0,
+              meta: { location: validated.data && validated.data.location }
+            });
+            trace.setSummary({ final_provider: "open-meteo", final_model: "open-meteo" });
+            await trace.flush(ctx);
+          }
           return response({
             route: validated.route,
             widget_type: validated.widget_type,
@@ -362,8 +416,15 @@ export async function handleRouting(request, env, url, ctx) {
         llmCandidates,
         history: Array.isArray(body.history) ? body.history : [],
         userSystemPrompt: typeof body.system === "string" ? body.system.slice(0, 3000) : "",
-        appUrl: env.APP_URL || ""
+        appUrl: env.APP_URL || "",
+        trace
       });
+      if (trace) {
+        if (synth.synthesized && synth.llm) {
+          trace.setSummary({ final_provider: synth.llm.provider, final_model: synth.llm.model });
+        }
+        await trace.flush(ctx);
+      }
 
       if (synth.usage && synth.llm && !a.isAdmin && managed && managed.billing !== false) {
         const settleP = settleUsage(env, {
@@ -414,6 +475,21 @@ export async function handleRouting(request, env, url, ctx) {
       const query = typeof body.query === "string" ? body.query.trim().slice(0, 500) : "";
       if (!query) return response({ error: "Введите поисковый запрос", code: "bad_request" }, 400);
 
+      const trace = createAdminTraceRecorder(env, a, {
+        traceId: extractRequestTraceId(request, url, body),
+        sourceMode: "byok",
+        queryPreview: query,
+        seqBase: 60
+      });
+      if (trace) {
+        trace.addEvent({
+          stage: "provider_request",
+          operation: "/byok/search",
+          source_mode: "byok",
+          status: "ok"
+        });
+      }
+
       const inlineKeys = (body.keys && typeof body.keys === "object") ? body.keys : {};
       const keys = {};
       for (const sp of SEARCH_PROVIDERS) {
@@ -421,6 +497,10 @@ export async function handleRouting(request, env, url, ctx) {
         if (k) keys[sp] = k;
       }
       if (!Object.keys(keys).length) {
+        if (trace) {
+          trace.addEvent({ stage: "provider_error", operation: "/byok/search", source_mode: "byok", status: "error", reason: "Не найден личный BYOK-ключ поиска" });
+          await trace.flush(ctx);
+        }
         return response({
           error: "Добавьте ключ Serper, Tavily, Brave, Exa, OpenRouter, Google Gemini или OpenAI в Профиле («Ручная настройка API») либо подключите тариф Pro / Ultra.",
           code: "search_not_configured"
@@ -430,6 +510,7 @@ export async function handleRouting(request, env, url, ctx) {
       const preRoute = typeof body.route === "string" && body.route.trim() ? normSearchRoute(body.route) : classifySearchRouteLocal(query);
       const maxResults = Math.max(1, Math.min(10, Math.round(Number(body.max_results) || 6)));
       const maxTokens = Math.max(400, Math.min(8000, Math.round(Number(body.max_tokens) || 2400)));
+      const tWeather0 = Date.now();
       const [res, liveWeather] = await Promise.all([
         runWebSearchGateway({
           query,
@@ -440,11 +521,16 @@ export async function handleRouting(request, env, url, ctx) {
           maxResults,
           maxTokens,
           appUrl: env.APP_URL || "",
-          route: preRoute
+          route: preRoute,
+          trace
         }),
         preRoute === "weather" ? fetchLiveWeatherFromOpenMeteo(query).catch(() => null) : Promise.resolve(null)
       ]);
       if (!res.ok && !(liveWeather && liveWeather.ok)) {
+        if (trace) {
+          trace.setSummary({ error_reason: res.error || "Ошибка BYOK-поиска" });
+          await trace.flush(ctx);
+        }
         return response({ error: res.error, code: res.code }, res.status || 502);
       }
 
@@ -461,6 +547,20 @@ export async function handleRouting(request, env, url, ctx) {
           sources: weatherSources
         }, "weather", weatherSources, [], liveWeather.summary);
         if (validated && validated.widget_type === "weather") {
+          if (trace) {
+            trace.addEvent({
+              stage: "provider_response",
+              operation: "weather_widget",
+              source_mode: "byok",
+              provider: "open-meteo",
+              model: "open-meteo",
+              status: "ok",
+              duration_ms: Date.now() - tWeather0,
+              meta: { location: validated.data && validated.data.location }
+            });
+            trace.setSummary({ final_provider: "open-meteo", final_model: "open-meteo" });
+            await trace.flush(ctx);
+          }
           return response({
             route: validated.route,
             widget_type: validated.widget_type,
@@ -516,8 +616,15 @@ export async function handleRouting(request, env, url, ctx) {
         llmCandidates,
         history: Array.isArray(body.history) ? body.history : [],
         userSystemPrompt: typeof body.system === "string" ? body.system.slice(0, 3000) : "",
-        appUrl: env.APP_URL || ""
+        appUrl: env.APP_URL || "",
+        trace
       });
+      if (trace) {
+        if (synth.synthesized && synth.llm) {
+          trace.setSummary({ final_provider: synth.llm.provider, final_model: synth.llm.model });
+        }
+        await trace.flush(ctx);
+      }
 
       return response({
         route: synth.payload.route,
@@ -637,6 +744,14 @@ export async function handleRouting(request, env, url, ctx) {
       const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 4000) : "";
       if (!prompt) return response({ error: "Опишите изображение для генерации", code: "bad_request" }, 400);
 
+      const trace = createAdminTraceRecorder(env, a, {
+        traceId: extractRequestTraceId(request, url, body),
+        sourceMode: "managed",
+        queryPreview: prompt,
+        seqBase: 140
+      });
+      const tImgStart = Date.now();
+
       const managed = a.isAdmin ? null : await loadManaged(env, a.userId);
       const credits = await getUserCredits(env, a.userId, managed, a.isAdmin);
       const tier = a.isAdmin ? "infinity" : normTierId(credits && credits.tier, "basic");
@@ -655,6 +770,11 @@ export async function handleRouting(request, env, url, ctx) {
       ]);
       const guard = runPreflightGuardrails(prompt, cfg.guardrails);
       if (!guard.allowed) {
+        if (trace) {
+          trace.addEvent({ stage: "guardrails_blocked", operation: "/images/generate", status: "error", reason: guard.reason });
+          trace.setSummary({ status: "error", error_reason: guard.reason });
+          await trace.flush(ctx);
+        }
         return response({ error: guard.reason, code: guard.code }, 400);
       }
 
@@ -672,18 +792,34 @@ export async function handleRouting(request, env, url, ctx) {
       const gemKey = getProviderSecret(env, "gemini");
       const oaiKey = getProviderSecret(env, "openai");
       if (!orKey && !gemKey && !oaiKey) {
+        if (trace) {
+          trace.addEvent({ stage: "provider_error", operation: "/images/generate", status: "error", reason: "На сервере не настроен провайдер генерации изображений" });
+          trace.setSummary({ status: "error", error_reason: "Провайдер изображений не настроен" });
+          await trace.flush(ctx);
+        }
         return response({ error: "На сервере не настроен провайдер генерации изображений", code: "not_configured" }, 503);
       }
 
       const built = buildImageCandidates(env, cfg, catModels, tier);
       if (built && built.error) {
+        if (trace) {
+          trace.addEvent({ stage: "model_selected", operation: "slot:image", status: "error", reason: built.error });
+          trace.setSummary({ status: "error", error_reason: built.error });
+          await trace.flush(ctx);
+        }
         return response({ error: built.error, code: built.code || "no_model_within_price_limit" }, 400);
       }
       const imgSlot = (cfg && cfg.slots && cfg.slots.image) || {};
       const hasPriceCap = imgSlot.mode !== "manual" && imgSlot.max_price != null && Number(imgSlot.max_price) > 0;
       if ((!built || !Array.isArray(built.candidates) || !built.candidates.length) && hasPriceCap) {
+        const errTxt = "В каталоге нет моделей изображений дешевле $" + Number(imgSlot.max_price) + " за картинку. Увеличьте лимит «Макс. цена» в разделе «Коэффициенты» или выберите модель вручную.";
+        if (trace) {
+          trace.addEvent({ stage: "model_selected", operation: "slot:image", status: "error", reason: errTxt });
+          trace.setSummary({ status: "error", error_reason: errTxt });
+          await trace.flush(ctx);
+        }
         return response({
-          error: "В каталоге нет моделей изображений дешевле $" + Number(imgSlot.max_price) + " за картинку. Увеличьте лимит «Макс. цена» в разделе «Коэффициенты» или выберите модель вручную.",
+          error: errTxt,
           code: "no_model_within_price_limit"
         }, 400);
       }
@@ -695,6 +831,21 @@ export async function handleRouting(request, env, url, ctx) {
             ? [{ provider: "gemini", model: "gemini-2.5-flash-image", output_modalities: null }]
             : [{ provider: "openai", model: "gpt-image-1", output_modalities: null }]));
 
+      if (trace && candidates[0]) {
+        trace.addEvent({
+          stage: "model_selected",
+          operation: "slot:image",
+          provider: candidates[0].provider,
+          model: candidates[0].model,
+          status: "ok",
+          meta: { candidates_count: candidates.length }
+        });
+        trace.setSummary({
+          initial_provider: candidates[0].provider,
+          initial_model: candidates[0].model
+        });
+      }
+
       let usedProv = "";
       let usedModel = "";
       let extracted = { images: [], text: "" };
@@ -702,10 +853,22 @@ export async function handleRouting(request, env, url, ctx) {
       let lastErr = "Не удалось сгенерировать изображение";
       let lastModel = candidates[0] ? candidates[0].model : "";
 
-      for (const cand of candidates) {
+      for (let ci = 0; ci < candidates.length; ci++) {
+        const cand = candidates[ci];
         const prov = cand.provider;
         const mdl = cand.model;
         lastModel = mdl;
+        const tCand = Date.now();
+        if (trace && ci > 0) {
+          trace.addEvent({
+            stage: "model_switch",
+            operation: "image_generation",
+            provider: prov,
+            model: mdl,
+            status: "fallback",
+            reason: `Переключение модели после ошибки: ${lastErr}`
+          });
+        }
 
         if (prov === "openrouter" && orKey) {
           const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
@@ -718,6 +881,16 @@ export async function handleRouting(request, env, url, ctx) {
               modalities: modPlans[mi],
               messages: [{ role: "user", content: prompt }]
             };
+            if (trace) {
+              trace.addEvent({
+                stage: mi === 0 ? "provider_request" : "retry",
+                operation: "image_generation",
+                provider: "openrouter",
+                model: mdl,
+                status: mi === 0 ? "ok" : "retry",
+                reason: mi === 0 ? "" : `Повтор с modalities=${JSON.stringify(modPlans[mi])} после HTTP ${lastStatus}`
+              });
+            }
             let up;
             try {
               up = await fetch("https://openrouter.ai/api/v1/chat/completions", {
@@ -728,6 +901,9 @@ export async function handleRouting(request, env, url, ctx) {
             } catch {
               lastStatus = 502;
               lastErr = "Нет ответа от OpenRouter при генерации изображения";
+              if (trace) {
+                trace.addEvent({ stage: "provider_error", operation: "image_generation", provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
+              }
               break;
             }
             if (up.ok) {
@@ -736,6 +912,9 @@ export async function handleRouting(request, env, url, ctx) {
             }
             lastStatus = up.status;
             lastErr = await readUpstreamError(up, "Ошибка генерации изображения (" + up.status + ")");
+            if (trace) {
+              trace.addEvent({ stage: "provider_error", operation: "image_generation", provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: `HTTP ${up.status}: ${lastErr}` });
+            }
             // Повторяем с другим modalities только при 400/404 (например, модель image-only не принимает ["image", "text"])
             if (up.status !== 400 && up.status !== 404) break;
           }
@@ -745,15 +924,24 @@ export async function handleRouting(request, env, url, ctx) {
               usedProv = "openrouter";
               usedModel = mdl;
               extracted = ex;
+              if (trace) {
+                trace.addEvent({ stage: "provider_response", operation: "image_generation", provider: "openrouter", model: mdl, status: "ok", duration_ms: Date.now() - tCand, meta: { images_count: ex.images.length } });
+              }
               break;
             }
             lastStatus = 502;
             lastErr = ex.text
               ? ("Модель " + mdl + " ответила текстом вместо изображения: " + ex.text.slice(0, 160))
               : ("Модель " + mdl + " не вернула изображение");
+            if (trace) {
+              trace.addEvent({ stage: "provider_error", operation: "image_generation", provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
+            }
           }
         } else if (prov === "gemini" && gemKey) {
           const gModel = /^gemini/i.test(mdl) ? mdl : "gemini-2.5-flash-image";
+          if (trace) {
+            trace.addEvent({ stage: "provider_request", operation: "image_generation", provider: "gemini", model: gModel, status: "ok" });
+          }
           let up;
           try {
             up = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(gModel) + ":generateContent", {
@@ -767,11 +955,17 @@ export async function handleRouting(request, env, url, ctx) {
           } catch {
             lastStatus = 502;
             lastErr = "Нет ответа от Google Gemini при генерации изображения";
+            if (trace) {
+              trace.addEvent({ stage: "provider_error", operation: "image_generation", provider: "gemini", model: gModel, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
+            }
             continue;
           }
           if (!up.ok) {
             lastStatus = up.status;
             lastErr = await readUpstreamError(up, "Ошибка Gemini Image (" + up.status + ")");
+            if (trace) {
+              trace.addEvent({ stage: "provider_error", operation: "image_generation", provider: "gemini", model: gModel, status: "error", duration_ms: Date.now() - tCand, reason: `HTTP ${up.status}: ${lastErr}` });
+            }
             continue;
           }
           let j = null;
@@ -781,12 +975,21 @@ export async function handleRouting(request, env, url, ctx) {
             usedProv = "gemini";
             usedModel = gModel;
             extracted = ex;
+            if (trace) {
+              trace.addEvent({ stage: "provider_response", operation: "image_generation", provider: "gemini", model: gModel, status: "ok", duration_ms: Date.now() - tCand, meta: { images_count: ex.images.length } });
+            }
             break;
           }
           lastStatus = 502;
           lastErr = "Модель " + gModel + " не вернула изображение";
+          if (trace) {
+            trace.addEvent({ stage: "provider_error", operation: "image_generation", provider: "gemini", model: gModel, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
+          }
         } else if (prov === "openai" && oaiKey) {
           const oModel = /^gpt-image|dall-e/i.test(mdl) ? mdl : "gpt-image-1";
+          if (trace) {
+            trace.addEvent({ stage: "provider_request", operation: "image_generation", provider: "openai", model: oModel, status: "ok" });
+          }
           let up;
           try {
             up = await fetch("https://api.openai.com/v1/images/generations", {
@@ -797,11 +1000,17 @@ export async function handleRouting(request, env, url, ctx) {
           } catch {
             lastStatus = 502;
             lastErr = "Нет ответа от OpenAI при генерации изображения";
+            if (trace) {
+              trace.addEvent({ stage: "provider_error", operation: "image_generation", provider: "openai", model: oModel, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
+            }
             continue;
           }
           if (!up.ok) {
             lastStatus = up.status;
             lastErr = await readUpstreamError(up, "Ошибка OpenAI Image (" + up.status + ")");
+            if (trace) {
+              trace.addEvent({ stage: "provider_error", operation: "image_generation", provider: "openai", model: oModel, status: "error", duration_ms: Date.now() - tCand, reason: `HTTP ${up.status}: ${lastErr}` });
+            }
             continue;
           }
           let j = null;
@@ -811,14 +1020,29 @@ export async function handleRouting(request, env, url, ctx) {
             usedProv = "openai";
             usedModel = oModel;
             extracted = ex;
+            if (trace) {
+              trace.addEvent({ stage: "provider_response", operation: "image_generation", provider: "openai", model: oModel, status: "ok", duration_ms: Date.now() - tCand, meta: { images_count: ex.images.length } });
+            }
             break;
           }
           lastStatus = 502;
           lastErr = "Модель " + oModel + " не вернула изображение";
+          if (trace) {
+            trace.addEvent({ stage: "provider_error", operation: "image_generation", provider: "openai", model: oModel, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
+          }
         }
       }
 
       if (!usedProv || !extracted.images.length) {
+        if (trace) {
+          trace.setSummary({
+            final_model: lastModel,
+            status: "error",
+            total_ms: Date.now() - tImgStart,
+            error_reason: lastErr
+          });
+          await trace.flush(ctx);
+        }
         return response({
           error: lastErr + (lastModel ? " (" + lastModel + ")" : ""),
           code: lastStatus === 429 ? "rate" : "upstream",
@@ -833,6 +1057,17 @@ export async function handleRouting(request, env, url, ctx) {
       }, a.isAdmin);
       if (!billed.ok) {
         return response({ error: "Недостаточно VC на балансе.", code: "no_credits", balance: billed.balance }, 402);
+      }
+
+      if (trace) {
+        trace.setSummary({
+          final_provider: usedProv,
+          final_model: usedModel,
+          status: "ok",
+          total_ms: Date.now() - tImgStart,
+          error_reason: ""
+        });
+        await trace.flush(ctx);
       }
 
       return response({

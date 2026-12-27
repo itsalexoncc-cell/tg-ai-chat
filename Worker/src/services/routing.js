@@ -250,14 +250,20 @@ async function callOpenRouterDecisionsEndpoint(orKey, appUrl, model, userSnippet
     signal: AbortSignal.timeout(timeoutMs),
     body: JSON.stringify(payload)
   });
-  if (!r.ok) return null;
+  if (!r.ok) {
+    let errBody = "";
+    try { errBody = (await r.text()).slice(0, 180); } catch {}
+    const err = new Error(`Decisions API HTTP ${r.status}${errBody ? ": " + errBody : ""}`);
+    err.status = r.status;
+    throw err;
+  }
   const j = await r.json();
   const ans = (j && j.answers) || {};
   const aTask = ans.task;
   const aIntent = ans.intent;
   const aRoute = ans.search_route;
   if ((!aTask || aTask.type !== "choice") && (!aIntent || aIntent.type !== "choice") && (!aRoute || aRoute.type !== "choice")) {
-    return null;
+    throw new Error("Decisions API returned empty choice answers");
   }
   const task = (aTask && aTask.type === "choice" && TASK_TYPES.has(aTask.choice)) ? aTask.choice : "simple_chat";
   const intents = [];
@@ -287,11 +293,21 @@ function isSlowThinkingModel(m) {
 }
 
 /* Вызов облачной Decisions-модели СТРОГО для системных запросов (подписка / админ) с соблюдением max_price и быстрым каскадом */
-export async function classifyWithCloudDecision(env, cfg, models, text, tier) {
+export async function classifyWithCloudDecision(env, cfg, models, text, tier, trace = null) {
   const sl = (cfg.slots && cfg.slots.decisions) || { mode: "auto", model: "auto", fallback: "", max_price: null };
   const maxPrice = sl.mode === "manual" ? null : (sl.max_price != null && Number(sl.max_price) > 0 ? Number(sl.max_price) : null);
   const picked = pickModelForSlot(env, cfg, models, "decisions", tier);
-  if (!picked || picked.error || !picked.model) return null;
+  if (!picked || picked.error || !picked.model) {
+    if (trace) {
+      trace.addEvent({
+        stage: "classification",
+        operation: "cloud_decisions",
+        status: "skipped",
+        reason: (picked && picked.error) || "Нет доступной модели для слота decisions"
+      });
+    }
+    return null;
+  }
 
   const orKey = getProviderSecret(env, "openrouter");
   const groqKey = getProviderSecret(env, "groq");
@@ -363,11 +379,36 @@ export async function classifyWithCloudDecision(env, cfg, models, text, tier) {
   for (let ai = 0; ai < attempts.length; ai++) {
     const { provider: prov, model, maxPrice: mp, nativeDecision } = attempts[ai];
     const timeoutMs = ai === 0 ? 3400 : 2500;
+    const t0 = Date.now();
+    const opName = nativeDecision ? "openrouter_decisions_api" : "llm_classifier";
+    if (trace && ai > 0) {
+      trace.addEvent({
+        stage: "fallback",
+        operation: opName,
+        provider: prov,
+        model,
+        status: "fallback",
+        reason: "Переключение на резервную модель классификации Decisions"
+      });
+    }
     try {
       if (prov === "openrouter" && orKey) {
         if (nativeDecision) {
           const decRes = await callOpenRouterDecisionsEndpoint(orKey, env.APP_URL || "", model, userSnippet, timeoutMs);
-          if (decRes) return decRes;
+          if (decRes) {
+            if (trace) {
+              trace.addEvent({
+                stage: "classification_done",
+                operation: opName,
+                provider: prov,
+                model: decRes.decision_model || model,
+                status: "ok",
+                duration_ms: Date.now() - t0,
+                meta: { task: decRes.task, intents: decRes.intents, search_route: decRes.search_route }
+              });
+            }
+            return decRes;
+          }
           continue;
         }
         const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
@@ -391,6 +432,17 @@ export async function classifyWithCloudDecision(env, cfg, models, text, tier) {
           body: JSON.stringify(makeBody(true))
         });
         if (r.status === 400 || r.status === 422) {
+          if (trace) {
+            trace.addEvent({
+              stage: "retry",
+              operation: opName,
+              provider: prov,
+              model,
+              status: "retry",
+              duration_ms: Date.now() - t0,
+              reason: `HTTP ${r.status} на параметре reasoning — повтор без reasoning`
+            });
+          }
           r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
             method: "POST",
             headers,
@@ -402,7 +454,44 @@ export async function classifyWithCloudDecision(env, cfg, models, text, tier) {
           const j = await r.json();
           const txt = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
           const parsed = parseDecisionJson(txt);
-          if (parsed) return Object.assign(parsed, { decision_model: String((j && j.model) || model) });
+          if (parsed) {
+            const actualMdl = String((j && j.model) || model);
+            if (trace) {
+              trace.addEvent({
+                stage: "classification_done",
+                operation: opName,
+                provider: prov,
+                model: actualMdl,
+                status: "ok",
+                duration_ms: Date.now() - t0,
+                meta: { task: parsed.task, intents: parsed.intents, search_route: parsed.search_route }
+              });
+            }
+            return Object.assign(parsed, { decision_model: actualMdl });
+          }
+          if (trace) {
+            trace.addEvent({
+              stage: "classification_error",
+              operation: opName,
+              provider: prov,
+              model,
+              status: "error",
+              duration_ms: Date.now() - t0,
+              reason: "Ответ классификатора не содержит валидный JSON"
+            });
+          }
+        } else if (trace) {
+          let errTxt = "";
+          try { errTxt = (await r.text()).slice(0, 160); } catch {}
+          trace.addEvent({
+            stage: "classification_error",
+            operation: opName,
+            provider: prov,
+            model,
+            status: "error",
+            duration_ms: Date.now() - t0,
+            reason: `OpenRouter HTTP ${r.status}${errTxt ? ": " + errTxt : ""}`
+          });
         }
       } else if (prov === "groq" && groqKey) {
         const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -420,7 +509,41 @@ export async function classifyWithCloudDecision(env, cfg, models, text, tier) {
           const j = await r.json();
           const txt = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
           const parsed = parseDecisionJson(txt);
-          if (parsed) return Object.assign(parsed, { decision_model: model });
+          if (parsed) {
+            if (trace) {
+              trace.addEvent({
+                stage: "classification_done",
+                operation: opName,
+                provider: prov,
+                model,
+                status: "ok",
+                duration_ms: Date.now() - t0,
+                meta: { task: parsed.task, intents: parsed.intents, search_route: parsed.search_route }
+              });
+            }
+            return Object.assign(parsed, { decision_model: model });
+          }
+          if (trace) {
+            trace.addEvent({
+              stage: "classification_error",
+              operation: opName,
+              provider: prov,
+              model,
+              status: "error",
+              duration_ms: Date.now() - t0,
+              reason: "Groq вернул невалидный JSON классификации"
+            });
+          }
+        } else if (trace) {
+          trace.addEvent({
+            stage: "classification_error",
+            operation: opName,
+            provider: prov,
+            model,
+            status: "error",
+            duration_ms: Date.now() - t0,
+            reason: `Groq HTTP ${r.status}`
+          });
         }
       } else if (prov === "gemini" && gemKey) {
         const genCfg = { temperature: 0, maxOutputTokens: 140 };
@@ -442,11 +565,56 @@ export async function classifyWithCloudDecision(env, cfg, models, text, tier) {
           const parts = (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
           const txt = parts.filter(p => p && p.text && !p.thought).map(p => p.text).join(" ");
           const parsed = parseDecisionJson(txt);
-          if (parsed) return Object.assign(parsed, { decision_model: model });
+          if (parsed) {
+            if (trace) {
+              trace.addEvent({
+                stage: "classification_done",
+                operation: opName,
+                provider: prov,
+                model,
+                status: "ok",
+                duration_ms: Date.now() - t0,
+                meta: { task: parsed.task, intents: parsed.intents, search_route: parsed.search_route }
+              });
+            }
+            return Object.assign(parsed, { decision_model: model });
+          }
+          if (trace) {
+            trace.addEvent({
+              stage: "classification_error",
+              operation: opName,
+              provider: prov,
+              model,
+              status: "error",
+              duration_ms: Date.now() - t0,
+              reason: "Gemini вернул невалидный JSON классификации"
+            });
+          }
+        } else if (trace) {
+          trace.addEvent({
+            stage: "classification_error",
+            operation: opName,
+            provider: prov,
+            model,
+            status: "error",
+            duration_ms: Date.now() - t0,
+            reason: `Gemini HTTP ${r.status}`
+          });
         }
       }
     } catch (e) {
       logErr("routing_decision", e);
+      if (trace) {
+        trace.addEvent({
+          stage: "classification_error",
+          operation: opName,
+          provider: prov,
+          model,
+          status: "error",
+          duration_ms: Date.now() - t0,
+          reason: (e && e.message) ? String(e.message) : "Ошибка запроса к классификатору"
+        });
+      }
     }
   }
   return null;
@@ -746,7 +914,8 @@ export function buildImageCandidates(env, cfg, models, tier) {
   return { candidates: out, max_price: maxPrice };
 }
 
-export async function decideSystemRoute(env, { userId, isAdmin, text, forceIntent = "" }) {
+export async function decideSystemRoute(env, { userId, isAdmin, text, forceIntent = "", trace = null }) {
+  const tStart = Date.now();
   const managed = isAdmin ? null : await loadManaged(env, userId);
   const hasManaged = !!managed;
 
@@ -769,6 +938,16 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
   // Pre-flight Guardrails до обращения к мастер-ключам
   const guard = runPreflightGuardrails(text, cfg.guardrails);
   if (!guard.allowed) {
+    if (trace) {
+      trace.addEvent({
+        stage: "guardrails_blocked",
+        operation: "preflight_guardrails",
+        status: "error",
+        duration_ms: Date.now() - tStart,
+        reason: guard.reason || "Запрос заблокирован Guardrails"
+      });
+      trace.setSummary({ status: "error", error_reason: guard.reason || "Guardrails" });
+    }
     return {
       ok: false,
       status: 400,
@@ -784,12 +963,66 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
   let decision = null;
   if (forced === "generate_image") {
     decision = { task: "simple_chat", intents: ["generate_image"], search_route: "default", engine: "explicit" };
+    if (trace) {
+      const skipReason = "Классификатор не запускался: явно выбран инструмент генерации изображения";
+      trace.setSummary({ routing_type: "explicit_tool", classifier_engine: "skipped", classifier_skip_reason: skipReason });
+      trace.addEvent({
+        stage: "classification_skipped",
+        operation: "explicit_intent",
+        status: "skipped",
+        reason: skipReason,
+        meta: { force_intent: forced }
+      });
+    }
   } else if (forced === "generate_document") {
     decision = { task: "coding", intents: ["generate_document"], search_route: "default", engine: "explicit" };
+    if (trace) {
+      const skipReason = "Классификатор не запускался: явно выбран инструмент создания документа";
+      trace.setSummary({ routing_type: "explicit_tool", classifier_engine: "skipped", classifier_skip_reason: skipReason });
+      trace.addEvent({
+        stage: "classification_skipped",
+        operation: "explicit_intent",
+        status: "skipped",
+        reason: skipReason,
+        meta: { force_intent: forced }
+      });
+    }
   } else {
+    const tLoc = Date.now();
     const localDec = classifyLocal(text);
     if (mode !== "local") {
-      decision = await classifyWithCloudDecision(env, cfg, models, text, tier);
+      if (trace) {
+        trace.addEvent({
+          stage: "classification_start",
+          operation: "cloud_decisions",
+          status: "ok",
+          meta: { classifier_mode: mode }
+        });
+      }
+      decision = await classifyWithCloudDecision(env, cfg, models, text, tier, trace);
+      if (!decision && trace) {
+        trace.addEvent({
+          stage: "fallback",
+          operation: "local_classifier",
+          provider: "local",
+          model: "regex_rules",
+          status: "fallback",
+          duration_ms: Date.now() - tLoc,
+          reason: "Облачная классификация Decisions не вернула ответ — применён локальный fallback",
+          meta: { task: localDec.task, intents: localDec.intents, search_route: localDec.search_route }
+        });
+      }
+    } else if (trace) {
+      trace.addEvent({
+        stage: "classification_done",
+        operation: "local_classifier",
+        provider: "local",
+        model: "regex_rules",
+        status: "ok",
+        duration_ms: Date.now() - tLoc,
+        reason: "В настройках включён режим только локального классификатора (classifier_mode=local)",
+        meta: { task: localDec.task, intents: localDec.intents, search_route: localDec.search_route }
+      });
     }
     if (!decision) {
       decision = localDec;
@@ -805,6 +1038,12 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
     }
     if (forced && !decision.intents.includes(forced)) {
       decision.intents = decision.intents.concat([forced]);
+    }
+    if (trace) {
+      trace.setSummary({
+        routing_type: "system_auto",
+        classifier_engine: decision.engine || (mode === "local" ? "local" : "cloud")
+      });
     }
   }
   const searchRoute = normSearchRoute(decision && decision.search_route);
@@ -831,15 +1070,65 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
   let picked = pickModelForSlot(env, cfg, models, targetSlot, tier);
   if (wantDocAllowed && (!picked || picked.error)) {
     const fbSimple = pickModelForSlot(env, cfg, models, "simple_chat", tier);
-    if (fbSimple && !fbSimple.error) picked = fbSimple;
+    if (fbSimple && !fbSimple.error) {
+      if (trace) {
+        trace.addEvent({
+          stage: "fallback",
+          operation: "slot_selection",
+          provider: fbSimple.provider,
+          model: fbSimple.model,
+          status: "fallback",
+          reason: `Слот coding недоступен (${(picked && picked.error) || "нет модели"}) — переключение на simple_chat`
+        });
+      }
+      picked = fbSimple;
+    }
   }
   if (picked && picked.error) {
+    if (trace) {
+      trace.addEvent({
+        stage: "model_selected",
+        operation: `slot:${targetSlot}`,
+        status: "error",
+        duration_ms: Date.now() - tStart,
+        reason: picked.error
+      });
+      trace.setSummary({ status: "error", error_reason: picked.error });
+    }
     return {
       ok: false,
       status: 400,
       code: picked.code || "no_model_within_price_limit",
       error: picked.error
     };
+  }
+
+  if (trace && picked && picked.model) {
+    const selReason = picked.free_fallback
+      ? "Выбрана бесплатная резервная модель (free fallback)"
+      : (picked.fallback_used ? "Выбрана резервная модель слота" : "");
+    trace.addEvent({
+      stage: "model_selected",
+      operation: `slot:${targetSlot}`,
+      provider: picked.provider || "managed",
+      model: picked.model,
+      status: picked.fallback_used ? "fallback" : "ok",
+      duration_ms: Date.now() - tStart,
+      reason: selReason,
+      meta: {
+        slot: targetSlot,
+        task: decision.task,
+        intents: decision.intents,
+        search_route: wantWebAllowed ? searchRoute : "default",
+        max_price: picked.max_price
+      }
+    });
+    trace.setSummary({
+      initial_provider: picked.provider || "managed",
+      initial_model: picked.model,
+      final_provider: picked.provider || "managed",
+      final_model: picked.model
+    });
   }
 
   return {
@@ -858,15 +1147,24 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
 
 /* Определяет маршрут веб-поиска (weather | finance | schedule | product | place | default) через Decisions
    (или переиспользует уже вычисленный preRoute, чтобы не вызывать Decisions дважды за один запрос). */
-export async function decideSearchRoute(env, { cfg, models, text, tier, preRoute = "" }) {
+export async function decideSearchRoute(env, { cfg, models, text, tier, preRoute = "", trace = null }) {
   const cleanPre = String(preRoute || "").trim().toLowerCase();
   if (cleanPre && SEARCH_ROUTES.has(cleanPre)) {
+    if (trace) {
+      trace.addEvent({
+        stage: "search_route",
+        operation: "precomputed_route",
+        status: "ok",
+        reason: `Переиспользован маршрут поиска из /route/decide: ${cleanPre}`,
+        meta: { search_route: cleanPre }
+      });
+    }
     return { route: cleanPre, engine: "precomputed", decision_model: "" };
   }
   const localDec = classifyLocal(text);
   const mode = (cfg && cfg.routing && cfg.routing.classifier_mode) || "hybrid";
   if (mode !== "local") {
-    const cloudDec = await classifyWithCloudDecision(env, cfg, models, text, tier);
+    const cloudDec = await classifyWithCloudDecision(env, cfg, models, text, tier, trace);
     if (cloudDec) {
       let r = normSearchRoute(cloudDec.search_route);
       if (r === "default" && CARD_SEARCH_ROUTES.has(localDec.search_route)) {
@@ -877,6 +1175,17 @@ export async function decideSearchRoute(env, { cfg, models, text, tier, preRoute
         engine: cloudDec.engine || "cloud",
         decision_model: cloudDec.decision_model || ""
       };
+    }
+    if (trace) {
+      trace.addEvent({
+        stage: "fallback",
+        operation: "local_search_route",
+        provider: "local",
+        model: "regex_rules",
+        status: "fallback",
+        reason: "Облачный классификатор маршрута поиска недоступен — применён локальный fallback",
+        meta: { search_route: normSearchRoute(localDec.search_route) }
+      });
     }
   }
   return { route: normSearchRoute(localDec.search_route), engine: "local", decision_model: "" };

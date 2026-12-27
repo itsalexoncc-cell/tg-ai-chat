@@ -962,20 +962,40 @@ async function syncManaged(){
   if(d.active)setManagedMeta(d);
   else if(c.meta){c.meta=null;c.limit=0;delete c.models;delete c.enabled;delete c.bal}
 }
-async function cloudJson(method,path,body){
+function genAdminTraceId(){
+  if(!isAdmin)return '';
+  const ts=Date.now().toString(36);
+  let rnd='';
+  try{
+    const a=new Uint8Array(6);crypto.getRandomValues(a);
+    rnd=Array.from(a,b=>b.toString(16).padStart(2,'0')).join('');
+  }catch(e){rnd=Math.random().toString(36).slice(2,12)}
+  return 'tr_'+ts+'_'+rnd;
+}
+function sendAdminTraceEvents(traceId,summary,events){
+  if(!isAdmin||!traceId||!tg||!tg.initData)return;
+  fetch(CLOUD_API+'/admin/traces/events',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData,'X-Trace-Id':traceId},
+    body:JSON.stringify({trace_id:traceId,summary:summary||{},events:Array.isArray(events)?events:[]})
+  }).catch(()=>{});
+}
+async function cloudJson(method,path,body,traceId){
   if(!tg||!tg.initData)throw needTg();
   const h={'X-Telegram-Init-Data':tg.initData};
   if(body!==undefined)h['Content-Type']='application/json';
+  if(isAdmin&&traceId)h['X-Trace-Id']=String(traceId);
   const res=await fetchRetry(CLOUD_API+path,{method:method,headers:h,body:body!==undefined?JSON.stringify(body):undefined});
   let j={};try{j=await res.json()}catch(e){}
   if(!res.ok)throw cloudErr(res,j);
   return j;
 }
 /* запрос к провайдеру через воркер: ключ подставляется на сервере */
-function managedFetch(op,model,body,signal,vturn,provider,routed,maxPrice){
+function managedFetch(op,model,body,signal,vturn,provider,routed,maxPrice,traceId){
   if(!tg||!tg.initData)return Promise.reject(needTg());
   const h={'X-Telegram-Init-Data':tg.initData},hasBody=body!==undefined;
   if(hasBody)h['Content-Type']='application/json';
+  if(isAdmin&&traceId)h['X-Trace-Id']=String(traceId);
   const mp=(maxPrice!==undefined&&maxPrice!==null&&Number(maxPrice)>0)?'&max_price='+encodeURIComponent(String(maxPrice)):'';
   const q='?op='+op+(provider?'&provider='+encodeURIComponent(provider):'')+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'')+(routed?'&routed=1':'')+mp;
   return fetch(CLOUD_API+'/managed/proxy'+q,
@@ -1593,7 +1613,7 @@ function stopSeasonFx(){
   }
 }
 function isAdminViewOpen(){
-  return ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#catalogPage','#userAdminPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
+  return ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#catalogPage','#tracePage','#userAdminPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
 }
 function syncAdminThemeScope(){
   const open=isAdminViewOpen();
@@ -1611,7 +1631,7 @@ function syncAdminThemeScope(){
 }
 if(window.MutationObserver){
   const adminThemeObs=new MutationObserver(syncAdminThemeScope);
-  ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#catalogPage','#userAdminPage'].forEach(sel=>{
+  ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#catalogPage','#tracePage','#userAdminPage'].forEach(sel=>{
     const el=$(sel);
     if(el)adminThemeObs.observe(el,{attributes:true,attributeFilter:['class']});
   });

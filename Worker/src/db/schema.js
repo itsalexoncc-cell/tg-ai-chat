@@ -3,7 +3,7 @@ import { logErr } from "../core/http.js";
 /* ---------- схема БД (создаётся автоматически при первом обращении) ---------- */
 let schemaReady = false;
 let schemaPromise = null;
-const SCHEMA_MARKER_KEY = "schema_v27";
+const SCHEMA_MARKER_KEY = "schema_v28";
 
 async function initSchema(env) {
   // Быстрый путь: если миграции уже выполнены в этой БД — один лёгкий SELECT вместо 40+ запросов на каждом холодном старте
@@ -49,7 +49,12 @@ async function initSchema(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'detail', payload TEXT NOT NULL, iv TEXT NOT NULL, source_chat_id TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_memories_user_time ON user_memories (user_id, updated_at DESC)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS chat_summaries (user_id TEXT NOT NULL, chat_id TEXT NOT NULL, payload TEXT NOT NULL, iv TEXT NOT NULL, covered_count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, chat_id))"),
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memory_settings (user_id TEXT PRIMARY KEY, auto_remember INTEGER NOT NULL DEFAULT 1, cross_chat INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)")
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memory_settings (user_id TEXT PRIMARY KEY, auto_remember INTEGER NOT NULL DEFAULT 1, cross_chat INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS admin_traces (trace_id TEXT PRIMARY KEY, admin_user_id TEXT NOT NULL, source_mode TEXT NOT NULL DEFAULT 'managed', routing_type TEXT NOT NULL DEFAULT 'manual', classifier_engine TEXT NOT NULL DEFAULT 'none', classifier_skip_reason TEXT NOT NULL DEFAULT '', initial_provider TEXT NOT NULL DEFAULT '', initial_model TEXT NOT NULL DEFAULT '', final_provider TEXT NOT NULL DEFAULT '', final_model TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'in_progress', total_ms INTEGER NOT NULL DEFAULT 0, query_preview TEXT NOT NULL DEFAULT '', error_reason TEXT NOT NULL DEFAULT '', has_fallback INTEGER NOT NULL DEFAULT 0, event_count INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_traces_time ON admin_traces (created_at DESC)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_traces_status ON admin_traces (status, created_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS admin_trace_events (id TEXT PRIMARY KEY, trace_id TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL, operation TEXT NOT NULL DEFAULT '', source_mode TEXT NOT NULL DEFAULT 'managed', provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'ok', duration_ms INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_trace_events_trace ON admin_trace_events (trace_id, created_at ASC, seq ASC)")
   ]);
   // однократный перенос уже существующих пользователей (у кого сохранены ключи)
   try {

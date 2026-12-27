@@ -23,6 +23,7 @@ import {
   extractUsageFromEvent,
   requestedMaxOut
 } from "./usage.js";
+import { createAdminTraceRecorder, extractRequestTraceId } from "../adminTrace.js";
 
 const FREE_TTS_MODELS = new Set(["fish-audio/s3-pro:free", "fish-audio/s2.1-pro-free:free"]);
 const FREE_STT_MODELS = new Set(["fish-audio/transcribe-2-pro:free"]);
@@ -397,11 +398,47 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     return response({ error: "Неизвестная операция", code: "bad_request" }, 400);
   }
 
+  const trace = (isGenOp || op === "tts" || op === "stt")
+    ? createAdminTraceRecorder(env, { userId, isAdmin }, {
+        traceId: extractRequestTraceId(request, url, genParsed),
+        sourceMode: "managed",
+        routingType: isRouted ? "system_auto" : (voiceTurn ? "voice" : "manual"),
+        initialProvider: d.provider,
+        initialModel: model,
+        seqBase: 200
+      })
+    : null;
+
+  const tUp0 = Date.now();
+  if (trace) {
+    trace.addEvent({
+      stage: "provider_request",
+      operation: `proxy:${op}`,
+      provider: d.provider,
+      model,
+      status: "ok",
+      meta: isRouted ? { routed: true } : {}
+    });
+  }
+
   let up;
   try {
     up = await fetch(target, init);
   } catch {
     if (billing.enabled) await releaseHold(env, userId, billing.hold);
+    if (trace) {
+      trace.addEvent({
+        stage: "provider_error",
+        operation: `proxy:${op}`,
+        provider: d.provider,
+        model,
+        status: "error",
+        duration_ms: Date.now() - tUp0,
+        reason: "Провайдер ИИ недоступен (сетевой сбой)"
+      });
+      trace.setSummary({ final_provider: d.provider, final_model: model, error_reason: "Провайдер ИИ недоступен" });
+      await trace.flush(ctx);
+    }
     return response({ error: "Провайдер ИИ недоступен", code: "upstream" }, 502);
   }
 
@@ -410,6 +447,19 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
   if (isOrFreeChat && !up.ok && (up.status === 429 || up.status === 502 || up.status === 503 || up.status === 529) && genParsed) {
     let origErrText = "";
     try { origErrText = await up.text(); } catch {}
+    const origModel = model;
+    const origStatus = up.status;
+    if (trace) {
+      trace.addEvent({
+        stage: "provider_error",
+        operation: "proxy:chat",
+        provider: "openrouter",
+        model: origModel,
+        status: "error",
+        duration_ms: Date.now() - tUp0,
+        reason: `HTTP ${origStatus}${origErrText ? ": " + origErrText.slice(0, 180) : ""}`
+      });
+    }
     const fbCands = [];
     const groqKey = getProviderSecret(env, "groq");
     if (groqKey && PROVIDER_META.groq) {
@@ -427,6 +477,17 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
 
     let recovered = false;
     for (const cand of fbCands) {
+      const tFb0 = Date.now();
+      if (trace) {
+        trace.addEvent({
+          stage: "model_switch",
+          operation: "proxy:chat_failover",
+          provider: cand.provider,
+          model: cand.model,
+          status: "fallback",
+          reason: `Переключение после HTTP ${origStatus} на бесплатной модели ${origModel}`
+        });
+      }
       try {
         const fbBody = Object.assign({}, genParsed, { model: cand.model });
         delete fbBody.provider;
@@ -455,13 +516,56 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
           d = Object.assign({}, d, { provider: cand.provider });
           model = cand.model;
           recovered = true;
+          if (trace) {
+            trace.addEvent({
+              stage: "provider_response",
+              operation: "proxy:chat_failover",
+              provider: cand.provider,
+              model: cand.model,
+              status: "ok",
+              duration_ms: Date.now() - tFb0,
+              reason: `Успешный ответ резервной модели вместо ${origModel}`
+            });
+            trace.setSummary({ final_provider: cand.provider, final_model: cand.model });
+          }
           break;
         }
-      } catch {}
+        if (trace) {
+          trace.addEvent({
+            stage: "provider_error",
+            operation: "proxy:chat_failover",
+            provider: cand.provider,
+            model: cand.model,
+            status: "error",
+            duration_ms: Date.now() - tFb0,
+            reason: `HTTP ${fbUp.status} на резервной модели`
+          });
+        }
+      } catch (fbErr) {
+        if (trace) {
+          trace.addEvent({
+            stage: "provider_error",
+            operation: "proxy:chat_failover",
+            provider: cand.provider,
+            model: cand.model,
+            status: "error",
+            duration_ms: Date.now() - tFb0,
+            reason: (fbErr && fbErr.message) ? String(fbErr.message) : "Сбой резервной модели"
+          });
+        }
+      }
     }
 
     if (!recovered) {
       if (billing.enabled) await releaseHold(env, userId, billing.hold);
+      if (trace) {
+        trace.setSummary({
+          final_provider: "openrouter",
+          final_model: origModel,
+          error_reason: `HTTP ${origStatus} (${origModel})`
+        });
+        await trace.flush(ctx);
+      }
       if (/free-models-per-day/i.test(origErrText)) {
         return response({
           error: "Исчерпан дневной лимит бесплатных моделей OpenRouter (50 запросов/день при балансе < $5). Пополните баланс OpenRouter или выберите другую модель.",
@@ -475,11 +579,39 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
           "Cache-Control": "no-store",
           "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
           "Access-Control-Allow-Methods": CORS_METHODS,
-          "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+          "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data, X-Trace-Id",
           "Vary": "Origin"
         }
       });
     }
+    if (trace) {
+      await trace.flush(ctx);
+    }
+  } else if (trace) {
+    if (up.ok) {
+      trace.addEvent({
+        stage: "provider_response",
+        operation: `proxy:${op}`,
+        provider: d.provider,
+        model,
+        status: "ok",
+        duration_ms: Date.now() - tUp0,
+        meta: { http_status: up.status }
+      });
+      trace.setSummary({ final_provider: d.provider, final_model: model });
+    } else {
+      trace.addEvent({
+        stage: "provider_error",
+        operation: `proxy:${op}`,
+        provider: d.provider,
+        model,
+        status: "error",
+        duration_ms: Date.now() - tUp0,
+        reason: `HTTP ${up.status}`
+      });
+      trace.setSummary({ final_provider: d.provider, final_model: model, error_reason: `HTTP ${up.status}` });
+    }
+    await trace.flush(ctx);
   }
 
   const corsHeaders = {
@@ -487,7 +619,10 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     "Cache-Control": "no-store",
     "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
     "Access-Control-Allow-Methods": CORS_METHODS,
-    "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+    "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data, X-Trace-Id",
+    "Access-Control-Expose-Headers": "X-Final-Provider, X-Final-Model",
+    "X-Final-Provider": d.provider || "",
+    "X-Final-Model": model || "",
     "Vary": "Origin"
   };
 

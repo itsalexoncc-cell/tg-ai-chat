@@ -668,7 +668,8 @@ export async function synthesizeSearchWidgetResponse({
   llmCandidates = [],
   history = [],
   userSystemPrompt = "",
-  appUrl = ""
+  appUrl = "",
+  trace = null
 }) {
   const normRoute = normSearchRoute(route);
   const fallbackSources = Array.isArray(searchRes && searchRes.results)
@@ -722,8 +723,21 @@ export async function synthesizeSearchWidgetResponse({
     `Результаты поиска (${(searchRes && (searchRes.model || searchRes.provider)) || "web"}):\n` +
     `${searchRes.context_text}`;
 
+  let attemptIdx = 0;
   for (const cand of llmCandidates) {
     if (!cand || !cand.provider || !cand.model || !cand.apiKey) continue;
+    const t0 = Date.now();
+    if (trace && attemptIdx > 0) {
+      trace.addEvent({
+        stage: "model_switch",
+        operation: "widget_synthesis",
+        provider: cand.provider,
+        model: cand.model,
+        status: "fallback",
+        reason: "Переключение на резервную модель синтеза карточки поиска"
+      });
+    }
+    attemptIdx += 1;
     try {
       const llmOut = await callSynthesisLlm({
         provider: cand.provider,
@@ -741,6 +755,17 @@ export async function synthesizeSearchWidgetResponse({
 
       if (!isCardRoute) {
         const cleanText = String(llmOut.text || "").trim() || fallbackDigest;
+        if (trace) {
+          trace.addEvent({
+            stage: "provider_response",
+            operation: "search_synthesis",
+            provider: cand.provider,
+            model: cand.model,
+            status: "ok",
+            duration_ms: Date.now() - t0,
+            meta: { route: "default" }
+          });
+        }
         return {
           synthesized: true,
           payload: {
@@ -760,6 +785,17 @@ export async function synthesizeSearchWidgetResponse({
         // Если модель вместо JSON вернула обычный связный текст — не ломаем ответ, отдаём его в summary
         const rawTxt = String(llmOut.text || "").trim();
         const safeSummary = (rawTxt && !rawTxt.startsWith("{")) ? rawTxt.slice(0, 3000) : fallbackDigest;
+        if (trace) {
+          trace.addEvent({
+            stage: "fallback",
+            operation: "widget_synthesis",
+            provider: cand.provider,
+            model: cand.model,
+            status: "fallback",
+            duration_ms: Date.now() - t0,
+            reason: "Модель вернула текст вместо JSON — применён текстовый fallback"
+          });
+        }
         return {
           synthesized: true,
           payload: {
@@ -775,6 +811,18 @@ export async function synthesizeSearchWidgetResponse({
       }
 
       const validated = validateWidgetResponse(parsed, normRoute, fallbackSources, allowedImages, fallbackDigest);
+      if (trace) {
+        trace.addEvent({
+          stage: validated.widget_type ? "provider_response" : "fallback",
+          operation: "widget_synthesis",
+          provider: cand.provider,
+          model: cand.model,
+          status: validated.widget_type ? "ok" : "fallback",
+          duration_ms: Date.now() - t0,
+          reason: validated.widget_type ? "" : "Недостаточно обязательных полей в выдаче для карточки — текстовый fallback",
+          meta: { route: normRoute, widget_type: validated.widget_type || "none" }
+        });
+      }
       return {
         synthesized: true,
         payload: validated,
@@ -783,10 +831,29 @@ export async function synthesizeSearchWidgetResponse({
       };
     } catch (e) {
       logErr("widget_synthesis_" + cand.provider, e);
+      if (trace) {
+        trace.addEvent({
+          stage: "provider_error",
+          operation: "widget_synthesis",
+          provider: cand.provider,
+          model: cand.model,
+          status: "error",
+          duration_ms: Date.now() - t0,
+          reason: (e && e.message) ? String(e.message) : "Ошибка модели синтеза карточки"
+        });
+      }
     }
   }
 
   // Если ни одна LLM-попытка не ответила — безопасный fallback на текстовую сводку поиска
+  if (trace) {
+    trace.addEvent({
+      stage: "fallback",
+      operation: "widget_synthesis",
+      status: "fallback",
+      reason: "Все LLM-кандидаты синтеза вернули ошибку — использована сводка поиска"
+    });
+  }
   return {
     synthesized: Boolean(searchRes.raw_summary),
     payload: {

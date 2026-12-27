@@ -23,7 +23,7 @@ export function response(data, status = 200, origin = ALLOWED_ORIGIN) {
       "Content-Type": "application/json",
       "Access-Control-Allow-Origin": origin,
       "Access-Control-Allow-Methods": CORS_METHODS,
-      "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+      "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data, X-Trace-Id",
       "Vary": "Origin"
     }
   });

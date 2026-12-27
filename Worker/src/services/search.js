@@ -581,12 +581,20 @@ export function buildSearchOrder({ keys = {}, mode = "auto", provider = "auto", 
 
 /* Выполняет поиск через выбранный провайдер/модель или каскад в режиме «Авто»
    с автоматическим переключением при ошибке, таймауте, 429 или исчерпании квоты. */
-export async function runWebSearchGateway({ query, keys = {}, mode = "auto", provider = "auto", fallback = "", maxResults = 6, maxTokens = 2400, appUrl = "", route = "" }) {
+export async function runWebSearchGateway({ query, keys = {}, mode = "auto", provider = "auto", fallback = "", maxResults = 6, maxTokens = 2400, appUrl = "", route = "", trace = null }) {
   const q = String(query || "").trim().slice(0, 500);
   if (!q) return { ok: false, status: 400, code: "bad_request", error: "Пустой поисковый запрос" };
 
   const order = buildSearchOrder({ keys, mode, provider, fallback });
   if (!order.length) {
+    if (trace) {
+      trace.addEvent({
+        stage: "provider_error",
+        operation: "web_search",
+        status: "error",
+        reason: "Поисковый провайдер не настроен"
+      });
+    }
     return {
       ok: false,
       status: 503,
@@ -603,6 +611,17 @@ export async function runWebSearchGateway({ query, keys = {}, mode = "auto", pro
     const fn = ADAPTERS[target.provider];
     const key = String(keys[target.provider] || "").trim();
     if (!fn || !key) continue;
+    const t0 = Date.now();
+    if (trace && i > 0) {
+      trace.addEvent({
+        stage: "model_switch",
+        operation: "web_search",
+        provider: target.provider,
+        model: target.model || target.provider,
+        status: "fallback",
+        reason: `Переключение поискового провайдера после сбоя ${errors[errors.length - 1] ? errors[errors.length - 1].provider : "предыдущего"}`
+      });
+    }
     try {
       const res = await fn(q, key, lim, target.model, { appUrl, route });
       const rawArr = Array.isArray(res) ? res : ((res && res.results) || []);
@@ -611,6 +630,17 @@ export async function runWebSearchGateway({ query, keys = {}, mode = "auto", pro
       const compressed = compressSearchResults(rawArr, lim, maxTokens, sum, imgs);
       if (!compressed.results.length && !compressed.context_text) {
         throw new Error("Empty search results");
+      }
+      if (trace) {
+        trace.addEvent({
+          stage: "provider_response",
+          operation: "web_search",
+          provider: target.provider,
+          model: target.model || target.provider,
+          status: "ok",
+          duration_ms: Date.now() - t0,
+          meta: { results_count: compressed.results.length, route: route || "default" }
+        });
       }
       return {
         ok: true,
@@ -624,7 +654,19 @@ export async function runWebSearchGateway({ query, keys = {}, mode = "auto", pro
         tried: order.slice(0, i + 1).map(x => x.model ? (x.provider + ":" + x.model) : x.provider)
       };
     } catch (e) {
-      errors.push({ provider: target.provider, model: target.model, status: e && e.status ? e.status : 0, message: e && e.message ? e.message : "error" });
+      const errMsg = e && e.message ? e.message : "error";
+      errors.push({ provider: target.provider, model: target.model, status: e && e.status ? e.status : 0, message: errMsg });
+      if (trace) {
+        trace.addEvent({
+          stage: "provider_error",
+          operation: "web_search",
+          provider: target.provider,
+          model: target.model || target.provider,
+          status: "error",
+          duration_ms: Date.now() - t0,
+          reason: errMsg
+        });
+      }
     }
   }
 

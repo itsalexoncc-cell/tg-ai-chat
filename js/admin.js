@@ -2159,6 +2159,7 @@ function buildUpd(){
   $('#updBody').innerHTML=
    '<h3>Монетизация</h3><button class="manbtn" data-u="openfinpage"><span>Финансы</span><span class="chev" id="finUpdChev"></span></button>'+
    '<h3>Коэффициенты</h3><button class="manbtn" data-u="openvoicepage"><span>Коэффициенты и модели</span><span class="mright"><span class="th-acc-cur" id="vaUpdCur"></span><span class="chev" id="vaUpdChev"></span></span></button>'+
+   '<h3>Диагностика</h3><button class="manbtn" data-u="opentracepage"><span>Маршруты AI</span><span class="mright"><span class="th-acc-cur" id="trUpdCur">Только админ</span><span class="chev" id="trUpdChev"></span></span></button>'+
    '<h3>Пользователи</h3><button class="manbtn" data-u="openfbpage"><span>Пользователи</span><span class="mright"><span class="fb-badge" id="fbBadge" hidden></span><span class="chev" id="fbUpdChev"></span></span></button>'+
    '<h3>Обновления</h3><button class="manbtn" data-u="openrelpage"><span>Обновления</span><span class="chev" id="relUpdChev"></span></button>'+
    '<h3>Оформление</h3>'+
@@ -2176,6 +2177,7 @@ function buildUpd(){
   const fc=$('#fbUpdChev');if(fc)fc.innerHTML=ic('next',18);
   const fnc=$('#finUpdChev');if(fnc)fnc.innerHTML=ic('next',18);
   const vac=$('#vaUpdChev');if(vac)vac.innerHTML=ic('next',18);
+  const trc=$('#trUpdChev');if(trc)trc.innerHTML=ic('next',18);
   const rlc=$('#relUpdChev');if(rlc)rlc.innerHTML=ic('next',18);
   syncFbBadges();renderThemesAdmin();syncVoiceUpdBadge();
 }
@@ -2199,6 +2201,7 @@ $('#updBody').addEventListener('click',async e=>{
   if(a==='openfbpage')openFbPage();
   else if(a==='openfinpage')openFinPage();
   else if(a==='openvoicepage')openVoicePage();
+  else if(a==='opentracepage')openTracePage();
   else if(a==='openrelpage')openRelPage('cast');
   else if(a==='thtog')toggleThemesAcc();
   else if(a==='thref'){hap();loadThemesAdmin(true,false)}
@@ -2609,3 +2612,400 @@ $('#relPage').addEventListener('click',async e=>{
     };
   }
 })();
+
+/* ---------- История маршрутизации AI-запросов (СТРОГО ТОЛЬКО АДМИН, #tracePage) ---------- */
+const TR={
+  loaded:false,
+  loading:false,
+  items:[],
+  facets:{providers:[],models:[]},
+  stats:{total:0,managed:0,byok:0,errors:0,fallbacks:0},
+  q:'',
+  sourceMode:'all',
+  routingType:'all',
+  status:'all',
+  provider:'all',
+  model:'all',
+  searchT:0
+};
+
+const TR_ROUTING_LABELS={
+  system_auto:'Системный Авто',
+  byok_auto:'BYOK Smart Auto',
+  manual:'Ручной выбор',
+  explicit_tool:'Явный инструмент',
+  voice:'Голосовой Live'
+};
+const TR_ENGINE_LABELS={
+  cloud_decisions:'Cloud Decisions API',
+  cloud:'Cloud LLM Decisions',
+  'byok-dispatcher':'BYOK Диспетчер',
+  local:'Локальный fallback',
+  local_intents:'Локальные интенты',
+  precomputed:'Из /route/decide',
+  explicit:'Явный инструмент',
+  skipped:'Не запускался',
+  none:'Не запускался'
+};
+const TR_STAGE_LABELS={
+  request_received:'Получение запроса',
+  route_decide_received:'Вызов /route/decide',
+  classification_start:'Запуск классификатора',
+  classification_done:'Результат классификации',
+  classification_error:'Ошибка классификации',
+  classification_skipped:'Классификатор пропущен',
+  search_route:'Маршрут веб-поиска',
+  guardrails_blocked:'Блокировка Guardrails',
+  model_selected:'Выбор провайдера и модели',
+  provider_request:'Отправка запроса провайдеру',
+  provider_response:'Ответ провайдера',
+  provider_error:'Ошибка провайдера',
+  retry:'Повторная попытка (Retry)',
+  fallback:'Fallback маршрута',
+  model_switch:'Переключение модели',
+  completed:'Завершение запроса'
+};
+const TR_STATUS_LABELS={
+  ok:'Успешно',
+  error:'Ошибка',
+  fallback:'Fallback',
+  retry:'Повтор',
+  skipped:'Пропущен',
+  cancelled:'Отменён',
+  in_progress:'В работе'
+};
+
+function fmtTraceMs(ms){
+  const n=Number(ms)||0;
+  if(n<=0)return '0 мс';
+  if(n<1000)return Math.round(n)+' мс';
+  return (n/1000).toFixed(2).replace('.',',')+' с';
+}
+function fmtTraceTime(ts){
+  if(!ts)return '—';
+  try{
+    return new Date(Number(ts)).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  }catch(e){return '—'}
+}
+
+function openTracePage(){
+  if(!isAdmin)return;
+  const pg=$('#tracePage');if(!pg)return;
+  if(!pg.classList.contains('open')){
+    pg.classList.add('open');
+    pushLayer(closeTracePage);
+  }
+  renderTracePage();
+  loadAdminTraces(false);
+}
+function closeTracePage(){
+  const pg=$('#tracePage');if(!pg||!pg.classList.contains('open'))return;
+  pg.classList.remove('open');
+  popLayer(closeTracePage);
+}
+
+const _trBack=$('#traceBack');
+if(_trBack){_trBack.innerHTML=ic('back',24);_trBack.addEventListener('click',closeTracePage)}
+const _trRef=$('#traceRefresh');
+if(_trRef){_trRef.innerHTML=ic('refresh',20);_trRef.addEventListener('click',()=>{hap();loadAdminTraces(true)})}
+const _trClr=$('#traceClearBtn');
+if(_trClr){
+  _trClr.addEventListener('click',async()=>{
+    if(!isAdmin||!TR.stats.total)return;
+    hap();
+    const ok=await dialog({
+      title:'Очистить историю маршрутов?',
+      text:'Все сохранённые трассировки ваших запросов ('+TR.stats.total+' шт.) будут удалены из базы данных.',
+      ok:'Очистить',
+      danger:true
+    });
+    if(!ok)return;
+    try{
+      await upApi('DELETE','/admin/traces');
+      TR.items=[];TR.stats={total:0,managed:0,byok:0,errors:0,fallbacks:0};
+      renderTracePage();
+      toast('История маршрутизации очищена');
+    }catch(e){showError(e,{where:'cloud',title:'Не удалось очистить трассировки'})}
+  });
+}
+
+async function loadAdminTraces(showSpin){
+  if(!isAdmin)return;
+  TR.loading=true;
+  if(showSpin&&_trRef)_trRef.classList.add('spin');
+  if(!TR.loaded)renderTracePage();
+  try{
+    const qs=new URLSearchParams();
+    if(TR.q.trim())qs.set('q',TR.q.trim());
+    if(TR.sourceMode!=='all')qs.set('source_mode',TR.sourceMode);
+    if(TR.routingType!=='all')qs.set('routing_type',TR.routingType);
+    if(TR.status!=='all')qs.set('status',TR.status);
+    if(TR.provider!=='all')qs.set('provider',TR.provider);
+    if(TR.model!=='all')qs.set('model',TR.model);
+    qs.set('limit','80');
+    const j=await upApi('GET','/admin/traces?'+qs.toString());
+    TR.items=Array.isArray(j.items)?j.items:[];
+    TR.facets=j.facets||{providers:[],models:[]};
+    TR.stats=j.stats||{total:0,managed:0,byok:0,errors:0,fallbacks:0};
+    TR.loaded=true;
+    const badge=$('#trUpdCur');
+    if(badge)badge.textContent=TR.stats.total?('Записей: '+TR.stats.total):'Только админ';
+  }catch(e){
+    showError(e,{where:'cloud',title:'Не удалось загрузить историю маршрутизации'});
+  }finally{
+    TR.loading=false;
+    if(_trRef)_trRef.classList.remove('spin');
+    if($('#tracePage')&&$('#tracePage').classList.contains('open'))renderTraceListOnly();
+  }
+}
+
+function renderTraceCard(it){
+  const isByok=it.source_mode==='byok';
+  const st=it.status||'in_progress';
+  const stCls=st==='error'?'err':(st==='ok'?(it.has_fallback?'warn':'ok'):'info');
+  const stTxt=st==='ok'&&it.has_fallback?'Успешно · Fallback':(TR_STATUS_LABELS[st]||st);
+  const rtLbl=TR_ROUTING_LABELS[it.routing_type]||it.routing_type||'—';
+  const engLbl=TR_ENGINE_LABELS[it.classifier_engine]||it.classifier_engine||'—';
+  const provMdl=[it.final_provider||it.initial_provider||'—',it.final_model||it.initial_model||'—'].join(' · ');
+  const switched=(it.initial_model&&it.final_model&&it.initial_model!==it.final_model)
+    ?('Переключено: '+it.initial_model+' → '+it.final_model)
+    :'';
+  return '<button type="button" class="tr-card" data-tr="open" data-id="'+esc(it.trace_id)+'">'+
+    '<div class="tr-top">'+
+      '<div class="tr-badges">'+
+        '<span class="tr-mode '+(isByok?'byok':'mg')+'">'+(isByok?'BYOK':'Managed')+'</span>'+
+        '<span class="tr-st '+stCls+'">'+esc(stTxt)+'</span>'+
+      '</div>'+
+      '<span class="tr-time">'+esc(fmtTraceTime(it.created_at))+' · '+esc(fmtTraceMs(it.total_ms))+'</span>'+
+    '</div>'+
+    '<div class="tr-mdl">'+esc(provMdl)+'</div>'+
+    (it.query_preview?'<div class="tr-q">'+esc(it.query_preview)+'</div>':'')+
+    '<div class="tr-meta">'+
+      '<span>'+esc(rtLbl)+'</span>'+
+      '<span>Классификатор: '+esc(engLbl)+'</span>'+
+      '<span>Этапов: '+(Number(it.event_count)||0)+'</span>'+
+    '</div>'+
+    (switched?'<div class="tr-note warn">'+esc(switched)+'</div>':'')+
+    (it.classifier_skip_reason&&it.classifier_engine==='skipped'?'<div class="tr-note">'+esc(it.classifier_skip_reason)+'</div>':'')+
+    (it.error_reason?'<div class="tr-note err">'+esc(it.error_reason)+'</div>':'')+
+    '<div class="tr-id"><code>'+esc(it.trace_id)+'</code></div>'+
+  '</button>';
+}
+
+function renderTraceListHtml(){
+  if(TR.loading&&!TR.loaded){
+    return '<div class="sk" style="height:96px;margin-bottom:10px"></div><div class="sk" style="height:96px"></div>';
+  }
+  if(!TR.items.length){
+    const hasFlt=TR.q.trim()||TR.sourceMode!=='all'||TR.routingType!=='all'||TR.status!=='all'||TR.provider!=='all'||TR.model!=='all';
+    return '<div class="gb"><p class="hint" style="margin:8px 0;text-align:center">'+
+      (hasFlt?'По выбранным фильтрам трассировок не найдено.':'Трассировок пока нет. Отправьте любой AI-запрос из своего аккаунта администратора — здесь появится его реальный маршрут.')+
+      '</p></div>';
+  }
+  // Если выбран режим "Все" — визуально разделяем Managed и BYOK по требованию изоляции отображения
+  if(TR.sourceMode==='all'){
+    const mgList=TR.items.filter(x=>x.source_mode!=='byok');
+    const byokList=TR.items.filter(x=>x.source_mode==='byok');
+    let html='';
+    if(mgList.length){
+      html+='<h3>Managed · Системные ключи ('+mgList.length+')</h3><div class="tr-list">'+mgList.map(renderTraceCard).join('')+'</div>';
+    }
+    if(byokList.length){
+      html+='<h3>BYOK · Личные ключи ('+byokList.length+')</h3><div class="tr-list">'+byokList.map(renderTraceCard).join('')+'</div>';
+    }
+    return html;
+  }
+  return '<div class="tr-list">'+TR.items.map(renderTraceCard).join('')+'</div>';
+}
+
+function renderTraceListOnly(){
+  if(_trClr)_trClr.hidden=!TR.stats.total;
+  const stEl=$('#trStatsLine');
+  if(stEl){
+    stEl.textContent='Записываются только ваши запросы (ADMIN_ID). Всего: '+TR.stats.total+' · Managed: '+TR.stats.managed+' · BYOK: '+TR.stats.byok+' · Fallback: '+TR.stats.fallbacks+' · Ошибки: '+TR.stats.errors;
+  }
+  const pSel=$('#trFltProv');
+  if(pSel){
+    const provs=TR.facets.providers||[];
+    pSel.innerHTML='<option value="all">Провайдер: все</option>'+provs.map(p=>'<option value="'+esc(p)+'"'+(TR.provider===p?' selected':'')+'>'+esc(p)+'</option>').join('');
+  }
+  const mSel=$('#trFltModel');
+  if(mSel){
+    const mdls=TR.facets.models||[];
+    mSel.innerHTML='<option value="all">Модель: все</option>'+mdls.map(m=>'<option value="'+esc(m)+'"'+(TR.model===m?' selected':'')+'>'+esc(m)+'</option>').join('');
+  }
+  const host=$('#trListHost');
+  if(host)host.innerHTML=renderTraceListHtml();
+}
+
+function renderTracePage(){
+  const box=$('#traceBody');if(!box)return;
+  if(_trClr)_trClr.hidden=!TR.stats.total;
+  const provs=TR.facets.providers||[];
+  const mdls=TR.facets.models||[];
+  box.innerHTML=
+    '<div class="gb tr-flt-box">'+
+      '<p class="hint" id="trStatsLine" style="margin:6px 2px 10px">Записываются только ваши запросы (ADMIN_ID). Всего: '+TR.stats.total+' · Managed: '+TR.stats.managed+' · BYOK: '+TR.stats.byok+' · Fallback: '+TR.stats.fallbacks+' · Ошибки: '+TR.stats.errors+'</p>'+
+      '<label class="search" style="width:100%;box-sizing:border-box"><span>'+ic('search',15)+'</span><input id="trSearchInp" placeholder="Поиск по trace_id, модели или тексту…" value="'+esc(TR.q)+'" autocomplete="off"></label>'+
+      '<div class="cf-mp-chips tr-mode-tabs" style="margin-top:10px">'+
+        '<button type="button" class="fb-chip'+(TR.sourceMode==='all'?' on':'')+'" data-tr="src" data-v="all">Все</button>'+
+        '<button type="button" class="fb-chip'+(TR.sourceMode==='managed'?' on':'')+'" data-tr="src" data-v="managed">Managed</button>'+
+        '<button type="button" class="fb-chip'+(TR.sourceMode==='byok'?' on':'')+'" data-tr="src" data-v="byok">BYOK</button>'+
+      '</div>'+
+      '<div class="tr-selects">'+
+        '<select id="trFltStatus">'+
+          '<option value="all"'+(TR.status==='all'?' selected':'')+'>Статус: все</option>'+
+          '<option value="ok"'+(TR.status==='ok'?' selected':'')+'>Успешно</option>'+
+          '<option value="fallback"'+(TR.status==='fallback'?' selected':'')+'>С fallback / повтором</option>'+
+          '<option value="error"'+(TR.status==='error'?' selected':'')+'>С ошибкой</option>'+
+          '<option value="cancelled"'+(TR.status==='cancelled'?' selected':'')+'>Отменённые</option>'+
+          '<option value="in_progress"'+(TR.status==='in_progress'?' selected':'')+'>В работе</option>'+
+        '</select>'+
+        '<select id="trFltRoute">'+
+          '<option value="all"'+(TR.routingType==='all'?' selected':'')+'>Маршрут: все типы</option>'+
+          '<option value="system_auto"'+(TR.routingType==='system_auto'?' selected':'')+'>Системный Авто</option>'+
+          '<option value="byok_auto"'+(TR.routingType==='byok_auto'?' selected':'')+'>BYOK Smart Auto</option>'+
+          '<option value="manual"'+(TR.routingType==='manual'?' selected':'')+'>Ручной выбор</option>'+
+          '<option value="explicit_tool"'+(TR.routingType==='explicit_tool'?' selected':'')+'>Явный инструмент</option>'+
+          '<option value="voice"'+(TR.routingType==='voice'?' selected':'')+'>Голосовой Live</option>'+
+        '</select>'+
+        '<select id="trFltProv">'+
+          '<option value="all">Провайдер: все</option>'+
+          provs.map(p=>'<option value="'+esc(p)+'"'+(TR.provider===p?' selected':'')+'>'+esc(p)+'</option>').join('')+
+        '</select>'+
+        '<select id="trFltModel">'+
+          '<option value="all">Модель: все</option>'+
+          mdls.map(m=>'<option value="'+esc(m)+'"'+(TR.model===m?' selected':'')+'>'+esc(m)+'</option>').join('')+
+        '</select>'+
+      '</div>'+
+    '</div>'+
+    '<div id="trListHost" style="margin-top:12px">'+renderTraceListHtml()+'</div>';
+}
+
+async function openTraceDetailModal(traceId){
+  const d=$('#dlg');if(!d||!traceId)return;
+  d.classList.remove('context');
+  d.innerHTML=
+    '<div class="dcard fb fin-user-dialog fin-dialog tr-dlg" role="dialog" aria-modal="true">'+
+      '<div class="fb-h"><h4>Маршрут запроса</h4><button type="button" class="ib" data-trd="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
+      '<div id="trDlgBody" class="fin-dialog-content"><div class="sk" style="height:120px"></div></div>'+
+    '</div>';
+  d.classList.add('finance-dialog','on');
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;popLayer(close)};
+  pushLayer(close);
+  d.onclick=async e=>{
+    if(e.target===d){close();return}
+    const b=e.target.closest('[data-trd]');if(!b)return;
+    const act=b.dataset.trd;
+    if(act==='close'){close();return}
+    if(act==='copy'){hap();copyText(traceId);return}
+    if(act==='del'){
+      hap();
+      try{
+        await upApi('DELETE','/admin/traces/'+encodeURIComponent(traceId));
+        TR.items=TR.items.filter(x=>x.trace_id!==traceId);
+        if(TR.stats.total>0)TR.stats.total-=1;
+        close();
+        renderTraceListOnly();
+        toast('Трассировка удалена');
+      }catch(err){showError(err,{where:'cloud',title:'Не удалось удалить трассировку'})}
+    }
+  };
+
+  try{
+    const j=await upApi('GET','/admin/traces/'+encodeURIComponent(traceId));
+    const host=$('#trDlgBody');if(!host)return;
+    const t=j.trace||{};
+    const evs=Array.isArray(j.events)?j.events:[];
+    const isByok=t.source_mode==='byok';
+    const st=t.status||'in_progress';
+    const stCls=st==='error'?'err':(st==='ok'?(t.has_fallback?'warn':'ok'):'info');
+    const stTxt=st==='ok'&&t.has_fallback?'Успешно (с fallback)':(TR_STATUS_LABELS[st]||st);
+
+    const stepsHtml=evs.length?evs.map((ev,idx)=>{
+      const evSt=ev.status||'ok';
+      const evCls=evSt==='error'?'err':((evSt==='fallback'||evSt==='retry')?'warn':(evSt==='skipped'?'skip':'ok'));
+      const stageTitle=TR_STAGE_LABELS[ev.stage]||ev.stage||'Этап';
+      const pm=[ev.provider,ev.model].filter(Boolean).join(' · ');
+      const metaEntries=(ev.meta&&typeof ev.meta==='object')?Object.entries(ev.meta):[];
+      const metaHtml=metaEntries.length
+        ?'<div class="tr-ev-meta">'+metaEntries.map(([k,v])=>'<span><b>'+esc(k)+':</b> '+esc(Array.isArray(v)?v.join(', '):String(v))+'</span>').join('')+'</div>'
+        :'';
+      return '<div class="tr-step '+evCls+'">'+
+        '<div class="tr-step-dot">'+(idx+1)+'</div>'+
+        '<div class="tr-step-body">'+
+          '<div class="tr-step-h">'+
+            '<b>'+esc(stageTitle)+'</b>'+
+            '<span class="tr-st '+evCls+'">'+esc(TR_STATUS_LABELS[evSt]||evSt)+'</span>'+
+          '</div>'+
+          '<div class="tr-step-sub">'+
+            (ev.operation?'<span>Операция: <code>'+esc(ev.operation)+'</code></span>':'')+
+            (pm?'<span>'+esc(pm)+'</span>':'')+
+            (ev.duration_ms?'<span>'+esc(fmtTraceMs(ev.duration_ms))+'</span>':'')+
+            '<span>'+esc(new Date(ev.created_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}))+'</span>'+
+          '</div>'+
+          (ev.reason?'<div class="tr-step-reason">'+esc(ev.reason)+'</div>':'')+
+          metaHtml+
+        '</div>'+
+      '</div>';
+    }).join(''):'<div class="hint">События для этого запроса не найдены.</div>';
+
+    host.innerHTML=
+      '<div class="tr-sum">'+
+        '<div class="tr-top">'+
+          '<div class="tr-badges">'+
+            '<span class="tr-mode '+(isByok?'byok':'mg')+'">'+(isByok?'BYOK':'Managed')+'</span>'+
+            '<span class="tr-st '+stCls+'">'+esc(stTxt)+'</span>'+
+          '</div>'+
+          '<span class="tr-time">'+esc(fmtTraceTime(t.created_at))+' · '+esc(fmtTraceMs(t.total_ms))+'</span>'+
+        '</div>'+
+        '<div class="tr-id-row"><code>'+esc(t.trace_id)+'</code><button type="button" class="btn sm" data-trd="copy">Копировать ID</button></div>'+
+        (t.query_preview?'<div class="tr-q full">'+esc(t.query_preview)+'</div>':'')+
+        '<div class="tr-kv">'+
+          '<div><small>Тип маршрутизации</small><b>'+esc(TR_ROUTING_LABELS[t.routing_type]||t.routing_type||'—')+'</b></div>'+
+          '<div><small>Классификатор</small><b>'+esc(TR_ENGINE_LABELS[t.classifier_engine]||t.classifier_engine||'—')+'</b></div>'+
+          '<div><small>Начальная модель</small><b>'+esc([t.initial_provider,t.initial_model].filter(Boolean).join(' · ')||'—')+'</b></div>'+
+          '<div><small>Итоговая модель</small><b>'+esc([t.final_provider,t.final_model].filter(Boolean).join(' · ')||'—')+'</b></div>'+
+        '</div>'+
+        (t.classifier_skip_reason?'<div class="tr-note">'+esc(t.classifier_skip_reason)+'</div>':'')+
+        (t.error_reason?'<div class="tr-note err">Причина ошибки: '+esc(t.error_reason)+'</div>':'')+
+      '</div>'+
+      '<h4 class="tr-tl-title">Последовательность событий ('+evs.length+')</h4>'+
+      '<div class="tr-timeline">'+stepsHtml+'</div>'+
+      '<div class="btns" style="margin-top:14px"><button type="button" class="btn dan sm" data-trd="del" style="width:100%">Удалить запись из истории</button></div>';
+  }catch(e){
+    const host=$('#trDlgBody');
+    if(host)host.innerHTML='<p class="hint" style="color:var(--danger)">Не удалось загрузить детали трассировки.</p>';
+  }
+}
+
+const _trBody=$('#traceBody');
+if(_trBody){
+  _trBody.addEventListener('click',e=>{
+    const b=e.target.closest('[data-tr]');if(!b)return;
+    const act=b.dataset.tr;
+    if(act==='src'){
+      TR.sourceMode=b.dataset.v||'all';
+      _trBody.querySelectorAll('[data-tr="src"]').forEach(x=>x.classList.toggle('on',x===b));
+      hap();loadAdminTraces(true);return;
+    }
+    if(act==='open'){
+      hap();openTraceDetailModal(b.dataset.id||'');
+    }
+  });
+  _trBody.addEventListener('input',e=>{
+    if(e.target.id==='trSearchInp'){
+      TR.q=e.target.value;
+      clearTimeout(TR.searchT);
+      TR.searchT=setTimeout(()=>loadAdminTraces(false),280);
+    }
+  });
+  _trBody.addEventListener('change',e=>{
+    const id=e.target.id;
+    if(id==='trFltStatus'){TR.status=e.target.value;loadAdminTraces(true)}
+    else if(id==='trFltRoute'){TR.routingType=e.target.value;loadAdminTraces(true)}
+    else if(id==='trFltProv'){TR.provider=e.target.value;loadAdminTraces(true)}
+    else if(id==='trFltModel'){TR.model=e.target.value;loadAdminTraces(true)}
+  });
+}
+
