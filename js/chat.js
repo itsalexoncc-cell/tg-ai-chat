@@ -1740,18 +1740,26 @@ async function generate(opts){
         }
       }else{
         // Уровень 1: Системная маршрутизация Decisions (ТОЛЬКО подписка / админ)
+        // В голосовом чате tool-интенты отключены: кэшируем быстрый слот simple_chat и не ждём облачный Decisions API
+        const vCacheKey=(isAdmin?'admin':(typeof getActiveTier==='function'?getActiveTier():'basic'));
+        const vCached=(opts.voice&&window._voiceAutoCache&&window._voiceAutoCache.key===vCacheKey&&(Date.now()-window._voiceAutoCache.ts<180000))?window._voiceAutoCache.dec:null;
         const forceIntent=explicitTool==='doc'||locAutoIntents.indexOf('generate_document')>=0
           ?'generate_document'
           :(explicitTool==='web'||locAutoIntents.indexOf('web_search')>=0?'web_search':'');
         // Если веб-поиск уже известен заранее, запускаем /route/decide и /search/web ПАРАЛЛЕЛЬНО!
         const canParallelWeb=forceIntent==='web_search'&&!opts.noWeb&&hasProAccess();
         if(canParallelWeb)setGenStatus(g,'searching');
-        const decP=cloudJson('POST','/route/decide',forceIntent?{text:lastText,force_intent:forceIntent}:{text:lastText},g.traceId);
+        const decP=vCached
+          ?Promise.resolve(vCached)
+          :cloudJson('POST','/route/decide',Object.assign({text:lastText},forceIntent?{force_intent:forceIntent}:{},opts.voice?{fast_voice:true}:{}),g.traceId);
         const webP=canParallelWeb
           ?cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt(),turn_id:g.turnId},model&&model!=='auto'?{target_model:model}:{}),g.traceId).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
           :null;
         const dec=await decP;
         if(signal.aborted)return;
+        if(opts.voice&&!vCached&&dec&&dec.route&&dec.route.model){
+          window._voiceAutoCache={key:vCacheKey,ts:Date.now(),dec:dec};
+        }
         if(dec&&dec.search_route)decSearchRoute=String(dec.search_route);
         if(dec&&dec.decision_model)g.decisionModel=String(dec.decision_model);
         if(dec&&dec.engine)g.decisionEngine=String(dec.engine);
@@ -2098,7 +2106,7 @@ async function generate(opts){
         think.end();
         return;
       }
-      const fastNoThink=!!(opts.voice||g.docGenMode||g.searchContext||g.slot==='simple_chat');
+      const fastNoThink=!!(g.docGenMode||g.searchContext||g.slot==='simple_chat');
       const noteProxySwitch=res=>{
         if(!useProxy||!res||!res.headers)return;
         const fp=res.headers.get('x-final-provider')||'';
@@ -2343,8 +2351,13 @@ async function generate(opts){
             continue;
           }
         }
-        /* 3.5) Быстрый режим (голос / Авто-чат / документы / после поиска): если модель не позволяет отключить размышление — понижаем до low или убираем параметр */
-        if((opts.voice||g.docGenMode||g.searchContext||g.slot==='simple_chat')&&!g.noVoiceFast&&(errKind==='badreq'||/reason|think|budget|effort|mandatory|unsupported|unknown|extra_forbidden/i.test(rawMsg))){
+        /* 3.5) Быстрый режим (Авто-чат / документы / после поиска): если модель отклонила параметр размышления или вернула пустой ответ — сразу повторяем без него */
+        if((g.docGenMode||g.searchContext||g.slot==='simple_chat')&&!g.noVoiceFast&&(errKind==='empty'||errKind==='badreq'||/reason|think|budget|effort|mandatory|unsupported|unknown|extra_forbidden/i.test(rawMsg))){
+          if(errKind==='empty'){
+            g.noVoiceFast=true;
+            trEv('retry',{seq:260+guard,operation:'remove_reasoning_param',status:'retry',reason:'Пустой ответ при отключённом reasoning — повтор без параметра'});
+            continue;
+          }
           if((p.id==='openrouter'||/openrouter\.ai/i.test(base))&&!g.voiceReasoningLow){
             g.voiceReasoningLow=true;
             trEv('retry',{seq:260+guard,operation:'reasoning_effort_low',status:'retry',reason:'Модель отклонила reasoning=none — повтор с reasoning=low'});

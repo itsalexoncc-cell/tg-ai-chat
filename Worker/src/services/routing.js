@@ -914,7 +914,7 @@ export function buildImageCandidates(env, cfg, models, tier) {
   return { candidates: out, max_price: maxPrice };
 }
 
-export async function decideSystemRoute(env, { userId, isAdmin, text, forceIntent = "", trace = null }) {
+export async function decideSystemRoute(env, { userId, isAdmin, text, forceIntent = "", fastVoice = false, trace = null }) {
   const tStart = Date.now();
   const managed = isAdmin ? null : await loadManaged(env, userId);
   const hasManaged = !!managed;
@@ -961,7 +961,21 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
   const forced = INTENT_TYPES.has(forceIntent) ? forceIntent : "";
 
   let decision = null;
-  if (forced === "generate_image") {
+  if (fastVoice && !forced) {
+    decision = { task: "simple_chat", intents: [], search_route: "default", engine: "fast_voice" };
+    if (trace) {
+      const skipReason = "Облачный Decisions пропущен: быстрый голосовой режим (сразу выбран слот simple_chat)";
+      trace.setSummary({ routing_type: "voice", classifier_engine: "skipped", classifier_skip_reason: skipReason });
+      trace.addEvent({
+        stage: "classification_skipped",
+        operation: "fast_voice_route",
+        provider: "local",
+        model: "simple_chat",
+        status: "skipped",
+        reason: skipReason
+      });
+    }
+  } else if (forced === "generate_image") {
     decision = { task: "simple_chat", intents: ["generate_image"], search_route: "default", engine: "explicit" };
     if (trace) {
       const skipReason = "Классификатор не запускался: явно выбран инструмент генерации изображения";

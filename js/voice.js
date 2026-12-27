@@ -958,6 +958,7 @@
     S.lastModel=cur.model;
     save();
     if(typeof syncPushChat==='function')syncPushChat(cur);
+    if(busy)stopGen();
 
     generate({
       checked:true,

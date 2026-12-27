@@ -213,10 +213,11 @@ export async function handleRouting(request, env, url, ctx) {
       if (!body) return response({ error: "Некорректный формат запроса" }, 400);
       const text = typeof body.text === "string" ? body.text : "";
       const forceIntent = typeof body.force_intent === "string" ? body.force_intent.trim() : "";
+      const fastVoice = !!body.fast_voice;
       const trace = createAdminTraceRecorder(env, a, {
         traceId: extractRequestTraceId(request, url, body),
         sourceMode: "managed",
-        routingType: "system_auto",
+        routingType: fastVoice ? "voice" : "system_auto",
         queryPreview: text,
         seqBase: 20
       });
@@ -225,10 +226,10 @@ export async function handleRouting(request, env, url, ctx) {
           stage: "route_decide_received",
           operation: "/route/decide",
           status: "ok",
-          meta: forceIntent ? { force_intent: forceIntent } : {}
+          meta: Object.assign({}, forceIntent ? { force_intent: forceIntent } : {}, fastVoice ? { fast_voice: true } : {})
         });
       }
-      const res = await decideSystemRoute(env, { userId: a.userId, isAdmin: a.isAdmin, text, forceIntent, trace });
+      const res = await decideSystemRoute(env, { userId: a.userId, isAdmin: a.isAdmin, text, forceIntent, fastVoice, trace });
       if (trace) await trace.flush(ctx);
       if (!res.ok) {
         return response({ error: res.error, code: res.code }, res.status || 400);
