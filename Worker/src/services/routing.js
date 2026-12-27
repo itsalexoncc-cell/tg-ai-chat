@@ -1145,6 +1145,39 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
     });
   }
 
+  const fallbackRoutes = [];
+  if (targetSlot !== "image") {
+    const seenFb = new Set();
+    const pushFb = (prov, mdl, mp = null, isFree = false) => {
+      if (!prov || !mdl || !hasProviderSecret(env, prov)) return;
+      const k = prov + "|" + mdl;
+      if (seenFb.has(k)) return;
+      seenFb.add(k);
+      fallbackRoutes.push({ provider: prov, model: mdl, max_price: mp, is_free: !!isFree });
+    };
+    // 1. Приоритет: бесплатные и быстрые системные API из секретов Worker
+    pushFb("openrouter", "openrouter/free", null, true);
+    pushFb("groq", "llama-3.3-70b-versatile", null, true);
+    pushFb("gemini", "gemini-2.5-flash-lite", null, true);
+    pushFb("gemini", "gemini-2.5-flash", null, true);
+    // Бесплатные быстрые модели из каталога
+    const freeCat = (models || []).filter(m =>
+      m && m.type === "text" && m.status !== "deprecated" && m.is_free &&
+      !isDynamicPriceModel(m) && !isSlowThinkingModel(m) && hasProviderSecret(env, m.provider)
+    ).slice(0, 2);
+    for (const fm of freeCat) pushFb(fm.provider, fm.id, null, true);
+    // 2. Выбранная слотом модель (если ещё не в списке)
+    if (picked && picked.provider && picked.model) {
+      pushFb(picked.provider, picked.model, picked.max_price != null ? picked.max_price : null, !!picked.free_fallback);
+    }
+    // 3. Быстрые недорогие резервы OpenRouter / DeepSeek / OpenAI
+    pushFb("openrouter", "google/gemini-2.5-flash-lite", picked ? picked.max_price : null, false);
+    pushFb("openrouter", "openai/gpt-4.1-nano", picked ? picked.max_price : null, false);
+    pushFb("openrouter", "openai/gpt-4o-mini", picked ? picked.max_price : null, false);
+    pushFb("deepseek", "deepseek-chat", null, false);
+    pushFb("openai", "gpt-4o-mini", null, false);
+  }
+
   return {
     ok: true,
     task: decision.task,
@@ -1154,6 +1187,7 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
     decision_model: decision.decision_model || "",
     slot: targetSlot,
     route: picked,
+    fallback_routes: fallbackRoutes.slice(0, 8),
     tier,
     blocked_intents: blockedIntents
   };

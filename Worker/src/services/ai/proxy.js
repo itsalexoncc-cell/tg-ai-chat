@@ -29,6 +29,17 @@ const FREE_TTS_MODELS = new Set(["fish-audio/s3-pro:free", "fish-audio/s2.1-pro-
 const FREE_STT_MODELS = new Set(["fish-audio/transcribe-2-pro:free"]);
 const ALLOWED_TTS_MODELS = new Set(["fish-audio/s3-pro:free", "fish-audio/s2.1-pro-free:free", "fish-audio/s3-pro", "gpt-4o-mini-tts", "tts-1", "tts-1-hd"]);
 const ALLOWED_STT_MODELS = new Set(["fish-audio/transcribe-2-pro:free", "fish-audio/transcribe-2-pro", "whisper-large-v3-turbo", "whisper-large-v3", "whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe"]);
+const SAFE_ROUTED_TEXT_FALLBACKS = new Set([
+  "openrouter|openrouter/free",
+  "groq|llama-3.3-70b-versatile",
+  "gemini|gemini-2.5-flash-lite",
+  "gemini|gemini-2.5-flash",
+  "openrouter|google/gemini-2.5-flash-lite",
+  "openrouter|openai/gpt-4.1-nano",
+  "openrouter|openai/gpt-4o-mini",
+  "deepseek|deepseek-chat",
+  "openai|gpt-4o-mini"
+]);
 const VOICE_TTS_MAX_BODY = 65536;
 const VOICE_STT_MAX_BODY = 10 * 1024 * 1024;
 
@@ -77,6 +88,13 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
           provider: hit.provider,
           key: getProviderSecret(env, hit.provider),
           base: PROVIDER_META[hit.provider].base
+        });
+        routedCatalogOk = true;
+      } else if (reqProv && PROVIDER_META[reqProv] && hasProviderSecret(env, reqProv) && SAFE_ROUTED_TEXT_FALLBACKS.has(reqProv + "|" + reqModel)) {
+        d = Object.assign({}, d, {
+          provider: reqProv,
+          key: getProviderSecret(env, reqProv),
+          base: PROVIDER_META[reqProv].base
         });
         routedCatalogOk = true;
       }

@@ -1609,6 +1609,117 @@ async function showGenError(g){
   else if(act==='noold')generate({noOld:true,force:o.force,noWeb:o.noWeb});
   else if(act==='noweb'){setWebOn(g.pid,g.model,false);syncWebBtn();generate({noWeb:true,force:o.force})}
 }
+function isTextAutoCandidate(mid){
+  const s=String(mid||'').trim();
+  if(!s||s==='auto')return false;
+  return !/fish-audio|whisper|transcribe|(^|[\/:-])(tts|dall-e|imagen|flux|embed|rerank|moderation|guard)|-image(-|$|:)|image-preview|decision/i.test(s);
+}
+function buildAutoTextCandidates(dec,slot){
+  const now=Date.now();
+  const cool=(window._autoFailCool instanceof Map)?window._autoFailCool:(window._autoFailCool=new Map());
+  const isCooled=k=>{const ts=cool.get(k);return !!(ts&&(now-ts<60000));};
+  const wantStrong=slot==='coding'||slot==='deep_reasoning';
+  const isSlow=m=>/(^|[\/:-])(o1|o3|o4|r1|qwq|reasoner|thinking)([\/:-]|$)/i.test(m);
+  const isFreeOrFast=(pid,m)=>{
+    if(m==='openrouter/free'||/:free$/i.test(m))return 0;
+    if(pid==='gemini'){
+      if(wantStrong)return /pro/i.test(m)?0:1;
+      return /flash-lite|flash/i.test(m)?0:1;
+    }
+    if(pid==='groq')return 0;
+    if(/flash-lite|flash|nano|mini|haiku|small/i.test(m))return 1;
+    return isSlow(m)?3:2;
+  };
+
+  // 1. Все текстовые модели, добавленные пользователем / админом в список выбора в чате
+  const addedPrimary=[],addedPaidOr=[];
+  let idx=0;
+  PROVIDERS.forEach(pr=>{
+    if(pr.audioOnly||pr.searchOnly||!isAvail(pr.id))return;
+    const ms=getModels(pr.id);
+    if(!Array.isArray(ms)||!ms.length)return;
+    const isMg=pr.id==='managed';
+    const isAdmSec=isAdminServerProv(pr.id);
+    const realProv=isMg?((S.providers.managed&&S.providers.managed.meta&&S.providers.managed.meta.provider)||'managed'):pr.id;
+    // Приоритет: 0 = личный ключ пользователя, 1 = назначенные managed-модели, 2 = прямые серверные провайдеры админа (Google/Groq/…) и :free OpenRouter
+    const baseTier=!isMg&&!isAdmSec?0:(isMg?1:2);
+    ms.forEach(m=>{
+      if(!isTextAutoCandidate(m))return;
+      const isFreeM=m==='openrouter/free'||/:free$/i.test(m);
+      const isPaidAdmOr=isAdmSec&&pr.id==='openrouter'&&!isFreeM;
+      const dedupKey=realProv+'|'+m;
+      const item={
+        pid:pr.id,
+        model:m,
+        useProxy:isMg||isAdmSec,
+        proxyProv:isMg?'':(isAdmSec?pr.id:''),
+        routed:false,
+        maxPrice:null,
+        source:'added',
+        dedupKey:dedupKey,
+        tierRank:baseTier,
+        speedRank:isFreeOrFast(realProv,m),
+        cooled:isCooled(dedupKey)?1:0,
+        origIdx:idx++
+      };
+      if(isPaidAdmOr)addedPaidOr.push(item);
+      else addedPrimary.push(item);
+    });
+  });
+
+  const cmpCand=(a,b)=>
+    (a.cooled-b.cooled)||
+    (a.tierRank-b.tierRank)||
+    (a.speedRank-b.speedRank)||
+    (a.origIdx-b.origIdx);
+  addedPrimary.sort(cmpCand);
+  addedPaidOr.sort(cmpCand);
+
+  const out=[],seen=new Set();
+  const pushCand=c=>{
+    if(!c||!c.model||seen.has(c.dedupKey))return;
+    seen.add(c.dedupKey);
+    out.push(c);
+  };
+  addedPrimary.forEach(pushCand);
+
+  // 2. Резервные системные API Cloudflare Worker: сначала бесплатные и быстрые, затем платные резервы
+  const sysFree=[],sysPaid=[];
+  const makeSys=r=>{
+    const rProv=String(r.provider||'').trim();
+    const rModel=String(r.model||'').trim();
+    if(!rProv||!rModel)return null;
+    return {
+      pid:(isAdmin&&isAdminServerProv(rProv))?rProv:'managed',
+      model:rModel,
+      useProxy:true,
+      proxyProv:rProv,
+      routed:true,
+      maxPrice:(r.max_price!=null&&Number(r.max_price)>0)?Number(r.max_price):null,
+      source:'system',
+      dedupKey:rProv+'|'+rModel
+    };
+  };
+  if(dec&&Array.isArray(dec.fallback_routes)&&dec.fallback_routes.length){
+    dec.fallback_routes.forEach(r=>{
+      const c=r&&makeSys(r);if(!c)return;
+      if(r.is_free||r.model==='openrouter/free'||/:free$/i.test(r.model)||r.provider==='groq')sysFree.push(c);
+      else sysPaid.push(c);
+    });
+  }
+  if(dec&&dec.route&&dec.route.model){
+    const rc=makeSys({provider:dec.route.provider||'openrouter',model:dec.route.model,max_price:dec.route.max_price});
+    if(rc){
+      if(!addedPrimary.length)sysFree.unshift(rc);
+      else if(dec.route.free_fallback||rc.model==='openrouter/free'||/:free$/i.test(rc.model))sysFree.push(rc);
+      else sysPaid.unshift(rc);
+    }
+  }
+  sysFree.forEach(pushCand);
+  addedPaidOr.forEach(pushCand);
+  sysPaid.forEach(pushCand);
+  return out;
+}
 async function generate(opts){
   opts=opts||{};
   if(busy)return;
@@ -1785,29 +1896,80 @@ async function generate(opts){
           if(decIntents.indexOf('generate_document')>=0||locAutoIntents.indexOf('generate_document')>=0)wantDoc=true;
           if(decIntents.indexOf('web_search')>=0||locAutoIntents.indexOf('web_search')>=0)wantWeb=true;
         }
+        const applyAutoCandidate=cand=>{
+          if(!cand)return;
+          pid=cand.pid;
+          model=cand.model;
+          p=(cand.routed&&cand.proxyProv&&PROV[cand.proxyProv])?PROV[cand.proxyProv]:provOf(pid);
+          c=S.providers[pid]||{};
+          mg=pid==='managed';
+          useProxy=!!cand.useProxy;
+          proxyProv=cand.proxyProv||'';
+          base=useProxy?'':((c.base||p.base||'').replace(/\/+$/,''));
+          caps=capsFor(proxyProv||pid,model);
+          g.pid=pid;
+          g.model=model;
+          g.routed=!!cand.routed;
+          g.maxPrice=cand.maxPrice||null;
+          msg.model=(proxyProv||pid)+'|'+model;
+          g.noStreamUsage=false;g.foldSystem=false;g.voiceReasoningLow=false;g.noVoiceFast=false;g.compatTried=false;g.transientRetried=false;
+          if(g.traceId){
+            g.traceSummary.final_provider=proxyProv||pid;
+            g.traceSummary.final_model=model;
+          }
+        };
+        g.applyAutoCandidate=applyAutoCandidate;
         g.slot=dec.slot||'';
         if(g.traceId&&g.slot)g.traceSummary.slot_operation='slot:'+g.slot;
-        if(dec.route&&dec.route.model){
-          const rProv=dec.route.provider||'';
-          model=dec.route.model;
-          proxyProv=rProv;
-          if(rProv&&PROV[rProv])p=PROV[rProv];
-          caps=capsFor(rProv||'managed',model);
-          g.model=model;
-          g.routed=true;
-          g.maxPrice=(dec.route.max_price!=null&&Number(dec.route.max_price)>0)?Number(dec.route.max_price):null;
-          msg.model=(rProv||'managed')+'|'+model;
-          if(g.traceId){
-            if(!g.traceSummary.initial_provider)g.traceSummary.initial_provider=rProv||'managed';
-            if(!g.traceSummary.initial_model)g.traceSummary.initial_model=model;
+        // Для основного текстового запроса в режиме «Авто» (без картинки/документа/голоса):
+        // сначала пробуем добавленные модели из списка выбора в чате, при отказе — следующую, затем системные API Worker
+        if(!wantImg&&!wantDoc&&!opts.voice){
+          const chain=buildAutoTextCandidates(dec,g.slot||'simple_chat');
+          if(chain.length){
+            g.autoChain=chain;
+            g.autoIdx=0;
+            applyAutoCandidate(chain[0]);
+            if(g.traceId){
+              g.traceSummary.initial_provider=proxyProv||pid;
+              g.traceSummary.initial_model=model;
+              if(chain[0].source==='added'){
+                trEv('model_selected',{
+                  seq:52,
+                  source_mode:useProxy?'managed':'byok',
+                  operation:'auto_added_model',
+                  provider:proxyProv||pid,
+                  model:model,
+                  status:'ok',
+                  reason:'Выбрана добавленная модель из списка чата (приоритет перед системным API)',
+                  meta:{candidates:chain.length}
+                });
+              }
+            }
           }
-        }else{
-          const fb=avail().find(x=>x!=='managed|auto'&&(x.indexOf('managed|')===0||(isAdmin&&isAdminServerProv(splitM(x)[0]))));
-          if(fb){
-            const fpm=splitM(fb);
-            pid=fpm[0];model=fpm[1];p=provOf(pid);c=S.providers[pid];mg=pid==='managed';useProxy=mg||isAdminServerProv(pid);proxyProv=mg?'':pid;caps=capsFor(pid,model);
-            g.pid=pid;g.model=model;msg.model=fb;
-            trEv('fallback',{seq:55,operation:'client_route_fallback',provider:proxyProv||pid,model:model,status:'fallback',reason:'/route/decide не вернул модель — выбрана первая доступная системная модель'});
+        }
+        if(!g.autoChain){
+          if(dec.route&&dec.route.model){
+            const rProv=dec.route.provider||'';
+            model=dec.route.model;
+            proxyProv=rProv;
+            if(rProv&&PROV[rProv])p=PROV[rProv];
+            caps=capsFor(rProv||'managed',model);
+            g.model=model;
+            g.routed=true;
+            g.maxPrice=(dec.route.max_price!=null&&Number(dec.route.max_price)>0)?Number(dec.route.max_price):null;
+            msg.model=(rProv||'managed')+'|'+model;
+            if(g.traceId){
+              if(!g.traceSummary.initial_provider)g.traceSummary.initial_provider=rProv||'managed';
+              if(!g.traceSummary.initial_model)g.traceSummary.initial_model=model;
+            }
+          }else{
+            const fb=avail().find(x=>x!=='managed|auto'&&(x.indexOf('managed|')===0||(isAdmin&&isAdminServerProv(splitM(x)[0]))));
+            if(fb){
+              const fpm=splitM(fb);
+              pid=fpm[0];model=fpm[1];p=provOf(pid);c=S.providers[pid];mg=pid==='managed';useProxy=mg||isAdminServerProv(pid);proxyProv=mg?'':pid;caps=capsFor(pid,model);
+              g.pid=pid;g.model=model;msg.model=fb;
+              trEv('fallback',{seq:55,operation:'client_route_fallback',provider:proxyProv||pid,model:model,status:'fallback',reason:'/route/decide не вернул модель — выбрана первая доступная системная модель'});
+            }
           }
         }
       }
@@ -2315,11 +2477,12 @@ async function generate(opts){
       setGenStatus(g,'');
       paint();
     }
-    for(let guard=0;guard<6&&!completed;guard++){
+    const maxGuard=Math.max(8,(g.autoChain?g.autoChain.length:0)+6);
+    for(let guard=0;guard<maxGuard&&!completed;guard++){
       try{
         uIn=0;uOut=0;got=false;filtered=false;
         await runWithWebFallback();
-        if(!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)&&!filtered&&!g.transientRetried){
+        if(!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)&&!filtered&&(!g.transientRetried||(g.autoChain&&g.autoIdx+1<g.autoChain.length))){
           const er=new Error('empty');er.kind='empty';throw er;
         }
         completed=true;
@@ -2385,6 +2548,35 @@ async function generate(opts){
           if(sysPrompt()&&!g.foldSystem&&/system|developer|role/i.test(rawMsg)){
             g.compatTried=true;g.foldSystem=true;
             trEv('retry',{seq:260+guard,operation:'fold_system_role',status:'retry',reason:'Модель отклонила роль system — встраивание промпта в user и повтор'});
+            continue;
+          }
+        }
+        /* 4.5) Режим «Авто»: при отказе модели переходим к следующей добавленной, а затем к системному API Worker */
+        if(g.autoChain&&g.applyAutoCandidate&&g.autoIdx+1<g.autoChain.length){
+          const blockedCloud=!!(e&&e.cloud&&(e.code==='no_credits'||e.code==='guardrail_blocked'||e.code==='pro_required'));
+          if(!blockedCloud){
+            const prevCand=g.autoChain[g.autoIdx];
+            if(prevCand&&prevCand.dedupKey&&window._autoFailCool instanceof Map){
+              window._autoFailCool.set(prevCand.dedupKey,Date.now());
+            }
+            g.autoIdx+=1;
+            const nextCand=g.autoChain[g.autoIdx];
+            const prevName=prevCand?((prevCand.proxyProv||prevCand.pid)+'|'+prevCand.model):model;
+            g.applyAutoCandidate(nextCand);
+            trEv('model_switch',{
+              seq:255+guard,
+              source_mode:useProxy?'managed':'byok',
+              operation:nextCand.source==='system'?'auto_system_fallback':'auto_added_failover',
+              provider:proxyProv||pid,
+              model:model,
+              status:'fallback',
+              reason:'Отказ '+prevName+' ('+(e&&(e.status||errKind)||'err')+') → переключение на '+(nextCand.source==='system'?'системный API Worker':'следующую добавленную модель')
+            });
+            if(g.kinds.indexOf('pdf')>=0&&caps.pdf===false&&!g.pdfConverted){
+              g.pdfConverted=true;
+              if(!(await prepareWire(true,true)))return;
+              if(signal.aborted)return;
+            }
             continue;
           }
         }
