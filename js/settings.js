@@ -340,12 +340,20 @@ function renderByokRouting(){
 function renderByokRoutingSafe(){try{renderByokRouting()}catch(e){}}
 
 function renderSettings(){
+  const memBadge=typeof MEM==='object'&&MEM.loaded?(MEM.settings.auto_remember?(MEM.count+' факт.'):'Выкл.'):'';
   $('#setBody').innerHTML=
    '<h3>Токены и баланс</h3><div id="usage"></div>'+
-   '<h3>Свои API-ключи</h3><button class="manbtn" data-act="openmanual"><span>Ручная настройка API</span><span class="chev" id="manChev"></span></button>'+
-   '<p class="hint">Вставьте ключ — чат, голос (STT/TTS), картинки и поиск определятся автоматически.</p>'+
-   '<h3>Память</h3><button class="manbtn" data-act="openmem"><span>Память и контекст</span><span class="mem-btn-meta" id="memMeta">'+(typeof MEM==='object'&&MEM.loaded?(MEM.settings.auto_remember?(MEM.count+' факт.'):'Выкл.'):'')+'</span><span class="chev" id="memChev"></span></button>'+
-   '<p class="hint">Сохранённые факты о вас, автозапоминание и контекст из прошлых диалогов.</p>'+
+   '<h3>API и память</h3>'+
+   '<div class="set-tiles">'+
+     '<button class="manbtn set-tile" data-act="openmanual">'+
+       '<span class="set-tile-top"><span class="set-tile-ic">'+ic('plug',24)+'</span></span>'+
+       '<span class="set-tile-body"><b class="set-tile-t">Ручная настройка API</b><small class="set-tile-d">Свои ключи и модели</small></span>'+
+     '</button>'+
+     '<button class="manbtn set-tile" data-act="openmem">'+
+       '<span class="set-tile-top"><span class="set-tile-ic">'+ic('brain',24)+'</span><span class="set-tile-meta" id="memMeta">'+esc(memBadge)+'</span></span>'+
+       '<span class="set-tile-body"><b class="set-tile-t">Память и контекст</b><small class="set-tile-d">Факты и автопамять</small></span>'+
+     '</button>'+
+   '</div>'+
    '<button class="manbtn general-toggle'+(settingsGeneralOpen?' open':'')+'" data-act="general" aria-expanded="'+settingsGeneralOpen+'" aria-controls="generalPanel"><span>Промт и Чаты</span><span class="chev" id="generalChev">'+ic('chev',18)+'</span></button>'+
    '<div class="pvw general-panel'+(settingsGeneralOpen?' on':'')+'" id="generalPanel"'+(settingsGeneralOpen?'':' inert aria-hidden="true"')+'><div class="pvx"><div class="gb"><label>Свой промпт (для всех чатов)</label><textarea rows="3" data-g="system" placeholder="Например: отвечай на английском">'+esc(S.system)+'</textarea>'+
    '<p class="hint" style="margin:6px 0 0">Добавляется ко всем запросам.</p>'+
@@ -355,8 +363,6 @@ function renderSettings(){
    '<p class="hint">Отзывы, идеи и сообщения об ошибках.</p>':'')+adminHtml();
 
   renderUsage();
-  const ch=$('#manChev');if(ch)ch.innerHTML=ic('next',18);
-  const mc=$('#memChev');if(mc)mc.innerHTML=ic('next',18);
   const fc=$('#fbChev');if(fc)fc.innerHTML=ic('next',18);
   syncFbBadges();
   if(typeof loadMemory==='function'&&tg&&tg.initData){

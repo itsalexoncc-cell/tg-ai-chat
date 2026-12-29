@@ -2980,7 +2980,7 @@ function walRingHtml(pct,valTxt,label,cls){
   const r=9,c=2*Math.PI*r,off=c*(1-p/100);
   const tone=cls||(p<=0||p<15?'low':(p<35?'mid':'ok'));
   return '<span class="dr-ring '+tone+'">'+
-    '<svg class="dr-ring-svg" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">'+
+    '<svg class="dr-ring-svg" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">'+
       '<circle class="dr-ring-tr" cx="12" cy="12" r="'+r+'"/>'+
       '<circle class="dr-ring-val" cx="12" cy="12" r="'+r+'" stroke-dasharray="'+c.toFixed(2)+'" stroke-dashoffset="'+off.toFixed(2)+'"/>'+
     '</svg>'+

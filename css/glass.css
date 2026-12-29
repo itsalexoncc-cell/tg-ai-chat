@@ -347,7 +347,7 @@
 }
 .pi.pi-subm span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .sh h2{font-size:15px;font-weight:600;padding:0 16px}
-#settings .manbtn{border-radius:999px}
+#settings .manbtn:not(.set-tile){border-radius:999px}
 
 /* Нижнее поле ввода — полукруглая капсула с круглой кнопкой отправки */
 .composer,:root[data-theme="light"] .composer{

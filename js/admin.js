@@ -1234,8 +1234,7 @@ function syncVoiceUpdBadge(){
     curEl.classList.add('warn');
   }else{
     curEl.classList.remove('warn');
-    const v=VA.cfg.voice||{};
-    curEl.textContent=v.enabled===false?'Выкл':('×'+(v.multiplier!=null?v.multiplier:1));
+    curEl.textContent='';
   }
 }
 
