@@ -2979,12 +2979,15 @@ function walRingHtml(pct,valTxt,label,cls){
   const p=Math.max(0,Math.min(100,Number(pct)||0));
   const r=9,c=2*Math.PI*r,off=c*(1-p/100);
   const tone=cls||(p<=0||p<15?'low':(p<35?'mid':'ok'));
+  const txtHtml=typeof valTxt==='string'&&valTxt.endsWith('%')
+    ?esc(valTxt.slice(0,-1))+'<span class="dr-ring-pct">%</span>'
+    :esc(valTxt);
   return '<span class="dr-ring '+tone+'">'+
-    '<svg class="dr-ring-svg" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">'+
+    '<svg class="dr-ring-svg" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">'+
       '<circle class="dr-ring-tr" cx="12" cy="12" r="'+r+'"/>'+
       '<circle class="dr-ring-val" cx="12" cy="12" r="'+r+'" stroke-dasharray="'+c.toFixed(2)+'" stroke-dashoffset="'+off.toFixed(2)+'"/>'+
     '</svg>'+
-    '<span class="dr-ring-info"><b class="dr-ring-txt">'+esc(valTxt)+'</b>'+(label?'<small class="dr-ring-lbl">'+esc(label)+'</small>':'')+'</span>'+
+    '<span class="dr-ring-info"><b class="dr-ring-txt">'+txtHtml+'</b>'+(label?'<small class="dr-ring-lbl">'+esc(label)+'</small>':'')+'</span>'+
   '</span>';
 }
 function syncDrawerWal(){

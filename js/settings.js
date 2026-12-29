@@ -339,19 +339,30 @@ function renderByokRouting(){
 }
 function renderByokRoutingSafe(){try{renderByokRouting()}catch(e){}}
 
+function manualKeysBadgeText(){
+  const n=VISIBLE.filter(p=>S.providers[p.id]&&S.providers[p.id].key).length;
+  if(!n)return 'Нет ключей';
+  const m=n%100,k=n%10;
+  return n+' '+(m>=11&&m<=14?'ключей':k===1?'ключ':(k>=2&&k<=4?'ключа':'ключей'));
+}
+function updManualBadge(){
+  const el=$('#manMeta');
+  if(el)el.textContent=manualKeysBadgeText();
+}
 function renderSettings(){
   const memBadge=typeof MEM==='object'&&MEM.loaded?(MEM.settings.auto_remember?(MEM.count+' факт.'):'Выкл.'):'';
+  const manBadge=manualKeysBadgeText();
   $('#setBody').innerHTML=
    '<h3>Токены и баланс</h3><div id="usage"></div>'+
    '<h3>API и память</h3>'+
    '<div class="set-tiles">'+
-     '<button class="manbtn set-tile" data-act="openmanual">'+
-       '<span class="set-tile-top"><span class="set-tile-ic">'+ic('plug',24)+'</span></span>'+
-       '<span class="set-tile-body"><b class="set-tile-t">Ручная настройка API</b><small class="set-tile-d">Свои ключи и модели</small></span>'+
+     '<button class="manbtn set-tile set-tile-api" data-act="openmanual">'+
+       '<span class="set-tile-top"><span class="set-tile-ic api">'+ic('plug',25)+'</span><span class="set-tile-meta" id="manMeta">'+esc(manBadge)+'</span></span>'+
+       '<span class="set-tile-foot"><span class="set-tile-body"><b class="set-tile-t">Ручная настройка API</b><small class="set-tile-d">Ключи и модели</small></span><span class="set-tile-chev" aria-hidden="true">'+ic('next',18)+'</span></span>'+
      '</button>'+
-     '<button class="manbtn set-tile" data-act="openmem">'+
-       '<span class="set-tile-top"><span class="set-tile-ic">'+ic('brain',24)+'</span><span class="set-tile-meta" id="memMeta">'+esc(memBadge)+'</span></span>'+
-       '<span class="set-tile-body"><b class="set-tile-t">Память и контекст</b><small class="set-tile-d">Факты и автопамять</small></span>'+
+     '<button class="manbtn set-tile set-tile-mem" data-act="openmem">'+
+       '<span class="set-tile-top"><span class="set-tile-ic mem">'+ic('brain',25)+'</span><span class="set-tile-meta" id="memMeta">'+esc(memBadge)+'</span></span>'+
+       '<span class="set-tile-foot"><span class="set-tile-body"><b class="set-tile-t">Память и контекст</b><small class="set-tile-d">Факты и автопамять</small></span><span class="set-tile-chev" aria-hidden="true">'+ic('next',18)+'</span></span>'+
      '</button>'+
    '</div>'+
    '<button class="manbtn general-toggle'+(settingsGeneralOpen?' open':'')+'" data-act="general" aria-expanded="'+settingsGeneralOpen+'" aria-controls="generalPanel"><span>Промт и Чаты</span><span class="chev" id="generalChev">'+ic('chev',18)+'</span></button>'+
@@ -398,7 +409,7 @@ function closeManual(){
   $('#manual').classList.remove('open');popLayer(closeManual);
   const a=avail();
   if(!cur.model||!a.includes(cur.model))cur.model=a.includes(S.lastModel)?S.lastModel:(a[0]||'');
-  save();renderTop();renderUsageSafe();renderByokRoutingSafe();
+  save();renderTop();renderUsageSafe();renderByokRoutingSafe();updManualBadge();
   /* пришли из окна «Подключение API» и ничего не настроили — возвращаемся к нему, минуя обычные настройки */
   if(manualFromConn){manualFromConn=false;if(!hasSetup()&&!isAdmin)closeSettings()}
 }
