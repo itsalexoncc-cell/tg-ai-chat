@@ -36,11 +36,16 @@ export const DEFAULT_COEFF_CFG = {
     stt_base: 50,
     tts_per_100: 50,
     multiplier: 1,
+    tts_speed: 1.15,
     voice_id: DEFAULT_FISH_VOICE,
     dg_voice: DEFAULT_DG_VOICE
   },
   image_billing: {
     base_credits: 500,
+    multiplier: 1
+  },
+  decisions_billing: {
+    base_credits: 10,
     multiplier: 1
   },
   search: {
@@ -191,6 +196,7 @@ export function normCoeffConfig(raw, legacyVoice) {
   const rv = o.voice && typeof o.voice === "object" ? o.voice : {};
   const rtm = o.tier_multipliers && typeof o.tier_multipliers === "object" ? o.tier_multipliers : {};
   const rib = o.image_billing && typeof o.image_billing === "object" ? o.image_billing : {};
+  const rdb = o.decisions_billing && typeof o.decisions_billing === "object" ? o.decisions_billing : {};
   const rsr = o.search && typeof o.search === "object" ? o.search : {};
   const rrt = o.routing && typeof o.routing === "object" ? o.routing : {};
   const rgr = o.guardrails && typeof o.guardrails === "object" ? o.guardrails : {};
@@ -218,6 +224,7 @@ export function normCoeffConfig(raw, legacyVoice) {
     stt_base: Math.round(clampNum(rv.stt_base ?? lv.stt_base, DEFAULT_COEFF_CFG.voice.stt_base, 0, 100000)),
     tts_per_100: Math.round(clampNum(rv.tts_per_100 ?? lv.tts_per_100, DEFAULT_COEFF_CFG.voice.tts_per_100, 0, 100000)),
     multiplier: round2(clampNum(rv.multiplier ?? lv.multiplier, DEFAULT_COEFF_CFG.voice.multiplier, 0, 100)),
+    tts_speed: round2(clampNum(rv.tts_speed ?? lv.tts_speed, DEFAULT_COEFF_CFG.voice.tts_speed, 0.8, 1.6)),
     voice_id: rawVid,
     dg_voice: dgVoice
   };
@@ -225,6 +232,11 @@ export function normCoeffConfig(raw, legacyVoice) {
   const image_billing = {
     base_credits: Math.round(clampNum(rib.base_credits, DEFAULT_COEFF_CFG.image_billing.base_credits, 0, 1000000)),
     multiplier: round2(clampNum(rib.multiplier, DEFAULT_COEFF_CFG.image_billing.multiplier, 0, 100))
+  };
+
+  const decisions_billing = {
+    base_credits: Math.round(clampNum(rdb.base_credits, DEFAULT_COEFF_CFG.decisions_billing.base_credits, 0, 100000)),
+    multiplier: round2(clampNum(rdb.multiplier, DEFAULT_COEFF_CFG.decisions_billing.multiplier, 0, 100))
   };
 
   const sProv = cleanModelId(rsr.provider, 120) || "auto";
@@ -274,7 +286,7 @@ export function normCoeffConfig(raw, legacyVoice) {
     slots[def.id] = { mode, model, fallback, max_price };
   }
 
-  return { tier_multipliers, voice, image_billing, search, routing, guardrails, slots };
+  return { tier_multipliers, voice, image_billing, decisions_billing, search, routing, guardrails, slots };
 }
 
 export function invalidateCoeffCache() {}
@@ -320,6 +332,7 @@ export async function saveCoefficientsConfig(env, raw) {
     tier_multipliers: Object.assign({}, prev.tier_multipliers, (raw && raw.tier_multipliers) || {}),
     voice: Object.assign({}, prev.voice, (raw && raw.voice) || {}),
     image_billing: Object.assign({}, prev.image_billing, (raw && raw.image_billing) || {}),
+    decisions_billing: Object.assign({}, prev.decisions_billing, (raw && raw.decisions_billing) || {}),
     search: Object.assign({}, prev.search, (raw && raw.search) || {}),
     routing: Object.assign({}, prev.routing, (raw && raw.routing) || {}),
     guardrails: Object.assign({}, prev.guardrails, (raw && raw.guardrails) || {}),
@@ -333,6 +346,7 @@ export async function saveCoefficientsConfig(env, raw) {
     stt_base: cfg.voice.stt_base,
     tts_per_100: cfg.voice.tts_per_100,
     multiplier: cfg.voice.multiplier,
+    tts_speed: cfg.voice.tts_speed,
     stt_model: cfg.slots.stt.mode === "auto" ? "auto" : cfg.slots.stt.model,
     tts_model: cfg.slots.tts.mode === "auto" ? "auto" : cfg.slots.tts.model,
     stt_fallback: cfg.slots.stt.fallback || "",

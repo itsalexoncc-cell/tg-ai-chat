@@ -466,18 +466,46 @@ function appendTxOp(meta, entry) {
   meta.ops = ops;
 }
 
+function normChatId(raw) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  return /^[a-zA-Z0-9_-]{3,80}$/.test(s) ? s : "";
+}
+
+function normChatTitle(raw) {
+  return typeof raw === "string" ? raw.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+}
+
 function applyPartToMeta(nextMeta, part, credits, unlimited) {
   if (unlimited) nextMeta.unlimited = true;
   if (!part) return;
+  const cid = normChatId(part.chat_id || part.chatId || "");
+  if (cid && !nextMeta.chat_id) nextMeta.chat_id = cid;
+  const ctitle = normChatTitle(part.chat_title || part.chatTitle || "");
+  if (ctitle && (!nextMeta.chat_title || nextMeta.chat_title === "Новый чат")) {
+    nextMeta.chat_title = ctitle;
+  }
   if (part.slot && (!nextMeta.slot || part.kind === "llm")) {
     nextMeta.slot = String(part.slot).slice(0, 48);
   }
-  if (part.decision_model || part.decision_engine) {
+  if (part.kind !== "decisions" && (part.decision_model || part.decision_engine)) {
     const dm = String(part.decision_model || part.decision_engine).slice(0, 120);
     nextMeta.decision_model = dm;
     appendTxOp(nextMeta, { op: "decisions", label: "Decisions", model: dm });
   }
-  if (part.kind === "llm") {
+  if (part.kind === "decisions") {
+    nextMeta.decisions_credits = (Number(nextMeta.decisions_credits) || 0) + credits;
+    const dm = String(part.decision_model || part.model || part.decision_engine || "").slice(0, 120);
+    if (dm) nextMeta.decision_model = dm;
+    if (part.target_model && !nextMeta.has_llm && !nextMeta.model) {
+      nextMeta.model = String(part.target_model);
+    }
+    appendTxOp(nextMeta, {
+      op: "decisions",
+      label: "Decisions",
+      model: dm,
+      cost: credits
+    });
+  } else if (part.kind === "llm") {
     nextMeta.has_llm = true;
     nextMeta.provider = part.provider || nextMeta.provider || "";
     nextMeta.model = part.model || nextMeta.model || "";
@@ -548,12 +576,14 @@ function applyPartToMeta(nextMeta, part, credits, unlimited) {
 }
 
 /* Объединяет списания одного хода (LLM + Decisions + поиск/погода + изображения + голос) в одну строку credit_transactions.
-   Если turnId пустой — создаёт обычную отдельную запись. */
+   Использует CAS-цикл (WHERE id = ? AND meta = ?), чтобы параллельные LLM/TTS/STT/Decisions не перезаписывали meta друг друга. */
 export async function recordTurnSpendTx(env, { userId, turnId, credits, balAfter, unlimited, now, part }) {
   const tid = normVoiceTurn(turnId);
   if (!tid) {
     const meta = Object.assign({}, part || {});
     delete meta.kind;
+    delete meta.chatId;
+    delete meta.chatTitle;
     applyPartToMeta(meta, part, credits, unlimited);
     await env.DB.prepare(
       "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', ?, ?, ?, ?)"
@@ -565,25 +595,46 @@ export async function recordTurnSpendTx(env, { userId, turnId, credits, balAfter
   const initMeta = {};
   if (part && (part.kind === "stt" || part.kind === "tts")) initMeta.voice = true;
   if (unlimited) initMeta.unlimited = true;
+  const initCid = part ? normChatId(part.chat_id || part.chatId || "") : "";
+  const initTitle = part ? normChatTitle(part.chat_title || part.chatTitle || "") : "";
+  if (initCid) initMeta.chat_id = initCid;
+  if (initTitle) initMeta.chat_title = initTitle;
+
   await env.DB.prepare(
     "INSERT OR IGNORE INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) VALUES (?, ?, 'spend', 0, ?, ?, ?)"
   ).bind(txId, userId, balAfter, JSON.stringify(initMeta), now).run();
 
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const row = await env.DB.prepare("SELECT meta FROM credit_transactions WHERE id = ?").bind(txId).first();
+    const rawMeta = (row && typeof row.meta === "string") ? row.meta : "{}";
+    let curMeta = {};
+    try { curMeta = JSON.parse(rawMeta) || {}; } catch {}
+
+    const nextMeta = Object.assign({}, curMeta);
+    applyPartToMeta(nextMeta, part, credits, unlimited);
+    const nextMetaStr = JSON.stringify(nextMeta);
+
+    const upd = await env.DB.prepare(
+      "UPDATE credit_transactions SET amount = amount - ?, balance_after = ?, meta = ?, created_at = CASE WHEN created_at > ? THEN created_at ELSE ? END WHERE id = ? AND meta = ?"
+    ).bind(credits, balAfter, nextMetaStr, now, now, txId, rawMeta).run();
+
+    if (upd && upd.meta && upd.meta.changes > 0) return;
+  }
+
+  // Последний fallback, если все 10 CAS-попыток столкнулись с конкурентной записью
   let curMeta = {};
   try {
     const row = await env.DB.prepare("SELECT meta FROM credit_transactions WHERE id = ?").bind(txId).first();
     if (row && row.meta) curMeta = JSON.parse(row.meta) || {};
   } catch {}
-
   const nextMeta = Object.assign({}, curMeta);
   applyPartToMeta(nextMeta, part, credits, unlimited);
-
   await env.DB.prepare(
     "UPDATE credit_transactions SET amount = amount - ?, balance_after = ?, meta = ?, created_at = CASE WHEN created_at > ? THEN created_at ELSE ? END WHERE id = ?"
   ).bind(credits, balAfter, JSON.stringify(nextMeta), now, now, txId).run();
 }
 
-export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status, voiceTurn, slot, decisionModel, decisionEngine }) {
+export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status, voiceTurn, slot, decisionModel, decisionEngine, chatId, chatTitle }) {
   try {
     let inTok = Math.max(0, Math.round(Number(promptTokens) || 0));
     let outTok = Math.max(0, Math.round(Number(completionTokens) || 0));
@@ -653,7 +704,9 @@ export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier
       freeMode ? { free: true } : {},
       slot ? { slot } : {},
       decisionModel ? { decision_model: decisionModel } : {},
-      decisionEngine ? { decision_engine: decisionEngine } : {}
+      decisionEngine ? { decision_engine: decisionEngine } : {},
+      chatId ? { chat_id: normChatId(chatId) } : {},
+      chatTitle ? { chat_title: normChatTitle(chatTitle) } : {}
     );
     await recordTurnSpendTx(env, {
       userId,
@@ -667,6 +720,74 @@ export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier
   } catch (e) {
     logErr("settleUsage", e);
     await releaseHold(env, userId, hold);
+  }
+}
+
+/* Списание VC за облачный вызов Decisions (поддерживает платный баланс, квоту Free и Infinity). */
+export async function chargeDecisionsCredits(env, userId, managedData, amount, metaObj, isAdmin = false) {
+  const cost = Math.max(0, Math.round(Number(amount) || 0));
+  if (isAdmin || cost <= 0) {
+    return { ok: true, charged: 0, unlimited: true };
+  }
+  try {
+    const cr = await getUserCredits(env, userId, managedData, false);
+    if (!cr || !cr.enabled) return { ok: true, charged: 0, unlimited: false };
+    const now = Date.now();
+    const mObj = Object.assign({ kind: "decisions" }, metaObj || {});
+    const turnId = normVoiceTurn(mObj.turn_id || mObj.turnId || "");
+    delete mObj.turn_id;
+    delete mObj.turnId;
+
+    let balAfter = -1;
+    if (cr.unlimited) {
+      await env.DB.prepare(
+        "UPDATE user_balances SET total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
+      ).bind(cost, now, userId).run();
+    } else if (cr.free_active) {
+      const dayKey = getUtcDayKey(now);
+      const weekKey = getUtcWeekKey(now);
+      await env.DB.prepare(`
+        UPDATE user_balances
+        SET free_day_key = ?,
+            free_day_spent = CASE WHEN free_day_key = ? THEN free_day_spent + ? ELSE ? END,
+            free_week_key = ?,
+            free_week_spent = CASE WHEN free_week_key = ? THEN free_week_spent + ? ELSE ? END,
+            total_spent = total_spent + ?,
+            updated_at = ?
+        WHERE telegram_user_id = ?
+      `).bind(dayKey, dayKey, cost, cost, weekKey, weekKey, cost, cost, cost, now, userId).run();
+      const [row, limits] = await Promise.all([
+        env.DB.prepare(
+          "SELECT free_day_key, free_day_spent, free_week_key, free_week_spent FROM user_balances WHERE telegram_user_id = ?"
+        ).bind(userId).first(),
+        getFreeLimits(env)
+      ]);
+      balAfter = computeFreeQuota(row, now, limits).available;
+    } else {
+      await env.DB.prepare(
+        "UPDATE user_balances SET balance = MAX(0, balance - ?), total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
+      ).bind(cost, cost, now, userId).run();
+      const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
+      balAfter = row ? Math.max(0, Number(row.balance) || 0) : 0;
+    }
+
+    await env.DB.prepare(
+      "INSERT INTO usage_logs (id, user_id, provider, model, prompt_tokens, completion_tokens, credits_charged, cost_usd, status, created_at) VALUES (?, ?, ?, ?, 0, 0, ?, 0, 'ok', ?)"
+    ).bind(crypto.randomUUID(), userId, "decisions", String(mObj.decision_model || mObj.model || "decisions"), cost, now).run();
+
+    await recordTurnSpendTx(env, {
+      userId,
+      turnId,
+      credits: cost,
+      balAfter,
+      unlimited: !!cr.unlimited,
+      now,
+      part: mObj
+    });
+    return { ok: true, charged: cost, unlimited: !!cr.unlimited, balance: balAfter };
+  } catch (e) {
+    logErr("chargeDecisionsCredits", e);
+    return { ok: false, charged: 0 };
   }
 }
 

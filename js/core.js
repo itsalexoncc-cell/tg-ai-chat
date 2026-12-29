@@ -1001,7 +1001,9 @@ function managedFetch(op,model,body,signal,vturn,provider,routed,maxPrice,traceI
   const tm=(txMeta&&typeof txMeta==='object')
     ?((txMeta.slot?'&slot='+encodeURIComponent(String(txMeta.slot)):'')
       +(txMeta.decModel?'&dec_model='+encodeURIComponent(String(txMeta.decModel)):'')
-      +(txMeta.decEngine?'&dec_engine='+encodeURIComponent(String(txMeta.decEngine)):''))
+      +(txMeta.decEngine?'&dec_engine='+encodeURIComponent(String(txMeta.decEngine)):'')
+      +(txMeta.chatId?'&chat_id='+encodeURIComponent(String(txMeta.chatId)):'')
+      +(txMeta.chatTitle?'&chat_title='+encodeURIComponent(String(txMeta.chatTitle).slice(0,80)):''))
     :'';
   const q='?op='+op+(provider?'&provider='+encodeURIComponent(provider):'')+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'')+(routed?'&routed=1':'')+mp+tm;
   return fetch(CLOUD_API+'/managed/proxy'+q,

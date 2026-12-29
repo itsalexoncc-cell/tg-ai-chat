@@ -1927,8 +1927,10 @@ async function generate(opts){
           // Если веб-поиск уже известен заранее, запускаем /route/decide и /search/web ПАРАЛЛЕЛЬНО!
           const canParallelWeb=forceIntent==='web_search'&&!opts.noWeb&&hasProAccess();
           if(canParallelWeb)setGenStatus(g,'searching');
+          const chatMeta={chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80)};
           const decBody=Object.assign(
-            {text:lastText},
+            {text:lastText,turn_id:g.turnId},
+            chatMeta,
             forceIntent?{force_intent:forceIntent}:{},
             opts.voice?{fast_voice:true}:{},
             (preAdded&&!opts.voice&&forceIntent!=='generate_document')?{preferred_added:{provider:preAdded.proxyProv||preAdded.pid,model:preAdded.model}}:{}
@@ -1938,7 +1940,7 @@ async function generate(opts){
             :cloudJson('POST','/route/decide',decBody,g.traceId);
           const webTargetM=preAdded?preAdded.model:(model&&model!=='auto'?model:'');
           const webP=canParallelWeb
-            ?cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt(),turn_id:g.turnId},webTargetM?{target_model:webTargetM}:{}),g.traceId).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
+            ?cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt(),turn_id:g.turnId},chatMeta,webTargetM?{target_model:webTargetM}:{}),g.traceId).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
             :null;
           const dec=await decP;
           if(signal.aborted)return;
@@ -2141,7 +2143,7 @@ async function generate(opts){
         setGenStatus(g,'searching');
         try{
           const sr=useProxy
-            ?await cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt(),turn_id:g.turnId},decSearchRoute?{route:decSearchRoute}:{},g.slot?{slot:g.slot}:{},g.decisionModel?{decision_model:g.decisionModel}:{},g.decisionEngine?{decision_engine:g.decisionEngine}:{},model&&model!=='auto'?{target_model:model}:{}),g.traceId)
+            ?await cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt(),turn_id:g.turnId,chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80)},decSearchRoute?{route:decSearchRoute}:{},g.slot?{slot:g.slot}:{},g.decisionModel?{decision_model:g.decisionModel}:{},g.decisionEngine?{decision_engine:g.decisionEngine}:{},model&&model!=='auto'?{target_model:model}:{}),g.traceId)
             :await cloudJson('POST','/byok/search',{query:lastText,keys:(typeof byokSearchKeys==='function'?byokSearchKeys():{}),system:sysPrompt(),llm:(p&&p.id&&model?{provider:p.id,model:model,key:String((c&&c.key)||'').trim(),base:(c&&c.base&&c.base!==p.base)?String(c.base):''}:undefined)},g.traceId);
           if(signal.aborted)return;
           applySearchRes(sr);
@@ -2272,7 +2274,7 @@ async function generate(opts){
     const runProvider=async activeWm=>{
       const think=thinkFilter(push,()=>setGenStatus(g,'thinking'));
       if(g.sysImgGen){
-        const j=await cloudJson('POST','/images/generate',Object.assign({prompt:lastText.slice(0,4000),turn_id:g.turnId,slot:g.slot||'image'},g.decisionModel?{decision_model:g.decisionModel}:{},g.decisionEngine?{decision_engine:g.decisionEngine}:{}),g.traceId);
+        const j=await cloudJson('POST','/images/generate',Object.assign({prompt:lastText.slice(0,4000),turn_id:g.turnId,chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80),slot:g.slot||'image'},g.decisionModel?{decision_model:g.decisionModel}:{},g.decisionEngine?{decision_engine:g.decisionEngine}:{}),g.traceId);
         if(signal.aborted)return;
         if(j&&j.model){
           msg.model=(j.provider||'managed')+'|'+j.model;
@@ -2346,7 +2348,7 @@ async function generate(opts){
           if(p.id==='openrouter'||/openrouter\.ai/i.test(base))body.reasoning={effort:g.voiceReasoningLow?'low':'none',exclude:true};
           else if(p.id==='openai'&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning_effort='low';
         }
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine})
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine,chatId:String(chat.id||''),chatTitle:String(chat.title||'').slice(0,80)})
           :await fetch(base+'/chat/completions',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
         noteProxySwitch(res);
@@ -2390,7 +2392,7 @@ async function generate(opts){
           :{role:m.role,content:m.text});
         const body={model:model,max_tokens:Math.max(256,+S.maxTokens||4096),messages:wh,stream:true};
         if(effSys())body.system=effSys();
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine}):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine,chatId:String(chat.id||''),chatTitle:String(chat.title||'').slice(0,80)}):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
           headers:{'Content-Type':'application/json','x-api-key':c.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)});
         noteProxySwitch(res);
         if(!res.ok){
@@ -2423,7 +2425,7 @@ async function generate(opts){
           body.generationConfig.thinkingConfig={thinkingBudget:/pro/i.test(model)?128:0};
         }
         if(effSys())body.systemInstruction={parts:[{text:effSys()}]};
-        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine}):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine,chatId:String(chat.id||''),chatTitle:String(chat.title||'').slice(0,80)}):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
           {method:'POST',signal:signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
         noteProxySwitch(res);
         if(!res.ok){

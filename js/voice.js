@@ -49,10 +49,13 @@
     ttsAbort:null,
     ttsQueue:[],
     playing:false,
+    playingViaEl:false,
     curSource:null,
     genDone:false,
     textBuf:'',
     firstChunkSent:false,
+    chunkIdx:0,
+    flushTimer:null,
     replyText:'',
     userText:'',
     sttCfg:null,
@@ -541,7 +544,9 @@
     if(cfg.kind==='server-voice'||cfg.kind==='server-voice-free'){
       const b64=abToBase64(ab);
       const qs=cfg.kind==='server-voice-free'?'?byok_fallback=1':'';
-      res=await voiceApiFetch('/voice/stt'+qs,JSON.stringify({input_audio:{data:b64,format:fmt},turn_id:turnKey||''}));
+      const cid=(typeof cur==='object'&&cur&&cur.id)?String(cur.id):'';
+      const ctitle=(typeof cur==='object'&&cur&&cur.title)?String(cur.title).slice(0,80):'';
+      res=await voiceApiFetch('/voice/stt'+qs,JSON.stringify({input_audio:{data:b64,format:fmt},turn_id:turnKey||'',chat_id:cid,chat_title:ctitle}));
     }else if(cfg.kind==='byok-dg'){
       const b64=abToBase64(ab);
       res=await voiceApiFetch('/byok/voice/stt',JSON.stringify({provider:'deepgram',api_key:cfg.key||'',model:cfg.model||'nova-3',input_audio:{data:b64,format:fmt}}));
@@ -663,6 +668,44 @@
       .trim();
   }
 
+  function getTtsSpeed(){
+    const raw=(typeof serverVoice==='object'&&serverVoice&&serverVoice.tts_speed!=null)?Number(serverVoice.tts_speed):1.15;
+    if(!Number.isFinite(raw))return 1.15;
+    return Math.min(1.6,Math.max(0.8,Math.round(raw*100)/100));
+  }
+
+  function clearFlushTimer(){
+    if(V.flushTimer){clearTimeout(V.flushTimer);V.flushTimer=null}
+  }
+
+  function scheduleStallFlush(turnId){
+    clearFlushTimer();
+    if(!V.open||turnId!==V.turnId||V.genDone)return;
+    const ticks=(V.textBuf.match(/```/g)||[]).length;
+    if(ticks%2===1)return;
+    if(V.textBuf.trim().length<16)return;
+    // Если очередь пуста или заканчивается, а LLM долго не ставит точку — отправляем накопленный фрагмент без застревания
+    const delay=V.ttsQueue.length===0?580:1150;
+    V.flushTimer=setTimeout(()=>{
+      V.flushTimer=null;
+      if(!V.open||turnId!==V.turnId||V.genDone)return;
+      if(V.ttsQueue.length>0)return;
+      const t=(V.textBuf.match(/```/g)||[]).length;
+      if(t%2===1)return;
+      const buf=V.textBuf;
+      if(buf.trim().length<14)return;
+      const cutSpace=buf.lastIndexOf(' ');
+      const cut=cutSpace>=12?cutSpace+1:buf.length;
+      const piece=cleanForSpeech(buf.slice(0,cut));
+      V.textBuf=buf.slice(cut);
+      if(piece){
+        V.firstChunkSent=true;
+        V.chunkIdx++;
+        enqueueTts(piece,turnId);
+      }
+    },delay);
+  }
+
   function feedTtsStream(delta,turnId){
     if(!V.open||turnId!==V.turnId)return;
     V.replyText+=delta;
@@ -673,27 +716,50 @@
 
     while(V.textBuf.length){
       let cut=-1;
-      if(!V.firstChunkSent){
-        // Первую фразу отправляем в TTS максимально рано, чтобы убрать паузу «Думаю…»
+      const ci=V.chunkIdx;
+      if(ci===0){
+        // 1-я фраза: быстро стартуем, но достаточно длинная (~14–60 симв.), чтобы успел подгрузиться 2-й чанк
         const sentRe=/[.!?…]+(?:\s+|\n|$)|\n+/g;
         let m;
         while((m=sentRe.exec(V.textBuf))!==null){
           const end=m.index+m[0].length;
-          if(end>=8){cut=end;break}
+          if(end>=14){cut=end;break}
         }
-        if(cut<0&&V.textBuf.length>=24){
+        if(cut<0&&V.textBuf.length>=32){
           const clauseRe=/[,;:—–]+(?:\s+|$)/g;
           while((m=clauseRe.exec(V.textBuf))!==null){
             const end=m.index+m[0].length;
-            if(end>=20){cut=end;break}
+            if(end>=26){cut=end;break}
           }
         }
-        if(cut<0&&V.textBuf.length>=65){
-          const space=V.textBuf.lastIndexOf(' ',65);
-          cut=space>=24?space+1:65;
+        if(cut<0&&V.textBuf.length>=62){
+          const space=V.textBuf.lastIndexOf(' ',62);
+          cut=space>=28?space+1:62;
+        }
+      }else if(ci===1){
+        // 2-я фраза: короткая, чтобы загрузиться ДО конца 1-й фразы и не создавать паузу
+        const minC=28,maxC=82;
+        const sentRe=/[.!?…]+(?:\s+|\n|$)|\n+/g;
+        let m;
+        while((m=sentRe.exec(V.textBuf))!==null){
+          const end=m.index+m[0].length;
+          if(end>=minC){cut=end;break}
+        }
+        if(cut<0&&V.textBuf.length>=48){
+          const clauseRe=/[,;:—–]+(?:\s+|$)/g;
+          while((m=clauseRe.exec(V.textBuf))!==null){
+            const end=m.index+m[0].length;
+            if(end>=40){cut=end;break}
+          }
+        }
+        if(cut<0&&V.textBuf.length>=maxC){
+          const space=V.textBuf.lastIndexOf(' ',maxC);
+          cut=space>=minC?space+1:maxC;
         }
       }else{
-        const minNext=80,maxNext=180;
+        // 3-я и далее: плавно увеличиваем размер буфера (50..115, затем 75..150)
+        const minNext=ci===2?48:75;
+        const maxNext=ci===2?115:150;
         if(V.textBuf.length<minNext)break;
         const sentRe=/[.!?…]+(?:\s+|\n|$)|\n+/g;
         let m;
@@ -712,28 +778,39 @@
       V.textBuf=V.textBuf.slice(cut);
       if(piece){
         V.firstChunkSent=true;
+        V.chunkIdx++;
+        clearFlushTimer();
         enqueueTts(piece,turnId);
       }
     }
+    if(V.textBuf.trim().length>=16)scheduleStallFlush(turnId);
   }
 
   function flushTtsStream(turnId){
+    clearFlushTimer();
     if(!V.open||turnId!==V.turnId)return;
     const rest=cleanForSpeech(V.textBuf);
     V.textBuf='';
-    if(rest)enqueueTts(rest,turnId);
+    if(rest){V.chunkIdx++;enqueueTts(rest,turnId)}
     V.genDone=true;
     checkTurnFinished(turnId);
   }
 
-  /* ---------- TTS очередь + предзагрузка следующего чанка ---------- */
+  /* ---------- TTS очередь + предзагрузка и преддекодирование следующего чанка ---------- */
   function enqueueTts(text,turnId){
     if(!V.open||turnId!==V.turnId||!text)return;
-    const item={
-      text:text,
-      turnId:turnId,
-      promise:fetchTtsAudio(text,turnId)
-    };
+    const spd=getTtsSpeed();
+    const promise=fetchTtsAudio(text,turnId).then(async res=>{
+      if(!res||!res.ab||!V.open||turnId!==V.turnId)return res;
+      if(Math.abs(spd-1)<0.01&&V.ctx){
+        try{
+          if(V.ctx.state!=='running')await V.ctx.resume();
+          res.audioBuf=await V.ctx.decodeAudioData(res.ab.slice(0));
+        }catch(e){}
+      }
+      return res;
+    });
+    const item={text:text,turnId:turnId,promise:promise};
     V.ttsQueue.push(item);
     if(!V.playing)drainTtsQueue(turnId);
   }
@@ -770,7 +847,9 @@
         let res;
         if(cfg.kind==='server-voice'||cfg.kind==='server-voice-free'){
           const qs=cfg.kind==='server-voice-free'?'?byok_fallback=1':'';
-          res=await voiceApiFetch('/voice/tts'+qs,JSON.stringify({input:text,response_format:'mp3',turn_id:V.billingTurn||''}),signal);
+          const cid=(typeof cur==='object'&&cur&&cur.id)?String(cur.id):'';
+          const ctitle=(typeof cur==='object'&&cur&&cur.title)?String(cur.title).slice(0,80):'';
+          res=await voiceApiFetch('/voice/tts'+qs,JSON.stringify({input:text,response_format:'mp3',turn_id:V.billingTurn||'',chat_id:cid,chat_title:ctitle}),signal);
         }else if(cfg.kind==='byok-dg'){
           res=await voiceApiFetch('/byok/voice/tts',JSON.stringify({provider:'deepgram',api_key:cfg.key||'',voice:cfg.model||'flux-olga-ru',input:text}),signal);
         }else if(cfg.kind==='direct-gem'){
@@ -876,23 +955,26 @@
       if(!res)continue;
       if(V.state!=='speaking')setState('speaking');
       if(res.ab){
-        await playAudioBytes(res.ab,res.mime,turnId);
+        await playAudioBytes(res.ab,res.mime,turnId,res.audioBuf||null);
       }else if(res.browser&&res.text){
         await playBrowserSpeech(res.text,turnId);
       }
     }
     V.playing=false;
+    V.playingViaEl=false;
     checkTurnFinished(turnId);
   }
 
-  async function playAudioBytes(ab,mime,turnId){
+  async function playAudioBytes(ab,mime,turnId,preBuf){
     if(!V.open||turnId!==V.turnId)return;
-    // 1) Пробуем через AudioContext (даёт анимацию сферы и плавный стык чанков)
-    if(V.ctx){
+    const speed=getTtsSpeed();
+    // При скорости 1.0× используем WebAudio (с преддекодированным AudioBuffer и живым анализатором сферы)
+    if(Math.abs(speed-1)<0.01&&V.ctx){
       try{
         if(V.ctx.state!=='running')await V.ctx.resume();
-        const audioBuf=await V.ctx.decodeAudioData(ab.slice(0));
+        const audioBuf=preBuf||await V.ctx.decodeAudioData(ab.slice(0));
         if(!V.open||turnId!==V.turnId)return;
+        V.playingViaEl=false;
         await new Promise(resolve=>{
           const src=V.ctx.createBufferSource();
           src.buffer=audioBuf;
@@ -904,20 +986,24 @@
         return;
       }catch(e){}
     }
-    // 2) Fallback: нативный <audio> элемент (надёжен на iOS WKWebView)
+    // При ускоренной/замедленной озвучке (или fallback на iOS) играем через <audio> с preservesPitch=true — без искажения тембра
     await new Promise(resolve=>{
       if(!V.open||turnId!==V.turnId){resolve();return}
       const a=ensureAudioEl();
       const url=URL.createObjectURL(new Blob([ab],{type:mime||'audio/mpeg'}));
+      V.playingViaEl=true;
       const done=()=>{
         a.onended=null;a.onerror=null;
+        V.playingViaEl=false;
         try{URL.revokeObjectURL(url)}catch(e){}
         resolve();
       };
       a.onended=done;
       a.onerror=done;
       a.src=url;
-      a.play().catch(done);
+      try{a.preservesPitch=true;a.webkitPreservesPitch=true;a.mozPreservesPitch=true}catch(e){}
+      try{a.defaultPlaybackRate=speed;a.playbackRate=speed}catch(e){}
+      a.play().then(()=>{try{a.playbackRate=speed}catch(e){}}).catch(done);
     });
   }
 
@@ -927,7 +1013,7 @@
       try{
         const u=new SpeechSynthesisUtterance(text);
         u.lang='ru-RU';
-        u.rate=1.05;
+        u.rate=getTtsSpeed();
         u.onend=resolve;
         u.onerror=resolve;
         window.speechSynthesis.speak(u);
@@ -936,6 +1022,7 @@
   }
 
   function stopPlayback(){
+    clearFlushTimer();
     if(V.ttsAbort){try{V.ttsAbort.abort()}catch(e){}V.ttsAbort=null}
     V.ttsQueue.length=0;
     if(V.curSource){
@@ -947,6 +1034,7 @@
     }
     try{window.speechSynthesis&&window.speechSynthesis.cancel()}catch(e){}
     V.playing=false;
+    V.playingViaEl=false;
   }
 
   function checkTurnFinished(turnId){
@@ -966,6 +1054,8 @@
     V.replyText='';
     V.textBuf='';
     V.firstChunkSent=false;
+    V.chunkIdx=0;
+    clearFlushTimer();
     V.genDone=false;
     V.ttsAbort=new AbortController();
     setState('thinking');
@@ -1071,7 +1161,7 @@
       V.lastFrameTs=now;
 
       let level=0;
-      if(V.state==='speaking'&&V.outAnalyser){
+      if(V.state==='speaking'&&V.outAnalyser&&!V.playingViaEl){
         V.outAnalyser.getByteTimeDomainData(outBuf);
         let sum=0;
         for(let i=0;i<outBuf.length;i++){const v=(outBuf[i]-128)/128;sum+=v*v}

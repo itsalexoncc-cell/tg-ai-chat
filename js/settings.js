@@ -877,12 +877,18 @@ const TX_LBL={
   admin_limited:'Снятие безлимита',
   spend:'Запрос к ИИ'
 };
+function txModelDisplay(raw){
+  const s=String(raw||'').trim();
+  if(!s)return '';
+  if(/(?:^|\/)free$|:free(?:\b|$)|\(free\)/i.test(s))return 'Lite Model';
+  return s.split('/').pop()||s;
+}
 function txDesc(tx){
   let meta={};try{meta=JSON.parse(tx.meta||'{}')||{}}catch(e){}
   if(tx.type==='spend'){
-    const m=meta.model?String(meta.model).split('/').pop():'Модель';
+    const m=meta.model?txModelDisplay(meta.model):'Модель';
     const io=(meta.in||meta.out)?(' · '+fmt(meta.in||0)+' / '+fmt(meta.out||0)+' ток.'):'';
-    return {t:m,s:fbDate(tx.created_at)+io+(meta.free?' · Free':'')};
+    return {t:m,s:fbDate(tx.created_at)+io};
   }
   if(tx.type==='purchase'){
     const tObj=meta.tier?TIERS.find(x=>x.id===normPaidTier(meta.tier)):null;
@@ -911,50 +917,80 @@ function isAuxTxModel(m){
   const s=String(m||'').trim();
   return !s||/^(Погода \(Open-Meteo\)|Веб-поиск|Голосовой ассистент|open-meteo)$/i.test(s);
 }
-function buildTxOpsList(it){
+function txDayKey(ts){
+  const d=new Date(Number(ts)||0);
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+function txDayLabel(ts){
+  if(!ts)return '';
+  const d=new Date(Number(ts));
+  const now=new Date();
+  const sameYr=d.getFullYear()===now.getFullYear();
+  return d.toLocaleDateString('ru-RU',sameYr?{day:'2-digit',month:'short'}:{day:'2-digit',month:'short',year:'2-digit'});
+}
+function extractTxOps(it){
   const ops=[];
   const m=it.meta||{};
   if(Array.isArray(m.ops)&&m.ops.length){
+    let costSum=0,hasLlm=false;
     m.ops.forEach(o=>{
       if(!o||!o.op)return;
-      const lbl=String(o.label||o.op);
-      const mdl=o.model?String(o.model).split('/').pop():'';
-      const detailParts=[];
-      if(o.in||o.out)detailParts.push(fmt(Number(o.in)||0)+'/'+fmt(Number(o.out)||0)+' ток.');
-      if(mdl&&mdl!==lbl)detailParts.push(mdl);
-      if(o.free)detailParts.push('Free');
-      const cost=(o.cost!=null&&Number(o.cost)>0)?('−'+fmtCr(o.cost)):'';
-      ops.push({t:lbl+(detailParts.length?' · '+detailParts.join(' · '):''),v:cost});
+      const opName=String(o.op);
+      const lbl=String(o.label||opName);
+      const mdl=o.model?txModelDisplay(o.model):'';
+      const c=Math.max(0,Number(o.cost)||0);
+      costSum+=c;
+      if(opName==='llm')hasLlm=true;
+      ops.push({
+        op:opName,
+        label:lbl,
+        model:mdl,
+        inTok:Math.max(0,Number(o.in)||0),
+        outTok:Math.max(0,Number(o.out)||0),
+        cost:c,
+        count:1
+      });
     });
+    // Для старых голосовых записей (до CAS-блокировки), где LLM-часть потерялась при параллельной записи STT/TTS
+    const rem=it.amt-costSum;
+    if(rem>0&&!hasLlm){
+      const llmLbl=m.slot?('LLM · slot:'+m.slot):'LLM';
+      const llmMdl=!isAuxTxModel(m.model)?txModelDisplay(m.model):'';
+      ops.push({op:'llm',label:llmLbl,model:llmMdl,inTok:it.inTok,outTok:it.outTok,cost:rem,count:1});
+    }
     return ops;
   }
   const kind=String(m.kind||'');
   if(kind==='web_search'){
     const isW=m.aux==='open-meteo'||m.provider==='open-meteo'||/open-meteo|погода/i.test(String(m.model||''));
     const src=m.aux||m.provider||'';
-    ops.push({t:(isW?'Погода (Open-Meteo)':'Поиск в интернете')+(src?' · '+src:''),v:it.amt>0?'−'+fmtCr(it.amt):''});
+    ops.push({op:isW?'weather':'web_search',label:isW?'Погода (Open-Meteo)':'Поиск в интернете',model:src,inTok:0,outTok:0,cost:it.amt,count:1});
     return ops;
   }
   if(kind==='image_generation'){
-    const im=m.model?String(m.model).split('/').pop():'';
-    ops.push({t:'Генерация изображения'+(im?' · '+im:''),v:it.amt>0?'−'+fmtCr(it.amt):''});
+    const im=m.model?txModelDisplay(m.model):'';
+    ops.push({op:'image_generation',label:'Генерация изображения',model:im,inTok:0,outTok:0,cost:it.amt,count:1});
     return ops;
   }
   if(m.decision_model){
-    ops.push({t:'Decisions · '+String(m.decision_model).split('/').pop(),v:''});
+    ops.push({op:'decisions',label:'Decisions',model:txModelDisplay(m.decision_model),inTok:0,outTok:0,cost:Math.max(0,Number(m.decisions_credits)||0),count:1});
   }
-  if(it.inTok||it.outTok){
+  const sttC=Math.max(0,Number(m.voice_stt)||0);
+  const ttsC=Math.max(0,Number(m.voice_tts)||0);
+  const decC=Math.max(0,Number(m.decisions_credits)||0);
+  const llmC=Math.max(0,Number(m.llm_credits)||(it.amt-sttC-ttsC-decC));
+  if(it.inTok||it.outTok||llmC>0){
     const llmLbl=m.slot?('LLM · slot:'+m.slot):'LLM';
-    const llmC=Number(m.llm_credits)||((it.vCr>0)?0:it.amt);
-    ops.push({t:llmLbl+' · '+fmt(it.inTok)+'/'+fmt(it.outTok)+' ток.'+(it.free?' · Free':''),v:llmC>0?'−'+fmtCr(llmC):''});
+    const llmMdl=!isAuxTxModel(m.model)?txModelDisplay(m.model):'';
+    ops.push({op:'llm',label:llmLbl,model:llmMdl,inTok:it.inTok,outTok:it.outTok,cost:llmC,count:1});
   }
-  if(Number(m.voice_stt)>0){
-    const sm=m.stt_model?String(m.stt_model).split('/').pop():'';
-    ops.push({t:'STT (голос)'+(sm?' · '+sm:''),v:'−'+fmtCr(m.voice_stt)});
+  if(sttC>0){
+    const sm=m.stt_model?txModelDisplay(m.stt_model):'';
+    ops.push({op:'stt',label:'STT (голос)',model:sm,inTok:0,outTok:0,cost:sttC,count:1});
   }
-  if(Number(m.voice_tts)>0){
-    const tm=m.tts_model?String(m.tts_model).split('/').pop():'';
-    ops.push({t:'TTS (озвучка)'+(tm?' · '+tm:''),v:'−'+fmtCr(m.voice_tts)});
+  if(ttsC>0){
+    const tm=m.tts_model?txModelDisplay(m.tts_model):'';
+    ops.push({op:'tts',label:'TTS (озвучка)',model:tm,inTok:0,outTok:0,cost:ttsC,count:1});
   }
   return ops;
 }
@@ -964,27 +1000,62 @@ function renderTxList(list,opts){
     ?(adminDel?list:list.filter(tx=>tx&&!HIDDEN_USER_TX.has(tx.type)&&!(tx.type==='admin_grant'&&Number(tx.amount)<0)))
     :[];
   if(!src.length)return '<div class="hint" style="text-align:center;padding:18px 8px">Операций пока нет.</div>';
+  const chatTitleMap=new Map();
+  if(typeof S==='object'&&S&&Array.isArray(S.chats)){
+    S.chats.forEach(c=>{if(c&&c.id&&c.title)chatTitleMap.set(String(c.id),String(c.title))});
+  }
   const rows=[],groups=new Map();
   src.forEach(tx=>{
     if(tx.type==='spend'){
       let meta={};try{meta=JSON.parse(tx.meta||'{}')||{}}catch(e){}
+      const cid=typeof meta.chat_id==='string'?meta.chat_id.trim():'';
       const slotM=meta.slot_model||meta.initial_model||meta.target_model||'';
       const rawM=slotM||(!isAuxTxModel(meta.model)?meta.model:'')||meta.model||'Модель';
-      const fullM=String(rawM);
-      const shortM=fullM.split('/').pop()||'Модель';
-      let g=groups.get(fullM);
+      const dispM=txModelDisplay(rawM)||'Модель';
+      const gKey=cid?('chat:'+cid):('mdl:'+dispM);
+      const chatLbl=cid?(chatTitleMap.get(cid)||(meta.chat_title&&meta.chat_title!=='Новый чат'?String(meta.chat_title):'')||dispM):dispM;
+      let g=groups.get(gKey);
       if(!g){
-        g={kind:'group',key:fullM,name:shortM,slot:meta.slot||'',credits:0,inTok:0,outTok:0,count:0,ts:Number(tx.created_at)||0,items:[]};
-        groups.set(fullM,g);
+        g={kind:'group',key:gKey,name:chatLbl,slot:meta.slot||'',credits:0,inTok:0,outTok:0,count:0,ts:Number(tx.created_at)||0,ids:[],days:new Map()};
+        groups.set(gKey,g);
         rows.push(g);
+      }else if(cid&&g.name===dispM&&chatLbl&&chatLbl!==dispM){
+        g.name=chatLbl;
       }
       if(!g.slot&&meta.slot)g.slot=String(meta.slot);
       const amt=Math.abs(Number(tx.amount)||0);
       const inT=Number(meta.in)||0,outT=Number(meta.out)||0;
       const vCr=(Number(meta.voice_stt)||0)+(Number(meta.voice_tts)||0);
+      const tTs=Number(tx.created_at)||0;
       g.credits+=amt;g.inTok+=inT;g.outTok+=outT;g.count++;
-      if((Number(tx.created_at)||0)>g.ts)g.ts=Number(tx.created_at)||0;
-      g.items.push({id:tx.id,amt:amt,inTok:inT,outTok:outT,vCr:vCr,free:!!meta.free,bal:tx.balance_after,ts:tx.created_at,meta:meta});
+      if(tTs>g.ts)g.ts=tTs;
+      if(tx.id)g.ids.push(tx.id);
+
+      const dKey=txDayKey(tTs);
+      let day=g.days.get(dKey);
+      if(!day){
+        day={key:dKey,ts:tTs,amt:0,count:0,bal:tx.balance_after,balTs:tTs,opsMap:new Map(),opsOrder:[]};
+        g.days.set(dKey,day);
+      }
+      day.amt+=amt;
+      day.count++;
+      if(tTs>=day.balTs){day.balTs=tTs;day.bal=tx.balance_after}
+      if(tTs>day.ts)day.ts=tTs;
+
+      const it={id:tx.id,amt:amt,inTok:inT,outTok:outT,vCr:vCr,free:!!meta.free,bal:tx.balance_after,ts:tx.created_at,meta:meta};
+      extractTxOps(it).forEach(op=>{
+        const ok=op.op+'|'+op.label+'|'+op.model;
+        let acc=day.opsMap.get(ok);
+        if(!acc){
+          acc={op:op.op,label:op.label,model:op.model,inTok:0,outTok:0,cost:0,count:0};
+          day.opsMap.set(ok,acc);
+          day.opsOrder.push(acc);
+        }
+        acc.inTok+=op.inTok;
+        acc.outTok+=op.outTok;
+        acc.cost+=op.cost;
+        acc.count+=op.count;
+      });
     }else{
       rows.push({kind:'tx',tx:tx,ts:Number(tx.created_at)||0});
     }
@@ -1012,17 +1083,28 @@ function renderTxList(list,opts){
   return '<div class="tx-list">'+rows.map(r=>{
     if(r.kind==='group'){
       const totTok=r.inTok+r.outTok;
-      const sub=[r.slot?('slot:'+r.slot):'',r.count+' запр.',totTok?(fmt(totTok)+' ток.'):''].filter(Boolean).join(' · ');
-      const det=r.items.map(it=>{
-        const balTxt=Number(it.bal)<0?'∞':fmtCr(it.bal);
-        const ops=buildTxOpsList(it);
-        const opsHtml=ops.length
-          ?('<div class="tx-ops">'+ops.map(o=>'<div class="tx-op"><span>'+esc(o.t)+'</span>'+(o.v?'<span class="tx-op-v">'+esc(o.v)+'</span>':'')+'</div>').join('')+'</div>')
+      const dayList=Array.from(r.days.values()).sort((a,b)=>b.ts-a.ts);
+      const sub=[dayList.length>1?(dayList.length+' дн.'):'',r.count+' запр.',totTok?(fmt(totTok)+' ток.'):''].filter(Boolean).join(' · ');
+      const det=dayList.map(day=>{
+        const balTxt=Number(day.bal)<0?'∞':fmtCr(day.bal);
+        const dtLbl=day.count>1
+          ?(txDayLabel(day.ts)+' · '+day.count+' запр.')
+          :fbDate(day.ts);
+        const opsHtml=day.opsOrder.length
+          ?('<div class="tx-ops">'+day.opsOrder.map(o=>{
+            const parts=[];
+            if(o.inTok||o.outTok)parts.push(fmt(o.inTok)+'/'+fmt(o.outTok)+' ток.');
+            if(o.model&&o.model!==o.label)parts.push(o.model);
+            const cnt=o.count>1?(' ×'+o.count):'';
+            const title=o.label+cnt+(parts.length?' · '+parts.join(' · '):'');
+            const val=o.cost>0?('−'+fmtCr(o.cost)):'';
+            return '<div class="tx-op"><span>'+esc(title)+'</span>'+(val?'<span class="tx-op-v">'+esc(val)+'</span>':'')+'</div>';
+          }).join('')+'</div>')
           :'';
-        return '<div class="tx-sub"><div class="tx-sub-top"><span class="tx-sub-dt">'+esc(fbDate(it.ts))+'</span>'+
-          '<span class="tx-sub-sum"><b>−'+fmtCr(it.amt)+'</b><small>ост. '+balTxt+'</small></span></div>'+opsHtml+'</div>';
+        return '<div class="tx-sub"><div class="tx-sub-top"><span class="tx-sub-dt">'+esc(dtLbl)+'</span>'+
+          '<span class="tx-sub-sum"><b>−'+fmtCr(day.amt)+'</b><small>ост. '+balTxt+'</small></span></div>'+opsHtml+'</div>';
       }).join('');
-      const grpHtml='<div class="tx-grp">'+
+      const grpHtml='<div class="tx-grp" data-gkey="'+esc(r.key)+'">'+
         '<button class="tx-gh" data-txg aria-expanded="false">'+
           '<div class="tx-l"><b>'+esc(r.name)+'</b><small>'+esc(sub)+'</small></div>'+
           '<div class="tx-r"><b class="neg">−'+fmtCr(r.credits)+'</b><small>всего</small></div>'+
@@ -1030,7 +1112,7 @@ function renderTxList(list,opts){
         '</button>'+
         '<div class="tx-gd" hidden>'+det+'</div>'+
       '</div>';
-      return wrapGroupSwipe(grpHtml,r.items.map(it=>it.id).filter(Boolean),r.name);
+      return wrapGroupSwipe(grpHtml,r.ids,r.name);
     }
     const tx=r.tx,d=txDesc(tx),amt=Number(tx.amount)||0,pos=amt>=0;
     const balTxt=Number(tx.balance_after)<0?'∞':fmtCr(tx.balance_after);

@@ -1261,7 +1261,7 @@ function cfPickBtnHtml(slotId,field,mid,isAuto,warnObj,emptyLbl){
 }
 
 function cfSlotInnerHtml(def){
-  const c=VA.cfg,sl=(c&&c.slots)||{},ib=(c&&c.image_billing)||{},v=(c&&c.voice)||{},k=VA.keys||{};
+  const c=VA.cfg,sl=(c&&c.slots)||{},ib=(c&&c.image_billing)||{},db=(c&&c.decisions_billing)||{base_credits:10,multiplier:1},v=(c&&c.voice)||{},k=VA.keys||{};
   const s=sl[def.id]||{mode:'auto',model:'auto',fallback:''};
   const isAuto=s.mode==='auto'||s.model==='auto';
   const sw=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot[def.id])||{};
@@ -1275,6 +1275,16 @@ function cfSlotInnerHtml(def){
        '<div class="cf-inline-pair"><span>Коэфф.</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfImgMult" class="cf-num-in sm" value="'+(ib.multiplier!=null?ib.multiplier:1)+'"></div></div>'+
      '</div>'+
      '<div class="cf-inline-note" id="cfImgPrev">Списание за 1 изображение: <b>'+fmtCr(imgFin)+' кр.</b></div>'
+    :'';
+  const decBase=db.base_credits!=null?db.base_credits:10;
+  const decMult=db.multiplier!=null?db.multiplier:1;
+  const decFin=decMult&&decBase?Math.max(1,Math.round(decBase*decMult)):0;
+  const decFields=def.id==='decisions'
+    ?'<div class="cf-inline-bar cols-2" style="margin-top:8px">'+
+       '<div class="cf-inline-pair"><span>База (кр.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="cfDecBase" class="cf-num-in md" value="'+decBase+'"></div>'+
+       '<div class="cf-inline-pair"><span>Коэфф.</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfDecMult" class="cf-num-in sm" value="'+decMult+'"></div></div>'+
+     '</div>'+
+     '<div class="cf-inline-note" id="cfDecPrev">Списание за 1 запрос Decisions: <b>'+fmtCr(decFin)+' кр.</b></div>'
     :'';
   const vid=typeof v.voice_id==='string'?v.voice_id:VA_DEF_VOICE;
   const dgV=v.dg_voice||VA_DEF_DG_VOICE;
@@ -1315,6 +1325,7 @@ function cfSlotInnerHtml(def){
     cfPickBtnHtml(def.id,'fallback',s.fallback,false,sw.fallback,'Не задана')+
     maxPriceHtml+
     imgFields+
+    decFields+
     ttsVoicesHtml;
 }
 function cfSlotCardHtml(def){
@@ -1472,6 +1483,17 @@ function renderVoiceAdmin(){
     if(p)p.innerHTML='Списание за 1 изображение: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' кр.</b>';
   };
   ['#cfImgBase','#cfImgMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncImgFields)});
+  const syncDecFields=()=>{
+    if(!VA.cfg)return;
+    VA.cfg.decisions_billing=VA.cfg.decisions_billing||{base_credits:10,multiplier:1};
+    const b=Math.max(0,Math.round(Number($('#cfDecBase').value)||0));
+    const m=Math.max(0,Number($('#cfDecMult').value)||0);
+    VA.cfg.decisions_billing.base_credits=b;VA.cfg.decisions_billing.multiplier=m;
+    markVaDirty();
+    const p=$('#cfDecPrev');
+    if(p)p.innerHTML='Списание за 1 запрос Decisions: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' кр.</b>';
+  };
+  ['#cfDecBase','#cfDecMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncDecFields)});
   ['#cfSrBase','#cfSrMult','#cfSrMax','#cfSrMaxTok'].forEach(sel=>{
     const el=$(sel);if(!el)return;
     el.addEventListener('input',()=>{
@@ -1525,6 +1547,8 @@ function renderVoiceCfgPage(){
   const c=VA.cfg,v=c.voice||{},k=VA.keys||{};
   const sttFin=v.multiplier&&v.stt_base?Math.max(1,Math.round(v.stt_base*v.multiplier)):0;
   const ttsFin=v.multiplier&&v.tts_per_100?Math.max(1,Math.round(v.tts_per_100*v.multiplier)):0;
+  const curSpd=v.tts_speed!=null?Number(v.tts_speed):1.15;
+  const spdOpts=[1,1.15,1.25,1.35,1.5];
   const voiceKeys=[['deepgram','Deepgram'],['groq','Groq'],['openrouter','OpenRouter'],['gemini','Gemini'],['openai','OpenAI']];
   const voiceIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot==='stt'||it.slot==='tts');
   const warnBanner=voiceIssues.length
@@ -1560,6 +1584,10 @@ function renderVoiceCfgPage(){
       '<div class="va-summary" id="vaPreview">'+
         '<div><small>Распознавание (1 фраза)</small><b>'+sttFin+' кр.</b></div>'+
         '<div><small>Озвучка (100 симв.)</small><b>'+ttsFin+' кр.</b></div>'+
+      '</div>'+
+      '<div class="va-lbl" style="margin-top:8px">Скорость озвучки (тембр сохраняется)</div>'+
+      '<div class="va-chips">'+
+        spdOpts.map(sp=>'<button type="button" class="va-chip'+(Math.abs(curSpd-sp)<0.02?' on':'')+'" data-va="speed" data-v="'+sp+'">'+sp+'×</button>').join('')+
       '</div>'+
     '</div>'+
 
@@ -1963,6 +1991,9 @@ async function saveVoiceAdmin(btn){
   if($('#vaVoiceId'))payload.voice.voice_id=$('#vaVoiceId').value.trim();
   if($('#cfImgBase'))payload.image_billing.base_credits=Math.max(0,Math.round(Number($('#cfImgBase').value)||0));
   if($('#cfImgMult'))payload.image_billing.multiplier=Math.max(0,Number($('#cfImgMult').value)||0);
+  payload.decisions_billing=payload.decisions_billing||{base_credits:10,multiplier:1};
+  if($('#cfDecBase'))payload.decisions_billing.base_credits=Math.max(0,Math.round(Number($('#cfDecBase').value)||0));
+  if($('#cfDecMult'))payload.decisions_billing.multiplier=Math.max(0,Number($('#cfDecMult').value)||0);
   payload.search=payload.search||{};
   payload.search.mode=(!payload.search.provider||payload.search.provider==='auto')?'auto':'manual';
   if($('#cfSrBase'))payload.search.base_credits=Math.max(0,Math.round(Number($('#cfSrBase').value)||0));
@@ -1986,6 +2017,7 @@ async function saveVoiceAdmin(btn){
       serverVoice.enabled=vc.enabled;
       serverVoice.stt=vc.enabled&&(VA.keys.deepgram||VA.keys.groq||VA.keys.openrouter);
       serverVoice.tts=vc.enabled&&(VA.keys.deepgram||VA.keys.openrouter);
+      serverVoice.tts_speed=vc.tts_speed!=null?vc.tts_speed:1.15;
       serverVoice.stt_credits=vc.multiplier&&vc.stt_base?Math.max(1,Math.round(vc.stt_base*vc.multiplier)):0;
       serverVoice.tts_per_100_credits=vc.multiplier&&vc.tts_per_100?Math.max(1,Math.round(vc.tts_per_100*vc.multiplier)):0;
     }
@@ -2143,6 +2175,7 @@ function handleCfClick(e){
   const a=b.dataset.va;
   if(a==='tog'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.enabled=!VA.cfg.voice.enabled;markVaDirty();hap();renderCfAll()}}
   else if(a==='mult'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.multiplier=Number(b.dataset.v)||0;markVaDirty();hap();renderCfAll()}}
+  else if(a==='speed'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.tts_speed=Number(b.dataset.v)||1.15;markVaDirty();hap();renderCfAll()}}
   else if(a==='dgv'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.dg_voice=b.dataset.v||VA_DEF_DG_VOICE;markVaDirty();hap();renderCfAll()}}
   else if(a==='fishv'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.voice_id=b.dataset.v||VA_DEF_VOICE;markVaDirty();hap();renderCfAll()}}
   else if(a==='defvoice'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.voice_id=VA_DEF_VOICE;markVaDirty();hap();renderCfAll()}}

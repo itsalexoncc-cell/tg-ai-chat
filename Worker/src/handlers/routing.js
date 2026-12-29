@@ -7,7 +7,7 @@ import { decoder, logErr, readJson, readLimited, response } from "../core/http.j
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
 import { getCoefficientsConfig, listCatalogModels } from "../services/catalog.js";
-import { chargeFixedCredits, getUserCredits, normTierId, settleUsage } from "../services/credits.js";
+import { chargeDecisionsCredits, chargeFixedCredits, getUserCredits, normTierId, settleUsage } from "../services/credits.js";
 import { runPreflightGuardrails } from "../services/guardrails.js";
 import { loadManaged } from "../services/managed.js";
 import {
@@ -234,12 +234,40 @@ export async function handleRouting(request, env, url, ctx) {
           meta: Object.assign({}, forceIntent ? { force_intent: forceIntent } : {}, fastVoice ? { fast_voice: true } : {}, fastRoute ? { fast_route: true } : {})
         });
       }
+      const reqTurnId = typeof body.turn_id === "string" ? body.turn_id.trim() : "";
+      const reqChatId = typeof body.chat_id === "string" ? body.chat_id.trim().slice(0, 80) : "";
+      const reqChatTitle = typeof body.chat_title === "string" ? body.chat_title.trim().slice(0, 80) : "";
       const res = await decideSystemRoute(env, { userId: a.userId, isAdmin: a.isAdmin, text, forceIntent, fastVoice, fastRoute, preferredAdded, trace });
       if (trace) await trace.flush(ctx);
       if (!res.ok) {
         return response({ error: res.error, code: res.code }, res.status || 400);
       }
-      return response(trace ? Object.assign({}, res, { trace_id: trace.traceId }) : res);
+      let decCharged = 0;
+      const isCloudDec = !!(res.decision_model && res.engine && res.engine !== "local" && res.engine !== "fast_voice" && res.engine !== "fast_route" && res.engine !== "forced" && res.engine !== "precomputed");
+      if (isCloudDec && !a.isAdmin) {
+        try {
+          const [cfg, managed] = await Promise.all([getCoefficientsConfig(env), loadManaged(env, a.userId)]);
+          const db = (cfg && cfg.decisions_billing) || { base_credits: 10, multiplier: 1 };
+          const decCost = (db.multiplier > 0 && db.base_credits > 0) ? Math.max(1, Math.round(db.base_credits * db.multiplier)) : 0;
+          if (decCost > 0 && managed && managed.billing !== false) {
+            decCharged = decCost;
+            const pCharge = chargeDecisionsCredits(env, a.userId, managed, decCost, {
+              kind: "decisions",
+              turn_id: reqTurnId,
+              chat_id: reqChatId,
+              chat_title: reqChatTitle,
+              slot: res.slot || "",
+              target_model: (res.route && res.route.model) || "",
+              decision_model: res.decision_model || "",
+              decision_engine: res.engine || ""
+            }, false);
+            if (ctx && ctx.waitUntil) ctx.waitUntil(pCharge);
+            else await pCharge;
+          }
+        } catch (e) { logErr("decide_bill", e); }
+      }
+      const out = Object.assign({}, res, decCharged ? { decision_credits: decCharged } : {}, trace ? { trace_id: trace.traceId } : {});
+      return response(out);
     }
 
     /* ---------- POST /search/web — единый системный поисковый шлюз + структурированные виджеты (Pro / Ultra / Infinity / Admin) ---------- */
@@ -342,6 +370,8 @@ export async function handleRouting(request, env, url, ctx) {
       }
 
       const reqTurnId = typeof body.turn_id === "string" ? body.turn_id.trim() : "";
+      const reqChatId = typeof body.chat_id === "string" ? body.chat_id.trim().slice(0, 80) : "";
+      const reqChatTitle = typeof body.chat_title === "string" ? body.chat_title.trim().slice(0, 80) : "";
       const reqSlot = typeof body.slot === "string" ? body.slot.trim() : "";
       const reqDecModel = typeof body.decision_model === "string" && body.decision_model.trim()
         ? body.decision_model.trim()
@@ -362,10 +392,30 @@ export async function handleRouting(request, env, url, ctx) {
           if (!primarySlot) primarySlot = reqSlot || "simple_chat";
         }
       }
+      if (!a.isAdmin && decRoute.decision_model && decRoute.engine && decRoute.engine !== "precomputed" && decRoute.engine !== "local" && managed && managed.billing !== false) {
+        const db = (cfg && cfg.decisions_billing) || { base_credits: 10, multiplier: 1 };
+        const decCost = (db.multiplier > 0 && db.base_credits > 0) ? Math.max(1, Math.round(db.base_credits * db.multiplier)) : 0;
+        if (decCost > 0) {
+          const pDec = chargeDecisionsCredits(env, a.userId, managed, decCost, {
+            kind: "decisions",
+            turn_id: reqTurnId,
+            chat_id: reqChatId,
+            chat_title: reqChatTitle,
+            slot: primarySlot,
+            target_model: primaryModel,
+            decision_model: decRoute.decision_model,
+            decision_engine: decRoute.engine
+          }, false);
+          if (ctx && ctx.waitUntil) ctx.waitUntil(pDec);
+          else await pDec;
+        }
+      }
       const isWeatherHit = !!(liveWeather && liveWeather.ok);
       const billed = await chargeFixedCredits(env, a.userId, managed, cost, {
         kind: "web_search",
         turn_id: reqTurnId,
+        chat_id: reqChatId,
+        chat_title: reqChatTitle,
         slot: primarySlot,
         target_model: primaryModel,
         target_provider: primaryProvider,
@@ -479,7 +529,9 @@ export async function handleRouting(request, env, url, ctx) {
           voiceTurn: reqTurnId,
           slot: primarySlot,
           decisionModel: reqDecModel,
-          decisionEngine: reqDecEngine
+          decisionEngine: reqDecEngine,
+          chatId: reqChatId,
+          chatTitle: reqChatTitle
         });
         if (ctx && ctx.waitUntil) ctx.waitUntil(settleP);
         else await settleP;
@@ -1091,6 +1143,8 @@ export async function handleRouting(request, env, url, ctx) {
       const billed = await chargeFixedCredits(env, a.userId, managed, imgCost, {
         kind: "image_generation",
         turn_id: typeof body.turn_id === "string" ? body.turn_id.trim() : "",
+        chat_id: typeof body.chat_id === "string" ? body.chat_id.trim().slice(0, 80) : "",
+        chat_title: typeof body.chat_title === "string" ? body.chat_title.trim().slice(0, 80) : "",
         slot: typeof body.slot === "string" && body.slot.trim() ? body.slot.trim() : "image",
         decision_model: typeof body.decision_model === "string" ? body.decision_model.trim() : "",
         decision_engine: typeof body.decision_engine === "string" ? body.decision_engine.trim() : "",

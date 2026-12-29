@@ -1128,13 +1128,16 @@ function renderUaTx(preserveOpen){
   const el=$('#uaTxBox');if(!el)return;
   const openKeys=new Set();
   if(preserveOpen){
-    el.querySelectorAll('.tx-grp.open .tx-gh .tx-l b').forEach(b=>openKeys.add(b.textContent));
+    el.querySelectorAll('.tx-grp.open').forEach(g=>{
+      const k=g.dataset.gkey||(g.querySelector('.tx-gh .tx-l b')&&g.querySelector('.tx-gh .tx-l b').textContent)||'';
+      if(k)openKeys.add(k);
+    });
   }
   el.innerHTML=uaTxInnerHtml();
   if(openKeys.size){
     el.querySelectorAll('.tx-grp').forEach(g=>{
-      const b=g.querySelector('.tx-gh .tx-l b');
-      if(b&&openKeys.has(b.textContent)){
+      const k=g.dataset.gkey||(g.querySelector('.tx-gh .tx-l b')&&g.querySelector('.tx-gh .tx-l b').textContent)||'';
+      if(k&&openKeys.has(k)){
         g.classList.add('open');
         const btn=g.querySelector('.tx-gh');if(btn)btn.setAttribute('aria-expanded','true');
         const det=g.querySelector('.tx-gd');if(det)det.hidden=false;

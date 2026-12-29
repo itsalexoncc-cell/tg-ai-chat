@@ -30,6 +30,7 @@ const DEFAULT_CFG = {
   stt_base: 50,
   tts_per_100: 50,
   multiplier: 1,
+  tts_speed: 1.15,
   tts_model: "auto",
   stt_model: "auto",
   stt_fallback: "whisper-large-v3-turbo",
@@ -71,6 +72,7 @@ function normVoiceCfg(raw) {
     stt_base: Math.round(num(o.stt_base, DEFAULT_CFG.stt_base, 0, 100000)),
     tts_per_100: Math.round(num(o.tts_per_100, DEFAULT_CFG.tts_per_100, 0, 100000)),
     multiplier: Math.round(num(o.multiplier, DEFAULT_CFG.multiplier, 0, 100) * 100) / 100,
+    tts_speed: Math.round(num(o.tts_speed, DEFAULT_CFG.tts_speed, 0.8, 1.6) * 100) / 100,
     tts_model: ttsM,
     stt_model: sttM,
     stt_fallback: sttFb === "auto" ? "" : sttFb,
@@ -112,6 +114,7 @@ export async function getVoicePublicStatus(env, isAdmin = false) {
     byok_free_tts: effEnabled && hasOr,
     stt_label: sttLabel,
     tts_label: ttsLabel,
+    tts_speed: cfg.tts_speed,
     stt_credits: isAdmin ? 0 : calcSttCredits(cfg),
     tts_per_100_credits: isAdmin ? 0 : calcTtsCredits(cfg, 100)
   };
@@ -288,6 +291,8 @@ export async function handleVoice(request, env, url, ctx) {
       const audioData = audioObj && typeof audioObj.data === "string" ? audioObj.data.trim() : "";
       const audioFmt = audioObj && typeof audioObj.format === "string" ? audioObj.format.toLowerCase().replace(/[^a-z0-9]/g, "") : "webm";
       const turnId = normVoiceTurn(parsed && parsed.turn_id);
+      const chatId = parsed && typeof parsed.chat_id === "string" ? parsed.chat_id.trim().slice(0, 80) : "";
+      const chatTitle = parsed && typeof parsed.chat_title === "string" ? parsed.chat_title.trim().slice(0, 80) : "";
       if (!audioData) return response({ error: "Пустая аудиозапись", code: "bad_request" }, 400);
 
       /* --- Мягкий free-tier fallback для BYOK-пользователей (без использования платных моделей и без списания Credits) --- */
@@ -404,7 +409,7 @@ export async function handleVoice(request, env, url, ctx) {
             model: dgSttModel,
             inUnits: Math.ceil(audioData.length / 1024),
             outUnits: 0,
-            meta: { multiplier: cfg.multiplier }
+            meta: Object.assign({ multiplier: cfg.multiplier }, chatId ? { chat_id: chatId } : {}, chatTitle ? { chat_title: chatTitle } : {})
           });
           if (ctx && ctx.waitUntil) ctx.waitUntil(p);
           else await p;
@@ -453,7 +458,7 @@ export async function handleVoice(request, env, url, ctx) {
           model: modelName,
           inUnits: Math.ceil(audioData.length / 1024),
           outUnits: 0,
-          meta: { multiplier: cfg.multiplier }
+          meta: Object.assign({ multiplier: cfg.multiplier }, chatId ? { chat_id: chatId } : {}, chatTitle ? { chat_title: chatTitle } : {})
         });
         if (ctx && ctx.waitUntil) ctx.waitUntil(p);
         else await p;
@@ -505,6 +510,8 @@ export async function handleVoice(request, env, url, ctx) {
       try { parsed = JSON.parse(decoder.decode(bodyBuf)); } catch {}
       const input = parsed && typeof parsed.input === "string" ? parsed.input.trim().slice(0, 1500) : "";
       const turnId = normVoiceTurn(parsed && parsed.turn_id);
+      const chatId = parsed && typeof parsed.chat_id === "string" ? parsed.chat_id.trim().slice(0, 80) : "";
+      const chatTitle = parsed && typeof parsed.chat_title === "string" ? parsed.chat_title.trim().slice(0, 80) : "";
       if (!input) return response({ error: "Пустой текст для озвучки", code: "bad_request" }, 400);
 
       /* --- Мягкий free-tier fallback для BYOK-пользователей (только бесплатные системные модели TTS) --- */
@@ -609,7 +616,7 @@ export async function handleVoice(request, env, url, ctx) {
             model: dgModel,
             inUnits: input.length,
             outUnits: 0,
-            meta: { chars: input.length, multiplier: cfg.multiplier }
+            meta: Object.assign({ chars: input.length, multiplier: cfg.multiplier }, chatId ? { chat_id: chatId } : {}, chatTitle ? { chat_title: chatTitle } : {})
           });
           if (ctx && ctx.waitUntil) ctx.waitUntil(p);
           else await p;
@@ -673,7 +680,7 @@ export async function handleVoice(request, env, url, ctx) {
           model: modelName,
           inUnits: input.length,
           outUnits: 0,
-          meta: { chars: input.length, multiplier: cfg.multiplier }
+          meta: Object.assign({ chars: input.length, multiplier: cfg.multiplier }, chatId ? { chat_id: chatId } : {}, chatTitle ? { chat_title: chatTitle } : {})
         });
         if (ctx && ctx.waitUntil) ctx.waitUntil(p);
         else await p;

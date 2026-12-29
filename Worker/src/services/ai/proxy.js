@@ -113,6 +113,8 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
   const slotName = (url.searchParams.get("slot") || "").trim().slice(0, 48);
   const decModel = (url.searchParams.get("dec_model") || "").trim().slice(0, 120);
   const decEngine = (url.searchParams.get("dec_engine") || "").trim().slice(0, 48);
+  const chatId = (url.searchParams.get("chat_id") || "").trim().slice(0, 80);
+  const chatTitle = (url.searchParams.get("chat_title") || "").trim().slice(0, 80);
   let target, init;
   let genParsed = null;
   let billing = { enabled: false, hold: 0, freeMode: false };
@@ -666,7 +668,7 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
       userId, hold: billing.hold, unlimited: !!billing.unlimited, freeMode: !!billing.freeMode, tier: billing.tier, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
       reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok", voiceTurn,
-      slot: slotName, decisionModel: decModel, decisionEngine: decEngine
+      slot: slotName, decisionModel: decModel, decisionEngine: decEngine, chatId, chatTitle
     });
     if (ctx && ctx.waitUntil) ctx.waitUntil(settleP);
     else await settleP;
@@ -699,7 +701,7 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
       userId, hold: billing.hold, unlimited: !!billing.unlimited, freeMode: !!billing.freeMode, tier: billing.tier, provider: d.provider, model,
       promptTokens: acc.inTok, completionTokens: acc.outTok,
       reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok", voiceTurn,
-      slot: slotName, decisionModel: decModel, decisionEngine: decEngine
+      slot: slotName, decisionModel: decModel, decisionEngine: decEngine, chatId, chatTitle
     });
     if (ctx && ctx.waitUntil) ctx.waitUntil(p);
   };
