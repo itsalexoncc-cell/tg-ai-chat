@@ -215,11 +215,12 @@ export async function handleRouting(request, env, url, ctx) {
       const forceIntent = typeof body.force_intent === "string" ? body.force_intent.trim() : "";
       const fastVoice = !!body.fast_voice;
       const fastRoute = !!body.fast_route;
+      const isWarmup = !!body.warmup;
       const prefRaw = body.preferred_added && typeof body.preferred_added === "object" ? body.preferred_added : null;
       const preferredAdded = (prefRaw && typeof prefRaw.model === "string" && prefRaw.model.trim())
         ? { provider: String(prefRaw.provider || "").trim().slice(0, 48), model: prefRaw.model.trim().slice(0, 140) }
         : null;
-      const trace = createAdminTraceRecorder(env, a, {
+      const trace = isWarmup ? null : createAdminTraceRecorder(env, a, {
         traceId: extractRequestTraceId(request, url, body),
         sourceMode: "managed",
         routingType: fastVoice ? "voice" : "system_auto",
@@ -932,13 +933,37 @@ export async function handleRouting(request, env, url, ctx) {
           code: "no_model_within_price_limit"
         }, 400);
       }
-      const candidates = (built && Array.isArray(built.candidates) && built.candidates.length)
-        ? built.candidates
+      const rawCandidates = (built && Array.isArray(built.candidates) && built.candidates.length)
+        ? built.candidates.slice()
         : (orKey
           ? [{ provider: "openrouter", model: "google/gemini-2.5-flash-image", output_modalities: ["image", "text"] }]
           : (gemKey
             ? [{ provider: "gemini", model: "gemini-2.5-flash-image", output_modalities: null }]
             : [{ provider: "openai", model: "gpt-image-1", output_modalities: null }]));
+
+      // При редактировании сразу ставим первой ту модель, которая успешно сгенерировала предыдущую картинку
+      const prefProv = typeof body.preferred_provider === "string" ? body.preferred_provider.trim().toLowerCase() : "";
+      const prefModel = typeof body.preferred_model === "string" ? body.preferred_model.trim() : "";
+      const candidates = rawCandidates.slice();
+      if (prefModel) {
+        const matchIdx = candidates.findIndex(c => c.model === prefModel && (!prefProv || c.provider === prefProv));
+        if (matchIdx > 0) {
+          const [matched] = candidates.splice(matchIdx, 1);
+          candidates.unshift(matched);
+        } else if (matchIdx < 0) {
+          const effProv = (prefProv === "openrouter" && orKey) ? "openrouter"
+            : ((prefProv === "gemini" && gemKey) ? "gemini"
+              : ((prefProv === "openai" && oaiKey) ? "openai" : ""));
+          if (effProv) {
+            const catHit = Array.isArray(catModels) ? catModels.find(m => m && m.provider === effProv && m.model === prefModel) : null;
+            candidates.unshift({
+              provider: effProv,
+              model: prefModel,
+              output_modalities: catHit && Array.isArray(catHit.output_modalities) ? catHit.output_modalities : null
+            });
+          }
+        }
+      }
 
       const imgOp = isEdit ? "image_edit" : "image_generation";
       if (trace && candidates[0]) {
@@ -948,7 +973,7 @@ export async function handleRouting(request, env, url, ctx) {
           provider: candidates[0].provider,
           model: candidates[0].model,
           status: "ok",
-          meta: { candidates_count: candidates.length, is_edit: isEdit, has_ref: !!refImg }
+          meta: { candidates_count: candidates.length, is_edit: isEdit, has_ref: !!refImg, reused_model: !!(prefModel && candidates[0].model === prefModel) }
         });
         trace.setSummary({
           initial_provider: candidates[0].provider,

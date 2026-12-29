@@ -1675,6 +1675,11 @@ function isTextAutoCandidate(mid){
   if(!s||s==='auto')return false;
   return !/fish-audio|whisper|transcribe|(^|[\/:-])(tts|dall-e|imagen|flux|embed|rerank|moderation|guard)|-image(-|$|:)|image-preview|decision/i.test(s);
 }
+function isImageModelCandidate(mid){
+  const s=String(mid||'').trim();
+  if(!s||s==='auto')return false;
+  return /(^|[\/:-])(dall-e|gpt-image|imagen|flux|sdxl|stable-diffusion|recraft|ideogram|seedream|riverflow)|-image(-|$|:)|image-preview|image-generation/i.test(s);
+}
 function mightNeedCloudTools(text){
   const s=String(text||'').trim();
   if(!s)return false;
@@ -1687,7 +1692,6 @@ function buildAutoTextCandidates(dec,slot){
   const wantStrong=slot==='coding'||slot==='deep_reasoning';
   const isSlow=m=>/(^|[\/:-])(o1|o3|o4|r1|qwq|reasoner|thinking)([\/:-]|$)/i.test(m);
   const isFreeOrFast=(pid,m)=>{
-    if(m==='openrouter/free'||/:free$/i.test(m))return 0;
     if(pid==='gemini'){
       if(wantStrong)return /pro/i.test(m)?0:1;
       return /flash-lite|flash/i.test(m)?0:1;
@@ -1697,8 +1701,8 @@ function buildAutoTextCandidates(dec,slot){
     return isSlow(m)?3:2;
   };
 
-  // 1. Все текстовые модели, добавленные пользователем / админом в список выбора в чате
-  const addedPrimary=[],addedPaidOr=[];
+  // 1. Все текстовые модели, добавленные пользователем в список выбора в чате (openrouter/free всегда идёт ПОСЛЕ них)
+  const addedPrimary=[],addedFreeFallback=[],addedPaidOr=[];
   let idx=0;
   PROVIDERS.forEach(pr=>{
     if(pr.audioOnly||pr.searchOnly||!isAvail(pr.id))return;
@@ -1707,11 +1711,12 @@ function buildAutoTextCandidates(dec,slot){
     const isMg=pr.id==='managed';
     const isAdmSec=isAdminServerProv(pr.id);
     const realProv=isMg?((S.providers.managed&&S.providers.managed.meta&&S.providers.managed.meta.provider)||'managed'):pr.id;
-    // Приоритет: 0 = личный ключ пользователя, 1 = назначенные managed-модели, 2 = прямые серверные провайдеры админа (Google/Groq/…) и :free OpenRouter
+    // Приоритет: 0 = личный ключ пользователя, 1 = назначенные managed-модели, 2 = прямые серверные провайдеры админа
     const baseTier=!isMg&&!isAdmSec?0:(isMg?1:2);
     ms.forEach(m=>{
       if(!isTextAutoCandidate(m))return;
-      const isFreeM=m==='openrouter/free'||/:free$/i.test(m);
+      const isGenericFree=m==='openrouter/free';
+      const isFreeM=isGenericFree||/:free$/i.test(m);
       const isPaidAdmOr=isAdmSec&&pr.id==='openrouter'&&!isFreeM;
       const dedupKey=realProv+'|'+m;
       const item={
@@ -1728,7 +1733,8 @@ function buildAutoTextCandidates(dec,slot){
         cooled:isCooled(dedupKey)?1:0,
         origIdx:idx++
       };
-      if(isPaidAdmOr)addedPaidOr.push(item);
+      if(isGenericFree)addedFreeFallback.push(item);
+      else if(isPaidAdmOr)addedPaidOr.push(item);
       else addedPrimary.push(item);
     });
   });
@@ -1740,6 +1746,7 @@ function buildAutoTextCandidates(dec,slot){
     (a.origIdx-b.origIdx);
   addedPrimary.sort(cmpCand);
   addedPaidOr.sort(cmpCand);
+  addedFreeFallback.sort(cmpCand);
 
   const out=[],seen=new Set();
   const pushCand=c=>{
@@ -1748,8 +1755,9 @@ function buildAutoTextCandidates(dec,slot){
     out.push(c);
   };
   addedPrimary.forEach(pushCand);
+  addedFreeFallback.forEach(pushCand);
 
-  // 2. Резервные системные API Cloudflare Worker: сначала бесплатные и быстрые, затем платные резервы
+  // 2. Резервные системные API Cloudflare Worker: только если все модели пользователя не ответили
   const sysFree=[],sysPaid=[];
   const makeSys=r=>{
     const rProv=String(r.provider||'').trim();
@@ -1784,6 +1792,83 @@ function buildAutoTextCandidates(dec,slot){
   sysFree.forEach(pushCand);
   addedPaidOr.forEach(pushCand);
   sysPaid.forEach(pushCand);
+  return out;
+}
+
+function buildAutoImageCandidates(preferred,allowSystem){
+  const out=[],seen=new Set();
+  const push=c=>{
+    if(!c)return;
+    const k=c.kind==='system_img'?('sys|'+(c.provider||'')+'|'+(c.model||'')):(c.kind+'|'+c.id+'|'+c.model);
+    if(seen.has(k))return;
+    seen.add(k);
+    out.push(c);
+  };
+  const pref=preferred&&typeof preferred==='object'?preferred:null;
+  const prefProv=pref?String(pref.provider||'').trim().toLowerCase():'';
+  const prefModel=pref?String(pref.model||'').trim():'';
+
+  // Если редактируем системную картинку — сразу начинаем с той же системной модели, без перебора с нуля
+  if(pref&&pref.fromSystem&&allowSystem&&prefModel){
+    push({kind:'system_img',provider:prefProv,model:prefModel,fromSystem:true});
+  }
+
+  // 1. Сначала добавленные пользователем модели изображений из его списка (BYOK -> остальные)
+  const listCands=[];
+  let idx=0;
+  PROVIDERS.forEach(pr=>{
+    if(pr.audioOnly||pr.searchOnly||!isAvail(pr.id))return;
+    if(pr.id!=='openrouter'&&pr.id!=='gemini'&&pr.id!=='openai')return;
+    const c=S&&S.providers&&S.providers[pr.id];
+    const isAdmSec=isAdminServerProv(pr.id);
+    if(isAdmSec||!c||!c.key)return;
+    const ms=getModels(pr.id);
+    if(!Array.isArray(ms)||!ms.length)return;
+    const base=(c.base||pr.base||'').replace(/\/+$/,'');
+    ms.forEach(m=>{
+      if(!isImageModelCandidate(m))return;
+      listCands.push({
+        kind:'byok',
+        id:pr.id,
+        key:c.key,
+        base:base,
+        model:m,
+        source:'added',
+        isPref:!!(prefModel&&m===prefModel&&(!prefProv||pr.id===prefProv)),
+        origIdx:idx++
+      });
+    });
+  });
+  listCands.sort((a,b)=>(b.isPref-a.isPref)||(a.origIdx-b.origIdx));
+  listCands.forEach(push);
+
+  // 2. Личные BYOK ключи с дефолтной моделью генерации изображений (если не добавлены явно в список)
+  const byokDef=typeof byokImageProviders==='function'?byokImageProviders():[];
+  byokDef.forEach(bp=>{
+    push({
+      kind:'byok',
+      id:bp.id,
+      key:bp.key,
+      base:bp.base,
+      model:bp.model,
+      source:'byok_key',
+      isPref:!!(prefModel&&bp.model===prefModel&&(!prefProv||bp.id===prefProv))
+    });
+  });
+
+  // Если редактировали конкретную BYOK-модель — переносим её на 1-е место
+  if(pref&&!pref.fromSystem&&prefModel){
+    const hit=out.findIndex(x=>x.kind==='byok'&&x.model===prefModel&&(!prefProv||x.id===prefProv));
+    if(hit>0){
+      const [m]=out.splice(hit,1);
+      out.unshift(m);
+    }
+  }
+
+  // 3. Системный /images/generate (Cloudflare Worker) — как резерв, либо единственный вариант если своих ключей нет
+  if(allowSystem){
+    push({kind:'system_img',provider:prefProv,model:prefModel,fromSystem:true});
+  }
   return out;
 }
 async function generate(opts){
@@ -1886,7 +1971,7 @@ async function generate(opts){
         const prevHist=(baseMeta&&Array.isArray(baseMeta.history)&&baseMeta.history.length)?baseMeta.history.slice():[basePrompt];
         wantImg=true;
         g.imgEditMode=true;
-        g.imgRef={attId:prevImg.id,basePrompt:basePrompt,history:prevHist};
+        g.imgRef={attId:prevImg.id,basePrompt:basePrompt,history:prevHist,meta:baseMeta};
       }
     }
 
@@ -1927,7 +2012,7 @@ async function generate(opts){
       const locAuto=(!explicitTool&&!wantImg&&!opts.allowTextFallback&&!opts.voice&&typeof clientClassifyTask==='function')?clientClassifyTask(lastText):null;
       const locAutoIntents=(locAuto&&Array.isArray(locAuto.intents))?locAuto.intents:[];
       // Если пользователь явно нажал кнопку «Изображение», просит переделать предыдущее фото или локальный классификатор уверенно распознал генерацию картинки,
-      // сразу идём в /images/generate (без риска, что слабая Decisions-модель отправит запрос в текстовый чат)
+      // сразу идём в генерацию изображений (сначала добавленные модели изображений, затем системный API)
       if(explicitTool==='img'||g.imgEditMode||locAutoIntents.indexOf('generate_image')>=0){
         wantImg=true;
         if(g.traceId){
@@ -1966,20 +2051,27 @@ async function generate(opts){
         };
         g.applyAutoCandidate=applyAutoCandidate;
 
-        const preSlot=(locAuto&&locAuto.task)||'simple_chat';
-        const preChain=(!opts.voice&&!explicitTool)?buildAutoTextCandidates(null,preSlot):((!opts.voice&&explicitTool==='web')?buildAutoTextCandidates(null,preSlot):[]);
+        const isDirectDoc=!opts.voice&&(explicitTool==='doc'||(!explicitTool&&!opts.allowTextFallback&&locAutoIntents.indexOf('generate_document')>=0));
+        if(isDirectDoc)wantDoc=true;
+        const preSlot=opts.voice?'simple_chat':(isDirectDoc?'coding':((locAuto&&locAuto.task)||'simple_chat'));
+        const preChain=buildAutoTextCandidates(null,preSlot);
         const preAdded=preChain.find(x=>x.source==='added')||null;
-        const canDirectAdded=!!(preAdded&&!explicitTool&&!opts.allowTextFallback&&!opts.voice&&!locAutoIntents.length&&!mightNeedCloudTools(lastText));
+        const canDirectAdded=!!(preAdded&&(
+          opts.voice||
+          isDirectDoc||
+          (!explicitTool&&!opts.allowTextFallback&&!locAutoIntents.length&&!mightNeedCloudTools(lastText))
+        ));
 
         if(canDirectAdded){
-          // Обычный текстовый запрос + есть добавленные модели в чате: стартуем мгновенно (0 мс без ожидания Decisions и без переключения с openrouter/free)
+          // Текст, голосовой чат и документы в режиме «Авто»: сначала добавленные модели из списка пользователя,
+          // при отказе — следующая добавленная, и только при отказе всех — системный API Worker / openrouter/free
           g.slot=preSlot;
           g.autoChain=preChain;
           g.autoIdx=0;
           g.needLazySysFallback=true;
           applyAutoCandidate(preChain[0]);
           if(g.traceId){
-            g.traceSummary.routing_type='system_auto';
+            g.traceSummary.routing_type=opts.voice?'voice':(explicitTool==='doc'?'explicit_tool':'system_auto');
             g.traceSummary.classifier_engine='local';
             g.traceSummary.slot_operation='slot:'+preSlot;
             g.traceSummary.initial_provider=proxyProv||pid;
@@ -1991,19 +2083,17 @@ async function generate(opts){
               provider:proxyProv||pid,
               model:model,
               status:'ok',
-              reason:'Мгновенный выбор добавленной модели из списка чата (без ожидания Decisions)',
+              reason:'Выбор добавленной модели из списка чата'+(opts.voice?' (голосовой чат)':(isDirectDoc?' (документ)':'')),
               meta:{slot:preSlot,task:preSlot,candidates:preChain.length}
             });
           }
         }else{
           // Уровень 1: Системная маршрутизация Decisions (ТОЛЬКО подписка / админ)
-          // В голосовом чате tool-интенты отключены: кэшируем быстрый слот simple_chat и не ждём облачный Decisions API
           const vCacheKey=(isAdmin?'admin':(typeof getActiveTier==='function'?getActiveTier():'basic'));
           const vCached=(opts.voice&&window._voiceAutoCache&&window._voiceAutoCache.key===vCacheKey&&(Date.now()-window._voiceAutoCache.ts<180000))?window._voiceAutoCache.dec:null;
           const forceIntent=explicitTool==='doc'||locAutoIntents.indexOf('generate_document')>=0
             ?'generate_document'
             :(explicitTool==='web'||locAutoIntents.indexOf('web_search')>=0?'web_search':'');
-          // Если веб-поиск уже известен заранее, запускаем /route/decide и /search/web ПАРАЛЛЕЛЬНО!
           const canParallelWeb=forceIntent==='web_search'&&!opts.noWeb&&hasProAccess();
           if(canParallelWeb)setGenStatus(g,'searching');
           const chatMeta={chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80)};
@@ -2012,7 +2102,7 @@ async function generate(opts){
             chatMeta,
             forceIntent?{force_intent:forceIntent}:{},
             opts.voice?{fast_voice:true}:{},
-            (preAdded&&!opts.voice&&forceIntent!=='generate_document')?{preferred_added:{provider:preAdded.proxyProv||preAdded.pid,model:preAdded.model}}:{}
+            (preAdded&&!opts.voice)?{preferred_added:{provider:preAdded.proxyProv||preAdded.pid,model:preAdded.model}}:{}
           );
           const decP=vCached
             ?Promise.resolve(vCached)
@@ -2045,10 +2135,10 @@ async function generate(opts){
           }
           g.slot=dec.slot||'';
           if(g.traceId&&g.slot)g.traceSummary.slot_operation='slot:'+g.slot;
-          // Для основного текстового запроса в режиме «Авто» (без картинки/документа/голоса):
+          // Для ВСЕХ текстовых/голосовых/документных/поисковых запросов в режиме «Авто»:
           // сначала пробуем добавленные модели из списка выбора в чате, при отказе — следующую, затем системные API Worker
-          if(!wantImg&&!wantDoc&&!opts.voice){
-            const chain=buildAutoTextCandidates(dec,g.slot||'simple_chat');
+          if(!wantImg){
+            const chain=buildAutoTextCandidates(dec,g.slot||(wantDoc?'coding':'simple_chat'));
             if(chain.length){
               g.autoChain=chain;
               g.autoIdx=0;
@@ -2154,22 +2244,16 @@ async function generate(opts){
       trEv('model_selected',{seq:15,operation:'selected_model',provider:proxyProv||pid,model:model,status:'ok'});
     }
 
-    /* ---------- Обработка интента: Генерация изображения ---------- */
+    /* ---------- Обработка интента: Генерация изображения (сначала добавленные модели из списка, затем системный API) ---------- */
     if(wantImg){
-      if(useProxy){
-        if(!hasProAccess()){
+      const allowSysImg=useProxy&&hasProAccess();
+      const imgChain=buildAutoImageCandidates(g.imgRef?g.imgRef.meta:null,allowSysImg);
+      if(!imgChain.length){
+        if(useProxy){
           const resGate=await promptProGate('Генерация изображений — на Pro / Ultra','Генерация изображений на системных ключах доступна на тарифах Pro, Ultra и Бесконечность.');
           if(resGate==='stop')return;
           wantImg=false;
         }else{
-          g.sysImgGen=true;
-          g.model='image';
-          msg.model='managed|image';
-          setGenStatus(g,'imggen');
-        }
-      }else{
-        const imgProvs=typeof byokImageProviders==='function'?byokImageProviders():[];
-        if(!imgProvs.length){
           const a=await notice({icon:'info',title:'Нужен API-ключ для изображений или Pro / Ultra',
             text:'Для генерации изображений подключите API-ключ OpenRouter, Google Gemini или OpenAI в настройках либо перейдите на тариф Pro / Ultra.',
             actions:[{id:'settings',label:'Открыть настройки',kind:'pri'},{id:'switch_sub',label:'Перейти на подписку'},{id:'textonly',label:'Ответить текстом',kind:'ghost'}],
@@ -2178,20 +2262,21 @@ async function generate(opts){
           if(a==='switch_sub'){g.cancelled=true;setTimeout(switchToSubscription,60);return}
           if(a!=='textonly'){g.cancelled=true;return}
           wantImg=false;
-        }else{
-          const chosen=imgProvs[0];
-          if(chosen.id==='openai'){
-            g.byokImgDirect=chosen;
-            pid=chosen.id;model=chosen.model;p=PROV[pid];c=S.providers[pid];base=chosen.base;
-            g.pid=pid;g.model=model;msg.model=pid+'|'+model;
-          }else{
-            pid=chosen.id;model=chosen.model;p=PROV[pid];c=S.providers[pid];base=chosen.base;caps=capsFor(pid,model);
-            g.pid=pid;g.model=model;msg.model=pid+'|'+model;
-          }
-          trEv('model_selected',{seq:19,source_mode:'byok',operation:'byok_image_selection',provider:pid,model:model,status:'ok'});
-          g.traceSummary.initial_provider=pid;g.traceSummary.initial_model=model;
-          setGenStatus(g,'imggen');
         }
+      }else{
+        g.imgChain=imgChain;
+        g.sysImgGen=true;
+        const firstC=imgChain[0];
+        if(firstC.kind==='byok'){
+          pid=firstC.id;model=firstC.model;p=PROV[pid];c=S.providers[pid]||{};base=firstC.base;
+          g.pid=pid;g.model=model;msg.model=pid+'|'+model;
+          trEv('model_selected',{seq:19,source_mode:'byok',operation:'added_image_selection',provider:pid,model:model,status:'ok',meta:{candidates:imgChain.length}});
+          g.traceSummary.initial_provider=pid;g.traceSummary.initial_model=model;
+        }else{
+          g.model=firstC.model||'image';
+          msg.model=(firstC.provider||'managed')+'|'+(firstC.model||'image');
+        }
+        setGenStatus(g,'imggen');
       }
     }
 
@@ -2352,68 +2437,87 @@ async function generate(opts){
 
     const runProvider=async activeWm=>{
       const think=thinkFilter(push,()=>setGenStatus(g,'thinking'));
-      if(g.sysImgGen){
+      if(g.imgChain&&g.imgChain.length){
         const refPayload=(g.imgRef&&g.imgRef.attId)?await prepareRefImage(g.imgRef.attId):null;
         const ctxPrompt=g.imgRef?buildImgContextPrompt(g.imgRef.basePrompt,g.imgRef.history,lastText):lastText.slice(0,4000);
-        const reqBody=Object.assign(
-          {prompt:ctxPrompt,turn_id:g.turnId,chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80),slot:g.slot||'image'},
-          g.imgRef?{is_edit:true,edit_prompt:lastText.slice(0,2000)}:{},
-          refPayload?{reference_image:refPayload}:{},
-          g.decisionModel?{decision_model:g.decisionModel}:{},
-          g.decisionEngine?{decision_engine:g.decisionEngine}:{}
-        );
-        const j=await cloudJson('POST','/images/generate',reqBody,g.traceId);
-        if(signal.aborted)return;
+        let lastImgErr=null;
+        let result=null;
+        for(let ci=0;ci<g.imgChain.length;ci++){
+          const cand=g.imgChain[ci];
+          if(signal.aborted)return;
+          if(ci>0){
+            trEv('model_switch',{
+              seq:205+ci,
+              source_mode:cand.kind==='byok'?'byok':'managed',
+              operation:cand.kind==='byok'?'image_added_failover':'image_system_fallback',
+              provider:cand.kind==='byok'?cand.id:(cand.provider||'managed'),
+              model:cand.model||'image',
+              status:'fallback',
+              reason:'Отказ предыдущей модели изображений — мгновенное переключение'
+            });
+          }
+          try{
+            if(cand.kind==='byok'){
+              const tByok=Date.now();
+              trEv('provider_request',{seq:210+ci,source_mode:'byok',operation:'byok_image_generation',provider:cand.id,model:cand.model});
+              const r=await editImageViaByok(cand,ctxPrompt,lastText,refPayload,signal);
+              if(signal.aborted)return;
+              trEv('provider_response',{seq:212+ci,source_mode:'byok',operation:'byok_image_generation',provider:cand.id,model:cand.model,status:'ok',duration_ms:Date.now()-tByok});
+              result={images:[{mime:r.mime||'image/png',b64:r.b64}],text:'',provider:r.provider||cand.id,model:r.model||cand.model,fromSystem:false};
+              break;
+            }else{
+              const reqBody=Object.assign(
+                {prompt:ctxPrompt,turn_id:g.turnId,chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80),slot:g.slot||'image'},
+                g.imgRef?{is_edit:true,edit_prompt:lastText.slice(0,2000)}:{},
+                (cand.provider&&cand.model)?{preferred_provider:cand.provider,preferred_model:cand.model}:{},
+                refPayload?{reference_image:refPayload}:{},
+                g.decisionModel?{decision_model:g.decisionModel}:{},
+                g.decisionEngine?{decision_engine:g.decisionEngine}:{}
+              );
+              const j=await cloudJson('POST','/images/generate',reqBody,g.traceId);
+              if(signal.aborted)return;
+              if(j&&Array.isArray(j.images)&&j.images.some(x=>x&&x.b64)){
+                result={images:j.images,text:j.text||'',provider:j.provider||'managed',model:j.model||cand.model||'',fromSystem:true};
+                break;
+              }
+              throw new Error((j&&j.text)||'Модель не вернула изображение');
+            }
+          }catch(err){
+            if(signal.aborted)return;
+            lastImgErr=err;
+            if(cand.kind==='byok'){
+              trEv('provider_error',{seq:213+ci,source_mode:'byok',operation:'byok_image_generation',provider:cand.id,model:cand.model,status:'error',reason:String((err&&(err.raw||err.message))||'Ошибка генерации').slice(0,180)});
+            }
+            if(err&&err.cloud&&(err.code==='no_credits'||err.code==='guardrail_blocked'||err.code==='pro_required'))break;
+          }
+        }
+        if(!result){
+          if(lastImgErr)throw lastImgErr;
+          throw new Error('Не удалось получить изображение от модели. Попробуйте уточнить описание.');
+        }
         await waitMinImgAnim(g.imgAnimStart,signal,1900);
         if(signal.aborted)return;
-        if(j&&j.model){
-          msg.model=(j.provider||'managed')+'|'+j.model;
-          g.traceSummary.final_provider=j.provider||'managed';
-          g.traceSummary.final_model=j.model;
+        if(result.model){
+          msg.model=(result.provider||'managed')+'|'+result.model;
+          g.traceSummary.final_provider=result.provider||'managed';
+          g.traceSummary.final_model=result.model;
         }
         let addedImg=null;
-        if(j&&Array.isArray(j.images)){
-          j.images.forEach(im=>{if(im&&im.b64){const f=addOutFile(g,im.mime||'image/png',im.b64);if(f&&!addedImg)addedImg=f}});
-        }
+        result.images.forEach(im=>{if(im&&im.b64){const f=addOutFile(g,im.mime||'image/png',im.b64);if(f&&!addedImg)addedImg=f}});
         if(addedImg){
           const nextHist=g.imgRef?g.imgRef.history.concat([lastText]):[lastText];
-          msg.imgMeta={prompt:g.imgRef?g.imgRef.basePrompt:lastText,history:nextHist.slice(-12),provider:(j&&j.provider)||'managed',model:(j&&j.model)||''};
+          msg.imgMeta={
+            prompt:g.imgRef?g.imgRef.basePrompt:lastText,
+            history:nextHist.slice(-12),
+            provider:result.provider||'managed',
+            model:result.model||'',
+            fromSystem:!!result.fromSystem
+          };
           _justRevealImgId=addedImg.id;
           setTimeout(()=>{if(_justRevealImgId===addedImg.id)_justRevealImgId=''},1400);
         }
-        if(j&&j.text)think.feed(j.text);
+        if(result.text)think.feed(result.text);
         else if(!msg.files||!msg.files.length)think.feed('Не удалось получить изображение от модели. Попробуйте уточнить описание.');
-        think.end();
-        return;
-      }
-      if(g.byokImgDirect){
-        const tByokImg=Date.now();
-        const ctxPrompt=g.imgRef?buildImgContextPrompt(g.imgRef.basePrompt,g.imgRef.history,lastText):lastText.slice(0,4000);
-        trEv('provider_request',{seq:210,source_mode:'byok',operation:'byok_image_generations',provider:g.byokImgDirect.id,model:g.byokImgDirect.model});
-        const res=await fetch(g.byokImgDirect.base+'/images/generations',{
-          method:'POST',signal:signal,
-          headers:{'Content-Type':'application/json',Authorization:'Bearer '+g.byokImgDirect.key},
-          body:JSON.stringify({model:g.byokImgDirect.model,prompt:ctxPrompt,n:1,size:'1024x1024',response_format:'b64_json'})
-        });
-        if(!res.ok){
-          const er=await apiErr(res);
-          trEv('provider_error',{seq:215,source_mode:'byok',operation:'byok_image_generations',provider:g.byokImgDirect.id,model:g.byokImgDirect.model,status:'error',duration_ms:Date.now()-tByokImg,reason:'HTTP '+res.status+': '+String(er.raw||er.message||'').slice(0,180)});
-          throw er;
-        }
-        trEv('provider_response',{seq:215,source_mode:'byok',operation:'byok_image_generations',provider:g.byokImgDirect.id,model:g.byokImgDirect.model,status:'ok',duration_ms:Date.now()-tByokImg});
-        const j=await res.json();
-        await waitMinImgAnim(g.imgAnimStart,signal,1900);
-        if(signal.aborted)return;
-        const item=j&&Array.isArray(j.data)&&j.data[0];
-        let addedImg=null;
-        if(item&&item.b64_json)addedImg=addOutFile(g,'image/png',item.b64_json);
-        if(addedImg){
-          const nextHist=g.imgRef?g.imgRef.history.concat([lastText]):[lastText];
-          msg.imgMeta={prompt:g.imgRef?g.imgRef.basePrompt:lastText,history:nextHist.slice(-12),provider:g.byokImgDirect.id,model:g.byokImgDirect.model};
-          _justRevealImgId=addedImg.id;
-          setTimeout(()=>{if(_justRevealImgId===addedImg.id)_justRevealImgId=''},1400);
-        }
-        if(item&&item.revised_prompt)think.feed(item.revised_prompt);
         think.end();
         return;
       }
@@ -2633,7 +2737,7 @@ async function generate(opts){
       try{
         uIn=0;uOut=0;got=false;filtered=false;
         await runWithWebFallback();
-        if(!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)&&!filtered&&(!g.transientRetried||g.needLazySysFallback||(g.autoChain&&g.autoIdx+1<g.autoChain.length))){
+        if(!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)&&!filtered&&(g.needLazySysFallback||(g.autoChain&&g.autoIdx+1<g.autoChain.length))){
           const er=new Error('empty');er.kind='empty';throw er;
         }
         completed=true;
@@ -2673,46 +2777,22 @@ async function generate(opts){
             continue;
           }
         }
-        /* 3.5) Быстрый режим (Авто-чат / документы / после поиска): если модель отклонила параметр размышления или вернула пустой ответ — сразу повторяем без него */
-        if((g.docGenMode||g.searchContext||g.slot==='simple_chat')&&!g.noVoiceFast&&(errKind==='empty'||errKind==='badreq'||/reason|think|budget|effort|mandatory|unsupported|unknown|extra_forbidden/i.test(rawMsg))){
-          if(errKind==='empty'){
-            g.noVoiceFast=true;
-            trEv('retry',{seq:260+guard,operation:'remove_reasoning_param',status:'retry',reason:'Пустой ответ при отключённом reasoning — повтор без параметра'});
-            continue;
-          }
-          if((p.id==='openrouter'||/openrouter\.ai/i.test(base))&&!g.voiceReasoningLow){
-            g.voiceReasoningLow=true;
-            trEv('retry',{seq:260+guard,operation:'reasoning_effort_low',status:'retry',reason:'Модель отклонила reasoning=none — повтор с reasoning=low'});
-            continue;
-          }
-          g.noVoiceFast=true;
-          trEv('retry',{seq:260+guard,operation:'remove_reasoning_param',status:'retry',reason:'Модель отклонила параметр reasoning — повтор без параметра'});
-          continue;
-        }
-        /* 4) Совместимость OpenAI-прокси: отклонение stream_options или роли system */
-        if(!g.compatTried&&p.type==='oai'&&errKind==='badreq'){
-          if(p.usage&&!g.noStreamUsage&&/stream_options|include_usage|extra_forbidden|unrecognized|unknown field/i.test(rawMsg)){
-            g.compatTried=true;g.noStreamUsage=true;
-            trEv('retry',{seq:260+guard,operation:'remove_stream_options',status:'retry',reason:'Провайдер отклонил stream_options — повтор без stream_options'});
-            continue;
-          }
-          if(sysPrompt()&&!g.foldSystem&&/system|developer|role/i.test(rawMsg)){
-            g.compatTried=true;g.foldSystem=true;
-            trEv('retry',{seq:260+guard,operation:'fold_system_role',status:'retry',reason:'Модель отклонила роль system — встраивание промпта в user и повтор'});
-            continue;
-          }
-        }
-        /* 4.5) Режим «Авто»: при отказе модели переходим к следующей добавленной, а затем к системному API Worker */
+        /* 4) Режим «Авто»: при любом отказе модели сразу переключаемся на следующую добавленную, затем на системный API Worker (без повторных попыток к упавшей модели) */
         if(g.autoChain&&g.applyAutoCandidate){
           const blockedCloud=!!(e&&e.cloud&&(e.code==='no_credits'||e.code==='guardrail_blocked'||e.code==='pro_required'));
           if(!blockedCloud){
             if(g.autoIdx+1>=g.autoChain.length&&g.needLazySysFallback){
               g.needLazySysFallback=false;
-              const sysDec=await cloudJson('POST','/route/decide',{text:lastText,fast_route:true},g.traceId).catch(()=>null);
+              const lazyBody=Object.assign(
+                {text:lastText,fast_route:true},
+                opts.voice?{fast_voice:true}:{},
+                g.docGenMode?{force_intent:'generate_document'}:{}
+              );
+              const sysDec=await cloudJson('POST','/route/decide',lazyBody,g.traceId).catch(()=>null);
               if(signal.aborted)return;
               if(sysDec){
                 const seenKeys=new Set(g.autoChain.map(x=>x.dedupKey));
-                const extra=buildAutoTextCandidates(sysDec,g.slot||'simple_chat').filter(x=>x.source==='system'&&!seenKeys.has(x.dedupKey));
+                const extra=buildAutoTextCandidates(sysDec,g.slot||(g.docGenMode?'coding':'simple_chat')).filter(x=>x.source==='system'&&!seenKeys.has(x.dedupKey));
                 if(extra.length)g.autoChain=g.autoChain.concat(extra);
               }
             }
@@ -2743,15 +2823,18 @@ async function generate(opts){
             }
           }
         }
-        /* 5) Разовый тихий повтор при временном сбое провайдера (502/503/504/529/429/empty) */
-        if(canTransientRetry(e,g)){
-          g.transientRetried=true;
-          trEv('retry',{seq:260+guard,operation:'transient_retry',status:'retry',reason:'Временный сбой ('+(e.status||errKind)+') — повторный запрос'});
-          setGenStatus(g,'retrying');
-          await sleepSignal(errKind==='rate'?2000:1400,signal);
-          if(signal.aborted)return;
-          setGenStatus(g,(g.sysImgGen||g.byokImgDirect)?'imggen':((g.webMode&&g.webMode!=='native')?'searching':(g.docGenMode?'docgen':'')));
-          continue;
+        /* 5) Совместимость OpenAI-прокси для ручного выбора модели (если альтернативной модели для переключения нет) */
+        if(!g.compatTried&&p.type==='oai'&&errKind==='badreq'){
+          if(p.usage&&!g.noStreamUsage&&/stream_options|include_usage|extra_forbidden|unrecognized|unknown field/i.test(rawMsg)){
+            g.compatTried=true;g.noStreamUsage=true;
+            trEv('retry',{seq:260+guard,operation:'remove_stream_options',status:'retry',reason:'Провайдер отклонил stream_options — повтор без stream_options'});
+            continue;
+          }
+          if(sysPrompt()&&!g.foldSystem&&/system|developer|role/i.test(rawMsg)){
+            g.compatTried=true;g.foldSystem=true;
+            trEv('retry',{seq:260+guard,operation:'fold_system_role',status:'retry',reason:'Модель отклонила роль system — встраивание промпта в user и повтор'});
+            continue;
+          }
         }
         throw e;
       }
@@ -3412,14 +3495,15 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
     const pm=splitM(chat.model||'');
     const useProxy=(pm[0]==='managed'||isAdminServerProv(pm[0])||isAdmin||(typeof getActiveTier==='function'&&/^(pro|ultra|infinity)$/.test(getActiveTier())));
     const canManaged=useProxy&&(isAdmin||(typeof getActiveTier==='function'&&/^(pro|ultra|infinity)$/.test(getActiveTier())));
-    const byokProvs=(!canManaged&&typeof byokImageProviders==='function')?byokImageProviders():[];
-    if(!canManaged&&!byokProvs.length){
+    const prevMeta=m.imgMeta&&typeof m.imgMeta==='object'?m.imgMeta:null;
+    const imgChain=buildAutoImageCandidates(prevMeta,canManaged);
+    if(!imgChain.length){
       toast('Редактирование изображений доступно на Pro / Ultra или со своим API-ключом');
       return;
     }
 
     // Определяем исходный промпт и историю правок (не засоряя чат)
-    let basePrompt=(m.imgMeta&&m.imgMeta.prompt)||'';
+    let basePrompt=(prevMeta&&prevMeta.prompt)||'';
     if(!basePrompt&&IMG_ED.msgIdx>0){
       for(let k=IMG_ED.msgIdx-1;k>=0;k--){
         if(chat.messages[k]&&chat.messages[k].role==='user'&&chat.messages[k].content){
@@ -3428,8 +3512,8 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
         }
       }
     }
-    const prevHist=(m.imgMeta&&Array.isArray(m.imgMeta.history)&&m.imgMeta.history.length)
-      ?m.imgMeta.history.slice()
+    const prevHist=(prevMeta&&Array.isArray(prevMeta.history)&&prevMeta.history.length)
+      ?prevMeta.history.slice()
       :(basePrompt?[basePrompt]:[]);
     const ctxPrompt=buildImgContextPrompt(basePrompt,prevHist,editText);
 
@@ -3448,29 +3532,45 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
       if(ac.signal.aborted)return;
 
       let outImg=null;
-      if(canManaged){
-        const traceId=(isAdmin&&typeof genAdminTraceId==='function')?genAdminTraceId():'';
-        const reqBody=Object.assign(
-          {
-            prompt:ctxPrompt,
-            edit_prompt:editText.slice(0,2000),
-            is_edit:true,
-            turn_id:'ie_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),
-            chat_id:String(chat.id||''),
-            chat_title:String(chat.title||'').slice(0,80),
-            slot:'image'
-          },
-          refPayload?{reference_image:refPayload}:{}
-        );
-        const j=await cloudJson('POST','/images/generate',reqBody,traceId);
+      let lastEditErr=null;
+      const traceId=(isAdmin&&typeof genAdminTraceId==='function')?genAdminTraceId():'';
+      for(let ci=0;ci<imgChain.length;ci++){
+        const cand=imgChain[ci];
         if(ac.signal.aborted)return;
-        const first=j&&Array.isArray(j.images)&&j.images.find(x=>x&&x.b64);
-        if(!first)throw new Error((j&&j.text)||'Модель не вернула отредактированное изображение');
-        outImg={mime:first.mime||'image/png',b64:first.b64,provider:j.provider||'managed',model:j.model||''};
-      }else{
-        outImg=await editImageViaByok(byokProvs[0],ctxPrompt,editText,refPayload,ac.signal);
-        if(ac.signal.aborted)return;
+        try{
+          if(cand.kind==='byok'){
+            const r=await editImageViaByok(cand,ctxPrompt,editText,refPayload,ac.signal);
+            if(ac.signal.aborted)return;
+            outImg={mime:r.mime||'image/png',b64:r.b64,provider:r.provider||cand.id,model:r.model||cand.model,fromSystem:false};
+            break;
+          }else{
+            const reqBody=Object.assign(
+              {
+                prompt:ctxPrompt,
+                edit_prompt:editText.slice(0,2000),
+                is_edit:true,
+                turn_id:'ie_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),
+                chat_id:String(chat.id||''),
+                chat_title:String(chat.title||'').slice(0,80),
+                slot:'image'
+              },
+              (cand.provider&&cand.model)?{preferred_provider:cand.provider,preferred_model:cand.model}:{},
+              refPayload?{reference_image:refPayload}:{}
+            );
+            const j=await cloudJson('POST','/images/generate',reqBody,traceId);
+            if(ac.signal.aborted)return;
+            const first=j&&Array.isArray(j.images)&&j.images.find(x=>x&&x.b64);
+            if(!first)throw new Error((j&&j.text)||'Модель не вернула отредактированное изображение');
+            outImg={mime:first.mime||'image/png',b64:first.b64,provider:j.provider||'managed',model:j.model||cand.model||'',fromSystem:true};
+            break;
+          }
+        }catch(err){
+          if(ac.signal.aborted)return;
+          lastEditErr=err;
+          if(err&&err.cloud&&(err.code==='no_credits'||err.code==='guardrail_blocked'||err.code==='pro_required'))break;
+        }
       }
+      if(!outImg)throw lastEditErr||new Error('Не удалось перерисовать изображение');
 
       // Минимальная длительность красивой анимации перерисовки
       await waitMinImgAnim(tStart,ac.signal,1900);
@@ -3502,7 +3602,7 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
       };
       if(outImg.model)m.model=(outImg.provider||'managed')+'|'+outImg.model;
       const nextHist=prevHist.concat([editText]).slice(-12);
-      m.imgMeta={prompt:basePrompt||editText,history:nextHist,provider:outImg.provider||'',model:outImg.model||''};
+      m.imgMeta={prompt:basePrompt||editText,history:nextHist,provider:outImg.provider||'',model:outImg.model||'',fromSystem:!!outImg.fromSystem};
       chat.updated=Date.now();
       save();
       if(typeof syncPushChat==='function')syncPushChat(chat);

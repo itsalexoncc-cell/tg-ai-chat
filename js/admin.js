@@ -2892,7 +2892,6 @@ function renderTraceCard(it){
           '<span class="tr-st '+stCls+'">'+esc(stTxt)+'</span>'+
           '<span class="tr-steps-badge">'+esc(trPluralSteps(stepsCnt))+'</span>'+
         '</div>'+
-        '<span class="tr-time">'+esc(fmtTraceTime(it.created_at))+' · '+esc(fmtTraceMs(it.total_ms))+'</span>'+
       '</div>'+
       auxRowHtml+
       '<div class="tr-mdl">'+esc(provMdl)+'</div>'+
@@ -2901,7 +2900,7 @@ function renderTraceCard(it){
       (it.classifier_skip_reason&&it.classifier_engine==='skipped'?'<div class="tr-note">'+esc(it.classifier_skip_reason)+'</div>':'')+
       (it.error_reason?'<div class="tr-note err">'+esc(it.error_reason)+'</div>':'')+
       '<details class="tr-ops-drop" data-tr-det="'+esc(it.trace_id)+'">'+
-        '<summary>Детали запроса</summary>'+
+        '<summary class="tr-drop-sum"><span class="tr-drop-lbl">Детали запроса</span><span class="tr-time">'+esc(fmtTraceTime(it.created_at))+' · '+esc(fmtTraceMs(it.total_ms))+'</span></summary>'+
         '<div class="tr-det-body" data-tr-body="'+esc(it.trace_id)+'">'+renderTraceDropdownBody(it,cachedDetail)+'</div>'+
       '</details>'+
     '</div>'+
@@ -3036,8 +3035,21 @@ async function ensureTraceDetailsLoaded(traceId){
 
 const _trBody=$('#traceBody');
 if(_trBody){
+  let _trJustSwiped=0;
   _trBody.addEventListener('click',async e=>{
-    const b=e.target.closest('[data-tr]');if(!b)return;
+    const b=e.target.closest('[data-tr]');
+    if(!b){
+      if(Date.now()-_trJustSwiped<280)return;
+      if(e.target.closest('summary,.tr-det-body,.tr-delact'))return;
+      const card=e.target.closest('.tr-card');
+      if(card){
+        const sw=card.closest('.tr-swipe');
+        if(sw&&sw.classList.contains('sw-open'))return;
+        const det=card.querySelector('details.tr-ops-drop');
+        if(det){det.open=!det.open;hap('light')}
+      }
+      return;
+    }
     const act=b.dataset.tr;
     if(act==='src'){
       TR.sourceMode=b.dataset.v||'all';
@@ -3183,10 +3195,12 @@ if(_trBody){
     sw.classList.remove('sw-drag');
     fg.style.transform='';
     if(wasDrag){
+      _trJustSwiped=Date.now();
       const open=tx<-w*0.4;
       sw.classList.toggle('sw-open',open);
       if(open)hap();
     }else if(sw.classList.contains('sw-open')&&!e.target.closest('.tr-delact')){
+      _trJustSwiped=Date.now();
       sw.classList.remove('sw-open');
     }
     trReset();

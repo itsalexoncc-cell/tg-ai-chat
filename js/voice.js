@@ -1269,15 +1269,16 @@
     hap('medium');
 
     try{
-      if(cur&&cur.model==='managed|auto'&&typeof cloudJson==='function'){
+      const hasAddedForAuto=cur&&cur.model==='managed|auto'&&typeof buildAutoTextCandidates==='function'&&buildAutoTextCandidates(null,'simple_chat').some(x=>x.source==='added');
+      if(cur&&cur.model==='managed|auto'&&!hasAddedForAuto&&typeof cloudJson==='function'){
         const vKey=(typeof isAdmin!=='undefined'&&isAdmin)?'admin':(typeof getActiveTier==='function'?getActiveTier():'basic');
         if(!window._voiceAutoCache||window._voiceAutoCache.key!==vKey||(Date.now()-window._voiceAutoCache.ts>=180000)){
-          cloudJson('POST','/route/decide',{text:'привет',fast_voice:true}).then(dec=>{
+          cloudJson('POST','/route/decide',{text:'voice_warmup',fast_voice:true,warmup:true}).then(dec=>{
             if(dec&&dec.route&&dec.route.model)window._voiceAutoCache={key:vKey,ts:Date.now(),dec:dec};
           }).catch(()=>{});
         }
       }else{
-        // Для вручную выбранной модели: прогреваем соединение с Worker/D1 (для прокси, STT и TTS) без списания токенов
+        // Для добавленных моделей или вручную выбранной модели: прогреваем соединение с Worker без создания лишней записи в логах
         if(typeof CLOUD_API==='string'&&CLOUD_API){
           fetch(CLOUD_API+'/health',{method:'GET',cache:'no-store'}).catch(()=>{});
         }
