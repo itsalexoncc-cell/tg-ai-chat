@@ -308,10 +308,16 @@ function renderMsgs(){
    всё это время кнопка работает как «Стоп», а нажатие полностью прекращает и запрос, и печать. */
 let G=null;   // текущая генерация
 
+let _justRevealImgId='';
 function statusHtml(g){
   if(g&&g.status==='converting')return '<div class="gstat"><span class="gstat-ic no-spin">'+ic('file',16)+'</span><span>Конвертирую файл в текст</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='docgen')return '<div class="gstat"><span class="gstat-ic no-spin">'+ic('file',16)+'</span><span>Создаю документ</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
-  if(g&&g.status==='imggen')return '<div class="gstat"><span class="gstat-ic no-spin">'+ic('img',16)+'</span><span>Генерирую изображение</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
+  if(g&&g.status==='imggen')return '<div class="img-paint-card" role="status" aria-live="polite">'+
+    '<div class="img-paint-glow"></div>'+
+    '<div class="img-paint-sweep"></div>'+
+    '<div class="img-paint-strokes"><span></span><span></span><span></span></div>'+
+    '<div class="img-paint-lbl">'+ic('img',16)+'<span>'+(g.imgEditMode?'Перерисовываю изображение':'Рисую изображение')+'</span><span class="dots sm"><i></i><i></i><i></i></span></div>'+
+  '</div>';
   if(g&&g.status==='retrying')return '<div class="gstat"><span>Переподключаюсь</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='searching')return '<div class="gstat"><span class="gstat-ic">'+ic('lang',16)+'</span><span>Ищу в интернете</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='thinking')return '<div class="gstat"><span>Размышляю</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
@@ -320,6 +326,7 @@ function statusHtml(g){
 function setGenStatus(g,st){
   if(G!==g||g.msg.content||g.status===st)return;
   g.status=st;
+  if(st==='imggen'&&!g.imgAnimStart)g.imgAnimStart=Date.now();
   if(cur!==g.chat)return;
   const i=g.chat.messages.indexOf(g.msg);
   const n=i>=0?box.querySelector('.m.a[data-i="'+i+'"] .b'):null;
@@ -729,19 +736,44 @@ box.addEventListener('click',e=>{
   const fb=e.target.closest('[data-file]');
   if(fb){openFileSheet(fb.dataset.file,fb);return}
 
-  const df=e.target.closest('[data-docfmt]');
-  if(df&&window.DocGen){
-    const row=df.closest('.m');
+  const ddl=e.target.closest('[data-docdl]');
+  if(ddl){
+    e.stopPropagation();
+    const row=ddl.closest('.m');
     const mi=row?+row.dataset.i:-1;
     const m=mi>=0&&cur&&cur.messages[mi];
-    if(m&&m.docData){
-      const fmt=df.dataset.docfmt||'docx';
-      try{
-        const out=DocGen.generateDocFile(m.docData,fmt);
-        if(out&&out.blob)saveFlow(out.blob,out.name,df);
+    if(m){
+      const docFile=(m.files||[]).find(f=>kindOf(f)!=='image');
+      if(m.docData&&window.DocGen){
+        try{
+          const out=DocGen.generateDocFile(m.docData,'docx');
+          if(out&&out.blob)saveFlow(out.blob,out.name,ddl);
+          hap();
+        }catch(err){toast('Не удалось скачать документ')}
+      }else if(docFile){
+        downloadAtt(docFile,ddl);
         hap();
-      }catch(err){toast('Не удалось собрать документ в формате '+fmt.toUpperCase())}
+      }
     }
+    return;
+  }
+
+  const dop=e.target.closest('[data-docopen]');
+  if(dop){
+    const row=dop.closest('.m');
+    const mi=row?+row.dataset.i:-1;
+    if(mi>=0&&typeof openDocViewer==='function')openDocViewer(mi);
+    return;
+  }
+
+  const ie=e.target.closest('[data-imgedit]');
+  if(ie){
+    e.stopPropagation();
+    const row=ie.closest('.m');
+    const mi=row?+row.dataset.i:-1;
+    const wrap=ie.closest('.aimg-wrap');
+    const imgEl=wrap?wrap.querySelector('img[data-att]'):null;
+    if(mi>=0&&ie.dataset.imgedit)openImgEditor(mi,ie.dataset.imgedit,imgEl);
     return;
   }
 
@@ -970,14 +1002,37 @@ function attHtml(m){
 }
 function filesHtml(m){
   if((!m.files||!m.files.length)&&!m.docData)return '';
-  const items=(m.files||[]).map(a=>kindOf(a)==='image'
-    ?'<img class="aimg" data-att="'+esc(a.id)+'" alt="'+esc(a.name)+'">':fileBtn(a)).join('');
-  const fmts=m.docData
-    ?'<div class="doc-fmts"><span class="doc-fmts-lbl">Скачать как:</span>'+
-      ['docx','pdf','txt','pages'].map(f=>'<button type="button" class="doc-fmt-btn" data-docfmt="'+f+'">.'+f+'</button>').join('')+
-     '</div>'
-    :'';
-  return '<div class="afiles">'+items+fmts+'</div>';
+  const hasGenDoc=!!m.docData;
+  let docSqHtml='';
+  if(hasGenDoc){
+    const docFile=(m.files||[]).find(f=>kindOf(f)!=='image');
+    const title=(m.docData.title||(docFile&&docFile.name)||'Документ').trim();
+    const sub=m.docData.subtitle
+      ?String(m.docData.subtitle).trim()
+      :(docFile&&docFile.size?fmtSize(docFile.size)+' · Открыть':'Нажмите, чтобы открыть');
+    const ext=((docFile&&docFile.name&&docFile.name.split('.').pop())||'docx').toUpperCase();
+    docSqHtml=
+      '<div class="doc-sq" role="button" tabindex="0" data-docopen aria-label="Открыть документ '+esc(title)+'">'+
+        '<div class="doc-sq-top">'+
+          '<span class="doc-sq-ic">'+ic('file',20)+'</span>'+
+          '<span class="doc-sq-ext">.'+esc(ext)+'</span>'+
+        '</div>'+
+        '<div class="doc-sq-body">'+
+          '<div class="doc-sq-title">'+esc(title)+'</div>'+
+          '<div class="doc-sq-sub">'+esc(sub)+'</div>'+
+        '</div>'+
+        '<button type="button" class="doc-sq-dl" data-docdl aria-label="Скачать документ">'+ic('download',16)+'</button>'+
+      '</div>';
+  }
+  const items=(m.files||[]).map(a=>{
+    if(kindOf(a)==='image'){
+      const rev=(_justRevealImgId&&a.id===_justRevealImgId)?' img-reveal':'';
+      return '<div class="aimg-wrap"><img class="aimg'+rev+'" data-att="'+esc(a.id)+'" alt="'+esc(a.name)+'"><button type="button" class="aimg-edit-btn" data-imgedit="'+esc(a.id)+'" aria-label="Редактировать изображение">'+ic('pen',16)+'</button></div>';
+    }
+    if(hasGenDoc)return '';
+    return fileBtn(a);
+  }).join('');
+  return '<div class="afiles">'+items+docSqHtml+'</div>';
 }
 function hydrateAtts(){
   box.querySelectorAll('img[data-att]').forEach(async im=>{
@@ -1164,7 +1219,7 @@ function addOutFile(g,mime,b64,customName){
   mime=String(mime||'application/octet-stream').toLowerCase();
   const baseMime=mime.split(';')[0].trim();
   const ext=OUT_EXT[mime]||OUT_EXT[baseMime];
-  if(!ext)return;
+  if(!ext)return null;
   const blob=b64ToBlob(b64,mime),id=uid(),msg=g.msg;
   const n=(msg.files||[]).length+1,img=baseMime.indexOf('image/')===0;
   const fname=customName||((img?'image':'file')+'-'+n+'.'+ext);
@@ -1172,6 +1227,7 @@ function addOutFile(g,mime,b64,customName){
   const a={id:id,name:fname,type:mime,kind:kind,size:blob.size};
   (msg.files||(msg.files=[])).push(a);
   g.saves.push(fileSave(id,blob));
+  return a;
 }
 function addOutBlob(g,blob,name,mime,readableText){
   if(!blob)return;
@@ -1240,7 +1296,12 @@ function buildHist(messages,lastAttSet){
     if(!text&&!atts.length&&!files.length)continue;
     if(!text&&m.role==='assistant'&&files.length){
       const allImg=files.every(f=>kindOf(f)==='image');
-      text='['+(allImg?(files.length>1?'Сгенерированы изображения':'Сгенерировано изображение'):'Сгенерирован файл')+': '+files.map(f=>f.name||'file').join(', ')+']';
+      if(allImg){
+        const pHint=m.imgMeta&&m.imgMeta.prompt?(' по запросу «'+String(m.imgMeta.prompt).slice(0,180)+'»'):'';
+        text='Пользователю было показано сгенерированное изображение'+pHint+'.';
+      }else{
+        text='Пользователю отправлен файл: '+files.map(f=>f.name||'file').join(', ')+'.';
+      }
     }
     const prev=out.length?out[out.length-1]:null;
     if(prev&&prev.role===m.role){
@@ -1813,6 +1874,22 @@ async function generate(opts){
     let wantWeb=explicitTool==='web';
     let webDone=false;
     let decSearchRoute='';
+
+    // Если предыдущее сообщение ассистента — сгенерированное изображение, а пользователь просит переделать / изменить его
+    if(!explicitTool&&!opts.allowTextFallback&&!opts.voice&&n>=2){
+      const prevA=chat.messages[n-2];
+      const prevImg=(prevA&&prevA.role==='assistant'&&Array.isArray(prevA.files))?prevA.files.find(f=>kindOf(f)==='image'):null;
+      if(prevImg&&typeof isImgRedoRequest==='function'&&isImgRedoRequest(lastText)){
+        const prevUser=(n>=3&&chat.messages[n-3]&&chat.messages[n-3].role==='user')?String(chat.messages[n-3].content||''):'';
+        const baseMeta=prevA.imgMeta&&typeof prevA.imgMeta==='object'?prevA.imgMeta:null;
+        const basePrompt=(baseMeta&&baseMeta.prompt)||prevUser||lastText;
+        const prevHist=(baseMeta&&Array.isArray(baseMeta.history)&&baseMeta.history.length)?baseMeta.history.slice():[basePrompt];
+        wantImg=true;
+        g.imgEditMode=true;
+        g.imgRef={attId:prevImg.id,basePrompt:basePrompt,history:prevHist};
+      }
+    }
+
     const applySearchRes=sr=>{
       if(!sr)return;
       if(Array.isArray(sr.sources)){
@@ -1847,20 +1924,22 @@ async function generate(opts){
     };
 
     if(isSysAuto){
-      const locAuto=(!explicitTool&&!opts.allowTextFallback&&!opts.voice&&typeof clientClassifyTask==='function')?clientClassifyTask(lastText):null;
+      const locAuto=(!explicitTool&&!wantImg&&!opts.allowTextFallback&&!opts.voice&&typeof clientClassifyTask==='function')?clientClassifyTask(lastText):null;
       const locAutoIntents=(locAuto&&Array.isArray(locAuto.intents))?locAuto.intents:[];
-      // Если пользователь явно нажал кнопку «Изображение» или локальный классификатор уверенно распознал генерацию картинки,
+      // Если пользователь явно нажал кнопку «Изображение», просит переделать предыдущее фото или локальный классификатор уверенно распознал генерацию картинки,
       // сразу идём в /images/generate (без риска, что слабая Decisions-модель отправит запрос в текстовый чат)
-      if(explicitTool==='img'||locAutoIntents.indexOf('generate_image')>=0){
+      if(explicitTool==='img'||g.imgEditMode||locAutoIntents.indexOf('generate_image')>=0){
         wantImg=true;
         if(g.traceId){
           const skipR=explicitTool==='img'
             ?'Облачный классификатор Decisions не запускался: явно выбрана кнопка «Изображение»'
-            :'Облачный классификатор Decisions не запускался: локальный классификатор уверенно распознал генерацию изображения';
+            :(g.imgEditMode
+              ?'Облачный классификатор Decisions не запускался: повторная правка сгенерированного изображения'
+              :'Облачный классификатор Decisions не запускался: локальный классификатор уверенно распознал генерацию изображения');
           g.traceSummary.routing_type=explicitTool==='img'?'explicit_tool':'system_auto';
           g.traceSummary.classifier_engine=explicitTool==='img'?'skipped':'local';
           g.traceSummary.classifier_skip_reason=skipR;
-          trEv('classification_skipped',{seq:10,operation:'image_shortcut',provider:'local',model:explicitTool==='img'?'explicit_tool':'client_regex',status:'skipped',reason:skipR});
+          trEv('classification_skipped',{seq:10,operation:g.imgEditMode?'image_redo_shortcut':'image_shortcut',provider:'local',model:explicitTool==='img'?'explicit_tool':'client_regex',status:'skipped',reason:skipR});
         }
       }else{
         const applyAutoCandidate=cand=>{
@@ -2155,7 +2234,7 @@ async function generate(opts){
       }
     }
 
-    /* ---------- Обработка интента: Генерация документа (.docx / .pdf / .txt / .pages) ---------- */
+    /* ---------- Обработка интента: Генерация документа (по умолчанию .docx; остальные форматы — по требованию в просмотре) ---------- */
     if(wantDoc&&!wantImg&&window.DocGen){
       if(useProxy&&!hasProAccess()){
         const resGate=await promptProGate('Генерация документов — на Pro / Ultra','Создание документов (.docx, .pdf, .txt, .pages) на системных ключах доступно на тарифах Pro, Ultra и Бесконечность.');
@@ -2163,8 +2242,8 @@ async function generate(opts){
         wantDoc=false;
       }else{
         g.docGenMode=true;
-        g.docFormat=DocGen.detectDocFormat(lastText);
-        g.sysOverride=DocGen.buildDocSystemPrompt(g.docFormat);
+        g.docFormat='docx';
+        g.sysOverride=DocGen.buildDocSystemPrompt('docx');
         setGenStatus(g,'docgen');
       }
     }
@@ -2274,15 +2353,33 @@ async function generate(opts){
     const runProvider=async activeWm=>{
       const think=thinkFilter(push,()=>setGenStatus(g,'thinking'));
       if(g.sysImgGen){
-        const j=await cloudJson('POST','/images/generate',Object.assign({prompt:lastText.slice(0,4000),turn_id:g.turnId,chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80),slot:g.slot||'image'},g.decisionModel?{decision_model:g.decisionModel}:{},g.decisionEngine?{decision_engine:g.decisionEngine}:{}),g.traceId);
+        const refPayload=(g.imgRef&&g.imgRef.attId)?await prepareRefImage(g.imgRef.attId):null;
+        const ctxPrompt=g.imgRef?buildImgContextPrompt(g.imgRef.basePrompt,g.imgRef.history,lastText):lastText.slice(0,4000);
+        const reqBody=Object.assign(
+          {prompt:ctxPrompt,turn_id:g.turnId,chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80),slot:g.slot||'image'},
+          g.imgRef?{is_edit:true,edit_prompt:lastText.slice(0,2000)}:{},
+          refPayload?{reference_image:refPayload}:{},
+          g.decisionModel?{decision_model:g.decisionModel}:{},
+          g.decisionEngine?{decision_engine:g.decisionEngine}:{}
+        );
+        const j=await cloudJson('POST','/images/generate',reqBody,g.traceId);
+        if(signal.aborted)return;
+        await waitMinImgAnim(g.imgAnimStart,signal,1900);
         if(signal.aborted)return;
         if(j&&j.model){
           msg.model=(j.provider||'managed')+'|'+j.model;
           g.traceSummary.final_provider=j.provider||'managed';
           g.traceSummary.final_model=j.model;
         }
+        let addedImg=null;
         if(j&&Array.isArray(j.images)){
-          j.images.forEach(im=>{if(im&&im.b64)addOutFile(g,im.mime||'image/png',im.b64)});
+          j.images.forEach(im=>{if(im&&im.b64){const f=addOutFile(g,im.mime||'image/png',im.b64);if(f&&!addedImg)addedImg=f}});
+        }
+        if(addedImg){
+          const nextHist=g.imgRef?g.imgRef.history.concat([lastText]):[lastText];
+          msg.imgMeta={prompt:g.imgRef?g.imgRef.basePrompt:lastText,history:nextHist.slice(-12),provider:(j&&j.provider)||'managed',model:(j&&j.model)||''};
+          _justRevealImgId=addedImg.id;
+          setTimeout(()=>{if(_justRevealImgId===addedImg.id)_justRevealImgId=''},1400);
         }
         if(j&&j.text)think.feed(j.text);
         else if(!msg.files||!msg.files.length)think.feed('Не удалось получить изображение от модели. Попробуйте уточнить описание.');
@@ -2291,11 +2388,12 @@ async function generate(opts){
       }
       if(g.byokImgDirect){
         const tByokImg=Date.now();
+        const ctxPrompt=g.imgRef?buildImgContextPrompt(g.imgRef.basePrompt,g.imgRef.history,lastText):lastText.slice(0,4000);
         trEv('provider_request',{seq:210,source_mode:'byok',operation:'byok_image_generations',provider:g.byokImgDirect.id,model:g.byokImgDirect.model});
         const res=await fetch(g.byokImgDirect.base+'/images/generations',{
           method:'POST',signal:signal,
           headers:{'Content-Type':'application/json',Authorization:'Bearer '+g.byokImgDirect.key},
-          body:JSON.stringify({model:g.byokImgDirect.model,prompt:lastText.slice(0,4000),n:1,size:'1024x1024',response_format:'b64_json'})
+          body:JSON.stringify({model:g.byokImgDirect.model,prompt:ctxPrompt,n:1,size:'1024x1024',response_format:'b64_json'})
         });
         if(!res.ok){
           const er=await apiErr(res);
@@ -2304,8 +2402,17 @@ async function generate(opts){
         }
         trEv('provider_response',{seq:215,source_mode:'byok',operation:'byok_image_generations',provider:g.byokImgDirect.id,model:g.byokImgDirect.model,status:'ok',duration_ms:Date.now()-tByokImg});
         const j=await res.json();
+        await waitMinImgAnim(g.imgAnimStart,signal,1900);
+        if(signal.aborted)return;
         const item=j&&Array.isArray(j.data)&&j.data[0];
-        if(item&&item.b64_json)addOutFile(g,'image/png',item.b64_json);
+        let addedImg=null;
+        if(item&&item.b64_json)addedImg=addOutFile(g,'image/png',item.b64_json);
+        if(addedImg){
+          const nextHist=g.imgRef?g.imgRef.history.concat([lastText]):[lastText];
+          msg.imgMeta={prompt:g.imgRef?g.imgRef.basePrompt:lastText,history:nextHist.slice(-12),provider:g.byokImgDirect.id,model:g.byokImgDirect.model};
+          _justRevealImgId=addedImg.id;
+          setTimeout(()=>{if(_justRevealImgId===addedImg.id)_justRevealImgId=''},1400);
+        }
         if(item&&item.revised_prompt)think.feed(item.revised_prompt);
         think.end();
         return;
@@ -2448,15 +2555,25 @@ async function generate(opts){
         if(!useProxy)trEv('provider_response',{seq:225+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'ok',duration_ms:Date.now()-tProv0});
       }
       think.end();
+      if(!g.stopped&&msg.files&&msg.files.some(f=>kindOf(f)==='image')&&!msg.imgMeta){
+        if(g.imgAnimStart)await waitMinImgAnim(g.imgAnimStart,signal,1900);
+        const firstImg=msg.files.find(f=>kindOf(f)==='image');
+        const nextHist=g.imgRef?g.imgRef.history.concat([lastText]):[lastText];
+        msg.imgMeta={prompt:g.imgRef?g.imgRef.basePrompt:lastText,history:nextHist.slice(-12),provider:proxyProv||pid,model:model};
+        if(firstImg){
+          _justRevealImgId=firstImg.id;
+          setTimeout(()=>{if(_justRevealImgId===firstImg.id)_justRevealImgId=''},1400);
+        }
+      }
       if(g.docGenMode&&window.DocGen&&!g.stopped){
-        const docObj=DocGen.parseDocJson(g.docBuffer,lastText,g.docFormat);
-        const built=DocGen.generateDocFile(docObj,g.docFormat);
+        const docObj=DocGen.parseDocJson(g.docBuffer,lastText,'docx');
+        const built=DocGen.generateDocFile(docObj,'docx');
         if(built&&built.blob){
           const cleanTxt=built.readableText||(typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(docObj):'');
           addOutBlob(g,built.blob,built.name,built.mime,cleanTxt);
           msg.docData=docObj;
         }
-        const summary=docObj.summary||('Документ «'+docObj.title+'» сформирован в формате '+String(g.docFormat||'docx').toUpperCase()+'. Нажмите на файл ниже для скачивания или выберите другой формат.');
+        const summary=docObj.summary||('Документ «'+docObj.title+'» сформирован. Нажмите на карточку ниже, чтобы открыть, отредактировать или экспортировать его.');
         g.docGenMode=false;
         msg.content=summary;
         paint();
@@ -3080,4 +3197,558 @@ function menuSheet(chat,anchor){
 }
 $('#btnSettings').addEventListener('click',()=>{closeDrawer();openSettings()});
 $('#btnDrawerWal').addEventListener('click',()=>{closeDrawer();openWallet()});
+
+/* ---------- Редактирование сгенерированных изображений и плавная анимация рисования ---------- */
+function isImgRedoRequest(text){
+  const t=String(text||'').trim();
+  if(!t||t.length>320)return false;
+  return /(передела|перерису|перегенерир|не\s+так|не\s+то\b|по[\s-]?другому|другой\s+вариант|другую\s+картинк|другое\s+изображен|ещ[её]\s+раз|попробуй\s+ещ[её]|заново|не\s+понравил|не\s+устроил|измени|поменяй|исправь|дорису|добавь|убери|удали|сделай\s+(е[её]|его|фон|цвет|ярче|темнее|светлее|реалистичн|мультяшн|красивее|крупнее|меньше|больше|в\s+другом|в\s+стиле|другим|другой|синим|красным|зел[её]ным|белым|ч[её]рным|ночью|дн[её]м|зимой|летом|по[\s-]?другому)|вместо\s+этого|regenerate|redraw|redo\b|edit\s+image)/i.test(t);
+}
+function buildImgContextPrompt(basePrompt,history,editInstruction){
+  const base=String(basePrompt||'').trim();
+  const edit=String(editInstruction||'').trim();
+  const prevEdits=Array.isArray(history)?history.slice(1).filter(Boolean):[];
+  const parts=[];
+  if(base)parts.push('Исходный запрос изображения: '+base);
+  if(prevEdits.length)parts.push('Предыдущие правки: '+prevEdits.slice(-6).join('; '));
+  if(edit)parts.push('Новые изменения (обязательно применить, сохранив контекст и стиль): '+edit);
+  return parts.join('\n').slice(0,3900)||edit||base;
+}
+function waitMinImgAnim(startTs,signal,minMs){
+  const target=Number(minMs)||1900;
+  const elapsed=Date.now()-(Number(startTs)||0);
+  const rem=target-elapsed;
+  if(rem<=0)return Promise.resolve();
+  return new Promise(res=>{
+    let done=false;
+    const finish=()=>{if(done)return;done=true;clearTimeout(tm);if(signal&&onAb)signal.removeEventListener('abort',onAb);res()};
+    const onAb=()=>finish();
+    const tm=setTimeout(finish,rem);
+    if(signal){
+      if(signal.aborted){finish();return}
+      signal.addEventListener('abort',onAb,{once:true});
+    }
+  });
+}
+async function prepareRefImage(attId){
+  try{
+    const blob=await fileGet(attId);
+    if(!blob)return null;
+    const mime=String(blob.type||'image/png').toLowerCase().split(';')[0].trim();
+    if(blob.size<=1100000&&/^image\/(png|jpeg|webp)$/.test(mime)){
+      const data=await b64(blob);
+      return data?{mime:mime,data:data}:null;
+    }
+    const u=URL.createObjectURL(blob);
+    try{
+      const im=await new Promise((res,rej)=>{const x=new Image();x.onload=()=>res(x);x.onerror=rej;x.src=u});
+      const maxD=1280;
+      const sc=Math.min(1,maxD/Math.max(im.naturalWidth||1,im.naturalHeight||1));
+      const w=Math.max(1,Math.round((im.naturalWidth||512)*sc));
+      const h=Math.max(1,Math.round((im.naturalHeight||512)*sc));
+      const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+      cv.getContext('2d').drawImage(im,0,0,w,h);
+      const dataUrl=cv.toDataURL('image/jpeg',0.88);
+      const idx=dataUrl.indexOf(',');
+      return idx>0?{mime:'image/jpeg',data:dataUrl.slice(idx+1)}:null;
+    }finally{URL.revokeObjectURL(u)}
+  }catch(e){return null}
+}
+async function editImageViaByok(chosen,ctxPrompt,editText,refPayload,signal){
+  const multimodalPrompt=refPayload
+    ?('Отредактируй приложенное изображение строго по указанию пользователя, сохранив общую композицию и стиль.\nПравка: '+editText+'\nПолный контекст: '+ctxPrompt).slice(0,3900)
+    :ctxPrompt;
+  if(chosen.id==='openai'){
+    const res=await fetch(chosen.base+'/images/generations',{
+      method:'POST',signal:signal,
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+chosen.key},
+      body:JSON.stringify({model:chosen.model,prompt:ctxPrompt,n:1,size:'1024x1024',response_format:'b64_json'})
+    });
+    if(!res.ok)throw await apiErr(res);
+    const j=await res.json();
+    const item=j&&Array.isArray(j.data)&&j.data[0];
+    if(item&&item.b64_json)return {mime:'image/png',b64:item.b64_json,provider:'openai',model:chosen.model};
+    throw new Error('Модель не вернула изображение');
+  }
+  if(chosen.id==='gemini'){
+    const parts=refPayload
+      ?[{inline_data:{mime_type:refPayload.mime,data:refPayload.data}},{text:multimodalPrompt}]
+      :[{text:ctxPrompt}];
+    const res=await fetch(chosen.base+'/models/'+encodeURIComponent(chosen.model)+':generateContent?key='+encodeURIComponent(chosen.key),{
+      method:'POST',signal:signal,
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({contents:[{role:'user',parts:parts}],generationConfig:{responseModalities:['IMAGE','TEXT']}})
+    });
+    if(!res.ok)throw await apiErr(res);
+    const j=await res.json();
+    const pts=j&&j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts;
+    if(Array.isArray(pts)){
+      for(let i=0;i<pts.length;i++){
+        const d=pts[i].inlineData||pts[i].inline_data;
+        if(d&&d.data)return {mime:d.mimeType||d.mime_type||'image/png',b64:d.data,provider:'gemini',model:chosen.model};
+      }
+    }
+    throw new Error('Модель Gemini не вернула изображение');
+  }
+  // OpenRouter multimodal chat/completions
+  const content=refPayload
+    ?[{type:'image_url',image_url:{url:'data:'+refPayload.mime+';base64,'+refPayload.data}},{type:'text',text:multimodalPrompt}]
+    :ctxPrompt;
+  const res=await fetch(chosen.base+'/chat/completions',{
+    method:'POST',signal:signal,
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+chosen.key},
+    body:JSON.stringify({model:chosen.model,modalities:['image','text'],messages:[{role:'user',content:content}]})
+  });
+  if(!res.ok)throw await apiErr(res);
+  const j=await res.json();
+  const msg=j&&j.choices&&j.choices[0]&&j.choices[0].message;
+  const imgs=(msg&&Array.isArray(msg.images))?msg.images:[];
+  for(let i=0;i<imgs.length;i++){
+    const u=imgs[i]&&((imgs[i].image_url&&imgs[i].image_url.url)||imgs[i].url);
+    const mm=/^data:([^;,]+);base64,(.+)$/.exec(u||'');
+    if(mm)return {mime:mm[1],b64:mm[2],provider:'openrouter',model:chosen.model};
+  }
+  throw new Error('Модель не вернула изображение');
+}
+
+const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,abort:null,changed:false,editCount:0};
+(function initImgEditor(){
+  const ov=$('#imgEditor');if(!ov)return;
+  const bg=$('#imgEdBg'),closeBtn=$('#imgEdClose'),frame=$('#imgEdFrame'),img=$('#imgEdImg');
+  const paintEl=$('#imgEdPaint'),cap=$('#imgEdCap'),inpEl=$('#imgEdInp'),sendBtn=$('#imgEdSend'),badge=$('#imgEdBadge');
+  if(closeBtn)closeBtn.innerHTML=ic('x',20);
+  if(sendBtn)sendBtn.innerHTML=ic('up',20);
+
+  const syncSend=()=>{
+    if(!sendBtn||!inpEl)return;
+    sendBtn.disabled=IMG_ED.busy||!inpEl.value.trim();
+    inpEl.style.height='auto';
+    inpEl.style.height=Math.min(inpEl.scrollHeight,110)+'px';
+  };
+  if(inpEl){
+    inpEl.addEventListener('input',syncSend);
+    inpEl.addEventListener('keydown',e=>{
+      if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!sendBtn.disabled)submitImgEdit()}
+    });
+  }
+  if(sendBtn)sendBtn.addEventListener('click',()=>submitImgEdit());
+  if(closeBtn)closeBtn.addEventListener('click',()=>closeImgEditor());
+  if(bg)bg.addEventListener('click',()=>{if(!IMG_ED.busy)closeImgEditor()});
+
+  window.closeImgEditor=function closeImgEditor(){
+    if(!IMG_ED.open)return;
+    if(IMG_ED.abort){try{IMG_ED.abort.abort()}catch(e){}IMG_ED.abort=null}
+    IMG_ED.busy=false;
+    IMG_ED.open=false;
+    if(inpEl)inpEl.blur();
+    if(paintEl)paintEl.hidden=true;
+    if(frame)frame.classList.remove('painting','revealed');
+    ov.classList.remove('open');
+    ov.setAttribute('aria-hidden','true');
+    popLayer(closeImgEditor);
+    const wasChanged=IMG_ED.changed;
+    const targetChat=IMG_ED.chat;
+    IMG_ED.changed=false;
+    setTimeout(()=>{
+      if(!IMG_ED.open&&img)img.removeAttribute('src');
+      if(wasChanged&&cur===targetChat)renderMsgs();
+    },260);
+  };
+
+  window.openImgEditor=async function openImgEditor(msgIdx,attId,thumbEl){
+    if(busy||IMG_ED.open)return;
+    const m=cur&&cur.messages&&cur.messages[msgIdx];
+    if(!m||!Array.isArray(m.files))return;
+    const fileObj=m.files.find(f=>f.id===attId);
+    if(!fileObj)return;
+
+    let u=urlCache.get(attId);
+    if(!u){const b=await fileGet(attId);if(b)u=getUrl(attId,b)}
+    if(!u){toast('Изображение недоступно');return}
+
+    IMG_ED.open=true;IMG_ED.busy=false;IMG_ED.chat=cur;IMG_ED.msgIdx=msgIdx;
+    IMG_ED.attId=attId;IMG_ED.thumbEl=thumbEl||null;IMG_ED.changed=false;
+    const histLen=(m.imgMeta&&Array.isArray(m.imgMeta.history))?Math.max(0,m.imgMeta.history.length-1):0;
+    IMG_ED.editCount=histLen;
+    if(badge)badge.textContent=histLen?('Редактирование · правка '+histLen):'Редактирование';
+    if(paintEl)paintEl.hidden=true;
+    if(frame)frame.classList.remove('painting','revealed');
+    if(inpEl){inpEl.value='';inpEl.disabled=false;syncSend()}
+    if(img)img.src=u;
+
+    // FLIP-эффект: стартовая позиция берётся от миниатюры в чате, затем плавно вылетает в центр
+    let startTf='scale(.78) translate3d(0,18px,0)';
+    if(thumbEl&&thumbEl.getBoundingClientRect){
+      const r=thumbEl.getBoundingClientRect();
+      if(r.width>20&&r.height>20){
+        const cx=window.innerWidth/2;
+        const cy=window.innerHeight*0.44;
+        const dx=(r.left+r.width/2)-cx;
+        const dy=(r.top+r.height/2)-cy;
+        const targetW=Math.min(window.innerWidth*0.86,370);
+        const sc=Math.max(0.35,Math.min(0.95,r.width/Math.max(1,targetW)));
+        startTf='translate3d('+dx.toFixed(1)+'px,'+dy.toFixed(1)+'px,0) scale('+sc.toFixed(3)+')';
+      }
+    }
+    ov.style.setProperty('--ed-from',startTf);
+    ov.setAttribute('aria-hidden','false');
+    ov.classList.remove('open');
+    void ov.offsetWidth;
+    ov.classList.add('open');
+    pushLayer(closeImgEditor);
+    hap('light');
+  };
+
+  async function submitImgEdit(){
+    if(!IMG_ED.open||IMG_ED.busy||!inpEl)return;
+    const editText=inpEl.value.trim();
+    if(!editText)return;
+    const chat=IMG_ED.chat;
+    const m=chat&&chat.messages&&chat.messages[IMG_ED.msgIdx];
+    if(!m||!Array.isArray(m.files))return;
+    const fIdx=m.files.findIndex(f=>f.id===IMG_ED.attId);
+    if(fIdx<0)return;
+
+    const pm=splitM(chat.model||'');
+    const useProxy=(pm[0]==='managed'||isAdminServerProv(pm[0])||isAdmin||(typeof getActiveTier==='function'&&/^(pro|ultra|infinity)$/.test(getActiveTier())));
+    const canManaged=useProxy&&(isAdmin||(typeof getActiveTier==='function'&&/^(pro|ultra|infinity)$/.test(getActiveTier())));
+    const byokProvs=(!canManaged&&typeof byokImageProviders==='function')?byokImageProviders():[];
+    if(!canManaged&&!byokProvs.length){
+      toast('Редактирование изображений доступно на Pro / Ultra или со своим API-ключом');
+      return;
+    }
+
+    // Определяем исходный промпт и историю правок (не засоряя чат)
+    let basePrompt=(m.imgMeta&&m.imgMeta.prompt)||'';
+    if(!basePrompt&&IMG_ED.msgIdx>0){
+      for(let k=IMG_ED.msgIdx-1;k>=0;k--){
+        if(chat.messages[k]&&chat.messages[k].role==='user'&&chat.messages[k].content){
+          basePrompt=String(chat.messages[k].content).trim();
+          break;
+        }
+      }
+    }
+    const prevHist=(m.imgMeta&&Array.isArray(m.imgMeta.history)&&m.imgMeta.history.length)
+      ?m.imgMeta.history.slice()
+      :(basePrompt?[basePrompt]:[]);
+    const ctxPrompt=buildImgContextPrompt(basePrompt,prevHist,editText);
+
+    IMG_ED.busy=true;
+    const ac=new AbortController();
+    IMG_ED.abort=ac;
+    inpEl.disabled=true;
+    syncSend();
+    if(paintEl)paintEl.hidden=false;
+    if(frame){frame.classList.remove('revealed');frame.classList.add('painting')}
+    hap('medium');
+
+    const tStart=Date.now();
+    try{
+      const refPayload=await prepareRefImage(IMG_ED.attId);
+      if(ac.signal.aborted)return;
+
+      let outImg=null;
+      if(canManaged){
+        const traceId=(isAdmin&&typeof genAdminTraceId==='function')?genAdminTraceId():'';
+        const reqBody=Object.assign(
+          {
+            prompt:ctxPrompt,
+            edit_prompt:editText.slice(0,2000),
+            is_edit:true,
+            turn_id:'ie_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),
+            chat_id:String(chat.id||''),
+            chat_title:String(chat.title||'').slice(0,80),
+            slot:'image'
+          },
+          refPayload?{reference_image:refPayload}:{}
+        );
+        const j=await cloudJson('POST','/images/generate',reqBody,traceId);
+        if(ac.signal.aborted)return;
+        const first=j&&Array.isArray(j.images)&&j.images.find(x=>x&&x.b64);
+        if(!first)throw new Error((j&&j.text)||'Модель не вернула отредактированное изображение');
+        outImg={mime:first.mime||'image/png',b64:first.b64,provider:j.provider||'managed',model:j.model||''};
+      }else{
+        outImg=await editImageViaByok(byokProvs[0],ctxPrompt,editText,refPayload,ac.signal);
+        if(ac.signal.aborted)return;
+      }
+
+      // Минимальная длительность красивой анимации перерисовки
+      await waitMinImgAnim(tStart,ac.signal,1900);
+      if(ac.signal.aborted)return;
+
+      const mime=String(outImg.mime||'image/png').toLowerCase();
+      const ext=OUT_EXT[mime]||OUT_EXT[mime.split(';')[0].trim()]||'png';
+      const newBlob=b64ToBlob(outImg.b64,mime);
+      const newId=uid();
+      await fileSave(newId,newBlob);
+      const newUrl=getUrl(newId,newBlob);
+
+      // Предзагружаем картинку, чтобы перерисовка прошла без мигания
+      await new Promise(res=>{
+        const pre=new Image();
+        pre.onload=res;pre.onerror=res;
+        pre.src=newUrl;
+      });
+      if(ac.signal.aborted)return;
+
+      const oldId=IMG_ED.attId;
+      const oldFile=m.files[fIdx];
+      m.files[fIdx]={
+        id:newId,
+        name:(oldFile&&oldFile.name?oldFile.name.replace(/\.[^.]+$/,''):'image-1')+'.'+ext,
+        type:mime,
+        kind:'image',
+        size:newBlob.size
+      };
+      if(outImg.model)m.model=(outImg.provider||'managed')+'|'+outImg.model;
+      const nextHist=prevHist.concat([editText]).slice(-12);
+      m.imgMeta={prompt:basePrompt||editText,history:nextHist,provider:outImg.provider||'',model:outImg.model||''};
+      chat.updated=Date.now();
+      save();
+      if(typeof syncPushChat==='function')syncPushChat(chat);
+
+      // Удаляем старый бинарник после успешной замены
+      if(oldId&&oldId!==newId){
+        fileDel([oldId]);
+        const oldUrl=urlCache.get(oldId);
+        if(oldUrl){try{URL.revokeObjectURL(oldUrl)}catch(e){}urlCache.delete(oldId)}
+      }
+
+      IMG_ED.attId=newId;
+      IMG_ED.changed=true;
+      IMG_ED.editCount+=1;
+      if(badge)badge.textContent='Редактирование · правка '+IMG_ED.editCount;
+      if(img)img.src=newUrl;
+
+      // Обновляем миниатюру в чате сразу под оверлеем
+      if(cur===chat){
+        const row=box.querySelector('.m.a[data-i="'+IMG_ED.msgIdx+'"]');
+        if(row){
+          const oldIm=row.querySelector('img[data-att="'+oldId+'"]');
+          if(oldIm){oldIm.dataset.att=newId;oldIm.src=newUrl}
+          const oldBtn=row.querySelector('[data-imgedit="'+oldId+'"]');
+          if(oldBtn)oldBtn.dataset.imgedit=newId;
+        }
+      }
+
+      if(paintEl)paintEl.hidden=true;
+      if(frame){
+        frame.classList.remove('painting');
+        frame.classList.add('revealed');
+        setTimeout(()=>{if(frame)frame.classList.remove('revealed')},760);
+      }
+      inpEl.value='';
+      hap('light');
+      if(canManaged&&typeof loadWallet==='function'){WAL.ts=0;setTimeout(()=>{loadWallet(true).catch(()=>{})},450)}
+    }catch(err){
+      if(!ac.signal.aborted){
+        if(paintEl)paintEl.hidden=true;
+        if(frame)frame.classList.remove('painting');
+        const msgTxt=(err&&(err.raw||err.message))||'Не удалось перерисовать изображение';
+        toast(msgTxt);
+      }
+    }finally{
+      if(IMG_ED.abort===ac)IMG_ED.abort=null;
+      IMG_ED.busy=false;
+      if(inpEl){inpEl.disabled=false;syncSend()}
+    }
+  }
+})();
+
+/* ---------- Полноэкранный просмотр, редактирование и экспорт документа (#docViewer) ---------- */
+const DOC_FS={open:false,editing:false,chat:null,msgIdx:-1,fmt:'docx'};
+(function initDocViewer(){
+  const sec=$('#docViewer');if(!sec)return;
+  const backBtn=$('#docFsBack'),titleEl=$('#docFsTitle'),copyBtn=$('#docFsCopy'),editBtn=$('#docFsEditBtn');
+  const bodyEl=$('#docFsBody'),fmtsEl=$('#docFsFmts'),dlBtn=$('#docFsDl'),botBtn=$('#docFsBot');
+  if(backBtn)backBtn.innerHTML=ic('back',24);
+  if(copyBtn)copyBtn.innerHTML=ic('copy',19);
+
+  const getMsg=()=>(DOC_FS.chat&&DOC_FS.chat.messages&&DOC_FS.chat.messages[DOC_FS.msgIdx])||null;
+
+  function renderFormatBar(){
+    const fmts=['docx','pdf','txt','pages'];
+    if(fmtsEl){
+      fmtsEl.innerHTML=fmts.map(f=>
+        '<button type="button" class="doc-fs-fmt'+(DOC_FS.fmt===f?' on':'')+'" data-doc-fmt="'+f+'" role="radio" aria-checked="'+(DOC_FS.fmt===f?'true':'false')+'">.'+f+'</button>'
+      ).join('');
+    }
+    const ext=String(DOC_FS.fmt||'docx').toUpperCase();
+    if(dlBtn)dlBtn.innerHTML=ic('download',16)+'<span>Скачать .'+esc(ext)+'</span>';
+    if(botBtn){
+      botBtn.hidden=false;
+      botBtn.innerHTML=ic('send',15)+'<span>В бот</span>';
+    }
+  }
+
+  function renderPaperHtml(doc){
+    const d=(window.DocGen&&DocGen.generateDocFile)?doc:doc;
+    const hr=Array.isArray(d.header_right)&&d.header_right.length
+      ?'<div class="doc-p-head">'+d.header_right.map(l=>'<div>'+esc(l)+'</div>').join('')+'</div>'
+      :'';
+    const cd=(d.city||d.date)
+      ?'<div class="doc-p-cd"><span>'+esc(d.city||'')+'</span><span>'+esc(d.date||'')+'</span></div>'
+      :'';
+    const secs=(Array.isArray(d.sections)?d.sections:[]).map(s=>{
+      let h='';
+      if(s.heading)h+='<div class="doc-p-h'+(/^(ПРОШУ|ТРЕБУЮ|ЗАЯВЛЯЮ):?$/i.test(s.heading)?' center':'')+'">'+esc(s.heading)+'</div>';
+      if(Array.isArray(s.paragraphs)){
+        h+=s.paragraphs.map(p=>'<p class="doc-p-para">'+esc(p)+'</p>').join('');
+      }
+      if(Array.isArray(s.bullets)&&s.bullets.length){
+        h+='<div class="doc-p-list">'+s.bullets.map(b=>{
+          const pref=/^\d+[.)]\s+/.test(b)?'':'• ';
+          return '<div class="doc-p-li">'+esc(pref+b)+'</div>';
+        }).join('')+'</div>';
+      }
+      return h;
+    }).join('');
+    const atts=Array.isArray(d.attachments)&&d.attachments.length
+      ?'<div class="doc-p-h">Приложения:</div><div class="doc-p-list">'+d.attachments.map(a=>'<div class="doc-p-li">'+esc((/^\d+[.)]\s+/.test(a)?'':'• ')+a)+'</div>').join('')+'</div>'
+      :'';
+    const sig=d.signature&&(d.signature.role||d.signature.name||d.signature.date)
+      ?'<div class="doc-p-sig"><span>'+esc([d.signature.date||d.date,d.signature.role].filter(Boolean).join(' · '))+'</span><span>'+esc(d.signature.name?('________ / '+d.signature.name+' /'):'________')+'</span></div>'
+      :'';
+    return '<article class="doc-paper">'+
+      hr+cd+
+      '<h1 class="doc-p-title">'+esc(d.title||'ДОКУМЕНТ')+'</h1>'+
+      (d.subtitle?'<div class="doc-p-sub">'+esc(d.subtitle)+'</div>':'')+
+      secs+atts+sig+
+    '</article>';
+  }
+
+  function renderEditFormHtml(doc){
+    const f=(window.DocGen&&typeof DocGen.docToEditFields==='function')
+      ?DocGen.docToEditFields(doc)
+      :{title:doc.title||'',subtitle:doc.subtitle||'',headerRight:(doc.header_right||[]).join('\n'),cityDate:[doc.city,doc.date].filter(Boolean).join(' — '),bodyText:'',sigRole:'',sigName:'',sigDate:''};
+    return '<div class="doc-ed-form">'+
+      '<label class="doc-ed-fld"><span>Заголовок</span><input id="docEdTitle" type="text" value="'+esc(f.title)+'"></label>'+
+      '<label class="doc-ed-fld"><span>Подзаголовок (предмет)</span><input id="docEdSub" type="text" value="'+esc(f.subtitle)+'" placeholder="Необязательно"></label>'+
+      '<label class="doc-ed-fld"><span>Шапка (Кому / От кого)</span><textarea id="docEdHead" rows="4" placeholder="Каждая строка с новой строки">'+esc(f.headerRight)+'</textarea></label>'+
+      '<label class="doc-ed-fld"><span>Город и дата</span><input id="docEdCd" type="text" value="'+esc(f.cityDate)+'" placeholder="г. Москва — «___» _______ 202__ г."></label>'+
+      '<label class="doc-ed-fld"><span>Основной текст документа</span><textarea id="docEdBody" rows="12">'+esc(f.bodyText)+'</textarea></label>'+
+      '<div class="doc-ed-sig-grid">'+
+        '<label class="doc-ed-fld"><span>Роль (подпись)</span><input id="docEdSigRole" type="text" value="'+esc(f.sigRole)+'" placeholder="Заявитель"></label>'+
+        '<label class="doc-ed-fld"><span>ФИО</span><input id="docEdSigName" type="text" value="'+esc(f.sigName)+'" placeholder="[И.О. Фамилия]"></label>'+
+      '</div>'+
+      '<label class="doc-ed-fld"><span>Дата подписи</span><input id="docEdSigDate" type="text" value="'+esc(f.sigDate)+'" placeholder="«___» _______ 202__ г."></label>'+
+    '</div>';
+  }
+
+  function renderDocFs(){
+    const m=getMsg();
+    if(!m||!m.docData)return;
+    if(titleEl)titleEl.textContent=m.docData.title||'Документ';
+    if(editBtn){
+      editBtn.textContent=DOC_FS.editing?'Сохранить':'Редактировать';
+      editBtn.classList.toggle('pri',DOC_FS.editing);
+    }
+    if(copyBtn)copyBtn.hidden=DOC_FS.editing;
+    if(bodyEl){
+      bodyEl.innerHTML=DOC_FS.editing?renderEditFormHtml(m.docData):renderPaperHtml(m.docData);
+      bodyEl.scrollTop=0;
+    }
+    renderFormatBar();
+  }
+
+  async function saveDocEdits(){
+    const m=getMsg();
+    if(!m||!m.docData||!window.DocGen)return;
+    const fields={
+      title:($('#docEdTitle')&&$('#docEdTitle').value)||'',
+      subtitle:($('#docEdSub')&&$('#docEdSub').value)||'',
+      headerRight:($('#docEdHead')&&$('#docEdHead').value)||'',
+      cityDate:($('#docEdCd')&&$('#docEdCd').value)||'',
+      bodyText:($('#docEdBody')&&$('#docEdBody').value)||'',
+      sigRole:($('#docEdSigRole')&&$('#docEdSigRole').value)||'',
+      sigName:($('#docEdSigName')&&$('#docEdSigName').value)||'',
+      sigDate:($('#docEdSigDate')&&$('#docEdSigDate').value)||''
+    };
+    const updated=typeof DocGen.applyEditsToDoc==='function'?DocGen.applyEditsToDoc(m.docData,fields):m.docData;
+    m.docData=updated;
+    try{
+      const built=DocGen.generateDocFile(updated,'docx');
+      if(built&&built.blob){
+        const cleanTxt=built.readableText||(typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(updated):'');
+        const files=m.files||(m.files=[]);
+        const docIdx=files.findIndex(f=>kindOf(f)!=='image');
+        const fileId=docIdx>=0?files[docIdx].id:uid();
+        const entry={id:fileId,name:built.name,type:built.mime,kind:'doc',size:built.blob.size};
+        if(docIdx>=0)files[docIdx]=entry;
+        else files.push(entry);
+        await fileSave(fileId,built.blob);
+        if(cleanTxt)await fileSaveText(fileId,cleanTxt);
+      }
+    }catch(e){}
+    if(DOC_FS.chat){
+      DOC_FS.chat.updated=Date.now();
+      save();
+      if(typeof syncPushChat==='function')syncPushChat(DOC_FS.chat);
+      if(cur===DOC_FS.chat)renderMsgs();
+    }
+    DOC_FS.editing=false;
+    renderDocFs();
+    hap('light');
+    toast('Документ обновлён');
+  }
+
+  function exportDocOnDemand(mode,anchor){
+    const m=getMsg();
+    if(!m||!m.docData||!window.DocGen)return;
+    const fmt=DOC_FS.fmt||'docx';
+    try{
+      const out=DocGen.generateDocFile(m.docData,fmt);
+      if(out&&out.blob)saveFlow(out.blob,out.name,anchor,mode);
+      hap();
+    }catch(err){
+      toast('Не удалось экспортировать в .'+fmt.toUpperCase());
+    }
+  }
+
+  window.closeDocViewer=function closeDocViewer(){
+    if(!DOC_FS.open)return;
+    DOC_FS.open=false;
+    DOC_FS.editing=false;
+    sec.classList.remove('open');
+    popLayer(closeDocViewer);
+  };
+
+  window.openDocViewer=function openDocViewer(msgIdx){
+    const m=cur&&cur.messages&&cur.messages[msgIdx];
+    if(!m||!m.docData)return;
+    DOC_FS.open=true;
+    DOC_FS.editing=false;
+    DOC_FS.chat=cur;
+    DOC_FS.msgIdx=msgIdx;
+    DOC_FS.fmt='docx';
+    renderDocFs();
+    if(!sec.classList.contains('open')){
+      sec.classList.add('open');
+      pushLayer(closeDocViewer);
+    }
+    hap('light');
+  };
+
+  if(backBtn)backBtn.addEventListener('click',()=>closeDocViewer());
+  if(copyBtn)copyBtn.addEventListener('click',()=>{
+    const m=getMsg();
+    if(!m||!m.docData||!window.DocGen)return;
+    const txt=typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(m.docData):'';
+    if(txt){hap();copyText(txt)}
+  });
+  if(editBtn)editBtn.addEventListener('click',()=>{
+    if(DOC_FS.editing){saveDocEdits()}
+    else{DOC_FS.editing=true;hap('light');renderDocFs()}
+  });
+  if(fmtsEl)fmtsEl.addEventListener('click',e=>{
+    const b=e.target.closest('[data-doc-fmt]');if(!b)return;
+    DOC_FS.fmt=b.dataset.docFmt||'docx';
+    hapSel();
+    renderFormatBar();
+  });
+  if(dlBtn)dlBtn.addEventListener('click',()=>exportDocOnDemand('',dlBtn));
+  if(botBtn)botBtn.addEventListener('click',()=>exportDocOnDemand('bot',botBtn));
+})();
+
+
 

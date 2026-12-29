@@ -154,12 +154,45 @@ async function pruneOldAdminTraces(env) {
   }
 }
 
+const ADMIN_TRACES_ENABLED_KEY = "admin_traces_enabled";
+let _traceLogCache = { val: null, ts: 0 };
+
+export async function isAdminTraceLoggingEnabled(env) {
+  if (!env || !env.DB) return true;
+  const now = Date.now();
+  if (_traceLogCache.val !== null && now - _traceLogCache.ts < 8000) {
+    return _traceLogCache.val;
+  }
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(ADMIN_TRACES_ENABLED_KEY).first();
+    const enabled = !row || String(row.value).trim() !== "0";
+    _traceLogCache = { val: enabled, ts: now };
+    return enabled;
+  } catch {
+    return true;
+  }
+}
+
+export async function setAdminTraceLoggingEnabled(env, enabled) {
+  const val = enabled ? "1" : "0";
+  await env.DB.prepare(
+    `INSERT INTO app_config (key, value, updated_at)
+     VALUES (?, ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(key)
+     DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`
+  ).bind(ADMIN_TRACES_ENABLED_KEY, val).run();
+  _traceLogCache = { val: !!enabled, ts: Date.now() };
+  return !!enabled;
+}
+
 export async function flushAdminTrace(env, tracePayload) {
   // Повторная жёсткая серверная защита перед записью в D1
   if (!env || !env.DB || !tracePayload || !tracePayload.verifiedAdmin) return false;
   const adminId = String(env.ADMIN_ID || "").trim();
   const uid = String(tracePayload.adminUserId || "").trim();
   if (!adminId || !uid || adminId !== uid) return false;
+
+  if (!(await isAdminTraceLoggingEnabled(env))) return false;
 
   const traceId = normalizeTraceId(tracePayload.traceId);
   if (!traceId) return false;

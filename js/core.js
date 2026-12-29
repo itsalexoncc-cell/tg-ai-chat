@@ -362,6 +362,7 @@ const DEFAULT_SYSTEM='';   // по умолчанию базового пром�
 let remoteSystem=null,isAdmin=false,unreadFeedback=0;   // базовый промпт с сервера, признак администратора и число новых отзывов
 let adminProviders=[],adminSecrets={};   // провайдеры с настроенными секретами Worker для админа (только ID, без ключей)
 let adminNotify={req:true,rev:true};
+let adminTracesEnabled=true;
 let serverVoice={enabled:false,stt:false,tts:false,byok_free_stt:false,byok_free_tts:false,stt_label:'',tts_label:'',stt_credits:0,tts_per_100_credits:0};
 let voiceMode=false;
 const VOICE_SYSTEM_ADDON='Ты сейчас в живом голосовом звонке. Отвечай ОЧЕНЬ кратко: максимум 1–3 коротких разговорных предложения (до 45 слов), сразу по сути, без длинных вступлений, без списков, таблиц, markdown и звёздочек — текст сразу озвучивается вслух. Если вопрос объёмный, дай краткую суть и спроси, рассказать ли подробнее.';
@@ -449,6 +450,7 @@ function loadConfig(){
       }
       if(typeof j.unread_feedback==='number')unreadFeedback=Math.max(0,j.unread_feedback);
       if(j.admin_notify&&typeof j.admin_notify==='object')adminNotify={req:j.admin_notify.req!==false,rev:j.admin_notify.rev!==false};
+      if(typeof j.admin_traces_enabled==='boolean')adminTracesEnabled=j.admin_traces_enabled;
       if(j.voice&&typeof j.voice==='object')serverVoice=Object.assign({},serverVoice,j.voice);
       if(j.tier_pricing&&typeof applyTierPricing==='function')applyTierPricing(j.tier_pricing);
       if('seasonal_theme' in j&&typeof applySeasonalTheme==='function')applySeasonalTheme(j.seasonal_theme||null,true);
@@ -964,7 +966,7 @@ async function syncManaged(){
   else if(c.meta){c.meta=null;c.limit=0;delete c.models;delete c.enabled;delete c.bal}
 }
 function genAdminTraceId(){
-  if(!isAdmin)return '';
+  if(!isAdmin||!adminTracesEnabled)return '';
   const ts=Date.now().toString(36);
   let rnd='';
   try{
@@ -974,7 +976,7 @@ function genAdminTraceId(){
   return 'tr_'+ts+'_'+rnd;
 }
 function sendAdminTraceEvents(traceId,summary,events){
-  if(!isAdmin||!traceId||!tg||!tg.initData)return;
+  if(!isAdmin||!adminTracesEnabled||!traceId||!tg||!tg.initData)return;
   fetch(CLOUD_API+'/admin/traces/events',{
     method:'POST',
     headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData,'X-Trace-Id':traceId},

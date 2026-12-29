@@ -755,12 +755,145 @@
     return { bytes, blob, mime: meta.mime, name, format: fmt, doc, readableText };
   }
 
+  function docToEditFields(docObj) {
+    const doc = normDocObject(docObj, "", "docx");
+    const bodyParts = [];
+    for (const sec of doc.sections) {
+      if (sec.heading) bodyParts.push(sec.heading);
+      for (const p of sec.paragraphs) bodyParts.push(p);
+      if (sec.bullets && sec.bullets.length) {
+        bodyParts.push(sec.bullets.map(b => (/^\d+[.)]\s+/.test(b) ? b : ("• " + b))).join("\n"));
+      }
+    }
+    if (doc.attachments && doc.attachments.length) {
+      bodyParts.push("Приложения:\n" + doc.attachments.map(a => (/^\d+[.)]\s+/.test(a) ? a : ("• " + a))).join("\n"));
+    }
+    return {
+      title: doc.title || "",
+      subtitle: doc.subtitle || "",
+      headerRight: (doc.header_right || []).join("\n"),
+      cityDate: [doc.city, doc.date].filter(Boolean).join(" — "),
+      bodyText: bodyParts.join("\n\n"),
+      sigRole: (doc.signature && doc.signature.role) || "",
+      sigName: (doc.signature && doc.signature.name) || "",
+      sigDate: (doc.signature && doc.signature.date) || ""
+    };
+  }
+
+  function applyEditsToDoc(origObj, fields) {
+    const base = normDocObject(origObj, "", "docx");
+    const f = fields && typeof fields === "object" ? fields : {};
+    const title = cleanDocLine(f.title || base.title || "ДОКУМЕНТ") || "ДОКУМЕНТ";
+    const subtitle = cleanDocLine(f.subtitle || "");
+    const headerRight = String(f.headerRight || "")
+      .split(/\r?\n/)
+      .map(l => cleanDocLine(l))
+      .filter(Boolean);
+
+    let city = "";
+    let date = "";
+    const cd = cleanDocLine(f.cityDate || "");
+    if (cd) {
+      const m = cd.split(/\s*[—–]\s*/);
+      if (m.length >= 2) {
+        city = m[0].trim();
+        date = m.slice(1).join(" — ").trim();
+      } else if (/^г\./i.test(cd)) {
+        city = cd;
+      } else {
+        date = cd;
+      }
+    }
+
+    const rawBlocks = String(f.bodyText || "").replace(/\r\n/g, "\n").split(/\n{2,}/).map(b => b.trim()).filter(Boolean);
+    const sections = [];
+    const attachments = [];
+    let curSec = { heading: "", paragraphs: [], bullets: [] };
+    const flushSec = () => {
+      if (curSec.heading || curSec.paragraphs.length || curSec.bullets.length) {
+        sections.push(curSec);
+        curSec = { heading: "", paragraphs: [], bullets: [] };
+      }
+    };
+
+    for (const blk of rawBlocks) {
+      const lines = blk.split("\n").map(l => l.trim()).filter(Boolean);
+      if (!lines.length) continue;
+
+      if (/^приложения:?$/i.test(lines[0])) {
+        for (let i = 1; i < lines.length; i++) {
+          const item = cleanDocLine(lines[i].replace(/^[•\-*]\s+/, ""));
+          if (item) attachments.push(item);
+        }
+        continue;
+      }
+
+      if (lines.length === 1) {
+        const line = cleanDocLine(lines[0]);
+        const isBullet = /^[•\-*]\s+/.test(lines[0]);
+        const isShortHeading = !isBullet && line.length <= 64 && (/:$/.test(line) || (line === line.toUpperCase() && /[А-ЯA-Z]/.test(line)));
+        if (isShortHeading) {
+          flushSec();
+          curSec.heading = line;
+        } else if (isBullet) {
+          curSec.bullets.push(cleanDocLine(lines[0].replace(/^[•\-*]\s+/, "")));
+        } else {
+          curSec.paragraphs.push(line);
+        }
+        continue;
+      }
+
+      const allList = lines.every(l => /^([•\-*]|\d+[.)])\s+/.test(l));
+      if (allList) {
+        for (const l of lines) {
+          curSec.bullets.push(cleanDocLine(l.replace(/^[•\-*]\s+/, "")));
+        }
+        continue;
+      }
+
+      // Если первая строка — короткий заголовок, а дальше абзацы/пункты
+      const firstClean = cleanDocLine(lines[0]);
+      if (firstClean.length <= 64 && (/:$/.test(firstClean) || (firstClean === firstClean.toUpperCase() && /[А-ЯA-Z]/.test(firstClean)))) {
+        flushSec();
+        curSec.heading = firstClean;
+        for (let i = 1; i < lines.length; i++) {
+          if (/^([•\-*]|\d+[.)])\s+/.test(lines[i])) curSec.bullets.push(cleanDocLine(lines[i].replace(/^[•\-*]\s+/, "")));
+          else curSec.paragraphs.push(cleanDocLine(lines[i]));
+        }
+      } else {
+        curSec.paragraphs.push(cleanDocLine(lines.join(" ")));
+      }
+    }
+    flushSec();
+
+    const sigRole = cleanDocLine(f.sigRole || "");
+    const sigName = cleanDocLine(f.sigName || "");
+    const sigDate = cleanDocLine(f.sigDate || "");
+    const signature = (sigRole || sigName || sigDate) ? { role: sigRole, name: sigName, date: sigDate } : null;
+
+    return normDocObject({
+      filename: base.filename || sanitizeFilename(title, "document"),
+      format: "docx",
+      title,
+      subtitle,
+      header_right: headerRight,
+      city,
+      date,
+      sections: sections.length ? sections : [{ heading: "", paragraphs: [""], bullets: [] }],
+      attachments,
+      signature,
+      summary: base.summary || ""
+    }, "", "docx");
+  }
+
   root.DocGen = {
     DOC_FORMATS,
     detectDocFormat,
     buildDocSystemPrompt,
     parseDocJson,
     buildReadableText,
+    docToEditFields,
+    applyEditsToDoc,
     buildTxtBytes,
     buildDocxBytes,
     buildPdfBytes,
@@ -768,3 +901,4 @@
     generateDocFile
   };
 })(typeof window !== "undefined" ? window : globalThis);
+

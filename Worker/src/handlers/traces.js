@@ -4,15 +4,18 @@ import { ensureSchema } from "../db/schema.js";
 import {
   flushAdminTrace,
   generateTraceId,
+  isAdminTraceLoggingEnabled,
   isVerifiedAdmin,
   normalizeTraceId,
   sanitizeTraceMeta,
-  scrubSecrets
+  scrubSecrets,
+  setAdminTraceLoggingEnabled
 } from "../services/adminTrace.js";
 
 /* ==========================================================================
    Админские эндпоинты истории маршрутизации AI-запросов:
    - GET    /admin/traces             — список трасс с поиском по trace_id и фильтрами + списки провайдеров/моделей
+   - PUT    /admin/traces/config      — включить / отключить запись логов администратора
    - GET    /admin/traces/:trace_id   — полная цепочка событий конкретного запроса
    - POST   /admin/traces/events      — дозапись клиентских/BYOK событий запроса администратора по trace_id
    - DELETE /admin/traces             — полная очистка истории трасс администратора
@@ -32,8 +35,21 @@ export async function handleTraces(request, env, url, ctx) {
     const p = url.pathname;
     const m = request.method;
 
+    /* ---------- PUT /admin/traces/config — включить или отключить запись логов ---------- */
+    if (p === "/admin/traces/config" && m === "PUT") {
+      const body = await readJson(request);
+      if (!body || typeof body !== "object") {
+        return response({ error: "Некорректный формат запроса" }, 400);
+      }
+      const enabled = await setAdminTraceLoggingEnabled(env, body.enabled !== false);
+      return response({ ok: true, logging_enabled: enabled });
+    }
+
     /* ---------- POST /admin/traces/events — дозапись реальных клиентских/BYOK этапов запроса самого админа ---------- */
     if (p === "/admin/traces/events" && m === "POST") {
+      if (!(await isAdminTraceLoggingEnabled(env))) {
+        return response({ ok: true, skipped: true, logging_enabled: false });
+      }
       const body = await readJson(request);
       if (!body || typeof body !== "object") {
         return response({ error: "Некорректный формат запроса" }, 400);
@@ -128,7 +144,7 @@ export async function handleTraces(request, env, url, ctx) {
         `(SELECT GROUP_CONCAT(DISTINCT e.operation) FROM admin_trace_events e WHERE e.trace_id = admin_traces.trace_id AND e.operation != '' AND e.operation NOT IN ('finalize', '/route/decide', '/search/web', '/byok/search', '/images/generate', 'preflight_guardrails', 'chat_message', 'voice_turn') AND e.operation NOT LIKE 'slot:%' AND e.operation NOT LIKE 'byok_slot:%' AND e.operation NOT LIKE 'tool:%') AS aux_ops ` +
         `FROM admin_traces WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT ?`;
 
-      const [listRes, provRes, modelRes, countsRes] = await Promise.all([
+      const [listRes, provRes, modelRes, countsRes, loggingEnabled] = await Promise.all([
         env.DB.prepare(sql).bind(...binds, limit).all(),
         env.DB.prepare(
           "SELECT DISTINCT final_provider AS p FROM admin_traces WHERE admin_user_id = ? AND final_provider != '' " +
@@ -149,11 +165,13 @@ export async function handleTraces(request, env, url, ctx) {
           "SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS err_cnt, " +
           "SUM(CASE WHEN has_fallback = 1 THEN 1 ELSE 0 END) AS fb_cnt " +
           "FROM admin_traces WHERE admin_user_id = ?"
-        ).bind(String(a.userId)).first()
+        ).bind(String(a.userId)).first(),
+        isAdminTraceLoggingEnabled(env)
       ]);
 
       return response({
         ok: true,
+        logging_enabled: loggingEnabled,
         items: listRes.results || [],
         facets: {
           providers: (provRes.results || []).map(r => r.p).filter(Boolean).sort(),

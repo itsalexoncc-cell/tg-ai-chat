@@ -1418,5 +1418,37 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   color:var(--muted);line-height:1;margin-right:-2px;
 }
 
+/* ---- Полноэкранный просмотр и редактор документа (#docViewer) ---- */
+#app #docViewer{
+  position:absolute;inset:0;z-index:42;
+  display:flex;flex-direction:column;overflow:hidden;
+  background:var(--bg);
+  transform:translateX(102%);
+  transition:transform .28s cubic-bezier(.2,.8,.2,1);
+  pointer-events:none;
+}
+#app #docViewer.open{transform:none;pointer-events:auto}
+#docViewer .sh{
+  position:relative;display:flex;align-items:center;gap:8px;
+  padding:max(12px,var(--sat)) 14px 10px;flex-shrink:0;z-index:2;
+}
+#docViewer .sh::before{
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(180deg,var(--bg) 65%,transparent);
+}
+#docViewer .sh > .ib,#docViewer .sh-acts > .ib{
+  width:38px;height:38px;border:0;border-radius:999px;flex:none;
+  background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);
+  display:grid;place-items:center;color:var(--text);
+}
+#docViewer .sh h2{
+  font-size:14.5px;font-weight:600;margin:0;flex:1 1 auto;min-width:0;
+  height:38px;line-height:38px;padding:0 12px;border-radius:999px;
+  background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+#docViewer .sh-acts{display:flex;align-items:center;gap:7px;flex:none}
+#docViewer .sh-save{height:38px;padding:0 13px;border-radius:999px;font-size:13px;font-weight:600}
+
 
 

@@ -9,6 +9,7 @@ import { logErr, readJson, response } from "../core/http.js";
 import { ensureSchema } from "../db/schema.js";
 import { touchUser } from "../db/users.js";
 import { getAdminNotify } from "../services/notifications.js";
+import { isAdminTraceLoggingEnabled } from "../services/adminTrace.js";
 import { getTierPricing } from "../services/billingConfig.js";
 import { getActiveSeasonalTheme } from "../services/themes.js";
 import { getVoicePublicStatus } from "./voice.js";
@@ -32,12 +33,14 @@ export async function handleConfig(request, env, url) {
       ]);
       const out = { system_prompt: row ? row.value : null, seasonal_theme: seasonalTheme, voice, tier_pricing: tierPricing, admin: a.isAdmin };
       if (a.isAdmin) {
-        const [fb, adminNotify] = await Promise.all([
+        const [fb, adminNotify, tracesEnabled] = await Promise.all([
           env.DB.prepare("SELECT COUNT(*) AS n FROM feedback WHERE status != 'read'").first(),
-          getAdminNotify(env)
+          getAdminNotify(env),
+          isAdminTraceLoggingEnabled(env)
         ]);
         out.unread_feedback = fb ? Number(fb.n) || 0 : 0;
         out.admin_notify = adminNotify;
+        out.admin_traces_enabled = tracesEnabled;
         out.admin_providers = getConfiguredAdminProviders(env);
         out.admin_secrets = getSecretStatusMap(env);
       }
