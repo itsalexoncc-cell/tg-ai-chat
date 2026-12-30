@@ -365,7 +365,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .top-tier{display:inline-flex;align-items:center;justify-content:center;height:38px;flex:none;pointer-events:none;line-height:1}
 .dr-wal{position:relative;overflow:visible;display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 12px 2px;padding:9px 12px;border-radius:20px;background:var(--flt-bg-hi);box-shadow:var(--flt-sh-sm);width:calc(100% - 24px);text-align:left;transition:transform .14s ease}
 .dr-wal:active{transform:scale(.98)}
-.dr-wal-sticker{position:absolute;top:-8px;right:10px;z-index:3;pointer-events:none;transform:rotate(4deg);transform-origin:center;line-height:1}
+.dr-wal-sticker{position:absolute;top:-8px;right:var(--tier-r,16px);z-index:3;pointer-events:none;transform:rotate(4deg);transform-origin:center;line-height:1}
 .dr-wal b{display:block;font-size:14.5px;font-weight:600}
 .dr-wal b.inf{font-size:22px;line-height:1;color:var(--acc)}
 .dr-wal small{display:block;font-size:12px;color:var(--muted)}

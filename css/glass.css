@@ -475,6 +475,50 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #toast{background:var(--flt-bg);color:var(--text);box-shadow:var(--flt-sh-lg);border-radius:999px;font-weight:500}
 :root[data-theme="light"] #toast{background:var(--flt-bg);color:var(--text)}
 #drawer,:root[data-theme="light"] #drawer{background:var(--flt-bg);box-shadow:var(--flt-sh-lg)}
+/* Вырез в верхней рамке кнопки кошелька в боковом меню под подписью тарифа */
+.dr-wal.has-tier{
+  box-shadow:0 1px 2px rgba(0,0,0,.36),0 4px 12px -6px rgba(0,0,0,.50);
+}
+:root[data-theme="light"] .dr-wal.has-tier{
+  box-shadow:0 1px 2px rgba(15,23,42,.04),0 2px 6px -2px rgba(15,23,42,.05);
+}
+:root[data-season] .dr-wal.has-tier{
+  box-shadow:0 8px 20px -8px rgba(0,0,0,.55),0 2px 6px -1px rgba(0,0,0,.28);
+}
+:root[data-season][data-theme="light"] .dr-wal.has-tier{
+  box-shadow:0 8px 20px -10px rgba(30,41,59,.28),0 2px 6px -2px rgba(30,41,59,.12);
+}
+.dr-wal.has-tier::after{
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  z-index:2;
+  box-shadow:var(--rim);
+  --_tl:calc(100% - var(--tier-r,16px) - var(--tier-w,34px) - var(--tier-pad,5px));
+  --_tr:calc(100% - var(--tier-r,16px) + var(--tier-pad,5px));
+  -webkit-mask-image:
+    linear-gradient(to right,#000 0,#000 var(--_tl),transparent var(--_tl),transparent var(--_tr),#000 var(--_tr),#000 100%),
+    linear-gradient(#000,#000);
+  -webkit-mask-position:0 0,0 8px;
+  -webkit-mask-size:100% 8px,100% calc(100% - 8px);
+  -webkit-mask-repeat:no-repeat,no-repeat;
+  mask-image:
+    linear-gradient(to right,#000 0,#000 var(--_tl),transparent var(--_tl),transparent var(--_tr),#000 var(--_tr),#000 100%),
+    linear-gradient(#000,#000);
+  mask-position:0 0,0 8px;
+  mask-size:100% 8px,100% calc(100% - 8px);
+  mask-repeat:no-repeat,no-repeat;
+}
+@media (hover:hover){
+  :root:not([data-season])[data-theme="light"] .dr-wal.has-tier:hover{
+    box-shadow:0 2px 8px -2px rgba(15,23,42,.08);
+  }
+  :root:not([data-season])[data-theme="light"] .dr-wal.has-tier:hover::after{
+    box-shadow:inset 0 0 0 1px #cbd5e1;
+  }
+}
 .web-hint.on,.web-hint.avail{box-shadow:var(--flt-sh-sm)}
 
 .manbtn.wal-btn .wal-ic-o,:root[data-theme="light"] .manbtn.wal-btn .wal-ic-o{color:currentColor}

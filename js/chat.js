@@ -3560,6 +3560,22 @@ function syncDrawerWal(){
   if(tierEl&&typeof tierBadgeHtml==='function'){
     tierEl.innerHTML=isInf?'':tierBadgeHtml(activeTier,'sz-sm');
     tierEl.hidden=isInf;
+    b.classList.toggle('has-tier',!isInf);
+    if(!isInf){
+      const pad=activeTier==='ultra'?7:5;
+      const setCut=()=>{
+        const w=Math.ceil(tierEl.offsetWidth||0);
+        if(w>0){
+          b.style.setProperty('--tier-w',w+'px');
+          b.style.setProperty('--tier-pad',pad+'px');
+        }
+      };
+      setCut();
+      requestAnimationFrame(setCut);
+    }else{
+      b.style.removeProperty('--tier-w');
+      b.style.removeProperty('--tier-pad');
+    }
   }
   const topEl=b.querySelector('.dr-topup');
   if(topEl)topEl.innerHTML=ic('wallet',16);
