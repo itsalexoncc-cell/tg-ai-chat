@@ -198,6 +198,7 @@
 .gb select{width:100%;background:#181818;border:1px solid #363636;border-radius:12px;padding:11px 12px;font-size:16px;color:var(--text)}
 :root[data-theme="light"] .gb select{background:#f2f2f5;border-color:var(--border)}
 .qcode{font-size:22px;font-weight:700;letter-spacing:.06em;text-align:center;margin:12px 0 6px}
+.qlink{margin:12px 0 8px;padding:10px 12px;border-radius:14px;background:var(--deb-bg,rgba(127,127,127,.12));box-shadow:var(--deb-sh,none);font:12.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;text-align:center;word-break:break-all;color:var(--text);-webkit-user-select:text;user-select:text}
 .cn-code{margin-top:4px}
 .cn-code input{margin-bottom:10px}
 #dlg{transition:padding-bottom .18s ease-out}

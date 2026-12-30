@@ -6,7 +6,7 @@ import { notifyAdminFeedback } from "../services/notifications.js";
 import { tgCall } from "../services/telegram.js";
 import { handlePreCheckoutQuery, handleSuccessfulPayment } from "./payments.js";
 
-/* Webhook бота: /start (приветственный бонус 200 000 VC + кнопка «Получить»),
+/* Webhook бота: /start (приветственный бонус 200 000 токенов + кнопка «Получить»),
    callback_query (заявка на бонус админу), my_chat_member (отслеживание блокировок).
    Включается, если задан секрет WEBHOOK_SECRET. */
 async function sendStartMessage(env, chatId, user) {
@@ -18,7 +18,7 @@ async function sendStartMessage(env, chatId, user) {
 
   if (hasAccess) {
     const lines = ["👋 <b>Добро пожаловать в VEYRA AI!</b>"];
-    if (bal) lines.push("", "Ваш баланс: <b>" + Number(bal.balance || 0).toLocaleString("ru-RU") + " VC</b>");
+    if (bal) lines.push("", "Ваш баланс: <b>" + Number(bal.balance || 0).toLocaleString("ru-RU") + " токенов</b>");
     lines.push("", "Нажмите кнопку ниже, чтобы открыть приложение.");
     await tgCall(env, "sendMessage", {
       chat_id: chatId,
@@ -36,7 +36,7 @@ async function sendStartMessage(env, chatId, user) {
   if (pendingReq) {
     await tgCall(env, "sendMessage", {
       chat_id: chatId,
-      text: "🎁 <b>Заявка на приветственный бонус 200 000 VC уже отправлена!</b>\n\nКак только доступ будет готов, бот пришлёт его сюда в чат.",
+      text: "🎁 <b>Заявка на приветственный бонус 200 000 токенов уже отправлена!</b>\n\nКак только доступ будет готов, бот пришлёт его сюда в чат.",
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: appUrl } }]] }
     });
@@ -45,7 +45,7 @@ async function sendStartMessage(env, chatId, user) {
 
   await tgCall(env, "sendMessage", {
     chat_id: chatId,
-    text: "✨ <b>Добро пожаловать в VEYRA AI!</b>\n\nПолучи приветственный бонус — <b>200 000 VC</b>.\n\nНажми кнопку <b>«Получить»</b> ниже, чтобы отправить заявку и получить персональный доступ.",
+    text: "✨ <b>Добро пожаловать в VEYRA AI!</b>\n\nПолучи приветственный бонус — <b>200 000 токенов</b>.\n\nНажми кнопку <b>«Получить»</b> ниже, чтобы отправить заявку и получить персональный доступ.",
     parse_mode: "HTML",
     reply_markup: {
       inline_keyboard: [
@@ -108,14 +108,14 @@ async function handleWelcomeBonusClaim(env, cq) {
 
   await tgCall(env, "answerCallbackQuery", {
     callback_query_id: cq.id,
-    text: "Заявка на 200 000 VC отправлена!"
+    text: "Заявка на 200 000 токенов отправлена!"
   });
 
   if (cq.message && cq.message.chat && cq.message.message_id) {
     await tgCall(env, "editMessageText", {
       chat_id: cq.message.chat.id,
       message_id: cq.message.message_id,
-      text: "✅ <b>Заявка на приветственный бонус 200 000 VC отправлена!</b>\n\nОжидайте — скоро бот пришлёт вам персональный доступ прямо в этот чат.",
+      text: "✅ <b>Заявка на приветственный бонус 200 000 токенов отправлена!</b>\n\nОжидайте — скоро бот пришлёт вам персональный доступ прямо в этот чат.",
       parse_mode: "HTML",
       reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: appUrl } }]] }
     });
@@ -165,7 +165,19 @@ export async function handleWebhook(request, env) {
     if (mc && mc.chat && mc.chat.type === "private" && mc.new_chat_member) {
       const st = mc.new_chat_member.status;
       if (st === "kicked") {
-        await env.DB.prepare("UPDATE users SET blocked = 1 WHERE telegram_user_id = ?").bind(String(mc.chat.id)).run();
+        const u = mc.from || {};
+        const fn = [u.first_name, u.last_name].filter(Boolean).join(" ").slice(0, 120) || null;
+        const un = u.username ? String(u.username).slice(0, 64) : null;
+        const lc = u.language_code ? String(u.language_code).slice(0, 16) : null;
+        await env.DB.prepare(`
+          INSERT INTO users (telegram_user_id, first_name, username, language_code, blocked, created_at, last_seen)
+          VALUES (?, ?, ?, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+          ON CONFLICT(telegram_user_id) DO UPDATE SET
+            blocked = 1,
+            first_name = COALESCE(NULLIF(excluded.first_name, ''), users.first_name),
+            username = COALESCE(NULLIF(excluded.username, ''), users.username),
+            language_code = COALESCE(NULLIF(excluded.language_code, ''), users.language_code)
+        `).bind(String(mc.chat.id), fn, un, lc).run();
       } else if (st === "member") {
         await touchUser(env, mc.from);
       }

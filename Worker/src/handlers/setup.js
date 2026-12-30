@@ -177,7 +177,11 @@ export async function handleSetup(request, env, url, ctx) {
 
     if (p === "/admin/setup-codes" && m === "GET") {
       const { results } = await env.DB.prepare(
-        "SELECT code, provider, note, max_uses, uses, revoked, created_at, expires_at, target_user_id, request_id, initial_credits FROM setup_codes ORDER BY created_at DESC LIMIT 30"
+        "SELECT c.code, c.provider, c.note, c.max_uses, c.uses, c.revoked, c.created_at, c.expires_at, c.target_user_id, c.request_id, c.initial_credits, " +
+        "u.first_name AS target_first_name, u.username AS target_username " +
+        "FROM setup_codes c " +
+        "LEFT JOIN users u ON u.telegram_user_id = c.target_user_id " +
+        "ORDER BY c.created_at DESC LIMIT 30"
       ).all();
       return response({ items: results });
     }
@@ -218,42 +222,28 @@ export async function handleSetup(request, env, url, ctx) {
       const row = await env.DB.prepare(
         "SELECT code, provider, revoked, uses, max_uses, expires_at FROM setup_codes WHERE code = ?"
       ).bind(code).first();
-      if (!row) return response({ error: "Код не найден" }, 404);
+      if (!row) return response({ error: "Ссылка не найдена" }, 404);
       if (row.revoked || row.uses >= row.max_uses || row.expires_at <= Date.now()) {
-        return response({ error: "Этот код уже недействителен, использован или отозван" }, 400);
+        return response({ error: "Эта ссылка уже недействительна, использована или отозвана" }, 400);
       }
-      const mode = body.mode === "button" || body.mode === "code" ? body.mode : "both";
       const comment = typeof body.message === "string" ? body.message.trim().slice(0, 500) : "";
       const webAppUrl = getAppUrl(env) + "?startapp=" + encodeURIComponent(code);
-      const lines = [];
-      if (mode === "button") {
-        lines.push("🔑 <b>Доступ к VEYRA AI готов!</b>");
-        if (comment) lines.push("", escHtml(comment));
-        lines.push("", "Нажмите кнопку «Вставить API» ниже, для автоматического применения настройки.");
-      } else if (mode === "code") {
-        lines.push("🔑 <b>Ваш код быстрой настройки готов!</b>", "", "Код: <code>" + escHtml(code) + "</code>");
-        if (comment) lines.push("", escHtml(comment));
-        lines.push("", "Скопируйте код и вставьте его в приложении в разделе «Быстрая настройка».");
-      } else {
-        lines.push("🔑 <b>Доступ к VEYRA AI готов!</b>", "", "Код: <code>" + escHtml(code) + "</code>");
-        if (comment) lines.push("", escHtml(comment));
-        lines.push("", "Нажмите кнопку «Вставить API» ниже, для автоматического применения настройки, или скопируйте код вручную.");
-      }
+      const lines = ["🔑 <b>Доступ к VEYRA AI готов!</b>"];
+      if (comment) lines.push("", escHtml(comment));
+      lines.push("", "Нажмите кнопку «Вставить API» ниже, для автоматического применения настройки.");
       const payload = {
         chat_id: targetId,
         text: lines.join("\n"),
-        parse_mode: "HTML"
-      };
-      if (mode !== "code") {
-        payload.reply_markup = {
+        parse_mode: "HTML",
+        reply_markup: {
           inline_keyboard: [[{ text: "Вставить API", web_app: { url: webAppUrl } }]]
-        };
-      }
+        }
+      };
       const r = R(await tgCall(env, "sendMessage", payload));
       if (!r.ok) {
         if (r.code === 403 || (r.code === 400 && /chat not found|user is deactivated|PEER_ID_INVALID/i.test(r.desc))) {
           return response({
-            error: "Бот не может написать этому пользователю: он не запускал бота (/start) или заблокировал его. Скопируйте и отправьте код вручную."
+            error: "Бот не может написать этому пользователю: он не запускал бота (/start) или заблокировал его. Скопируйте и отправьте ссылку вручную."
           }, 400);
         }
         return response({ error: "Telegram: " + (r.desc || "не удалось отправить сообщение") }, 400);

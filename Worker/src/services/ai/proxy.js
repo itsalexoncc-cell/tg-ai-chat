@@ -250,8 +250,8 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     billing = await reserveCredits(env, userId, d, want, strict ? estIn : 0, isAdmin);
     if (billing.enabled && billing.insufficient) {
       const msg = billing.freeMode
-        ? "Исчерпан лимит тарифа Free (5 000 кредитов в день / 15 000 в неделю). Пополните баланс или дождитесь обновления лимита."
-        : "Недостаточно VC на балансе. Пополните баланс или примените промокод.";
+        ? "Исчерпан дневной или недельный лимит тарифа Free. Пополните баланс или дождитесь обновления лимита."
+        : "Недостаточно токенов на балансе. Пополните баланс, чтобы продолжить.";
       return response({
         error: msg,
         code: "no_credits",
@@ -345,7 +345,7 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     if (!isAdmin && !FREE_TTS_MODELS.has(ttsModel)) {
       const check = await reserveCredits(env, userId, d, 0, 1, false);
       if (check.enabled && check.insufficient) {
-        return response({ error: "Недостаточно VC на балансе.", code: "no_credits", balance: check.balance }, 402);
+        return response({ error: "Недостаточно токенов на балансе.", code: "no_credits", balance: check.balance }, 402);
       }
       if (check.hold > 0) await releaseHold(env, userId, check.hold);
     }
@@ -387,7 +387,7 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     if (!isAdmin && !FREE_STT_MODELS.has(sttModel)) {
       const check = await reserveCredits(env, userId, d, 0, 1, false);
       if (check.enabled && check.insufficient) {
-        return response({ error: "Недостаточно VC на балансе.", code: "no_credits", balance: check.balance }, 402);
+        return response({ error: "Недостаточно токенов на балансе.", code: "no_credits", balance: check.balance }, 402);
       }
       if (check.hold > 0) await releaseHold(env, userId, check.hold);
     }

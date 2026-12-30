@@ -1016,7 +1016,10 @@ function setManagedMeta(d){
     clearWebCaps('managed');
   }
   c.limit=initCr;
-  if(d.credits&&typeof d.credits==='object')c.credits=d.credits;
+  if(d.credits&&typeof d.credits==='object'){
+    c.credits=d.credits;
+    if(typeof WAL==='object'&&WAL&&WAL.data)Object.assign(WAL.data,d.credits);
+  }
   if(cur&&cur.model&&cur.model.indexOf('managed|')===0){
     const av=avail();
     if(!av.includes(cur.model)){cur.model=av[0]||'';S.lastModel=cur.model;renderTop()}
@@ -1026,7 +1029,10 @@ async function syncManaged(){
   const d=await cloudJson('GET','/managed');
   managedSyncTs=Date.now();
   const c=S.providers.managed;
-  if(d.credits&&typeof d.credits==='object')c.credits=d.credits;
+  if(d.credits&&typeof d.credits==='object'){
+    c.credits=d.credits;
+    if(typeof WAL==='object'&&WAL&&WAL.data)Object.assign(WAL.data,d.credits);
+  }
   if(d.active)setManagedMeta(d);
   else if(c.meta){c.meta=null;c.limit=0;delete c.models;delete c.enabled;delete c.bal}
 }
@@ -1609,11 +1615,11 @@ function copyFor(kind,ctx,e){
     case 'nomanaged':
       return {icon:'lock',title:'Системное подключение отключено',
         text:'Код быстрой настройки, по которому подключён ассистент, больше не действует: администратор мог его отозвать или удалить.',
-        tips:['Подключите свой API-ключ в настройках или примените новый промокод.'],acts:['settings','close']};
+        tips:['Подключите свой API-ключ в настройках или запросите новый доступ.'],acts:['settings','close']};
     case 'nocredits':
-      return {icon:'warn',title:'Закончились VC (VEYRA Coin)',
-        text:'На вашем балансе не осталось VC (VEYRA Coin). Пополните баланс или примените новый промокод, чтобы продолжить общение.',
-        tips:['Нажмите «Пополнить баланс», чтобы выбрать пакет VC и сразу продолжить работу.','Либо переключитесь на свой API-ключ.'],acts:['topup','model','close']};
+      return {icon:'warn',title:'Закончились токены',
+        text:'На вашем балансе не осталось токенов. Пополните баланс, чтобы продолжить общение.',
+        tips:['Нажмите «Пополнить баланс», чтобы выбрать пакет токенов и сразу продолжить работу.','Либо переключитесь на свой API-ключ.'],acts:['topup','model','close']};
     case 'cloudserver':
       return {icon:'warn',title:'Сервер приложения временно недоступен',text:'Это сбой на стороне приложения, не ваш. Повторите попытку чуть позже.',acts:['retry','close']};
     case 'msg': {

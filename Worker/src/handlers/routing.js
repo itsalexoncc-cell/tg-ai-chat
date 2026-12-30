@@ -324,7 +324,7 @@ export async function handleRouting(request, env, url, ctx) {
       const cost = Math.max(1, Math.round((Number(searchCfg.base_credits) || 400) * (Number(searchCfg.multiplier) || 1)));
       if (!a.isAdmin && !credits.unlimited && (credits.free_active || credits.available < cost)) {
         return response({
-          error: "Недостаточно VC для веб-поиска (требуется " + cost + " кр.).",
+          error: "Недостаточно токенов для веб-поиска (требуется " + cost + " ток.).",
           code: "no_credits",
           balance: credits.balance
         }, 402);
@@ -431,7 +431,7 @@ export async function handleRouting(request, env, url, ctx) {
         results: (res.ok && Array.isArray(res.results)) ? res.results.length : 1
       }, a.isAdmin);
       if (!billed.ok) {
-        return response({ error: "Недостаточно VC на балансе.", code: "no_credits", balance: billed.balance }, 402);
+        return response({ error: "Недостаточно токенов на балансе.", code: "no_credits", balance: billed.balance }, 402);
       }
 
       // Для погоды приоритетно используем актуальные метеоданные Open-Meteo в реальном времени (исключает летние кэши поисковиков)
@@ -897,7 +897,7 @@ export async function handleRouting(request, env, url, ctx) {
       const imgCost = Math.max(1, Math.round((Number(imgBill.base_credits) || 2500) * (Number(imgBill.multiplier) || 1)));
       if (!a.isAdmin && !credits.unlimited && (credits.free_active || credits.available < imgCost)) {
         return response({
-          error: "Недостаточно VC для генерации изображения (требуется " + imgCost + " кр.).",
+          error: "Недостаточно токенов для генерации изображения (требуется " + imgCost + " ток.).",
           code: "no_credits",
           balance: credits.balance
         }, 402);
@@ -1230,7 +1230,7 @@ export async function handleRouting(request, env, url, ctx) {
         model: usedModel
       }, a.isAdmin);
       if (!billed.ok) {
-        return response({ error: "Недостаточно VC на балансе.", code: "no_credits", balance: billed.balance }, 402);
+        return response({ error: "Недостаточно токенов на балансе.", code: "no_credits", balance: billed.balance }, 402);
       }
 
       if (trace) {

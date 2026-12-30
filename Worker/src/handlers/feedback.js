@@ -1,7 +1,8 @@
 import {
   FEEDBACK_COOLDOWN_MS,
   FEEDBACK_MAX_LEN,
-  FEEDBACK_TYPES
+  FEEDBACK_TYPES,
+  WELCOME_BONUS_TEXT
 } from "../config/constants.js";
 import { authUser } from "../core/auth.js";
 import { logErr, response } from "../core/http.js";
@@ -24,11 +25,12 @@ export async function handleFeedback(request, env, url) {
       try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
 
       const type = FEEDBACK_TYPES.has(body.type) ? body.type : "review";
+      const isWelcomeBonus = type === "code" && body.welcome_bonus === true;
       let text = typeof body.text === "string" ? body.text.trim() : "";
       const anonymous = type === "code" ? 0 : (body.anonymous ? 1 : 0);
 
       if (type === "code") {
-        if (!text) text = "Заявка на получение кода быстрой настройки";
+        if (!text) text = isWelcomeBonus ? WELCOME_BONUS_TEXT : "Заявка на получение доступа";
         try { await touchUser(env, a.user); } catch {}
       } else if (text.length < 3) {
         return response({ error: "Сообщение слишком короткое" }, 400);
@@ -38,13 +40,22 @@ export async function handleFeedback(request, env, url) {
       }
 
       const now = Date.now();
-      const last = await env.DB.prepare(
-        "SELECT created_at FROM feedback WHERE user_id = ? ORDER BY created_at DESC LIMIT 1"
-      ).bind(a.userId).first();
+      if (isWelcomeBonus) {
+        const existing = await env.DB.prepare(
+          "SELECT id, created_at, status FROM feedback WHERE user_id = ? AND type = 'code' ORDER BY created_at DESC LIMIT 1"
+        ).bind(a.userId).first();
+        if (existing && (existing.status !== "read" || now - Number(existing.created_at) < 24 * 3600 * 1000)) {
+          return response({ ok: true, already_sent: true, id: existing.id });
+        }
+      } else {
+        const last = await env.DB.prepare(
+          "SELECT created_at FROM feedback WHERE user_id = ? ORDER BY created_at DESC LIMIT 1"
+        ).bind(a.userId).first();
 
-      if (last && now - Number(last.created_at) < FEEDBACK_COOLDOWN_MS) {
-        const wait = Math.ceil((FEEDBACK_COOLDOWN_MS - (now - Number(last.created_at))) / 1000);
-        return response({ error: "Подождите " + wait + " сек. перед следующей отправкой" }, 429);
+        if (last && now - Number(last.created_at) < FEEDBACK_COOLDOWN_MS) {
+          const wait = Math.ceil((FEEDBACK_COOLDOWN_MS - (now - Number(last.created_at))) / 1000);
+          return response({ error: "Подождите " + wait + " сек. перед следующей отправкой" }, 429);
+        }
       }
 
       const id = crypto.randomUUID();
@@ -74,7 +85,13 @@ export async function handleFeedback(request, env, url) {
 
     if (p === "/admin/feedback" && m === "GET") {
       const { results } = await env.DB.prepare(
-        "SELECT id, user_id, first_name, username, type, text, anonymous, status, created_at FROM feedback ORDER BY created_at DESC LIMIT 100"
+        "SELECT f.id, f.user_id, " +
+        "COALESCE(NULLIF(f.first_name, ''), NULLIF(u.first_name, '')) AS first_name, " +
+        "COALESCE(NULLIF(f.username, ''), NULLIF(u.username, '')) AS username, " +
+        "f.type, f.text, f.anonymous, f.status, f.created_at " +
+        "FROM feedback f " +
+        "LEFT JOIN users u ON u.telegram_user_id = f.user_id " +
+        "ORDER BY f.created_at DESC LIMIT 100"
       ).all();
       const items = results.map(r => ({
         id: r.id,

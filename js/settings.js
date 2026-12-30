@@ -66,7 +66,7 @@ async function submitCodeRequest(comment){
   const left=Math.ceil((30000-(Date.now()-fbLastSent))/1000);
   if(fbLastSent&&left>0){toast('Подождите '+left+' сек. перед следующей отправкой');return false}
   try{
-    await cloudJson('POST','/feedback',{type:'code',text:comment||'Заявка на получение кода быстрой настройки',anonymous:false});
+    await cloudJson('POST','/feedback',{type:'code',text:comment||'Заявка на получение доступа',anonymous:false});
     fbLastSent=Date.now();
     if(isAdmin){unreadFeedback++;syncFbBadges()}
     hap('medium');
@@ -80,6 +80,21 @@ async function submitCodeRequest(comment){
     return false;
   }
 }
+async function submitWelcomeBonusRequest(){
+  try{
+    const r=await cloudJson('POST','/feedback',{type:'code',text:'Заявка на приветственный бонус 200 000 токенов',welcome_bonus:true,anonymous:false});
+    if(isAdmin&&!(r&&r.already_sent)){unreadFeedback++;syncFbBadges()}
+    hap('medium');
+    return {ok:true,already_sent:!!(r&&r.already_sent)};
+  }catch(err){
+    if(err&&err.status===404){
+      infoBox('Заявки пока не подключены','Сервер приложения ещё не обновлён для приёма заявок. Попробуйте чуть позже.');
+    }else{
+      showError(err,{where:'cloud',title:'Не удалось отправить заявку',noNav:true});
+    }
+    return {ok:false};
+  }
+}
 function openCodeRequest(){
   if(connOpen){openConn('request');return}
   const d=$('#dlg');
@@ -87,8 +102,8 @@ function openCodeRequest(){
   d.classList.remove('context');
   d.innerHTML=
     '<div class="dcard fb" role="dialog" aria-modal="true">'+
-      '<div class="fb-h"><h4>Заявка на получение кода</h4><button class="ib" data-cr="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
-      '<p class="hint" style="margin:10px 2px 12px">Заявка придёт администратору с вашим профилем Telegram. Когда код будет готов, бот пришлёт его вам прямо в чат.</p>'+
+      '<div class="fb-h"><h4>Заявка на получение доступа</h4><button class="ib" data-cr="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
+      '<p class="hint" style="margin:10px 2px 12px">Заявка придёт администратору с вашим профилем Telegram. Когда доступ будет готов, бот пришлёт кнопку подключения прямо в чат.</p>'+
       '<textarea class="fb-ta" id="crText" maxlength="500" placeholder="Комментарий (необязательно): например, как вас зовут или какие модели нужны…"></textarea>'+
       '<div class="fb-meta"><span>Поле можно оставить пустым</span><span id="crCnt">0 / 500</span></div>'+
       '<button class="btn pri cn-b" id="crSendBtn" data-cr="send">Отправить заявку</button>'+
@@ -107,7 +122,7 @@ function openCodeRequest(){
       const ok=await submitCodeRequest(ta.value.trim());
       if(ok){
         close();
-        await notice({icon:'ok',title:'Заявка отправлена',text:'Администратор получил вашу заявку на код настройки. Когда код будет готов, бот пришлёт его вам прямо в чат Telegram.'});
+        await notice({icon:'ok',title:'Заявка отправлена',text:'Администратор получил вашу заявку. Когда доступ будет готов, бот пришлёт кнопку подключения прямо в чат Telegram.'});
       }else{
         b.disabled=false;b.textContent='Отправить заявку';
       }
@@ -1205,42 +1220,55 @@ function renderWallet(){
   const isInf=!!cr.unlimited||activeTier==='infinity';
   const bal=Math.max(0,Number(cr.balance)||0),gr=Math.max(bal,Number(cr.total_granted)||0);
   const freeActive=!isInf&&(!!cr.free_active||activeTier==='free'||bal<=0);
-  const freeDayLim=Number(cr.free_daily_limit)||FREE_DAILY_LIMIT;
-  const freeWeekLim=Number(cr.free_weekly_limit)||FREE_WEEKLY_LIMIT;
+  const freeDayLim=Math.max(1,Number(cr.free_daily_limit)||FREE_DAILY_LIMIT);
+  const freeWeekLim=Math.max(1,Number(cr.free_weekly_limit)||FREE_WEEKLY_LIMIT);
   const freeDayRem=cr.free_daily_remaining!=null?Math.max(0,Number(cr.free_daily_remaining)||0):freeDayLim;
   const freeWeekRem=cr.free_weekly_remaining!=null?Math.max(0,Number(cr.free_weekly_remaining)||0):freeWeekLim;
+  const dPct=Math.round(Math.min(100,Math.max(0,freeDayRem/freeDayLim*100)));
+  const wPct=Math.round(Math.min(100,Math.max(0,freeWeekRem/freeWeekLim*100)));
+  const barTone=p=>(p<=0||p<15)?'low':(p<35?'mid':'');
   const freeExhausted=freeActive&&(freeDayRem<=0||freeWeekRem<=0);
   const pc=isInf?100:(gr>0?Math.min(100,bal/gr*100):0);
 
-  const freeBoxHtml=freeActive
-    ?'<div class="wal-free-box">'+
-        '<div class="wal-free-row"><span>Лимит Free на сегодня</span><b>'+fmtCr(freeDayRem)+' / '+fmtCr(freeDayLim)+'</b></div>'+
-        '<div class="wal-free-row"><span>Лимит Free на неделю</span><b>'+fmtCr(freeWeekRem)+' / '+fmtCr(freeWeekLim)+'</b></div>'+
-      '</div>'+
-      (freeExhausted?'<div class="wal-zero">Лимит тарифа Free исчерпан — пополните баланс или дождитесь обновления лимита.</div>':'')
+  const heroHtml=freeActive
+    ?'<div class="uc wal-hero wal-hero-free">'+
+       '<div class="wal-hero-tier">'+tierBadgeHtml('free','sz-hero')+'</div>'+
+       '<div class="wal-lbl">Бесплатный тариф</div>'+
+       '<div class="wal-free-bars">'+
+         '<div class="wal-free-bar-item">'+
+           '<div class="wal-free-bar-hd"><span class="wal-free-k" aria-label="Дневной лимит">D</span><b class="wal-free-pct">'+dPct+'%</b></div>'+
+           '<div class="bar"><i class="'+barTone(dPct)+'" style="width:'+dPct+'%"></i></div>'+
+         '</div>'+
+         '<div class="wal-free-bar-item">'+
+           '<div class="wal-free-bar-hd"><span class="wal-free-k" aria-label="Недельный лимит">W</span><b class="wal-free-pct">'+wPct+'%</b></div>'+
+           '<div class="bar"><i class="'+barTone(wPct)+'" style="width:'+wPct+'%"></i></div>'+
+         '</div>'+
+       '</div>'+
+       (freeExhausted?'<div class="wal-zero">Лимит тарифа Free исчерпан — пополните баланс или дождитесь обновления лимита.</div>':'')+
+     '</div>'
+    :'<div class="uc wal-hero">'+
+       (!isInf?'<div class="wal-hero-tier">'+tierBadgeHtml(activeTier,'sz-hero')+'</div>':'')+
+       '<div class="wal-lbl">Текущий баланс</div>'+
+       '<div class="wal-num'+(isInf?' inf':'')+'">'+(isInf?'∞':fmtCr(bal))+'<span class="wal-vc">tok.</span></div>'+
+       '<div class="wal-unit">'+(isInf?'Токены · Бесконечность':'Токены')+'</div>'+
+       '<div class="wal-sub"><span>'+(isInf?'Лимит: без ограничений':'Начислено: '+fmtCr(cr.total_granted))+'</span><span>Потрачено: '+fmtCr(cr.total_spent)+'</span></div>'+
+       (isInf||gr>0?'<div class="bar" style="margin-top:12px"><i class="'+(!isInf&&(pc<15||bal<=0)?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>':'')+
+     '</div>';
+
+  const quickHtml=(isAvail('managed')||!isAdmin)
+    ?'<h3>Системное подключение</h3><div class="gb">'+
+       (isAvail('managed')
+         ?'<p class="hint" style="margin:0">Активно системное подключение ('+esc(provName('managed'))+').</p>'+
+          '<div class="btns" style="margin-top:10px"><button class="btn dan" data-w="resetmanaged" style="width:100%;text-align:center">Сбросить системное подключение</button></div>'
+         :'<button class="btn" data-w="claimbonus" style="width:100%;text-align:center">Получить API-ключ</button>'+
+          '<p class="hint" style="margin:8px 0 0">Отправляет заявку администратору на приветственный бонус и подключение доступа.</p>')+
+     '</div>'
     :'';
 
-  const quickHtml=
-    '<h3>Быстрая настройка</h3><div class="gb"><label>Промокод или ссылка</label>'+
-    '<input id="walCode" class="cn-promo" placeholder="Промокод" autocomplete="off" autocapitalize="off" spellcheck="false">'+
-    '<div class="btns" style="flex-wrap:nowrap;align-items:center"><button class="btn pri" data-w="redeem" style="flex:1;text-align:center">Применить код</button>'+
-    (isAvail('managed')?'<button class="btn dan" data-w="resetmanaged" aria-label="Сбросить системное подключение" title="Сбросить системное подключение" style="flex:none;width:40px;height:40px;padding:0;border-radius:50%;display:grid;place-items:center">'+ic('minus',18)+'</button>':'')+
-    '</div>'+
-    (!isAdmin?'<div class="btns" style="margin-top:8px"><button class="btn" data-w="reqcode" style="width:100%;text-align:center">Отправить заявку на код</button></div>':'')+
-    '<p class="hint" style="margin:8px 0 0">'+(isAvail('managed')?'Активно системное подключение ('+esc(provName('managed'))+'). Нажмите «–», чтобы сбросить его.':'Данные сохраняются в скрытое системное подключение.')+'</p></div>';
-
   el.innerHTML=
-    '<div class="uc wal-hero">'+
-      (!isInf?'<div class="wal-hero-tier">'+tierBadgeHtml(activeTier,'sz-hero')+'</div>':'')+
-      '<div class="wal-lbl">Текущий баланс</div>'+
-      '<div class="wal-num'+(isInf?' inf':'')+'">'+(isInf?'∞':fmtCr(bal))+'<span class="wal-vc">VC</span></div>'+
-      '<div class="wal-unit">'+(isInf?'(VEYRA Coin) · Бесконечность':'(VEYRA Coin)')+'</div>'+
-      '<div class="wal-sub"><span>'+(isInf?'Лимит: без ограничений':'Начислено: '+fmtCr(cr.total_granted))+'</span><span>Потрачено: '+fmtCr(cr.total_spent)+'</span></div>'+
-      (isInf||gr>0?'<div class="bar" style="margin-top:12px"><i class="'+(!isInf&&(pc<15||bal<=0)?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>':'')+
-      freeBoxHtml+
-    '</div>'+
+    heroHtml+
     '<h3>Пополнить через Telegram Stars</h3>'+renderTierAccordion(false)+
-    '<p class="hint">Кредиты зачисляются автоматически сразу после подтверждения оплаты в Telegram Stars.</p>'+
+    '<p class="hint">Токены зачисляются автоматически сразу после подтверждения оплаты в Telegram Stars.</p>'+
     quickHtml+
     '<h3 id="walHistHead">История операций</h3>'+(WAL.loading&&!d?'<div class="hint" style="text-align:center">Загрузка истории…</div>':renderTxList(d&&d.transactions,{adminDelete:false}));
 
@@ -1294,13 +1322,13 @@ async function loadWallet(silent){
 function openWallet(scrollHist){
   WAL.scrollHist=!!scrollHist;
   if($('#wallet').classList.contains('open')){
-    if(!WAL.ts||Date.now()-WAL.ts>15000)loadWallet(true);
+    loadWallet(true);
     return;
   }
   $('#wallet').classList.add('open');pushLayer(closeWallet);
   renderWallet();
   if(!WAL.data)loadWallet(false);
-  else if(Date.now()-WAL.ts>25000)loadWallet(true);
+  else loadWallet(true);
 }
 function closeWallet(){
   if(!$('#wallet').classList.contains('open'))return;
@@ -1314,7 +1342,7 @@ async function processInvoice(payload,btn){
       if(tg&&tg.openInvoice){
         tg.openInvoice(inv.invoice_url,async status=>{
           if(status==='paid'){
-            hap('medium');toast('Оплата прошла! Зачисляем кредиты…');
+            hap('medium');toast('Оплата прошла! Зачисляем токены…');
             for(let k=0;k<6;k++){
               await sleepMs(700);
               try{
@@ -1322,7 +1350,7 @@ async function processInvoice(payload,btn){
                 if(st.status==='paid'){
                   if(st.credits){S.providers.managed.credits=st.credits;save();renderUsageSafe();syncDrawerWal()}
                   await loadWallet(true);
-                  toast('Начислено +'+fmtCr(st.added)+' VC!');
+                  toast('Начислено +'+fmtCr(st.added)+' tok.!');
                   return;
                 }
               }catch(e){}
@@ -1404,16 +1432,23 @@ $('#walBody').addEventListener('click',async e=>{
     await buyTier(offer.tier,offer.tokens,offer.stars,b);
   }
   else if(a==='buy'){await buyPackage(b.dataset.pkg,b)}
-  else if(a==='reqcode'){openCodeRequest()}
-  else if(a==='resetmanaged'){await resetManagedConn(b)}
-  else if(a==='redeem'){
-    const ci=$('#walCode'),v=ci?ci.value.trim():'';
-    if(!v){infoBox('Введите промокод','Вставьте промокод или ссылку быстрой настройки.');return}
-    b.disabled=true;
-    try{if(await redeemCode(v)){if(ci)ci.value='';toast('Готово! Системное подключение обновлено');await loadWallet(true)}}
-    catch(err){showError(err,{where:'cloud',title:'Не удалось применить промокод',noNav:true})}
-    b.disabled=false;
+  else if(a==='claimbonus'){
+    b.disabled=true;b.textContent='Отправка…';
+    const res=await submitWelcomeBonusRequest();
+    if(res&&res.ok){
+      b.textContent='Заявка отправлена';
+      await notice({
+        icon:'ok',
+        title:res.already_sent?'Заявка уже отправлена':'Заявка отправлена',
+        text:res.already_sent
+          ?'Ваша заявка на приветственный бонус уже отправлена! Как только доступ будет готов, бот пришлёт кнопку подключения прямо в чат.'
+          :'Заявка на приветственный бонус отправлена администратору. Как только доступ будет готов, бот пришлёт кнопку подключения прямо в чат Telegram.'
+      });
+    }else{
+      b.disabled=false;b.textContent='Получить API-ключ';
+    }
   }
+  else if(a==='resetmanaged'){await resetManagedConn(b)}
 });
 
 /* ---------- страница «Память» (единое компактное текстовое окно + D1) ---------- */

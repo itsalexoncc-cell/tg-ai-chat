@@ -3,6 +3,7 @@ import { authUser } from "../core/auth.js";
 import { decryptKey, encryptKey } from "../core/crypto.js";
 import { logErr, readJson, response, validProvider } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
+import { touchUser } from "../db/users.js";
 
 export async function handleKeys(request, env, url) {
   try {
@@ -85,6 +86,7 @@ export async function handleKeys(request, env, url) {
         encrypted.encrypted_key,
         encrypted.iv
       ).run();
+      try { await touchUser(env, a.user); } catch {}
 
       return response({ ok: true });
     }

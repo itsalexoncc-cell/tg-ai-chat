@@ -96,7 +96,7 @@
 
     // Если активна подписка / админ и текущий чат на системном ключе — сразу используем платные системные модели
     if(isSys&&curIsManaged&&typeof serverVoice==='object'&&serverVoice&&serverVoice.stt){
-      add({kind:'server-voice',model:'server-stt',label:(serverVoice.stt_label||'Сервер STT')+(isAdmin?'':' · Credits')});
+      add({kind:'server-voice',model:'server-stt',label:(serverVoice.stt_label||'Сервер STT')+(isAdmin?'':' · tok.')});
     }
 
     // 1. Готовые BYOK-адаптеры: автоматически перебираем все подключённые ключи пользователя (Deepgram, Groq, OpenRouter, OpenAI, Gemini)
@@ -128,7 +128,7 @@
     //    - для BYOK без STT-провайдера: мягкий автоматический fallback на бесплатные (free-tier) системные модели
     if(isSys){
       if(typeof serverVoice==='object'&&serverVoice&&serverVoice.stt){
-        add({kind:'server-voice',model:'server-stt',label:(serverVoice.stt_label||'Сервер STT')+(isAdmin?'':' · Credits')});
+        add({kind:'server-voice',model:'server-stt',label:(serverVoice.stt_label||'Сервер STT')+(isAdmin?'':' · tok.')});
       }else if(typeof isAdminServerProv==='function'&&isAdminServerProv('openai')){
         add({kind:'managed-oai',provider:'openai',model:'whisper-1',label:'OpenAI Whisper'});
       }else{
@@ -153,7 +153,7 @@
     const curIsManaged=cur&&cur.model&&(cur.model.indexOf('managed|')===0||(isAdmin&&typeof isAdminServerProv==='function'&&isAdminServerProv(splitM(cur.model)[0])));
 
     if(isSys&&curIsManaged&&typeof serverVoice==='object'&&serverVoice&&serverVoice.tts){
-      add({kind:'server-voice',model:'server-tts',label:(serverVoice.tts_label||'S3 Pro')+(isAdmin?'':' · Credits')});
+      add({kind:'server-voice',model:'server-tts',label:(serverVoice.tts_label||'S3 Pro')+(isAdmin?'':' · tok.')});
     }
 
     // 1. Готовые BYOK-адаптеры: Deepgram, OpenRouter, OpenAI, Google Gemini
@@ -179,7 +179,7 @@
     // 2. Серверный голос (подписка/админ — платный/настроенный, BYOK — мягкий бесплатный free-tier fallback)
     if(isSys){
       if(typeof serverVoice==='object'&&serverVoice&&serverVoice.tts){
-        add({kind:'server-voice',model:'server-tts',label:(serverVoice.tts_label||'S3 Pro')+(isAdmin?'':' · Credits')});
+        add({kind:'server-voice',model:'server-tts',label:(serverVoice.tts_label||'S3 Pro')+(isAdmin?'':' · tok.')});
       }else if(typeof isAdminServerProv==='function'&&isAdminServerProv('openai')){
         add({kind:'managed-oai',provider:'openai',model:'gpt-4o-mini-tts',label:'OpenAI Voice'});
       }else{

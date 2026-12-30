@@ -111,6 +111,8 @@ export async function handleFinance(request, env, url) {
           u.telegram_user_id AS user_id,
           u.first_name,
           u.username,
+          COALESCE(u.blocked, 0) AS blocked,
+          u.last_seen,
           COALESCE(b.balance, 0) AS balance,
           COALESCE(b.reserved, 0) AS reserved,
           COALESCE(b.total_granted, 0) AS total_granted,
@@ -123,14 +125,14 @@ export async function handleFinance(request, env, url) {
           COALESCE(b.free_week_spent, 0) AS free_week_spent,
           CASE WHEN b.telegram_user_id IS NOT NULL THEN 1 ELSE 0 END AS has_wallet,
           CASE WHEN m.telegram_user_id IS NOT NULL THEN 1 ELSE 0 END AS has_managed,
+          CASE WHEN EXISTS (SELECT 1 FROM user_keys k WHERE k.telegram_user_id = u.telegram_user_id) THEN 1 ELSE 0 END AS has_byok,
           m.code AS managed_code,
           COALESCE(b.updated_at, 0) AS updated_at
         FROM users u
         LEFT JOIN user_balances b ON b.telegram_user_id = u.telegram_user_id
         LEFT JOIN user_managed m ON m.telegram_user_id = u.telegram_user_id
-        WHERE b.telegram_user_id IS NOT NULL OR m.telegram_user_id IS NOT NULL
-        ORDER BY COALESCE(b.unlimited, 0) DESC, has_wallet DESC, has_managed DESC, balance DESC, u.last_seen DESC
-        LIMIT 200
+        ORDER BY COALESCE(b.unlimited, 0) DESC, has_managed DESC, has_wallet DESC, has_byok DESC, balance DESC, blocked ASC, u.last_seen DESC
+        LIMIT 500
       `).all();
       const now = Date.now();
       const tp = await getTierPricing(env);
@@ -139,6 +141,12 @@ export async function handleFinance(request, env, url) {
         const rawTier = normTierId(r.tier, "basic");
         const isInf = Number(r.unlimited) === 1 || rawTier === "infinity";
         const bal = Math.max(0, Number(r.balance) || 0);
+        const totalGranted = Math.max(0, Number(r.total_granted) || 0);
+        const hasManaged = Number(r.has_managed) === 1;
+        const hasWallet = Number(r.has_wallet) === 1;
+        const hasByok = Number(r.has_byok) === 1;
+        const hasSystem = hasManaged || (hasWallet && (bal > 0 || isInf || totalGranted > 0));
+        const accessMode = hasSystem ? "managed" : (hasByok ? "byok" : "none");
         const assignedTier = isInf ? "infinity" : rawTier;
         const freeActive = !isInf && (assignedTier === "free" || bal <= 0);
         const fq = computeFreeQuota(r, now, freeLimits);
@@ -146,9 +154,11 @@ export async function handleFinance(request, env, url) {
           user_id: r.user_id,
           first_name: r.first_name,
           username: r.username,
+          blocked: Number(r.blocked) === 1 ? 1 : 0,
+          last_seen: r.last_seen || "",
           balance: bal,
           reserved: Math.max(0, Number(r.reserved) || 0),
-          total_granted: Math.max(0, Number(r.total_granted) || 0),
+          total_granted: totalGranted,
           total_spent: Math.max(0, Number(r.total_spent) || 0),
           unlimited: isInf ? 1 : 0,
           tier: isInf ? "infinity" : (freeActive ? "free" : assignedTier),
@@ -160,6 +170,8 @@ export async function handleFinance(request, env, url) {
           free_weekly_remaining: fq.weeklyRemaining,
           has_wallet: r.has_wallet,
           has_managed: r.has_managed,
+          has_byok: hasByok ? 1 : 0,
+          access_mode: accessMode,
           managed_code: r.managed_code,
           updated_at: r.updated_at
         };
@@ -320,9 +332,9 @@ export async function handleFinance(request, env, url) {
           try {
             await tgCall(env, "sendMessage", {
               chat_id: uid,
-              text: "♾ <b>Безлимитный доступ VC (VEYRA Coin)</b>\n\nНа ваш баланс установлен <b>безлимитный доступ (∞)</b> — лимиты на кредиты сняты." +
+              text: "♾ <b>Безлимитный доступ к токенам</b>\n\nНа ваш баланс установлен <b>безлимитный доступ (∞)</b> — лимиты на токены сняты." +
                 (reason ? "\nКомментарий: " + escHtml(reason) : "") +
-                "\nТекущий баланс: <b>∞ VC</b>",
+                "\nТекущий баланс: <b>∞ tok.</b>",
               parse_mode: "HTML"
             });
           } catch {}
@@ -331,7 +343,7 @@ export async function handleFinance(request, env, url) {
       }
       const amount = Math.round(Number(body.amount) || 0);
       if (!amount || Math.abs(amount) > 1000000000) {
-        return response({ error: "Укажите ненулевую сумму кредитов" }, 400);
+        return response({ error: "Укажите ненулевую сумму токенов" }, 400);
       }
       await env.DB.prepare("INSERT OR IGNORE INTO users (telegram_user_id) VALUES (?)").bind(uid).run();
       const credits = await adjustUserCredits(env, uid, amount, amount > 0 ? "admin_grant" : "admin_debit", { reason, by: a.userId });
@@ -341,9 +353,9 @@ export async function handleFinance(request, env, url) {
         try {
           await tgCall(env, "sendMessage", {
             chat_id: uid,
-            text: "🎁 <b>Начисление VC (VEYRA Coin)</b>\n\nНа ваш баланс начислено: <b>+" + amount.toLocaleString("ru-RU") + " VC</b>" +
+            text: "🎁 <b>Начисление токенов</b>\n\nНа ваш баланс начислено: <b>+" + amount.toLocaleString("ru-RU") + " токенов</b>" +
               (reason ? "\nКомментарий: " + escHtml(reason) : "") +
-              "\nТекущий баланс: <b>" + balLabel + " VC</b>",
+              "\nТекущий баланс: <b>" + balLabel + " токенов</b>",
             parse_mode: "HTML"
           });
         } catch {}

@@ -3461,8 +3461,7 @@ function openConn(view){
        '<div class="cn-t">Для начала работы подключите API</div>'+
        '<div class="cn-have"><button class="btn pri cn-b" data-cn="have">У меня есть API-ключ</button><button class="cn-ibtn" data-cn="help" aria-label="Как получить API-ключ?">i</button></div>'+
        '<div class="cn-sep"></div>'+
-       '<div class="cn-code"><input id="cnCode" class="cn-promo" placeholder="Промокод" autocomplete="off" autocapitalize="off" spellcheck="false">'+
-       '<button class="btn cn-b" data-cn="redeem">Применить код</button></div>'+
+       '<button class="btn cn-b" data-cn="claimbonus">Получить API-ключ</button>'+
        '<div class="cn-f">Подключение занимает всего несколько минут</div></div>';
   d.classList.add('on');
   const card=d.querySelector('.dcard');if(card)card.scrollTop=0;
@@ -3478,30 +3477,40 @@ function openConn(view){
     else if(a==='help')openConn('help');
     else if(a==='reqcode')openConn('request');
     else if(a==='back')openConn();
+    else if(a==='claimbonus'){
+      if(typeof submitWelcomeBonusRequest!=='function')return;
+      b.disabled=true;b.textContent='Отправка…';
+      const res=await submitWelcomeBonusRequest();
+      if(res&&res.ok){
+        b.textContent='Заявка отправлена';
+        await notice({
+          icon:'ok',
+          title:res.already_sent?'Заявка уже отправлена':'Заявка отправлена',
+          text:res.already_sent
+            ?'Ваша заявка на приветственный бонус уже отправлена! Как только доступ будет готов, бот пришлёт кнопку подключения прямо в чат.'
+            :'Заявка на приветственный бонус отправлена администратору. Как только доступ будет готов, бот пришлёт кнопку подключения прямо в чат Telegram.'
+        });
+      }else{
+        b.disabled=false;b.textContent='Получить API-ключ';
+      }
+    }
     else if(a==='sendreq'){
       const ta=$('#cnReqText'),text=ta?ta.value.trim():'';
       b.disabled=true;b.textContent='Отправка…';
       const ok=await submitCodeRequest(text);
       if(ok){
         openConn();
-        await notice({icon:'ok',title:'Заявка отправлена',text:'Администратор получил вашу заявку на код настройки. Когда код будет готов, бот пришлёт его вам прямо в чат Telegram.'});
+        await notice({icon:'ok',title:'Заявка отправлена',text:'Администратор получил вашу заявку. Когда доступ будет готов, бот пришлёт кнопку подключения прямо в чат Telegram.'});
       }else{
         b.disabled=false;b.textContent='Отправить заявку';
       }
-    }
-    else if(a==='redeem'){
-      const ci=$('#cnCode'),v=ci?ci.value.trim():'';
-      if(!v){infoBox('Вставьте код','Скопируйте код быстрой настройки или ссылку, которую вам прислали, и вставьте в поле.');return}
-      b.disabled=true;
-      try{if(await redeemCode(v)){closeConn();toast('Готово! API подключён')}else b.disabled=false}
-      catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось применить код',noNav:true})}
     }
   };
 }
 
 /* ---------- drawer ---------- */
 let dOpen=false;
-function walRingHtml(pct,valTxt,label,cls){
+function walRingHtml(pct,valTxt,label,cls,compactLbl){
   const p=Math.max(0,Math.min(100,Number(pct)||0));
   const r=9,c=2*Math.PI*r,off=c*(1-p/100);
   const tone=cls||(p<=0||p<15?'low':(p<35?'mid':'ok'));
@@ -3513,7 +3522,7 @@ function walRingHtml(pct,valTxt,label,cls){
       '<circle class="dr-ring-tr" cx="12" cy="12" r="'+r+'"/>'+
       '<circle class="dr-ring-val" cx="12" cy="12" r="'+r+'" stroke-dasharray="'+c.toFixed(2)+'" stroke-dashoffset="'+off.toFixed(2)+'"/>'+
     '</svg>'+
-    '<span class="dr-ring-info"><b class="dr-ring-txt">'+txtHtml+'</b>'+(label?'<small class="dr-ring-lbl">'+esc(label)+'</small>':'')+'</span>'+
+    '<span class="dr-ring-info"><b class="dr-ring-txt">'+txtHtml+'</b>'+(label?'<small class="dr-ring-lbl'+(compactLbl?' half':'')+'">'+esc(label)+'</small>':'')+'</span>'+
   '</span>';
 }
 function syncDrawerWal(){
@@ -3529,7 +3538,7 @@ function syncDrawerWal(){
   const balEl=$('#drWalBal');
   if(balEl){
     if(isInf){
-      balEl.innerHTML=walRingHtml(100,'∞','VC','inf');
+      balEl.innerHTML=walRingHtml(100,'∞','tok.','inf');
     }else if(freeActive){
       const dLim=Math.max(1,Number(cr&&cr.free_daily_limit)||FREE_DAILY_LIMIT);
       const wLim=Math.max(1,Number(cr&&cr.free_weekly_limit)||FREE_WEEKLY_LIMIT);
@@ -3538,13 +3547,13 @@ function syncDrawerWal(){
       const dPct=Math.round(Math.min(100,Math.max(0,dRem/dLim*100)));
       const wPct=Math.round(Math.min(100,Math.max(0,wRem/wLim*100)));
       balEl.innerHTML='<span class="dr-ring-pair">'+
-        walRingHtml(dPct,dPct+'%','День')+
-        walRingHtml(wPct,wPct+'%','Нед.')+
+        walRingHtml(dPct,dPct+'%','D','',true)+
+        walRingHtml(wPct,wPct+'%','W','',true)+
       '</span>';
     }else{
       const gr=Math.max(bal,Number(cr&&cr.total_granted)||0);
       const pct=gr>0?Math.round(Math.min(100,Math.max(0,bal/gr*100))):0;
-      balEl.innerHTML=walRingHtml(pct,pct+'%','VC');
+      balEl.innerHTML=walRingHtml(pct,pct+'%','tok.');
     }
   }
   const tierEl=$('#drWalTier');
@@ -3553,7 +3562,8 @@ function syncDrawerWal(){
     tierEl.hidden=isInf;
   }
   const topEl=b.querySelector('.dr-topup');
-  if(topEl)topEl.textContent=isInf?'Безлимит':'Пополнить';
+  if(topEl)topEl.innerHTML=ic('wallet',16);
+  b.setAttribute('aria-label',isInf?'Кошелёк · Безлимит':'Кошелёк · Пополнить');
 }
 function openDrawer(){if(dOpen)return;dOpen=true;$('#q').value='';renderDrawer();syncDrawerWal();$('#drawer').classList.add('open');$('#scrim').classList.add('on');pushLayer(closeDrawer);inp.blur();if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{})}
 function closeDrawer(){if(!dOpen)return;dOpen=false;$('#drawer').classList.remove('open');$('#scrim').classList.remove('on');popLayer(closeDrawer)}

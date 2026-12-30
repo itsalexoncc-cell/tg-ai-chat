@@ -457,9 +457,11 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root:not([data-season])[data-theme="light"] .mrow.on{color:#1d4ed8}
 :root[data-theme] .bar{background:var(--deb-bg);box-shadow:var(--deb-sh)}
 :root[data-theme] .bar i{background:var(--acc)}
+:root[data-theme] .bar i.mid{background:#f59e0b}
 :root[data-theme] .bar i.low{background:var(--danger)}
 :root[data-season] .bar{background:rgba(127,127,140,.28)}
 :root[data-season] .bar i{background:linear-gradient(90deg,#64d2ff,#0a84ff)}
+:root[data-season] .bar i.mid{background:linear-gradient(90deg,#fbbf24,#f59e0b)}
 :root[data-season] .bar i.low{background:linear-gradient(90deg,#ff9f0a,#ff453a)}
 :root[data-theme] .mrow.on .cb{background:var(--acc);border-color:var(--acc);color:#fff}
 :root:not([data-season]):not([data-theme="light"]) .tsw .moon{color:#93c5fd}

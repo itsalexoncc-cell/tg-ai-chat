@@ -75,7 +75,7 @@ export function sanitizePackages(raw) {
     seen.add(id);
     const credits = Math.max(1000, Math.min(1000000000, Math.round(Number(p.credits) || 0)));
     const stars = Math.max(1, Math.min(1000000, Math.round(Number(p.stars) || 0)));
-    const title = String(p.title || "").trim().slice(0, 40) || (credits.toLocaleString("ru-RU") + " Cr");
+    const title = String(p.title || "").trim().slice(0, 40) || (credits.toLocaleString("ru-RU") + " tok.");
     const badge = String(p.badge || "").trim().slice(0, 24);
     const active = p.active !== false;
     out.push({ id, title, credits, stars, badge, active });

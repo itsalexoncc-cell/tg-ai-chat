@@ -192,11 +192,11 @@ function buildQSection(){
     '<div id="qTarget"></div>'+
     '<label>Провайдер</label><select id="qProv">'+VISIBLE.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('')+'</select>'+
     '<label>API ключ</label><input id="qKey" autocomplete="off" autocapitalize="off" spellcheck="false">'+
-    '<label>Начальный баланс (VC)</label><input id="qLimit" inputmode="numeric" maxlength="10" placeholder="200000 (0 — безлимит)">'+
+    '<label>Начальный баланс (токены)</label><input id="qLimit" inputmode="numeric" maxlength="10" placeholder="200000 (0 — безлимит)">'+
     '<label>Base URL (обязательно для своего endpoint)</label><input id="qBase" autocapitalize="off" spellcheck="false" placeholder="https://…/v1">'+
     '<div id="qModels"></div>'+
     '<label>Заметка (для кого)</label><input id="qNote" maxlength="60" autocomplete="off">'+
-    '<p class="hint" style="margin:8px 2px 0;font-size:12px;line-height:1.35">Одноразовый код на 7 дней · можно отозвать до активации.</p>'+
+    '<p class="hint" style="margin:8px 2px 0;font-size:12px;line-height:1.35">Одноразовая ссылка подключения на 7 дней · можно отозвать до активации.</p>'+
     '<div class="btns one"><button class="btn pri" data-u="qgen">Сформировать</button></div>'+
     '<div id="qRes"></div></div>';
   qModelsRender();qTargetRender();
@@ -214,7 +214,7 @@ async function qLoadRun(silent){
     Q_CODES.items=Array.isArray(j.items)?j.items:[];
     Q_CODES.loaded=true;Q_CODES.ts=Date.now();
   }catch(e){
-    if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить выданные коды'});
+    if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить выданные ссылки'});
   }
   Q_CODES.loading=false;
   fbRender();
@@ -230,8 +230,8 @@ async function qGen(){
   const link=APP_LINK+'?startapp='+j.code;
   if(tgt)Q_CODE_TARGET[j.code]=tgt;
   const sendLbl=tgt?'Отправить в бот ('+userLabel(tgt)+')':'Отправить пользователю в бот';
-  $('#qRes').innerHTML='<div class="qcode">'+j.code+'</div>'+
-    '<div class="btns one"><button class="btn" data-u="qcopy" data-t="'+esc(j.code)+'">Копировать код</button><button class="btn" data-u="qcopy" data-t="'+esc(link)+'">Копировать ссылку</button></div>'+
+  $('#qRes').innerHTML='<div class="qlink">'+esc(link)+'</div>'+
+    '<div class="btns one"><button class="btn" data-u="qcopy" data-t="'+esc(link)+'">Копировать ссылку</button></div>'+
     '<div class="btns" style="margin-top:8px"><button class="btn pri" data-u="qsend" data-code="'+esc(j.code)+'" style="width:100%;display:flex;align-items:center;justify-content:center;gap:8px">'+ic('send',16)+'<span>'+esc(sendLbl)+'</span></button></div>';
   ['qKey','qLimit','qBase','qNote'].forEach(id=>{const e=$('#'+id);if(e)e.value=''});
   QM.all=[];QM.on=new Set();qModelsRender();
@@ -267,23 +267,11 @@ async function openSendCodeDialog(code,preHint){
     const m=FB.items.find(x=>x.type==='code'&&String(x.user_id)===selId);
     if(m)selReqId=String(m.id);
   }
-  let sendMode='both';
-  const modeHints={
-    both:'В бот придёт код и кнопка «Вставить API» (запуск в 1 тап).',
-    button:'В бот придёт только кнопка «Вставить API» — без кода и ссылок.',
-    code:'В бот придёт только текстовый код для ручного ввода.'
-  };
   d.classList.remove('context');
   d.innerHTML=
     '<div class="dcard fb" role="dialog" aria-modal="true">'+
       '<div class="fb-h"><h4>Отправить доступ в бот</h4><button class="ib" data-qs="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
-      '<div style="text-align:center"><span class="qs-code">'+esc(code)+'</span></div>'+
-      '<div class="fb-types" style="margin:0 0 6px">'+
-        '<button class="fb-type on" data-qsm="both">Кнопка + код</button>'+
-        '<button class="fb-type" data-qsm="button">Кнопка</button>'+
-        '<button class="fb-type" data-qsm="code">Только код</button>'+
-      '</div>'+
-      '<p class="hint" id="qsModeHint" style="margin:0 4px 10px;text-align:center">'+esc(modeHints.both)+'</p>'+
+      '<p class="hint" style="margin:6px 4px 10px;text-align:center">В бот пользователю придёт кнопка «Вставить API» для подключения в 1 тап.</p>'+
       '<input id="qsUid" value="'+esc(selId)+'" placeholder="Telegram ID или поиск по имени / @username" autocomplete="off" autocapitalize="off" spellcheck="false" style="margin-bottom:6px">'+
       '<div class="qs-list" id="qsUsers"><div class="qs-empty">Загрузка пользователей…</div></div>'+
       '<input id="qsMsg" maxlength="500" placeholder="Комментарий к сообщению (необязательно)" autocomplete="off" style="margin-bottom:12px">'+
@@ -327,13 +315,6 @@ async function openSendCodeDialog(code,preHint){
   upApi('GET','/admin/users').then(j=>{Q_USERS=Array.isArray(j.items)?j.items:[];if(listEl.isConnected)renderUsers()}).catch(()=>{if(listEl.isConnected)renderUsers()});
   d.onclick=async e=>{
     if(e.target===d){close();return}
-    const mb=e.target.closest('[data-qsm]');
-    if(mb){
-      sendMode=mb.dataset.qsm||'both';
-      d.querySelectorAll('[data-qsm]').forEach(x=>x.classList.toggle('on',x===mb));
-      const mh=$('#qsModeHint');if(mh)mh.textContent=modeHints[sendMode]||modeHints.both;
-      hap();return;
-    }
     const ub=e.target.closest('[data-qsu]');
     if(ub){
       selId=ub.dataset.qsu;selReqId=ub.dataset.qsreq||'';
@@ -349,7 +330,7 @@ async function openSendCodeDialog(code,preHint){
       b.disabled=true;
       const sp=b.querySelector('span');if(sp)sp.textContent='Отправка…';
       try{
-        await upApi('POST','/admin/setup-codes/'+encodeURIComponent(code)+'/send',{user_id:v,mode:sendMode,message:msg,request_id:selReqId});
+        await upApi('POST','/admin/setup-codes/'+encodeURIComponent(code)+'/send',{user_id:v,mode:'button',message:msg,request_id:selReqId});
         const co=Q_CODES.items.find(x=>x.code===code);
         if(co){co.target_user_id=v;if(selReqId)co.request_id=selReqId}
         FB.items.forEach(x=>{
@@ -359,10 +340,10 @@ async function openSendCodeDialog(code,preHint){
         delete Q_CODE_TARGET[code];
         const qr=$('#qRes');if(qr&&qr.textContent.indexOf(code)>=0)qr.innerHTML='';
         fbRender();
-        close();hap('medium');toast('Код отправлен пользователю в бот');
+        close();hap('medium');toast('Доступ отправлен пользователю в бот');
       }catch(err){
         b.disabled=false;if(sp)sp.textContent='Отправить в бот';
-        showError(err,{where:'cloud',title:'Не удалось отправить код',noNav:true});
+        showError(err,{where:'cloud',title:'Не удалось отправить доступ',noNav:true});
       }
     }
   };
@@ -422,7 +403,7 @@ async function qLoadModels(){
 }
 /* ---------- отдельная страница «Пользователи» (3 вкладки: Балансы, Заявки и Отзывы) ---------- */
 const FB={items:[],tab:'users',arch:false,loading:false,loaded:false,notReady:false};
-const FB_LBL={review:'Отзыв',idea:'Предложение',bug:'Ошибка',code:'Заявка на код'};
+const FB_LBL={review:'Отзыв',idea:'Предложение',bug:'Ошибка',code:'Заявка на доступ'};
 function syncFbBadges(){
   const n=unreadFeedback>0?String(unreadFeedback):'';
   ['#adminFbBadge','#fbBadge','#fbPageBadge'].forEach(sel=>{
@@ -443,13 +424,31 @@ function fbDate(ts){
 }
 const DEF_REQ_TEXT='Заявка на получение кода быстрой настройки';
 const isCodeDead=(x,now)=>!!(x.revoked||x.uses>=x.max_uses||x.expires_at<now);
-const codeStatusLbl=(x,now)=>x.revoked?'отозван':x.uses>=x.max_uses?'использован':x.expires_at<now?'истёк':'активен';
+const codeStatusLbl=(x,now)=>x.revoked?'отозвана':x.uses>=x.max_uses?'использована':x.expires_at<now?'истекла':'активна';
 function fbShortDate(ts){
   return ts?new Date(ts).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
 }
-/* Объединяет заявки пользователей и выданные им коды в единые компактные карточки */
+/* Объединяет заявки пользователей и выданные им ссылки доступа в единые компактные карточки */
 function buildUnifiedEntries(reqs,codes,now){
   const list=[],byUid=new Map(),byReq=new Map();
+  const knownUsers=new Map();
+  const finList=(typeof FIN==='object'&&FIN&&Array.isArray(FIN.users))?FIN.users:[];
+  finList.concat(Array.isArray(Q_USERS)?Q_USERS:[]).forEach(u=>{
+    if(!u||!u.user_id)return;
+    const id=String(u.user_id);
+    const prev=knownUsers.get(id)||{first_name:'',username:''};
+    knownUsers.set(id,{
+      first_name:prev.first_name||String(u.first_name||'').trim(),
+      username:prev.username||String(u.username||'').trim()
+    });
+  });
+  const hydrateUser=e=>{
+    if(!e||!e.user_id)return;
+    const ku=knownUsers.get(String(e.user_id));
+    if(!ku)return;
+    if(!e.first_name&&ku.first_name)e.first_name=ku.first_name;
+    if(!e.username&&ku.username)e.username=ku.username;
+  };
   reqs.forEach(r=>{
     const uid=r.user_id?String(r.user_id):'';
     let e=uid?byUid.get(uid):null;
@@ -462,6 +461,7 @@ function buildUnifiedEntries(reqs,codes,now){
     byReq.set(String(r.id),e);
     if(!e.first_name&&r.first_name)e.first_name=r.first_name;
     if(!e.username&&r.username)e.username=r.username;
+    hydrateUser(e);
     if(r.status!=='read')e.unread=true;
     if((Number(r.created_at)||0)>e.ts)e.ts=Number(r.created_at)||0;
   });
@@ -486,20 +486,24 @@ function buildUnifiedEntries(reqs,codes,now){
     if(!e&&tuid&&byUid.has(String(tuid)))e=byUid.get(String(tuid));
     if(!e&&c.note)e=list.find(x=>x.reqs.length&&matchNote(c.note,x))||null;
     if(!e&&tuid){
-      const ku=Q_USERS.find(u=>String(u.user_id)===String(tuid))||qt||{};
-      e={user_id:String(tuid),first_name:ku.first_name||'',username:ku.username||'',reqs:[],codes:[],unread:false,ts:Number(c.created_at)||0};
+      const ku=knownUsers.get(String(tuid))||qt||{};
+      e={user_id:String(tuid),first_name:c.target_first_name||ku.first_name||'',username:c.target_username||ku.username||'',reqs:[],codes:[],unread:false,ts:Number(c.created_at)||0};
       list.push(e);
       byUid.set(String(tuid),e);
     }
     if(!e){
-      e={user_id:'',first_name:'',username:'',reqs:[],codes:[],unread:false,ts:Number(c.created_at)||0};
+      e={user_id:'',first_name:c.target_first_name||'',username:c.target_username||'',reqs:[],codes:[],unread:false,ts:Number(c.created_at)||0};
       list.push(e);
     }
+    if(!e.first_name&&c.target_first_name)e.first_name=c.target_first_name;
+    if(!e.username&&c.target_username)e.username=c.target_username;
+    hydrateUser(e);
     e.codes.push(c);
     const cts=Number(c.created_at)||0;
     if(cts>e.ts)e.ts=cts;
   });
   list.forEach(e=>{
+    hydrateUser(e);
     e.codes.sort((a,b)=>{
       const da=isCodeDead(a,now)?1:0,db=isCodeDead(b,now)?1:0;
       if(da!==db)return da-db;
@@ -519,16 +523,18 @@ function fbEntryCard(e,now){
   const primary=e.codes[0]||null;
   const extras=e.codes.slice(1);
   const live=!!(primary&&!isCodeDead(primary,now));
-  const hasName=!!((e.first_name||'').trim()||(e.username||'').trim());
-  const title=hasName?userLabel(e):((primary&&primary.note)||(e.user_id?'ID '+e.user_id:'Код настройки'));
+  const firstName=(e.first_name||'').trim();
+  const un=e.username?'@'+String(e.username).replace(/^@/,''):'';
+  const title=firstName||un||(primary&&primary.note)||(e.user_id?'ID '+e.user_id:'Ссылка доступа');
   const subParts=[];
+  if(un&&title!==un)subParts.push(un);
   if(e.user_id&&title!=='ID '+e.user_id)subParts.push('ID '+e.user_id);
   const dStr=fbShortDate(e.ts||(e.reqs[0]&&e.reqs[0].created_at)||(primary&&primary.created_at));
   if(dStr)subParts.push(dStr);
   const customReq=e.reqs.find(r=>r.text&&r.text.trim()&&r.text.trim()!==DEF_REQ_TEXT);
   let tagCls='muted',tagTxt='Обработана';
   if(e.unread&&!live){tagCls='code';tagTxt='Заявка'}
-  else if(live){tagCls='active';tagTxt='Активен'}
+  else if(live){tagCls='active';tagTxt='Активна'}
   else if(primary){tagCls=primary.revoked?'bug':'muted';tagTxt=codeStatusLbl(primary,now);tagTxt=tagTxt[0].toUpperCase()+tagTxt.slice(1)}
   const reqIds=e.reqs.map(r=>String(r.id)).join(',');
   const codeIds=e.codes.map(c=>c.code).join(',');
@@ -539,24 +545,23 @@ function fbEntryCard(e,now){
   if(live){
     actsHtml='<div class="rc-acts">'+
       '<button class="btn pri sm" data-u="qsend" data-code="'+esc(primary.code)+'" data-uid="'+esc(e.user_id)+'" data-reqid="'+esc(firstReqId)+'">В бот</button>'+
-      '<button class="btn sm" data-u="qcopy" data-t="'+esc(primary.code)+'">Код</button>'+
       '<button class="btn sm" data-u="qcopy" data-t="'+esc(APP_LINK+'?startapp='+primary.code)+'">Ссылка</button>'+
       '<button class="btn dan sm" data-u="qrev" data-id="'+esc(primary.code)+'">Отозвать</button>'+
       delBtn+'</div>';
   }else if(hasActs){
     actsHtml='<div class="rc-acts">'+
-      (e.user_id?'<button class="btn pri sm" data-fba="mkcode" data-uid="'+esc(e.user_id)+'" data-fn="'+esc(e.first_name||'')+'" data-un="'+esc(e.username||'')+'" data-reqid="'+esc(firstReqId)+'">'+(primary?'Новый код':'Выдать код')+'</button>':'')+
+      (e.user_id?'<button class="btn pri sm" data-fba="mkcode" data-uid="'+esc(e.user_id)+'" data-fn="'+esc(e.first_name||'')+'" data-un="'+esc(e.username||'')+'" data-reqid="'+esc(firstReqId)+'">'+(primary?'Новая ссылка':'Выдать доступ')+'</button>':'')+
       (e.unread?'<button class="btn sm" data-fba="readentry" data-reqids="'+esc(reqIds)+'">Прочитано</button>':'')+
       delBtn+'</div>';
   }
   const pCr=primary?Math.max(0,Number(primary.initial_credits)||0):0;
   const codeBar=primary
-    ?'<div class="rc-codebar"><b>'+esc(primary.code)+'</b><small>'+esc(primary.provider)+(pCr?' · '+fmt(pCr)+' Cr':'')+' · '+primary.uses+'/'+primary.max_uses+'</small>'+
+    ?'<div class="rc-codebar"><b>Ссылка доступа</b><small>'+esc(primary.provider)+(pCr?' · '+fmt(pCr)+' tok.':'')+' · '+primary.uses+'/'+primary.max_uses+'</small>'+
       (!hasActs?'<button class="btn dan sm rc-tr" data-fba="delentry" data-reqids="'+esc(reqIds)+'" data-codes="'+esc(codeIds)+'" aria-label="Удалить">'+ic('minus',14)+'</button>':'')+'</div>'
     :'';
   const extrasHtml=extras.map(c=>
-    '<div class="rc-old"><span><b>'+esc(c.code)+'</b> · '+esc(c.provider)+' · '+codeStatusLbl(c,now)+'</span>'+
-    '<button class="rc-ox" data-u="qdel" data-id="'+esc(c.code)+'" aria-label="Удалить код">'+ic('x',13)+'</button></div>'
+    '<div class="rc-old"><span><b>Ссылка</b> · '+esc(c.provider)+' · '+codeStatusLbl(c,now)+'</span>'+
+    '<button class="rc-ox" data-u="qdel" data-id="'+esc(c.code)+'" aria-label="Удалить ссылку">'+ic('x',13)+'</button></div>'
   ).join('');
   return '<div class="uc fb-card req-card'+(e.unread?' unread':'')+'">'+
     '<div class="rc-top"><div class="rc-who">'+esc(title)+'</div><span class="fb-tag '+tagCls+'">'+(e.unread?'<span class="fb-dot"></span>':'')+esc(tagTxt)+'</span></div>'+
@@ -595,7 +600,7 @@ function fbRender(){
   if(revAllBtn)revAllBtn.hidden=!revUnread;
   if(typeof renderFinUsers==='function')renderFinUsers(paneChanged&&FB.tab==='users');
 
-  // Вкладка «Заявки»: активные заявки и коды отдельно, использованные/неактивные коды — в «Архив»
+  // Вкладка «Заявки»: активные заявки и ссылки отдельно, использованные/неактивные — в «Архив»
   const now=Date.now();
   const entries=buildUnifiedEntries(reqs,Q_CODES.items,now);
   const activeEntries=[],archEntries=[];
@@ -608,9 +613,9 @@ function fbRender(){
   });
   const archCnt=archEntries.reduce((s,e)=>s+e.codes.length,0);
   const reqTitle=$('#fbReqTitle'),archBtn=$('#fbArchBtn'),qSec=$('#qSection');
-  if(reqTitle)reqTitle.textContent=FB.arch?'Архив кодов':'Заявки и коды';
+  if(reqTitle)reqTitle.textContent=FB.arch?'Архив ссылок':'Заявки и ссылки';
   if(archBtn){
-    archBtn.textContent=FB.arch?'Заявки и коды':(archCnt?'Архив ('+archCnt+')':'Архив');
+    archBtn.textContent=FB.arch?'Заявки и ссылки':(archCnt?'Архив ('+archCnt+')':'Архив');
     archBtn.classList.toggle('on',FB.arch);
   }
   if(qSec)qSec.hidden=FB.arch;
@@ -619,9 +624,9 @@ function fbRender(){
   if((FB.loading||Q_CODES.loading)&&!FB.loaded&&!Q_CODES.loaded){
     setSkel(reqList,[112,112]);
   }else if(FB.arch){
-    setHtml(reqList,archEntries.length?archEntries.map(e=>fbEntryCard(e,now)).join(''):'<div class="fb-empty" style="padding:26px 16px">Использованных кодов в архиве пока нет.</div>',fadeMode);
+    setHtml(reqList,archEntries.length?archEntries.map(e=>fbEntryCard(e,now)).join(''):'<div class="fb-empty" style="padding:26px 16px">Использованных ссылок в архиве пока нет.</div>',fadeMode);
   }else{
-    setHtml(reqList,activeEntries.length?activeEntries.map(e=>fbEntryCard(e,now)).join(''):'<div class="fb-empty" style="padding:22px 16px">Активных заявок и кодов пока нет.</div>',fadeMode);
+    setHtml(reqList,activeEntries.length?activeEntries.map(e=>fbEntryCard(e,now)).join(''):'<div class="fb-empty" style="padding:22px 16px">Активных заявок и ссылок пока нет.</div>',fadeMode);
   }
 
   // Вкладка «Отзывы»: единый список без подвкладок, тип (Отзыв / Предложение / Ошибка) указан в каждой карточке
@@ -738,11 +743,11 @@ $('#fbPage').addEventListener('click',async e=>{
     }
     else if(ua==='qclearTarget'){Q_TARGET=null;qTargetRender();hap()}
     else if(ua==='qdel'){
-      const ok=await dialog({title:'Удалить запись о коде?',text:'Запись о коде '+ub.dataset.id+' будет удалена из списка. Системное подключение и баланс пользователя не затронутся.',ok:'Удалить',danger:true});
+      const ok=await dialog({title:'Удалить запись о ссылке?',text:'Запись о ссылке доступа будет удалена из списка. Системное подключение и баланс пользователя не затронутся.',ok:'Удалить',danger:true});
       if(!ok)return;
-      try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id+'?purge=1');qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось удалить код'})}
+      try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id+'?purge=1');qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось удалить ссылку'})}
     }
-    else if(ua==='qrev'){try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id);qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось отозвать код'})}}
+    else if(ua==='qrev'){try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id);qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось отозвать ссылку'})}}
     else if(ua==='ntftog'){
       const k=ub.dataset.k;if(k!=='req'&&k!=='rev')return;
       const prev=Object.assign({},adminNotify);
@@ -833,9 +838,9 @@ $('#fbPage').addEventListener('click',async e=>{
   else if(a==='delentry'){
     const rids=(b.dataset.reqids||'').split(',').filter(Boolean);
     const cids=(b.dataset.codes||'').split(',').filter(Boolean);
-    const title=rids.length&&cids.length?'Удалить заявку и код?':cids.length?'Удалить код?':'Удалить заявку?';
+    const title=rids.length&&cids.length?'Удалить заявку и ссылку?':cids.length?'Удалить ссылку?':'Удалить заявку?';
     const text=cids.length
-      ?(rids.length?'Заявка и запись о коде ('+cids.join(', ')+') будут удалены. Системное подключение и баланс пользователя не затронутся.':'Запись о коде '+cids.join(', ')+' будет удалена из списка. Системное подключение и баланс пользователя не затронутся.')
+      ?(rids.length?'Заявка и запись о ссылке доступа будут удалены. Системное подключение и баланс пользователя не затронутся.':'Запись о ссылке доступа будет удалена из списка. Системное подключение и баланс пользователя не затронутся.')
       :'Заявка будет удалена из панели управления без возможности восстановления.';
     const ok=await dialog({title:title,text:text,ok:'Удалить',danger:true});
     if(!ok)return;
@@ -1271,20 +1276,20 @@ function cfSlotInnerHtml(def){
   const imgFin=ib.multiplier&&ib.base_credits?Math.max(1,Math.round(ib.base_credits*ib.multiplier)):0;
   const imgFields=def.id==='image'
     ?'<div class="cf-inline-bar cols-2" style="margin-top:8px">'+
-       '<div class="cf-inline-pair"><span>База (кр.)</span><input type="number" inputmode="numeric" min="0" max="1000000" step="10" id="cfImgBase" class="cf-num-in md" value="'+(ib.base_credits!=null?ib.base_credits:500)+'"></div>'+
+       '<div class="cf-inline-pair"><span>База (ток.)</span><input type="number" inputmode="numeric" min="0" max="1000000" step="10" id="cfImgBase" class="cf-num-in md" value="'+(ib.base_credits!=null?ib.base_credits:500)+'"></div>'+
        '<div class="cf-inline-pair"><span>Коэфф.</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfImgMult" class="cf-num-in sm" value="'+(ib.multiplier!=null?ib.multiplier:1)+'"></div></div>'+
      '</div>'+
-     '<div class="cf-inline-note" id="cfImgPrev">Списание за 1 изображение: <b>'+fmtCr(imgFin)+' кр.</b></div>'
+     '<div class="cf-inline-note" id="cfImgPrev">Списание за 1 изображение: <b>'+fmtCr(imgFin)+' ток.</b></div>'
     :'';
   const decBase=db.base_credits!=null?db.base_credits:10;
   const decMult=db.multiplier!=null?db.multiplier:1;
   const decFin=decMult&&decBase?Math.max(1,Math.round(decBase*decMult)):0;
   const decFields=def.id==='decisions'
     ?'<div class="cf-inline-bar cols-2" style="margin-top:8px">'+
-       '<div class="cf-inline-pair"><span>База (кр.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="cfDecBase" class="cf-num-in md" value="'+decBase+'"></div>'+
+       '<div class="cf-inline-pair"><span>База (ток.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="cfDecBase" class="cf-num-in md" value="'+decBase+'"></div>'+
        '<div class="cf-inline-pair"><span>Коэфф.</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfDecMult" class="cf-num-in sm" value="'+decMult+'"></div></div>'+
      '</div>'+
-     '<div class="cf-inline-note" id="cfDecPrev">Списание за 1 запрос Decisions: <b>'+fmtCr(decFin)+' кр.</b></div>'
+     '<div class="cf-inline-note" id="cfDecPrev">Списание за 1 запрос Decisions: <b>'+fmtCr(decFin)+' ток.</b></div>'
     :'';
   const vid=typeof v.voice_id==='string'?v.voice_id:VA_DEF_VOICE;
   const dgV=v.dg_voice||VA_DEF_DG_VOICE;
@@ -1397,7 +1402,7 @@ function renderVoiceAdmin(){
           '</div>';
         }).join('')+
       '</div>'+
-      '<p class="hint" style="margin:4px 2px 0">1.0 = базовый расчёт (1 токен = 1 кредит). ×1.5 увеличивает списание на 50%.</p>'+
+      '<p class="hint" style="margin:4px 2px 0">1.0 = базовый расчёт (1:1 по токенам). ×1.5 увеличивает списание на 50%.</p>'+
     '</div>'+
 
     '<h3>Разделы</h3>'+
@@ -1433,7 +1438,7 @@ function renderVoiceAdmin(){
       '<div class="cf-field-lbl"><span>Резервный провайдер</span></div>'+
       cfPickBtnHtml('search','fallback',sr.fallback||'',false,searchWarn.fallback,'Не задан')+
       '<div class="cf-inline-bar cols-4" style="margin-top:8px">'+
-        '<div class="cf-inline-cell"><span>База (кр.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="10" id="cfSrBase" class="cf-num-in" value="'+(sr.base_credits!=null?sr.base_credits:400)+'"></div>'+
+        '<div class="cf-inline-cell"><span>База (ток.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="10" id="cfSrBase" class="cf-num-in" value="'+(sr.base_credits!=null?sr.base_credits:400)+'"></div>'+
         '<div class="cf-inline-cell"><span>Коэфф.</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfSrMult" class="cf-num-in" value="'+(sr.multiplier!=null?sr.multiplier:1)+'"></div>'+
         '<div class="cf-inline-cell"><span>Рез.</span><input type="number" inputmode="numeric" min="1" max="15" step="1" id="cfSrMax" class="cf-num-in" value="'+(sr.max_results!=null?sr.max_results:6)+'"></div>'+
         '<div class="cf-inline-cell"><span>Токены</span><input type="number" inputmode="numeric" min="400" max="12000" step="200" id="cfSrMaxTok" class="cf-num-in" value="'+(sr.max_tokens!=null?sr.max_tokens:2400)+'"></div>'+
@@ -1480,7 +1485,7 @@ function renderVoiceAdmin(){
     VA.cfg.image_billing.base_credits=b;VA.cfg.image_billing.multiplier=m;
     markVaDirty();
     const p=$('#cfImgPrev');
-    if(p)p.innerHTML='Списание за 1 изображение: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' кр.</b>';
+    if(p)p.innerHTML='Списание за 1 изображение: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' ток.</b>';
   };
   ['#cfImgBase','#cfImgMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncImgFields)});
   const syncDecFields=()=>{
@@ -1491,7 +1496,7 @@ function renderVoiceAdmin(){
     VA.cfg.decisions_billing.base_credits=b;VA.cfg.decisions_billing.multiplier=m;
     markVaDirty();
     const p=$('#cfDecPrev');
-    if(p)p.innerHTML='Списание за 1 запрос Decisions: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' кр.</b>';
+    if(p)p.innerHTML='Списание за 1 запрос Decisions: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' ток.</b>';
   };
   ['#cfDecBase','#cfDecMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncDecFields)});
   ['#cfSrBase','#cfSrMult','#cfSrMax','#cfSrMaxTok'].forEach(sel=>{
@@ -1582,8 +1587,8 @@ function renderVoiceCfgPage(){
         '<div class="cf-inline-cell"><span>Коэфф.</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="vaMult" class="cf-num-in" value="'+(v.multiplier!=null?v.multiplier:1)+'"></div>'+
       '</div>'+
       '<div class="va-summary" id="vaPreview">'+
-        '<div><small>Распознавание (1 фраза)</small><b>'+sttFin+' кр.</b></div>'+
-        '<div><small>Озвучка (100 симв.)</small><b>'+ttsFin+' кр.</b></div>'+
+        '<div><small>Распознавание (1 фраза)</small><b>'+sttFin+' ток.</b></div>'+
+        '<div><small>Озвучка (100 симв.)</small><b>'+ttsFin+' ток.</b></div>'+
       '</div>'+
       '<div class="va-lbl" style="margin-top:8px">Скорость озвучки (тембр сохраняется)</div>'+
       '<div class="va-chips">'+
@@ -1603,7 +1608,7 @@ function renderVoiceCfgPage(){
     const sF=m&&sb?Math.max(1,Math.round(sb*m)):0;
     const tF=m&&tb?Math.max(1,Math.round(tb*m)):0;
     const p=$('#vaPreview');
-    if(p)p.innerHTML='<div><small>Распознавание (1 фраза)</small><b>'+sF+' кр.</b></div><div><small>Озвучка (100 симв.)</small><b>'+tF+' кр.</b></div>';
+    if(p)p.innerHTML='<div><small>Распознавание (1 фраза)</small><b>'+sF+' ток.</b></div><div><small>Озвучка (100 симв.)</small><b>'+tF+' ток.</b></div>';
     box.querySelectorAll('.va-chip').forEach(ch=>ch.classList.toggle('on',Number(ch.dataset.v)===m));
     syncVoiceUpdBadge();
   };

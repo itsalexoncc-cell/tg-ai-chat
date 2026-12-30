@@ -7,9 +7,9 @@
 <title>AI Chat</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="css/core.css?v=37">
-<link rel="stylesheet" href="css/components.css?v=83">
-<link rel="stylesheet" href="css/surfaces.css?v=76">
-<link rel="stylesheet" href="css/glass.css?v=56">
+<link rel="stylesheet" href="css/components.css?v=84">
+<link rel="stylesheet" href="css/surfaces.css?v=77">
+<link rel="stylesheet" href="css/glass.css?v=57">
 </head>
 <body>
 <div id="app">
@@ -47,7 +47,7 @@
       <button class="ib" id="btnNew2" aria-label="Новый чат"></button>
     </div>
     <div class="list" id="chatList"></div>
-    <button class="dr-wal" id="btnDrawerWal" hidden><span id="drWalBal" class="dr-wal-rings"></span><span class="dr-topup">Пополнить</span><span id="drWalTier" class="dr-wal-sticker" aria-hidden="true"></span></button>
+    <button class="dr-wal" id="btnDrawerWal" aria-label="Кошелёк и пополнение" hidden><span id="drWalBal" class="dr-wal-rings"></span><span class="dr-topup" aria-hidden="true"></span><span id="drWalTier" class="dr-wal-sticker" aria-hidden="true"></span></button>
     <button class="prof" id="btnSettings"><div class="av" id="av">A</div><div class="pn" id="pname">Гость</div><span id="gIc"></span></button>
   </aside>
 
@@ -86,9 +86,9 @@
       <div id="fbBalPane"></div>
       <div id="fbReqPane" hidden>
         <div class="gb ntf-box ntf-inline">
-          <div class="ntf-row"><div class="ntf-lbl"><b>Уведомления о заявках</b><small>Присылать в бот при новой заявке на код</small></div><button class="ntf-sw" id="ntfReq" data-u="ntftog" data-k="req" role="switch" aria-checked="true" aria-label="Уведомления о заявках"><i></i></button></div>
+          <div class="ntf-row"><div class="ntf-lbl"><b>Уведомления о заявках</b><small>Присылать в бот при новой заявке на доступ</small></div><button class="ntf-sw" id="ntfReq" data-u="ntftog" data-k="req" role="switch" aria-checked="true" aria-label="Уведомления о заявках"><i></i></button></div>
         </div>
-        <div class="uh-row" id="fbReqHead" style="margin-top:4px"><h3 id="fbReqTitle">Заявки и коды</h3><div style="display:flex;align-items:center;gap:8px;margin-left:auto"><button class="btn sm" id="fbReqReadAll" data-fba="readall" data-scope="req" hidden>Прочитать все</button><button class="fb-arch-link" id="fbArchBtn" data-fba="arch">Архив</button></div></div>
+        <div class="uh-row" id="fbReqHead" style="margin-top:4px"><h3 id="fbReqTitle">Заявки и ссылки</h3><div style="display:flex;align-items:center;gap:8px;margin-left:auto"><button class="btn sm" id="fbReqReadAll" data-fba="readall" data-scope="req" hidden>Прочитать все</button><button class="fb-arch-link" id="fbArchBtn" data-fba="arch">Архив</button></div></div>
         <div id="fbReqList"></div>
         <div id="qSection"></div>
       </div>
@@ -114,7 +114,7 @@
   </section>
 
   <section id="wallet">
-    <div class="sh"><button class="ib" id="walBack" aria-label="Назад"></button><h2>VC (VEYRA Coin)</h2><button class="ib" id="walRefresh" aria-label="Обновить" style="margin-left:auto"></button></div>
+    <div class="sh"><button class="ib" id="walBack" aria-label="Назад"></button><h2>Токены</h2><button class="ib" id="walRefresh" aria-label="Обновить" style="margin-left:auto"></button></div>
     <div id="walBody"></div>
   </section>
 
@@ -275,16 +275,16 @@
 <input type="file" id="upFile" hidden multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4">
 <input type="file" id="file" hidden multiple>
 
-<script defer src="js/core.js?v=89"></script>
+<script defer src="js/core.js?v=90"></script>
 <script defer src="js/files.js?v=6"></script>
 <script defer src="js/docgen.js?v=3"></script>
 <script defer src="js/context.js?v=1"></script>
 <script defer src="js/widgets.js?v=1"></script>
-<script defer src="js/chat.js?v=100"></script>
-<script defer src="js/voice.js?v=18"></script>
-<script defer src="js/settings.js?v=80"></script>
-<script defer src="js/admin.js?v=81"></script>
-<script defer src="js/finance.js?v=60"></script>
-<script defer src="js/init.js?v=36"></script>
+<script defer src="js/chat.js?v=101"></script>
+<script defer src="js/voice.js?v=19"></script>
+<script defer src="js/settings.js?v=81"></script>
+<script defer src="js/admin.js?v=82"></script>
+<script defer src="js/finance.js?v=61"></script>
+<script defer src="js/init.js?v=37"></script>
 </body>
 </html>
