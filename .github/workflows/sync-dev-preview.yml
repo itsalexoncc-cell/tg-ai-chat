@@ -45,7 +45,7 @@ jobs:
 
           # Production frontend -> /
           cp -a src-prod/index.html "$SITE_DIR/"
-          for dir in css js themes; do
+          for dir in css js themes assets; do
             if [ -d "src-prod/$dir" ]; then
               cp -a "src-prod/$dir" "$SITE_DIR/"
             fi
@@ -53,7 +53,7 @@ jobs:
 
           # Development frontend -> /dev/
           cp -a src-dev/index.html "$SITE_DIR/dev/"
-          for dir in css js themes; do
+          for dir in css js themes assets; do
             if [ -d "src-dev/$dir" ]; then
               cp -a "src-dev/$dir" "$SITE_DIR/dev/"
             fi

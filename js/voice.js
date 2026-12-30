@@ -223,12 +223,12 @@
           '<span class="vo-cloud-aura" aria-hidden="true"></span>'+
           '<span class="vo-cloud-depth" aria-hidden="true">'+
             '<span class="vo-cloud-frames">'+
-              '<img class="vo-cf vo-cf-0" src="assets/voice-cloud/frame-0.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-1" src="assets/voice-cloud/frame-1.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-2" src="assets/voice-cloud/frame-2.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-3" src="assets/voice-cloud/frame-3.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-4" src="assets/voice-cloud/frame-4.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-5" src="assets/voice-cloud/frame-5.webp?v=1" alt="" draggable="false" decoding="async">'+
+              '<img class="vo-cf vo-cf-0" src="css/voice-cloud/frame-0.webp?v=1" alt="" draggable="false" decoding="async">'+
+              '<img class="vo-cf vo-cf-1" src="css/voice-cloud/frame-1.webp?v=1" alt="" draggable="false" decoding="async">'+
+              '<img class="vo-cf vo-cf-2" src="css/voice-cloud/frame-2.webp?v=1" alt="" draggable="false" decoding="async">'+
+              '<img class="vo-cf vo-cf-3" src="css/voice-cloud/frame-3.webp?v=1" alt="" draggable="false" decoding="async">'+
+              '<img class="vo-cf vo-cf-4" src="css/voice-cloud/frame-4.webp?v=1" alt="" draggable="false" decoding="async">'+
+              '<img class="vo-cf vo-cf-5" src="css/voice-cloud/frame-5.webp?v=1" alt="" draggable="false" decoding="async">'+
             '</span>'+
           '</span>'+
         '</button>'+
