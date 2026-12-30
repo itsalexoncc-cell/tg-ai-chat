@@ -1241,8 +1241,10 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .fin-u-swipe.sw-drag .fin-u-back,.fin-u-swipe.sw-open .fin-u-back{opacity:1;pointer-events:auto}
 .fin-u-delact{width:40px;height:40px;min-width:40px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(155deg,#ef4444 0%,#dc2626 100%);color:#fff;padding:0;line-height:0;box-shadow:0 4px 12px rgba(220,38,38,.32);transition:transform .14s ease,opacity .15s ease}
 .fin-u-delact:active{transform:scale(.92);opacity:.86}
-.fin-u-name{display:flex;align-items:center;gap:7px;min-width:0}
-.fin-u-name b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fin-u-name{display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:nowrap}
+.fin-u-name b{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fin-u-name .tier-word,.fin-u-name .u-st-badge{flex:none}
+.fin-u-name .u-st-badge{padding:1.5px 6px;font-size:10.5px;line-height:1.2}
 .fin-u-badges{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:4px}
 .u-st-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.25;white-space:nowrap}
 .u-st-badge.noaccess{background:rgba(155,155,165,.18);color:var(--muted)}

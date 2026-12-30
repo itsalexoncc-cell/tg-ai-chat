@@ -1243,10 +1243,10 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .img-ed-ov{
   position:absolute;inset:0;z-index:65;
   display:flex;flex-direction:column;overflow:hidden;
-  opacity:0;pointer-events:none;
-  transition:opacity .26s ease;
+  opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity .26s ease,visibility 0s linear .26s;
 }
-.img-ed-ov.open{opacity:1;pointer-events:auto}
+.img-ed-ov.open{opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s,0s}
 .img-ed-bg{
   position:absolute;inset:0;
   background:rgba(6,9,16,.82);
@@ -1262,7 +1262,7 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
   transition:opacity .24s ease .05s,transform .26s cubic-bezier(.22,1,.36,1) .05s;
 }
 .img-ed-ov.open .img-ed-top{opacity:1;transform:none}
-.img-ed-top > *{pointer-events:auto}
+.img-ed-ov.open .img-ed-top > *{pointer-events:auto}
 .img-ed-pill{
   display:inline-flex;align-items:center;height:38px;padding:0 15px;border-radius:999px;
   background:rgba(255,255,255,.14);color:#f8fafc;

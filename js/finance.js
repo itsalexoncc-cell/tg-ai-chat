@@ -55,9 +55,9 @@ function renderFinUsers(forceFade){
         const primaryBadge=mode==='managed'
           ?(typeof tierBadgeHtml==='function'?tierBadgeHtml(dispTier,'sz-xs'):'')
           :(mode==='byok'
-            ?'<span class="u-st-badge byok">Свой API</span>'
-            :'<span class="u-st-badge noaccess">Без доступа</span>');
-        const blockedBadge=isBlocked?'<span class="u-st-badge blocked">Заблокировал бот</span>':'';
+            ?'<span class="u-st-badge byok" title="Свой API">API</span>'
+            :'<span class="u-st-badge noaccess" title="Без доступа">Без дост.</span>');
+        const blockedBadge=isBlocked?'<span class="u-st-badge blocked" title="Заблокировал бот">Блок</span>':'';
         const sub=[u.username?'@'+String(u.username).replace(/^@/,''):'','ID '+u.user_id].filter(Boolean).join(' · ');
         const showBal=mode==='managed'||Number(u.total_spent)>0;
         return '<div class="fin-u-swipe" data-uid="'+esc(u.user_id)+'">'+
@@ -67,8 +67,7 @@ function renderFinUsers(forceFade){
           '<div class="fin-u">'+
             '<div class="fin-u-top">'+
               '<div class="fin-u-who">'+
-                '<div class="fin-u-name"><b>'+esc(nm)+'</b></div>'+
-                '<div class="fin-u-badges">'+primaryBadge+blockedBadge+'</div>'+
+                '<div class="fin-u-name"><b>'+esc(nm)+'</b>'+primaryBadge+blockedBadge+'</div>'+
                 '<small>'+esc(sub)+'</small>'+
               '</div>'+
               '<div class="fin-u-right">'+
