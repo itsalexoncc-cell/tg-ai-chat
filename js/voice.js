@@ -1175,11 +1175,12 @@
         V.outAnalyser.getByteTimeDomainData(outBuf);
         let sum=0;
         for(let i=0;i<outBuf.length;i++){const v=(outBuf[i]-128)/128;sum+=v*v}
-        spkRaw=Math.min(1,Math.sqrt(sum/outBuf.length)*5.2);
+        const raw=Math.min(1,Math.sqrt(sum/outBuf.length)*5.4);
+        spkRaw=Math.pow(raw,1.35);
         level=spkRaw;
       }else if(V.state==='speaking'){
         const t=now*0.001;
-        spkRaw=Math.max(0,Math.min(1,0.18+0.44*Math.pow(Math.abs(Math.sin(t*4.6)),1.35)+0.32*Math.max(0,Math.sin(t*9.8+0.7))));
+        spkRaw=Math.max(0,Math.min(1,0.08+0.58*Math.pow(Math.abs(Math.sin(t*5.6)),2.4)+0.34*Math.pow(Math.max(0,Math.sin(t*11.4+0.6)),2.2)));
         level=spkRaw;
       }else if(V.state==='listening'&&!V.muted&&V.inAnalyser){
         V.inAnalyser.getByteTimeDomainData(inBuf);
@@ -1222,9 +1223,9 @@
       }
 
       if(V.state==='speaking'){
-        V.spkLvl=spkRaw>V.spkLvl?(V.spkLvl+(spkRaw-V.spkLvl)*0.55):(V.spkLvl+(spkRaw-V.spkLvl)*0.22);
+        V.spkLvl=spkRaw>V.spkLvl?(V.spkLvl+(spkRaw-V.spkLvl)*0.8):(V.spkLvl+(spkRaw-V.spkLvl)*0.4);
       }else{
-        V.spkLvl*=0.82;
+        V.spkLvl*=0.74;
         if(V.spkLvl<0.005)V.spkLvl=0;
       }
 

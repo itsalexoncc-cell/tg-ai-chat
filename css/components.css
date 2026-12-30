@@ -460,7 +460,7 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
   display:block;
   transform-origin:50% 52%;
   transform:translate3d(0,0,0) scale(1);
-  transition:transform .08s cubic-bezier(.22,1,.36,1),filter .32s ease,opacity .28s ease;
+  transition:transform .045s cubic-bezier(.2,1,.3,1),filter .26s ease,opacity .28s ease;
   filter:drop-shadow(0 12px 28px rgba(4,9,24,.45)) drop-shadow(0 0 24px var(--c-glow));
   will-change:transform;
 }
@@ -500,12 +500,12 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
   --c-glow:rgba(120,220,255,.46);
 }
 #voiceOverlay[data-state="speaking"] .vo-cloud-depth{
-  transform:translate3d(0,0,calc(var(--spk,0) * 92px)) scale(calc(.95 + var(--spk,0) * .25));
-  filter:drop-shadow(0 16px 34px rgba(4,9,24,.5)) drop-shadow(0 0 calc(20px + var(--spk,0) * 24px) var(--c-glow));
+  transform:translate3d(0,0,calc(var(--spk,0) * 20px)) scale(calc(.99 + var(--spk,0) * .045));
+  filter:drop-shadow(0 14px 30px rgba(4,9,24,.48)) drop-shadow(0 0 calc(20px + var(--spk,0) * 14px) var(--c-glow));
 }
 #voiceOverlay[data-state="speaking"] .vo-cloud-aura{
-  opacity:calc(.55 + var(--spk,0) * .4);
-  transform:scale(calc(.96 + var(--spk,0) * .28));
+  opacity:calc(.54 + var(--spk,0) * .28);
+  transform:scale(calc(.98 + var(--spk,0) * .12));
 }
 
 #voiceOverlay[data-state="muted"] .vo-orb-wrap{
