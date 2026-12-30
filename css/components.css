@@ -434,54 +434,140 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 }
 .vo-orb-wrap{
   --lvl:0;
-  position:relative;width:184px;height:184px;
-  display:grid;place-items:center;
+  --c-hi:#ffffff;
+  --c-mid:#e4f0ff;
+  --c-lo:#9ebce8;
+  --c-ao:#5b7eb8;
+  --c-rim:rgba(165,212,255,.72);
+  --c-glow:rgba(82,156,255,.46);
+  position:relative;width:236px;height:196px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
   border:0;background:none;padding:0;cursor:pointer;
+  overflow:visible;
   -webkit-tap-highlight-color:transparent;
 }
-.vo-ring{
-  position:absolute;inset:0;border-radius:50%;
-  border:1.5px solid rgba(110,180,255,.32);
-  transform:scale(calc(.82 + var(--lvl) * .42));
-  opacity:calc(.28 + var(--lvl) * .55);
-  transition:border-color .35s ease,transform .07s linear;
+.vo-cloud-aura{
+  position:absolute;
+  width:210px;height:140px;top:16px;left:50%;
+  border-radius:50%;
+  background:radial-gradient(ellipse at 50% 52%,var(--c-glow) 0%,rgba(82,156,255,0) 72%);
+  filter:blur(18px);
+  transform:translateX(-50%) scale(calc(.94 + var(--lvl) * .28));
+  opacity:calc(.58 + var(--lvl) * .38);
+  transition:background .38s ease,opacity .09s linear,transform .08s linear;
+  pointer-events:none;
 }
-.vo-r2{
-  inset:14px;
-  border-color:rgba(130,205,255,.45);
-  transform:scale(calc(.88 + var(--lvl) * .28));
+.vo-cloud-stage{
+  position:relative;z-index:2;
+  width:216px;height:152px;
+  display:grid;place-items:center;
+  animation:voCloudFloat 3.6s ease-in-out infinite;
+  will-change:transform;
 }
-.vo-core{
-  width:118px;height:118px;border-radius:50%;
-  background:radial-gradient(circle at 34% 30%,#a5d8ff 0%,#4f8cff 48%,#2548a8 100%);
-  box-shadow:0 0 42px rgba(79,140,255,.55),inset 0 0 22px rgba(255,255,255,.35);
-  transform:scale(calc(1 + var(--lvl) * .2));
-  transition:background .35s ease,box-shadow .35s ease,transform .06s linear;
+.vo-cloud-body{
+  width:100%;height:100%;
+  display:grid;place-items:center;
+  transform-origin:50% 72%;
+  transform:translate3d(0,calc(var(--lvl) * -14px),0) scaleX(calc(1 + var(--lvl) * .055)) scaleY(calc(1 + var(--lvl) * .095));
+  transition:transform .075s cubic-bezier(.22,1,.36,1),filter .32s ease;
+  filter:drop-shadow(0 16px 24px rgba(8,14,32,.46)) drop-shadow(0 0 22px var(--c-glow));
+  will-change:transform;
+}
+.vo-cloud-svg{
+  width:216px;height:152px;
+  overflow:visible;
+  display:block;
+}
+.vo-cloud-shadow{
+  position:relative;z-index:1;
+  width:136px;height:20px;margin-top:4px;
+  border-radius:50%;
+  background:radial-gradient(ellipse at center,rgba(4,9,22,.56) 0%,rgba(4,9,22,.18) 54%,rgba(4,9,22,0) 76%);
+  filter:blur(5px);
+  transform:scaleX(calc(1 - var(--lvl) * .22)) scaleY(calc(1 - var(--lvl) * .16));
+  opacity:calc(.78 - var(--lvl) * .32);
+  animation:voShadowFloat 3.6s ease-in-out infinite;
+  transition:transform .08s linear,opacity .08s linear;
+  pointer-events:none;
 }
 
-#voiceOverlay[data-state="thinking"] .vo-core,
-#voiceOverlay[data-state="transcribing"] .vo-core{
-  background:radial-gradient(circle at 34% 30%,#d8b4fe 0%,#8b5cf6 52%,#4c1d95 100%);
-  box-shadow:0 0 44px rgba(139,92,246,.55),inset 0 0 22px rgba(255,255,255,.32);
+@keyframes voCloudFloat{
+  0%,100%{transform:translate3d(0,2px,0)}
+  50%{transform:translate3d(0,-9px,0)}
 }
-#voiceOverlay[data-state="thinking"] .vo-ring,
-#voiceOverlay[data-state="transcribing"] .vo-ring{border-color:rgba(192,132,252,.42)}
-
-#voiceOverlay[data-state="speaking"] .vo-core{
-  background:radial-gradient(circle at 34% 30%,#a7f3d0 0%,#22c55e 46%,#0f766e 100%);
-  box-shadow:0 0 48px rgba(34,197,94,.55),inset 0 0 24px rgba(255,255,255,.38);
+@keyframes voShadowFloat{
+  0%,100%{transform:scaleX(1.04) scaleY(1);opacity:.78}
+  50%{transform:scaleX(.86) scaleY(.88);opacity:.54}
 }
-#voiceOverlay[data-state="speaking"] .vo-ring{border-color:rgba(74,222,128,.45)}
-
-#voiceOverlay[data-state="muted"] .vo-core{
-  background:radial-gradient(circle at 34% 30%,#94a3b8 0%,#475569 55%,#1e293b 100%);
-  box-shadow:0 0 20px rgba(100,116,139,.25);
+@keyframes voCloudThink{
+  0%,100%{transform:translate3d(0,0,0) scale(1)}
+  50%{transform:translate3d(0,-8px,0) scale(1.035)}
 }
-#voiceOverlay[data-state="muted"] .vo-ring{border-color:rgba(148,163,184,.25)}
+@keyframes voCloudTalk{
+  0%,100%{transform:translate3d(0,3px,0) scaleX(1.035) scaleY(.965)}
+  38%{transform:translate3d(0,-14px,0) scaleX(.97) scaleY(1.045)}
+  64%{transform:translate3d(0,-6px,0) scaleX(1.015) scaleY(.99)}
+}
+@keyframes voShadowTalk{
+  0%,100%{transform:scaleX(1.06) scaleY(1);opacity:.78}
+  38%{transform:scaleX(.78) scaleY(.82);opacity:.44}
+  64%{transform:scaleX(.92) scaleY(.92);opacity:.6}
+}
 
-#voiceOverlay[data-state="error"] .vo-core{
-  background:radial-gradient(circle at 34% 30%,#fca5a5 0%,#ef4444 52%,#991b1b 100%);
-  box-shadow:0 0 38px rgba(239,68,68,.5);
+#voiceOverlay[data-state="thinking"] .vo-orb-wrap,
+#voiceOverlay[data-state="transcribing"] .vo-orb-wrap{
+  --c-hi:#ffffff;
+  --c-mid:#efe5ff;
+  --c-lo:#bda4f8;
+  --c-ao:#6d4bc4;
+  --c-rim:rgba(216,180,254,.78);
+  --c-glow:rgba(147,96,255,.52);
+}
+#voiceOverlay[data-state="thinking"] .vo-cloud-stage,
+#voiceOverlay[data-state="transcribing"] .vo-cloud-stage{
+  animation:voCloudThink 1.75s ease-in-out infinite;
+}
+
+#voiceOverlay[data-state="speaking"] .vo-orb-wrap{
+  --c-hi:#ffffff;
+  --c-mid:#e2fff4;
+  --c-lo:#8ee5c6;
+  --c-ao:#2c9678;
+  --c-rim:rgba(167,243,208,.82);
+  --c-glow:rgba(45,212,152,.52);
+}
+#voiceOverlay[data-state="speaking"] .vo-cloud-stage{
+  animation:voCloudTalk .68s cubic-bezier(.34,1.35,.52,1) infinite;
+}
+#voiceOverlay[data-state="speaking"] .vo-cloud-body{
+  transform:translate3d(0,calc(var(--lvl) * -22px),0) scaleX(calc(1 + var(--lvl) * .085)) scaleY(calc(1 + var(--lvl) * .135));
+}
+#voiceOverlay[data-state="speaking"] .vo-cloud-shadow{
+  animation:voShadowTalk .68s cubic-bezier(.34,1.35,.52,1) infinite;
+}
+
+#voiceOverlay[data-state="muted"] .vo-orb-wrap{
+  --c-hi:#e2e8f0;
+  --c-mid:#b6c2d3;
+  --c-lo:#7a889d;
+  --c-ao:#475569;
+  --c-rim:rgba(203,213,225,.34);
+  --c-glow:rgba(100,116,139,.22);
+}
+#voiceOverlay[data-state="muted"] .vo-cloud-stage{animation:none;transform:translate3d(0,4px,0) scale(.96)}
+#voiceOverlay[data-state="muted"] .vo-cloud-shadow{animation:none;opacity:.55}
+
+#voiceOverlay[data-state="error"] .vo-orb-wrap{
+  --c-hi:#fff1f2;
+  --c-mid:#fecdd3;
+  --c-lo:#f08895;
+  --c-ao:#b9384a;
+  --c-rim:rgba(254,202,202,.65);
+  --c-glow:rgba(239,68,68,.46);
+}
+
+@media (prefers-reduced-motion:reduce){
+  .vo-cloud-stage,.vo-cloud-shadow{animation:none!important}
 }
 
 .vo-status{font-size:17px;font-weight:600;letter-spacing:.15px;color:#fff;text-align:center}
@@ -506,8 +592,22 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .vo-end:active{background:#dc2626}
 
 :root[data-theme="light"] #voiceOverlay{
-  background:radial-gradient(circle at 50% 42%,rgba(232,240,255,.96),rgba(244,246,251,.98) 74%);
+  background:radial-gradient(circle at 50% 42%,rgba(219,234,254,.96),rgba(239,244,252,.99) 74%);
   color:#111827;
+}
+:root[data-theme="light"] .vo-orb-wrap{
+  --c-hi:#ffffff;
+  --c-mid:#eef5ff;
+  --c-lo:#b7ceee;
+  --c-ao:#7b9cc9;
+  --c-rim:rgba(255,255,255,.95);
+  --c-glow:rgba(59,130,246,.28);
+}
+:root[data-theme="light"] .vo-cloud-body{
+  filter:drop-shadow(0 16px 24px rgba(51,78,122,.2)) drop-shadow(0 3px 10px rgba(51,78,122,.12));
+}
+:root[data-theme="light"] .vo-cloud-shadow{
+  background:radial-gradient(ellipse at center,rgba(30,58,110,.26) 0%,rgba(30,58,110,.09) 56%,rgba(30,58,110,0) 76%);
 }
 :root[data-theme="light"] .vo-status{color:#111827}
 :root[data-theme="light"] .vo-btn{background:rgba(15,23,42,.09);color:#111827}
@@ -1188,27 +1288,27 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 }
 .aimg.img-reveal{animation:imgPaintReveal .68s cubic-bezier(.22,1,.36,1) both}
 
-/* Оверлей редактирования изображения: верхняя панель закреплена под кнопками Telegram, капсула ввода — отдельно под картинкой */
+/* Оверлей редактирования изображения: привязан к #app (--h), верхняя панель закреплена под кнопками Telegram, рамка плотно облегает картинку любого формата без боковых полос */
 .img-ed-ov{
-  position:fixed;inset:0;z-index:65;
-  display:flex;align-items:center;justify-content:center;
+  position:absolute;inset:0;z-index:65;
+  display:flex;flex-direction:column;overflow:hidden;
   opacity:0;pointer-events:none;
-  transition:opacity .28s ease;
+  transition:opacity .26s ease;
 }
 .img-ed-ov.open{opacity:1;pointer-events:auto}
 .img-ed-bg{
   position:absolute;inset:0;
-  background:rgba(6,9,16,.8);
+  background:rgba(6,9,16,.82);
   backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
 }
 .img-ed-top{
-  position:fixed;top:0;left:0;right:0;z-index:5;
+  position:relative;z-index:5;flex:none;width:100%;
   display:flex;align-items:center;justify-content:space-between;gap:10px;
-  padding:max(12px,var(--sat)) 16px 10px;
+  padding:max(12px,var(--sat)) 16px 8px;
   box-sizing:border-box;
   pointer-events:none;
   opacity:0;transform:translateY(-8px);
-  transition:opacity .26s ease .06s,transform .28s cubic-bezier(.22,1,.36,1) .06s;
+  transition:opacity .24s ease .05s,transform .26s cubic-bezier(.22,1,.36,1) .05s;
 }
 .img-ed-ov.open .img-ed-top{opacity:1;transform:none}
 .img-ed-top > *{pointer-events:auto}
@@ -1228,27 +1328,39 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 }
 .img-ed-wrap{
   position:relative;z-index:2;
-  width:min(90vw,390px);max-height:100vh;
+  flex:1 1 0;min-height:0;width:100%;
+  container-type:size;
   display:flex;flex-direction:column;align-items:center;justify-content:center;
-  padding:calc(max(12px,var(--sat)) + 58px) 0 max(20px,var(--sab));
+  padding:8px 18px max(18px,var(--sab));
   box-sizing:border-box;
 }
+.img-ed-ov.kb-open .img-ed-wrap{
+  padding-bottom:calc(var(--ed-kb,0px) + 12px);
+}
 .img-ed-stage{
-  width:100%;display:flex;flex-direction:column;align-items:center;
+  width:100%;max-width:360px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:14px;
 }
 .img-ed-frame{
   position:relative;z-index:3;
-  width:min(86vw,360px);max-height:50vh;
+  flex:0 1 auto;width:fit-content;height:fit-content;max-width:100%;
   border-radius:24px;overflow:hidden;
-  background:rgba(15,23,42,.9);
-  box-shadow:0 24px 60px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.14);
+  background:transparent;
+  box-shadow:0 24px 60px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.16);
   transform:var(--ed-from,scale(.78) translate3d(0,18px,0));
   opacity:.35;
-  transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease;
+  transition:transform .36s cubic-bezier(.22,1,.36,1),opacity .24s ease;
 }
 .img-ed-ov.open .img-ed-frame{transform:none;opacity:1}
+.img-ed-ov.kb-open .img-ed-frame,
+.img-ed-ov.kb-open .img-ed-cap{transition:none}
 .img-ed-frame img{
-  display:block;width:100%;max-height:50vh;object-fit:contain;
+  display:block;width:auto;height:auto;
+  max-width:100%;max-height:54dvh;
+  max-width:min(100cqw,360px);
+  max-height:max(108px,min(calc(100cqh - 86px),480px));
+  border-radius:24px;
   transition:filter .35s ease,transform .35s ease;
 }
 .img-ed-frame.painting img{filter:blur(7px) brightness(.74) saturate(1.2);transform:scale(1.03)}
@@ -1260,17 +1372,17 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 }
 .img-paint-ov[hidden]{display:none}
 .img-ed-cap{
-  position:relative;z-index:3;
-  width:min(86vw,360px);
-  margin-top:14px;padding:8px 8px 8px 16px;
+  position:relative;z-index:3;flex:none;
+  width:min(100%,360px);
+  padding:8px 8px 8px 16px;
   border-radius:26px;
   background:rgba(24,29,42,.94);
   border:1px solid rgba(255,255,255,.18);
   backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
   box-shadow:0 16px 38px rgba(0,0,0,.44);
   display:flex;align-items:flex-end;gap:8px;box-sizing:border-box;
-  opacity:0;transform:translate3d(0,-20px,0) scale(.94);
-  transition:transform .36s cubic-bezier(.22,1,.36,1) .14s,opacity .26s ease .14s;
+  opacity:0;transform:translate3d(0,-16px,0) scale(.95);
+  transition:transform .34s cubic-bezier(.22,1,.36,1) .12s,opacity .24s ease .12s;
 }
 .img-ed-ov.open .img-ed-cap{opacity:1;transform:translate3d(0,0,0) scale(1)}
 .img-ed-cap textarea,

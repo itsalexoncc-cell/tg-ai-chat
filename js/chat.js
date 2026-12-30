@@ -3408,8 +3408,44 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
     inpEl.style.height='auto';
     inpEl.style.height=Math.min(inpEl.scrollHeight,110)+'px';
   };
+  let edKbRaf=0;
+  const applyEdKb=()=>{
+    if(!IMG_ED.open){
+      ov.classList.remove('kb-open');
+      ov.style.removeProperty('--ed-kb');
+      return;
+    }
+    if(window.scrollY)window.scrollTo(0,0);
+    const v=window.visualViewport;
+    const appEl=$('#app');
+    const appH=appEl?appEl.getBoundingClientRect().height:window.innerHeight;
+    const vh=v?v.height:appH;
+    const vTop=v?Math.max(0,Math.round(v.offsetTop)):0;
+    const kb=Math.max(0,Math.round(appH-vh-vTop));
+    const focused=!!(inpEl&&document.activeElement===inpEl);
+    ov.classList.toggle('kb-open',kb>20||focused);
+    if(kb>20)ov.style.setProperty('--ed-kb',kb+'px');
+    else ov.style.removeProperty('--ed-kb');
+  };
+  const syncEdKb=()=>{
+    if(edKbRaf)return;
+    edKbRaf=requestAnimationFrame(()=>{edKbRaf=0;applyEdKb()});
+  };
+  if(window.visualViewport){
+    window.visualViewport.addEventListener('resize',syncEdKb);
+    window.visualViewport.addEventListener('scroll',syncEdKb);
+  }
   if(inpEl){
     inpEl.addEventListener('input',syncSend);
+    inpEl.addEventListener('focus',()=>{
+      syncEdKb();
+      setTimeout(syncEdKb,120);
+      setTimeout(syncEdKb,320);
+    });
+    inpEl.addEventListener('blur',()=>{
+      setTimeout(syncEdKb,80);
+      setTimeout(syncEdKb,280);
+    });
     inpEl.addEventListener('keydown',e=>{
       if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!sendBtn.disabled)submitImgEdit()}
     });
@@ -3426,7 +3462,8 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
     if(inpEl)inpEl.blur();
     if(paintEl)paintEl.hidden=true;
     if(frame)frame.classList.remove('painting','revealed');
-    ov.classList.remove('open');
+    ov.classList.remove('open','kb-open');
+    ov.style.removeProperty('--ed-kb');
     ov.setAttribute('aria-hidden','true');
     popLayer(closeImgEditor);
     const wasChanged=IMG_ED.changed;

@@ -1009,68 +1009,51 @@ export async function handleRouting(request, env, url, ctx) {
           const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
           if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
           const modPlans = preferredOpenRouterImageModalities(mdl, cand.output_modalities);
-          // Если передано исходное изображение, сначала пробуем мультимодальный ввод; при 400/422 делаем fallback на текстовый промпт с полным контекстом
-          const inputModes = refImg ? [true, false] : [false];
-          let okJson = null;
-          let abortModel = false;
-          for (let ii = 0; ii < inputModes.length && !okJson && !abortModel; ii++) {
-            const useRef = inputModes[ii];
-            const msgContent = useRef
-              ? [
-                { type: "image_url", image_url: { url: "data:" + refImg.mime + ";base64," + refImg.data } },
-                { type: "text", text: multimodalPrompt }
-              ]
-              : prompt;
-            for (let mi = 0; mi < modPlans.length; mi++) {
-              const orBody = {
-                model: mdl,
-                modalities: modPlans[mi],
-                messages: [{ role: "user", content: msgContent }]
-              };
-              if (trace) {
-                trace.addEvent({
-                  stage: (ii === 0 && mi === 0) ? "provider_request" : "retry",
-                  operation: imgOp,
-                  provider: "openrouter",
-                  model: mdl,
-                  status: (ii === 0 && mi === 0) ? "ok" : "retry",
-                  reason: (ii === 0 && mi === 0)
-                    ? ""
-                    : (!useRef && refImg ? "Повтор без reference_image (текстовый контекст)" : `Повтор с modalities=${JSON.stringify(modPlans[mi])} после HTTP ${lastStatus}`)
-                });
-              }
-              let up;
-              try {
-                up = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-                  method: "POST",
-                  headers,
-                  body: JSON.stringify(orBody)
-                });
-              } catch {
-                lastStatus = 502;
-                lastErr = "Нет ответа от OpenRouter при генерации изображения";
-                if (trace) {
-                  trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
-                }
-                abortModel = true;
-                break;
-              }
-              if (up.ok) {
-                try { okJson = await up.json(); } catch { okJson = null; }
-                break;
-              }
-              lastStatus = up.status;
-              lastErr = await readUpstreamError(up, "Ошибка генерации изображения (" + up.status + ")");
-              if (trace) {
-                trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: `HTTP ${up.status}: ${lastErr}` });
-              }
-              // Повторяем с другим modalities или без reference_image только при 400/404/422
-              if (up.status !== 400 && up.status !== 404 && up.status !== 422) {
-                abortModel = true;
-                break;
-              }
-            }
+          const msgContent = refImg
+            ? [
+              { type: "image_url", image_url: { url: "data:" + refImg.mime + ";base64," + refImg.data } },
+              { type: "text", text: multimodalPrompt }
+            ]
+            : prompt;
+          const orBody = {
+            model: mdl,
+            modalities: modPlans[0] || ["image", "text"],
+            messages: [{ role: "user", content: msgContent }]
+          };
+          if (trace) {
+            trace.addEvent({
+              stage: "provider_request",
+              operation: imgOp,
+              provider: "openrouter",
+              model: mdl,
+              status: "ok"
+            });
           }
+          let up;
+          try {
+            up = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+              method: "POST",
+              headers,
+              body: JSON.stringify(orBody)
+            });
+          } catch {
+            lastStatus = 502;
+            lastErr = "Нет ответа от OpenRouter при генерации изображения";
+            if (trace) {
+              trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
+            }
+            continue;
+          }
+          if (!up.ok) {
+            lastStatus = up.status;
+            lastErr = await readUpstreamError(up, "Ошибка генерации изображения (" + up.status + ")");
+            if (trace) {
+              trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: `HTTP ${up.status}: ${lastErr}` });
+            }
+            continue;
+          }
+          let okJson = null;
+          try { okJson = await up.json(); } catch { okJson = null; }
           if (okJson) {
             const ex = extractGeneratedImages("openrouter", okJson);
             if (ex.images.length) {
@@ -1092,53 +1075,46 @@ export async function handleRouting(request, env, url, ctx) {
           }
         } else if (prov === "gemini" && gemKey) {
           const gModel = /^gemini/i.test(mdl) ? mdl : "gemini-2.5-flash-image";
-          const attempts = refImg ? [true, false] : [false];
-          let j = null;
-          for (let ai = 0; ai < attempts.length && !j; ai++) {
-            const useRef = attempts[ai];
-            const parts = useRef
-              ? [{ inline_data: { mime_type: refImg.mime, data: refImg.data } }, { text: multimodalPrompt }]
-              : [{ text: prompt }];
+          const parts = refImg
+            ? [{ inline_data: { mime_type: refImg.mime, data: refImg.data } }, { text: multimodalPrompt }]
+            : [{ text: prompt }];
+          if (trace) {
+            trace.addEvent({
+              stage: "provider_request",
+              operation: imgOp,
+              provider: "gemini",
+              model: gModel,
+              status: "ok"
+            });
+          }
+          let up;
+          try {
+            up = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(gModel) + ":generateContent", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-goog-api-key": gemKey },
+              body: JSON.stringify({
+                contents: [{ role: "user", parts }],
+                generationConfig: { responseModalities: ["IMAGE", "TEXT"] }
+              })
+            });
+          } catch {
+            lastStatus = 502;
+            lastErr = "Нет ответа от Google Gemini при генерации изображения";
             if (trace) {
-              trace.addEvent({
-                stage: ai === 0 ? "provider_request" : "retry",
-                operation: imgOp,
-                provider: "gemini",
-                model: gModel,
-                status: ai === 0 ? "ok" : "retry",
-                reason: ai === 0 ? "" : "Повтор Gemini без reference_image"
-              });
+              trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "gemini", model: gModel, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
             }
-            let up;
-            try {
-              up = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(gModel) + ":generateContent", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "x-goog-api-key": gemKey },
-                body: JSON.stringify({
-                  contents: [{ role: "user", parts }],
-                  generationConfig: { responseModalities: ["IMAGE", "TEXT"] }
-                })
-              });
-            } catch {
-              lastStatus = 502;
-              lastErr = "Нет ответа от Google Gemini при генерации изображения";
-              if (trace) {
-                trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "gemini", model: gModel, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
-              }
-              break;
-            }
-            if (up.ok) {
-              try { j = await up.json(); } catch { j = null; }
-              break;
-            }
+            continue;
+          }
+          if (!up.ok) {
             lastStatus = up.status;
             lastErr = await readUpstreamError(up, "Ошибка Gemini Image (" + up.status + ")");
             if (trace) {
               trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "gemini", model: gModel, status: "error", duration_ms: Date.now() - tCand, reason: `HTTP ${up.status}: ${lastErr}` });
             }
-            if (up.status !== 400) break;
+            continue;
           }
-          if (!j) continue;
+          let j = null;
+          try { j = await up.json(); } catch { j = null; }
           const ex = extractGeneratedImages("gemini", j);
           if (ex.images.length) {
             usedProv = "gemini";
@@ -1157,12 +1133,12 @@ export async function handleRouting(request, env, url, ctx) {
         } else if (prov === "openai" && oaiKey) {
           const oModel = /^gpt-image|dall-e/i.test(mdl) ? mdl : "gpt-image-1";
           const canEditApi = !!(refImg && !/^dall-e-3/i.test(oModel));
-          let up = null;
-          if (canEditApi) {
-            if (trace) {
-              trace.addEvent({ stage: "provider_request", operation: imgOp, provider: "openai", model: oModel, status: "ok" });
-            }
-            try {
+          if (trace) {
+            trace.addEvent({ stage: "provider_request", operation: imgOp, provider: "openai", model: oModel, status: "ok" });
+          }
+          let up;
+          try {
+            if (canEditApi) {
               const bin = atob(refImg.data);
               const bytes = new Uint8Array(bin.length);
               for (let bi = 0; bi < bin.length; bi++) bytes[bi] = bin.charCodeAt(bi);
@@ -1177,31 +1153,20 @@ export async function handleRouting(request, env, url, ctx) {
                 headers: { Authorization: "Bearer " + oaiKey },
                 body: fd
               });
-              if (!up.ok && (up.status === 400 || up.status === 404)) {
-                up = null; // fallback к /images/generations с полным текстовым контекстом
-              }
-            } catch {
-              up = null;
-            }
-          }
-          if (!up) {
-            if (trace) {
-              trace.addEvent({ stage: canEditApi ? "retry" : "provider_request", operation: imgOp, provider: "openai", model: oModel, status: canEditApi ? "retry" : "ok" });
-            }
-            try {
+            } else {
               up = await fetch("https://api.openai.com/v1/images/generations", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", Authorization: "Bearer " + oaiKey },
                 body: JSON.stringify({ model: oModel, prompt, n: 1, size: "1024x1024" })
               });
-            } catch {
-              lastStatus = 502;
-              lastErr = "Нет ответа от OpenAI при генерации изображения";
-              if (trace) {
-                trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openai", model: oModel, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
-              }
-              continue;
             }
+          } catch {
+            lastStatus = 502;
+            lastErr = "Нет ответа от OpenAI при генерации изображения";
+            if (trace) {
+              trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openai", model: oModel, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
+            }
+            continue;
           }
           if (!up.ok) {
             lastStatus = up.status;
