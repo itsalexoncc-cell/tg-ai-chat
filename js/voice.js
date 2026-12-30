@@ -221,90 +221,16 @@
       '<div class="vo-center">'+
         '<button class="vo-orb-wrap" id="voOrb" type="button" aria-label="Голосовой ассистент">'+
           '<span class="vo-cloud-aura" aria-hidden="true"></span>'+
-          '<span class="vo-cloud-stage" aria-hidden="true">'+
-            '<span class="vo-cloud-body">'+
-              '<svg class="vo-cloud-svg" viewBox="0 0 260 184" fill="none" xmlns="http://www.w3.org/2000/svg">'+
-                '<defs>'+
-                  '<radialGradient id="vcBack" cx="38%" cy="24%" r="72%">'+
-                    '<stop offset="0%" stop-color="var(--c-mid)"/>'+
-                    '<stop offset="58%" stop-color="var(--c-lo)"/>'+
-                    '<stop offset="100%" stop-color="var(--c-ao)"/>'+
-                  '</radialGradient>'+
-                  '<radialGradient id="vcCrown" cx="34%" cy="20%" r="74%">'+
-                    '<stop offset="0%" stop-color="var(--c-hi)"/>'+
-                    '<stop offset="44%" stop-color="var(--c-mid)"/>'+
-                    '<stop offset="82%" stop-color="var(--c-lo)"/>'+
-                    '<stop offset="100%" stop-color="var(--c-ao)"/>'+
-                  '</radialGradient>'+
-                  '<radialGradient id="vcPuffL" cx="32%" cy="22%" r="72%">'+
-                    '<stop offset="0%" stop-color="var(--c-hi)"/>'+
-                    '<stop offset="48%" stop-color="var(--c-mid)"/>'+
-                    '<stop offset="84%" stop-color="var(--c-lo)"/>'+
-                    '<stop offset="100%" stop-color="var(--c-ao)"/>'+
-                  '</radialGradient>'+
-                  '<radialGradient id="vcPuffR" cx="36%" cy="22%" r="74%">'+
-                    '<stop offset="0%" stop-color="var(--c-hi)"/>'+
-                    '<stop offset="45%" stop-color="var(--c-mid)"/>'+
-                    '<stop offset="82%" stop-color="var(--c-lo)"/>'+
-                    '<stop offset="100%" stop-color="var(--c-ao)"/>'+
-                  '</radialGradient>'+
-                  '<linearGradient id="vcBelly" x1="50%" y1="0%" x2="50%" y2="100%">'+
-                    '<stop offset="0%" stop-color="var(--c-mid)"/>'+
-                    '<stop offset="52%" stop-color="var(--c-lo)"/>'+
-                    '<stop offset="100%" stop-color="var(--c-ao)"/>'+
-                  '</linearGradient>'+
-                  '<radialGradient id="vcSpec" cx="50%" cy="50%" r="50%">'+
-                    '<stop offset="0%" stop-color="#ffffff" stop-opacity=".92"/>'+
-                    '<stop offset="55%" stop-color="#ffffff" stop-opacity=".34"/>'+
-                    '<stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>'+
-                  '</radialGradient>'+
-                  '<radialGradient id="vcAo" cx="50%" cy="88%" r="58%">'+
-                    '<stop offset="0%" stop-color="var(--c-ao)" stop-opacity=".55"/>'+
-                    '<stop offset="62%" stop-color="var(--c-ao)" stop-opacity=".16"/>'+
-                    '<stop offset="100%" stop-color="var(--c-ao)" stop-opacity="0"/>'+
-                  '</radialGradient>'+
-                  '<radialGradient id="vcRim" cx="50%" cy="100%" r="55%">'+
-                    '<stop offset="0%" stop-color="var(--c-rim)" stop-opacity=".52"/>'+
-                    '<stop offset="100%" stop-color="var(--c-rim)" stop-opacity="0"/>'+
-                  '</radialGradient>'+
-                  '<filter id="vcSoft" x="-18%" y="-18%" width="136%" height="136%">'+
-                    '<feGaussianBlur stdDeviation="3.4"/>'+
-                  '</filter>'+
-                  '<filter id="vcSpecBlur" x="-30%" y="-30%" width="160%" height="160%">'+
-                    '<feGaussianBlur stdDeviation="6"/>'+
-                  '</filter>'+
-                '</defs>'+
-                /* Задний объёмный слой облака */
-                '<g opacity=".95">'+
-                  '<circle cx="88" cy="86" r="40" fill="url(#vcBack)"/>'+
-                  '<circle cx="176" cy="84" r="39" fill="url(#vcBack)"/>'+
-                  '<circle cx="132" cy="58" r="42" fill="url(#vcBack)"/>'+
-                '</g>'+
-                /* Основная мягкая база и нижняя часть */
-                '<rect x="34" y="92" width="192" height="62" rx="31" fill="url(#vcBelly)"/>'+
-                /* Передние 3D-клубы с индивидуальным сферическим освещением */
-                '<circle cx="64" cy="116" r="34" fill="url(#vcPuffL)"/>'+
-                '<circle cx="196" cy="116" r="33" fill="url(#vcPuffR)"/>'+
-                '<circle cx="96" cy="94" r="40" fill="url(#vcPuffL)"/>'+
-                '<circle cx="168" cy="96" r="38" fill="url(#vcPuffR)"/>'+
-                '<circle cx="132" cy="76" r="47" fill="url(#vcCrown)"/>'+
-                /* Нижние мягкие передние клубы */
-                '<circle cx="104" cy="122" r="31" fill="url(#vcPuffL)"/>'+
-                '<circle cx="156" cy="122" r="31" fill="url(#vcPuffR)"/>'+
-                '<circle cx="130" cy="118" r="34" fill="url(#vcCrown)"/>'+
-                /* Мягкое затенение снизу (ambient occlusion) */
-                '<ellipse cx="130" cy="144" rx="84" ry="18" fill="url(#vcAo)" filter="url(#vcSoft)"/>'+
-                /* Солнечные блики на верхних клубах */
-                '<ellipse cx="118" cy="53" rx="28" ry="17" transform="rotate(-14 118 53)" fill="url(#vcSpec)" filter="url(#vcSpecBlur)"/>'+
-                '<ellipse cx="83" cy="76" rx="18" ry="11" transform="rotate(-18 83 76)" fill="url(#vcSpec)" filter="url(#vcSpecBlur)"/>'+
-                '<ellipse cx="163" cy="78" rx="17" ry="10" transform="rotate(14 163 78)" fill="url(#vcSpec)" filter="url(#vcSpecBlur)"/>'+
-                '<ellipse cx="56" cy="103" rx="13" ry="8" transform="rotate(-16 56 103)" fill="url(#vcSpec)" filter="url(#vcSpecBlur)"/>'+
-                /* Нежный контровой рефлекс снизу по контуру */
-                '<ellipse cx="130" cy="151" rx="68" ry="8" fill="url(#vcRim)" filter="url(#vcSoft)"/>'+
-              '</svg>'+
+          '<span class="vo-cloud-depth" aria-hidden="true">'+
+            '<span class="vo-cloud-frames">'+
+              '<img class="vo-cf vo-cf-0" src="assets/voice-cloud/frame-0.webp?v=1" alt="" draggable="false" decoding="async">'+
+              '<img class="vo-cf vo-cf-1" src="assets/voice-cloud/frame-1.webp?v=1" alt="" draggable="false" decoding="async">'+
+              '<img class="vo-cf vo-cf-2" src="assets/voice-cloud/frame-2.webp?v=1" alt="" draggable="false" decoding="async">'+
+              '<img class="vo-cf vo-cf-3" src="assets/voice-cloud/frame-3.webp?v=1" alt="" draggable="false" decoding="async">'+
+              '<img class="vo-cf vo-cf-4" src="assets/voice-cloud/frame-4.webp?v=1" alt="" draggable="false" decoding="async">'+
+              '<img class="vo-cf vo-cf-5" src="assets/voice-cloud/frame-5.webp?v=1" alt="" draggable="false" decoding="async">'+
             '</span>'+
           '</span>'+
-          '<span class="vo-cloud-shadow" aria-hidden="true"></span>'+
         '</button>'+
         '<div class="vo-status" id="voStatus">Подключение…</div>'+
       '</div>'+
@@ -1236,6 +1162,7 @@
     const inBuf=new Uint8Array(256);
     const outBuf=new Uint8Array(128);
     V.lastFrameTs=performance.now();
+    V.spkLvl=0;
 
     const step=(now)=>{
       if(!V.open)return;
@@ -1243,13 +1170,17 @@
       V.lastFrameTs=now;
 
       let level=0;
+      let spkRaw=0;
       if(V.state==='speaking'&&V.outAnalyser&&!V.playingViaEl){
         V.outAnalyser.getByteTimeDomainData(outBuf);
         let sum=0;
         for(let i=0;i<outBuf.length;i++){const v=(outBuf[i]-128)/128;sum+=v*v}
-        level=Math.min(1,Math.sqrt(sum/outBuf.length)*4.5);
+        spkRaw=Math.min(1,Math.sqrt(sum/outBuf.length)*5.2);
+        level=spkRaw;
       }else if(V.state==='speaking'){
-        level=0.32+0.18*Math.sin(now/140);
+        const t=now*0.001;
+        spkRaw=Math.max(0,Math.min(1,0.18+0.44*Math.pow(Math.abs(Math.sin(t*4.6)),1.35)+0.32*Math.max(0,Math.sin(t*9.8+0.7))));
+        level=spkRaw;
       }else if(V.state==='listening'&&!V.muted&&V.inAnalyser){
         V.inAnalyser.getByteTimeDomainData(inBuf);
         let sum=0;
@@ -1290,7 +1221,17 @@
         level=0.22+0.14*Math.sin(now/260);
       }
 
-      if(V.orb)V.orb.style.setProperty('--lvl',level.toFixed(3));
+      if(V.state==='speaking'){
+        V.spkLvl=spkRaw>V.spkLvl?(V.spkLvl+(spkRaw-V.spkLvl)*0.55):(V.spkLvl+(spkRaw-V.spkLvl)*0.22);
+      }else{
+        V.spkLvl*=0.82;
+        if(V.spkLvl<0.005)V.spkLvl=0;
+      }
+
+      if(V.orb){
+        V.orb.style.setProperty('--lvl',level.toFixed(3));
+        V.orb.style.setProperty('--spk',V.spkLvl.toFixed(3));
+      }
       V.raf=requestAnimationFrame(step);
     };
     V.raf=requestAnimationFrame(step);
