@@ -3556,6 +3556,8 @@ function syncDrawerWal(){
       balEl.innerHTML=walRingHtml(pct,pct+'%','tok.');
     }
   }
+  const topEl=b.querySelector('.dr-topup');
+  if(topEl)topEl.innerHTML=ic('wallet',16);
   const tierEl=$('#drWalTier');
   if(tierEl&&typeof tierBadgeHtml==='function'){
     tierEl.innerHTML=isInf?'':tierBadgeHtml(activeTier,'sz-sm');
@@ -3566,6 +3568,11 @@ function syncDrawerWal(){
       const setCut=()=>{
         const w=Math.ceil(tierEl.offsetWidth||0);
         if(w>0){
+          if(topEl&&b.clientWidth>0){
+            const topCenterR=b.clientWidth-(topEl.offsetLeft+topEl.offsetWidth/2);
+            const r=Math.max(8,Math.round(topCenterR-w/2));
+            b.style.setProperty('--tier-r',r+'px');
+          }
           b.style.setProperty('--tier-w',w+'px');
           b.style.setProperty('--tier-pad',pad+'px');
         }
@@ -3573,12 +3580,11 @@ function syncDrawerWal(){
       setCut();
       requestAnimationFrame(setCut);
     }else{
+      b.style.removeProperty('--tier-r');
       b.style.removeProperty('--tier-w');
       b.style.removeProperty('--tier-pad');
     }
   }
-  const topEl=b.querySelector('.dr-topup');
-  if(topEl)topEl.innerHTML=ic('wallet',16);
   b.setAttribute('aria-label',isInf?'Кошелёк · Безлимит':'Кошелёк · Пополнить');
 }
 function openDrawer(){if(dOpen)return;dOpen=true;$('#q').value='';renderDrawer();syncDrawerWal();$('#drawer').classList.add('open');$('#scrim').classList.add('on');pushLayer(closeDrawer);inp.blur();if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{})}

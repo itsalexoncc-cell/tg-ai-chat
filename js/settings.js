@@ -385,11 +385,10 @@ function renderSettings(){
    '<p class="hint" style="margin:6px 0 0">Добавляется ко всем запросам.</p>'+
    '<div class="cf-compact-row gen-tok-row"><span>Максимум токенов в ответе<small>Claude, Gemini</small></span><input type="number" inputmode="numeric" class="cf-num-in md" data-g="maxTokens" value="'+esc(S.maxTokens)+'"></div>'+
    '<div class="btns general-actions"><button class="btn" data-act="resetall">Сбросить все счётчики</button><button class="btn dan" data-act="clearchats">Удалить все чаты</button></div></div></div></div>'+
-   (!isAdmin?'<h3>Обратная связь</h3><button class="manbtn" data-act="openfb"><span>Отзыв или предложение</span><span class="chev" id="fbChev"></span></button>'+
-   '<p class="hint">Отзывы, идеи и сообщения об ошибках.</p>':'')+adminHtml();
+   adminHtml()+
+   (!isAdmin?'<button type="button" class="set-fb-link" data-act="openfb">Обратная связь</button>':'');
 
   renderUsage();
-  const fc=$('#fbChev');if(fc)fc.innerHTML=ic('next',18);
   syncFbBadges();
   if(typeof loadMemory==='function'&&tg&&tg.initData){
     loadMemory(false).then(()=>updMemBadge()).catch(()=>{});
