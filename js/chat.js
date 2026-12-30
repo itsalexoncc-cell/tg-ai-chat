@@ -485,47 +485,176 @@ function scheduleMemoryExtract(chat,userText,assistantText,isByok){
     }).catch(()=>{});
   },200);
 }
-function scheduleChatSummarize(chat,isByok){
-  if(!tg||!tg.initData||!chat||!Array.isArray(chat.messages))return;
-  const keepLive=8;
-  const msgs=chat.messages.filter(m=>m&&(m.content||(m.files&&m.files.length)));
-  if(msgs.length<14)return;
-  const targetCovered=msgs.length-keepLive;
-  const prevCovered=Math.max(0,Number(chat.summaryCovered)||0);
-  const totalChars=msgs.reduce((s,m)=>s+String(m.content||'').length,0);
-  // Сжимаем, когда накопилось ≥ 8 новых старых сообщений ИЛИ диалог разросся выше 16 000 символов
-  if(targetCovered<prevCovered+8&&!(totalChars>16000&&targetCovered>prevCovered+2))return;
-  const sliceToSum=msgs.slice(prevCovered,targetCovered).map(m=>({
+const _sumInFlight=new Set();
+async function callByokSummarize(cand,sysMsg,userMsg){
+  if(!cand||!cand.pid||!cand.model)return '';
+  const pr=PROV[cand.pid],cfg=S.providers&&S.providers[cand.pid];
+  if(!pr||!cfg||!cfg.key||pr.audioOnly||pr.searchOnly)return '';
+  const bUrl=(cfg.base||pr.base||'').replace(/\/+$/,'');
+  if(!bUrl)return '';
+  const ctrl=new AbortController();
+  const tm=setTimeout(()=>{try{ctrl.abort()}catch(e){}},8000);
+  try{
+    if(pr.type==='oai'){
+      const r=await fetch(bUrl+'/chat/completions',{
+        method:'POST',signal:ctrl.signal,
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+cfg.key},
+        body:JSON.stringify({model:cand.model,temperature:0.1,max_tokens:320,messages:[{role:'system',content:sysMsg},{role:'user',content:userMsg}]})
+      });
+      if(!r.ok)return '';
+      const j=await r.json();
+      return String((j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'').trim();
+    }
+    if(pr.type==='gemini'){
+      const genCfg={temperature:0.1,maxOutputTokens:320};
+      if(/gemini-2\.5|gemini-3/i.test(cand.model))genCfg.thinkingConfig={thinkingBudget:0};
+      const r=await fetch(bUrl+'/models/'+encodeURIComponent(cand.model)+':generateContent?key='+encodeURIComponent(cfg.key),{
+        method:'POST',signal:ctrl.signal,
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({systemInstruction:{parts:[{text:sysMsg}]},contents:[{role:'user',parts:[{text:userMsg}]}],generationConfig:genCfg})
+      });
+      if(!r.ok)return '';
+      const j=await r.json();
+      const pts=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[];
+      return pts.filter(x=>x&&x.text&&!x.thought).map(x=>x.text).join(' ').trim();
+    }
+    if(pr.type==='anthropic'){
+      const r=await fetch(bUrl+'/v1/messages',{
+        method:'POST',signal:ctrl.signal,
+        headers:{'Content-Type':'application/json','x-api-key':cfg.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+        body:JSON.stringify({model:cand.model,max_tokens:320,system:sysMsg,messages:[{role:'user',content:userMsg}]})
+      });
+      if(!r.ok)return '';
+      const j=await r.json();
+      return String((j.content&&j.content[0]&&j.content[0].text)||'').trim();
+    }
+  }catch(e){}
+  finally{clearTimeout(tm)}
+  return '';
+}
+function scheduleChatSummarize(chat,isByok,activeModelSpec){
+  if(!chat||!Array.isArray(chat.messages))return;
+  const cid=String(chat.id||'');
+  if(!cid||_sumInFlight.has(cid))return;
+  const CE=window.ContextEngine;
+  const chk=CE?CE.shouldTriggerSummary(chat):{needed:false};
+  if(!chk.needed)return;
+  const msgs=chat.messages.filter(m=>m&&(m.content||(m.files&&m.files.length)||m.docRef||m.docData));
+  const sliceToSum=msgs.slice(chk.prevCovered,chk.targetCovered).map(m=>({
     role:m.role==='assistant'?'assistant':'user',
-    content:String(m.content||'').slice(0,1200)
-  }));
+    content:(CE?CE.messageToHistoryText(m,{maxLen:900,compactJson:true}):String(m.content||'').slice(0,900))
+  })).filter(m=>m.content);
   if(!sliceToSum.length)return;
   const prevSum=String(chat.summary||'');
-  setTimeout(()=>{
-    cloudJson('POST','/memory/summarize',{
-      chat_id:String(chat.id||''),
-      prev_summary:prevSum,
-      covered_count:targetCovered,
-      messages:sliceToSum,
-      is_byok:!!isByok
-    }).then(r=>{
-      if(r&&r.ok&&r.summary){
-        chat.summary=r.summary;
-        chat.summaryCovered=Number(r.covered_count)||targetCovered;
-        saveLocalOnly();
+  const targetCovered=chk.targetCovered;
+  const pick=CE?CE.pickBackgroundSummaryModel(activeModelSpec||chat.model||''):{byokCandidate:null,preferredCloudModels:[]};
+  _sumInFlight.add(cid);
+  setTimeout(async()=>{
+    try{
+      let newSum='',sumModel='local',sumEngine='local';
+      if(isByok){
+        if(pick.byokCandidate){
+          const sysMsg='Сожми историю диалога в очень краткое, фактическое резюме на русском языке (до 900 символов). Сохрани ключевые факты, цели пользователя, принятые решения, названия/ID документов и открытые вопросы. Без воды и вступлений.';
+          const transcript=(prevSum?('Предыдущее резюме:\n'+prevSum.slice(0,600)+'\n\nНовые сообщения:\n'):'')+
+            sliceToSum.map(m=>(m.role==='assistant'?'Ассистент: ':'Пользователь: ')+m.content).join('\n').slice(0,4500);
+          const byokSum=await callByokSummarize(pick.byokCandidate,sysMsg,transcript);
+          if(byokSum&&byokSum.length>=20){
+            newSum=byokSum.replace(/\s+/g,' ').trim().slice(0,1200);
+            sumModel=pick.byokCandidate.model;
+            sumEngine='byok';
+          }
+        }
+        if(!newSum&&typeof clientSummarizeLocal==='function'){
+          newSum=clientSummarizeLocal(sliceToSum,prevSum,1200);
+          sumModel='local';sumEngine='local';
+        }
+        if(newSum&&tg&&tg.initData){
+          cloudJson('PUT','/memory/summary/'+encodeURIComponent(cid),{summary:newSum,covered_count:targetCovered}).catch(()=>{});
+        }
+      }else if(tg&&tg.initData){
+        const r=await cloudJson('POST','/memory/summarize',{
+          chat_id:cid,
+          prev_summary:prevSum,
+          covered_count:targetCovered,
+          messages:sliceToSum,
+          exclude_model:String(activeModelSpec||''),
+          preferred_models:pick.preferredCloudModels||[],
+          is_byok:false
+        });
+        if(r&&r.ok&&r.summary){
+          newSum=r.summary;
+          sumModel=r.model||'cloud';
+          sumEngine=r.engine||'cloud';
+        }
       }
-    }).catch(()=>{});
-  },420);
+      if(newSum){
+        // Не перезаписываем, если пользователь откатил чат назад во время фоновой суммаризации
+        const curMsgsLen=chat.messages.filter(m=>m&&(m.content||(m.files&&m.files.length)||m.docRef||m.docData)).length;
+        if(curMsgsLen>=targetCovered){
+          chat.summary=newSum;
+          chat.summaryCovered=targetCovered;
+          saveLocalOnly();
+          if(CE)CE.logContextMetrics('background_summary',{
+            chat_id:cid,
+            reason:chk.reason,
+            active_tokens:chk.activeTokens,
+            active_msgs:chk.activeMsgs,
+            covered:targetCovered,
+            model:sumModel,
+            engine:sumEngine,
+            summary_chars:newSum.length
+          });
+        }
+      }
+    }catch(e){}
+    finally{_sumInFlight.delete(cid)}
+  },350);
 }
 
 /* Завершает генерацию (один раз): учёт токенов, сохранение, кнопки под ответом, окно с ошибкой */
 function finishGen(g){
   if(g.done)return;
   g.done=true;
-  const chat=g.chat,msg=g.msg,hasFiles=!!(msg.files&&msg.files.length);
+  const chat=g.chat,msg=g.msg,hasFiles=!!(msg.files&&msg.files.length||msg.docRef);
+  const CE=window.ContextEngine;
 
-  if(!g.got){g.uIn=est(g.hist);g.uOut=Math.ceil(msg.content.length/3.5)}
-  if((g.uIn||g.uOut)&&!(g.err&&!g.got&&!msg.content&&!hasFiles))addUsage(g.pid,g.model,g.uIn,g.uOut);   // запрос, который не дошёл, токены не тратит
+  if(!g.got){
+    g.uIn=(g.ctxStats&&g.ctxStats.builtEstTokens)||est(g.hist);
+    g.uOut=CE?CE.estimateTextTokens(msg.content||''):Math.ceil(msg.content.length/2.5);
+  }
+  const hasTurnData=!!(msg.content||hasFiles);
+  if((g.uIn||g.uOut)&&!(g.err&&!g.got&&!hasTurnData))addUsage(g.pid,g.model,g.uIn,g.uOut);   // запрос, который не дошёл, токены не тратит
+
+  if((g.uIn||g.uOut||g.uCacheRead)&&hasTurnData&&!(g.err&&!g.got)){
+    const estIn=(g.ctxStats&&g.ctxStats.builtEstTokens)||g.uIn||0;
+    const savedEst=(g.ctxStats&&g.ctxStats.savedEstTokens)||0;
+    const cachedTok=Math.max(0,Math.round(Number(g.uCacheRead)||0));
+    msg.usage={
+      prompt_tokens:Math.max(0,Math.round(Number(g.uIn)||0)),
+      completion_tokens:Math.max(0,Math.round(Number(g.uOut)||0)),
+      total_tokens:Math.max(0,Math.round((Number(g.uIn)||0)+(Number(g.uOut)||0))),
+      cached_tokens:cachedTok,
+      estimated_prompt_tokens:Math.max(0,Math.round(estIn)),
+      saved_tokens:Math.max(0,Math.round(savedEst)),
+      source:g.got?'api':'estimated'
+    };
+    const ts=chat.tokenStats||(chat.tokenStats={prompt:0,completion:0,cached:0,saved_est:0,turns:0});
+    ts.prompt+=msg.usage.prompt_tokens;
+    ts.completion+=msg.usage.completion_tokens;
+    ts.cached+=msg.usage.cached_tokens;
+    ts.saved_est+=msg.usage.saved_tokens;
+    ts.turns+=1;
+    if(CE)CE.logContextMetrics('post_response',{
+      model:g.model,
+      source:msg.usage.source,
+      prompt_tokens:msg.usage.prompt_tokens,
+      est_prompt_tokens:msg.usage.estimated_prompt_tokens,
+      completion_tokens:msg.usage.completion_tokens,
+      cached_tokens:msg.usage.cached_tokens,
+      saved_est_tokens:msg.usage.saved_tokens,
+      cache_bp:!!(g.ctxStats&&g.ctxStats.cacheControlEnabled)
+    });
+  }
 
   let removed=false;
   if(!msg.content&&!hasFiles){
@@ -542,7 +671,7 @@ function finishGen(g){
   if(!failed&&!g.stopped&&!removed&&!(g.opts&&g.opts.voice)&&g.lastUserText){
     const isByok=!(g.pid==='managed'||isAdminServerProv(g.pid));
     scheduleMemoryExtract(chat,g.lastUserText,msg.content||'',isByok);
-    scheduleChatSummarize(chat,isByok);
+    scheduleChatSummarize(chat,isByok,(g.proxyProv||g.pid)+'|'+g.model);
   }
 
   if(cur!==chat)return;
@@ -575,6 +704,10 @@ function retryUserMessage(index){
   if(busy)return;
 
   cur.messages=cur.messages.slice(0,index+1);
+  if(Number(cur.summaryCovered)>index){
+    cur.summary='';
+    cur.summaryCovered=0;
+  }
   errMsg='';
   cur.updated=Date.now();
 
@@ -744,12 +877,21 @@ box.addEventListener('click',e=>{
     const m=mi>=0&&cur&&cur.messages[mi];
     if(m){
       const docFile=(m.files||[]).find(f=>kindOf(f)!=='image');
-      if(m.docData&&window.DocGen){
-        try{
-          const out=DocGen.generateDocFile(m.docData,'docx');
-          if(out&&out.blob)saveFlow(out.blob,out.name,ddl);
-          hap();
-        }catch(err){toast('Не удалось скачать документ')}
+      if((m.docRef||m.docData)&&window.DocGen&&typeof loadMsgDocData==='function'){
+        loadMsgDocData(m).then(docObj=>{
+          if(docObj){
+            try{
+              const out=DocGen.generateDocFile(docObj,'docx');
+              if(out&&out.blob)saveFlow(out.blob,out.name,ddl);
+              hap();
+            }catch(err){toast('Не удалось скачать документ')}
+          }else if(docFile){
+            downloadAtt(docFile,ddl);
+            hap();
+          }else{
+            toast('Документ недоступен на этом устройстве');
+          }
+        }).catch(()=>{toast('Не удалось скачать документ')});
       }else if(docFile){
         downloadAtt(docFile,ddl);
         hap();
@@ -1001,16 +1143,18 @@ function attHtml(m){
     ?'<img class="uimg" data-att="'+esc(a.id)+'" alt="'+esc(a.name)+'">':fileBtn(a)).join('')+'</div>';
 }
 function filesHtml(m){
-  if((!m.files||!m.files.length)&&!m.docData)return '';
-  const hasGenDoc=!!m.docData;
+  const docMeta=(m&&m.docRef&&typeof m.docRef==='object')?m.docRef:(m&&m.docData&&typeof m.docData==='object'?m.docData:null);
+  if((!m.files||!m.files.length)&&!docMeta)return '';
+  const hasGenDoc=!!docMeta;
   let docSqHtml='';
   if(hasGenDoc){
     const docFile=(m.files||[]).find(f=>kindOf(f)!=='image');
-    const title=(m.docData.title||(docFile&&docFile.name)||'Документ').trim();
-    const sub=m.docData.subtitle
-      ?String(m.docData.subtitle).trim()
-      :(docFile&&docFile.size?fmtSize(docFile.size)+' · Открыть':'Нажмите, чтобы открыть');
-    const ext=((docFile&&docFile.name&&docFile.name.split('.').pop())||'docx').toUpperCase();
+    const title=(docMeta.title||(docFile&&docFile.name)||'Документ').trim();
+    const docSize=Number(docMeta.size)||(docFile&&Number(docFile.size))||0;
+    const sub=docMeta.subtitle
+      ?String(docMeta.subtitle).trim()
+      :(docSize?fmtSize(docSize)+' · Открыть':'Нажмите, чтобы открыть');
+    const ext=(docMeta.ext||docMeta.format||(docFile&&docFile.name&&docFile.name.split('.').pop())||'docx').toUpperCase();
     docSqHtml=
       '<div class="doc-sq" role="button" tabindex="0" data-docopen aria-label="Открыть документ '+esc(title)+'">'+
         '<div class="doc-sq-top">'+
@@ -1126,8 +1270,13 @@ async function getAttReadableText(a){
     const cached=await fileGet(txtKey(a.id));
     if(cached)return {text:await blobText(cached)};
     const pm=typeof findAttMsg==='function'?findAttMsg(a.id):null;
-    if(pm&&pm.docData&&window.DocGen&&typeof DocGen.buildReadableText==='function'){
-      const txt=DocGen.buildReadableText(pm.docData);
+    if(pm&&pm.docRef&&pm.docRef.id&&typeof docGetText==='function'){
+      const txt=await docGetText(pm.docRef.id);
+      if(txt)return {text:txt};
+    }
+    if(pm&&(pm.docRef||pm.docData)&&typeof loadMsgDocData==='function'&&window.DocGen&&typeof DocGen.buildReadableText==='function'){
+      const dObj=await loadMsgDocData(pm);
+      const txt=dObj?DocGen.buildReadableText(dObj):'';
       if(txt)return {text:txt};
     }
     return {binary:true};
@@ -1139,7 +1288,7 @@ async function getAttReadableText(a){
 function showFileTextModal(name,text){
   return new Promise(res=>{
     const d=$('#dlg'),prev=text.length>60000?(text.slice(0,60000)+'\n\n[…показаны первые 60 000 символов; при копировании скопируется весь текст]'):text;
-    const meta=text.length.toLocaleString('ru-RU')+' симв. · ~'+estTokens(text.length).toLocaleString('ru-RU')+' токенов';
+    const meta=text.length.toLocaleString('ru-RU')+' симв. · ~'+estTokens(text).toLocaleString('ru-RU')+' токенов';
     d.innerHTML='<div class="dcard"><h3>'+esc(name||'Текст файла')+'</h3><div class="ftxt-meta">'+esc(meta)+'</div><pre class="ftxt-pre">'+esc(prev)+'</pre><div class="da"><button class="btn" data-ft="close">Закрыть</button><button class="btn pri" data-ft="copy">Копировать</button></div></div>';
     d.classList.add('on');
     const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;popLayer(close);res()};
@@ -1161,7 +1310,7 @@ async function openFileSheet(id,anchor){
   if(k==='doc'){
     const cached=await fileGet(txtKey(a.id));
     const pm=typeof findAttMsg==='function'?findAttMsg(a.id):null;
-    canViewText=!!(cached||(pm&&pm.docData&&window.DocGen&&typeof DocGen.buildReadableText==='function'));
+    canViewText=!!(cached||(pm&&(pm.docRef||pm.docData)&&window.DocGen&&typeof DocGen.buildReadableText==='function'));
   }
   if(canViewText){
     items.push({id:'view',icon:'file',label:'Посмотреть текст'});
@@ -1281,7 +1430,12 @@ async function send(){
   inp.value='';autosize();errMsg='';hap();
   generate(Object.assign({checked:true,tool:chosenTool},chk));
 }
-function est(hist){let n=sysPrompt().length;hist.forEach(m=>n+=m.content.length);return Math.ceil(n/3.5)}
+function est(hist){
+  if(window.ContextEngine&&typeof window.ContextEngine.estimateMessagesTokens==='function'){
+    return window.ContextEngine.estimateMessagesTokens(hist,sysPrompt());
+  }
+  let n=sysPrompt().length;(hist||[]).forEach(m=>n+=String((m&&m.content)||'').length);return Math.ceil(n/3);
+}
 function b64(blob){
   return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=()=>rej(r.error);r.readAsDataURL(blob)});
 }
@@ -1293,8 +1447,10 @@ function buildHist(messages,lastAttSet){
   for(let i=0;i<messages.length;i++){
     const m=messages[i],atts=m.attachments||[],files=m.files||[];
     let text=m.content||'';
-    if(!text&&!atts.length&&!files.length)continue;
-    if(!text&&m.role==='assistant'&&files.length){
+    if(!text&&!atts.length&&!files.length&&!m.docRef&&!m.docData)continue;
+    if(m.role==='assistant'&&window.ContextEngine){
+      text=window.ContextEngine.messageToHistoryText(m,{compactJson:true});
+    }else if(!text&&m.role==='assistant'&&files.length){
       const allImg=files.every(f=>kindOf(f)==='image');
       if(allImg){
         const pHint=m.imgMeta&&m.imgMeta.prompt?(' по запросу «'+String(m.imgMeta.prompt).slice(0,180)+'»'):'';
@@ -1327,7 +1483,7 @@ async function wireHist(hist,o){
   const out=[],missing=[],dropped=[],convertedPdfs=[],scanBlocked=[],pdfErrors=[],trimmedText=[];
   for(let i=0;i<hist.length;i++){
     const m=hist[i],atts=m.attachments||[];
-    if(m.role!=='user'||!atts.length){out.push({role:m.role,text:m.content,files:[],textAtts:[]});continue}
+    if(m.role!=='user'||!atts.length||m.isHistorical){out.push({role:m.role,text:m.content,files:[],textAtts:[]});continue}
     const baseText=m.content||'',files=[],notes=[],textAtts=[];
     for(const a of atts){
       const isLastAtt=m.lastAttSet?m.lastAttSet.has(a):(i===lastU);
@@ -1586,7 +1742,7 @@ function sleepSignal(ms,signal){
   });
 }
 /* Клиентский диспетчер BYOK: использует ТОЛЬКО личный ключ пользователя (или локальный классификатор), НИКОГДА не обращается к системной Decisions-модели */
-async function classifyByokDispatcher(dispSpec,text,signal){
+async function classifyByokDispatcher(dispSpec,text,signal,routerCtx){
   const t0=Date.now();
   const localRes=clientClassifyTask(text);
   if(!dispSpec||dispSpec==='local'){
@@ -1602,8 +1758,20 @@ async function classifyByokDispatcher(dispSpec,text,signal){
   }
   const dbase=(dc.base||dp.base||'').replace(/\/+$/,'');
   if(!dbase)return Object.assign({},localRes,{duration_ms:Date.now()-t0});
-  const sysMsg='Classify the user message strictly as JSON: {"task":"simple_chat|coding|deep_reasoning","intents":[]}. Allowed intents: "generate_image", "generate_document", "web_search". Reply with JSON only.';
-  const snippet=String(text||'').slice(0,1000);
+  const sysMsg='Classify the user message strictly as JSON: {"task":"simple_chat|coding|deep_reasoning","intents":[]}. Allowed intents: "generate_image", "generate_document", "web_search". If brief dialog context is provided, classify ONLY the CURRENT user message (use context solely to resolve short follow-ups). Reply with JSON only.';
+  let snippet=String(text||'').slice(0,900);
+  if(routerCtx&&(routerCtx.summary||(Array.isArray(routerCtx.recent_messages)&&routerCtx.recent_messages.length))){
+    const parts=[];
+    const sum=String(routerCtx.summary||'').trim().slice(0,420);
+    if(sum)parts.push('Summary: '+sum);
+    const rec=Array.isArray(routerCtx.recent_messages)?routerCtx.recent_messages.slice(-3):[];
+    if(rec.length){
+      const lines=rec.map(m=>(m&&m.role==='assistant'?'Assistant: ':'User: ')+String((m&&m.content)||'').trim().slice(0,260)).filter(Boolean);
+      if(lines.length)parts.push('Recent dialog:\n'+lines.join('\n'));
+    }
+    parts.push('Current user message: '+String((routerCtx.current_text!=null?routerCtx.current_text:text)||'').slice(0,900));
+    snippet=parts.join('\n\n');
+  }
   const ctrl=new AbortController();
   const timer=setTimeout(()=>{try{ctrl.abort()}catch(e){}},4000);
   const onAb=()=>{try{ctrl.abort()}catch(e){}};
@@ -1896,14 +2064,15 @@ async function generate(opts){
   const ws=opts.noWeb||isSysAuto?null:webSpec(pid,model);
   const wm=(ws&&isWebOn(pid,model))?ws.mode:null;
   const traceId=(isAdmin&&typeof genAdminTraceId==='function')?genAdminTraceId():'';
-  const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:activeHist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
+  const g={chat:chat,msg:msg,abort:abort,pid:pid,proxyProv:proxyProv,model:model,hist:activeHist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
     status:'',webMode:null,webTier:'',opts:opts,kinds:[],saves:[],err:null,
     traceId:traceId,traceStart:Date.now(),traceSeq:0,traceEvents:[],traceSummary:{source_mode:useProxy?'managed':'byok',routing_type:opts.voice?'voice':(isSysAuto?'system_auto':'manual'),initial_provider:proxyProv||pid,initial_model:model},
     routed:false,slot:'',maxPrice:null,byokImgDirect:null,sysImgGen:false,docGenMode:false,docFormat:'',docBuffer:'',sysOverride:'',searchContext:'',
     memoryPrompt:'',pastContext:'',chatSummary:String(chat.summary||''),summaryCovered:Math.max(0,Number(chat.summaryCovered)||0),lastUserText:String(lastUserMsg.content||''),
-    pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,foldSystem:false,voiceReasoningLow:false,noVoiceFast:false,
+    builtCtx:null,ctxStats:null,ephemeralDocs:[],
+    pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,noCacheControl:false,foldSystem:false,voiceReasoningLow:false,noVoiceFast:false,
     turnId:opts.voiceTurn||('t_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8)),decisionModel:'',decisionEngine:'',
-    got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
+    got:false,uIn:0,uOut:0,uCacheRead:0,uCacheCreate:0,streamDone:false,done:false,stopped:false,painting:false};
   const trEv=(stage,extra)=>{
     if(!g.traceId)return;
     g.traceSeq+=1;
@@ -1923,7 +2092,7 @@ async function generate(opts){
   if(!opts.voice){renderAll();anchorSoon();}
   const signal=abort.signal;
   let base=useProxy?'':(c.base||p.base).replace(/\/+$/,'');
-  let uIn=0,uOut=0,got=false,completed=false,filtered=false,W=[];
+  let uIn=0,uOut=0,uCacheRead=0,uCacheCreate=0,got=false,completed=false,filtered=false,W=[];
   const push=d=>{
     if(g.stopped)return;
     if(g.docGenMode){g.docBuffer+=d;return}
@@ -1942,6 +2111,7 @@ async function generate(opts){
 
     /* ---------- Двухуровневая маршрутизация и определение интентов ---------- */
     const lastText=String(lastUserMsg.content||'');
+    const routerCtx=(window.ContextEngine&&typeof ContextEngine.buildRouterContext==='function')?ContextEngine.buildRouterContext(chat,lastText):null;
     if(g.traceId){
       g.traceSummary.query_preview=lastText.slice(0,180);
       g.traceSummary.created_at=g.traceStart;
@@ -1987,8 +2157,7 @@ async function generate(opts){
       if(sr.synthesized&&sr.route&&sr.route!=='default'&&typeof sr.summary==='string'&&sr.summary.trim()){
         const wp={route:sr.route,widget_type:sr.widget_type||null,summary:sr.summary,data:sr.data||null,sources:Array.isArray(sr.sources)?sr.sources:[]};
         g.synth={payload:wp,widget:(sr.widget_type&&window.WidgetRenderer&&WidgetRenderer.isValidWidget(wp))?wp:null,llm:(sr.llm_model?((sr.llm_provider||'managed')+'|'+sr.llm_model):'')};
-      }
-      if(sr.context_text){
+      }else if(sr.context_text){
         g.searchContext='[Актуальные результаты поиска в сети ('+(sr.model||sr.provider||'web')+'):]\n'+sr.context_text+'\n\n[Инструкция: опирайся на эти актуальные факты при ответе и указывай ссылки на источники там, где это уместно.]';
       }
     };
@@ -2039,11 +2208,12 @@ async function generate(opts){
           base=useProxy?'':((c.base||p.base||'').replace(/\/+$/,''));
           caps=capsFor(proxyProv||pid,model);
           g.pid=pid;
+          g.proxyProv=proxyProv;
           g.model=model;
           g.routed=!!cand.routed;
           g.maxPrice=cand.maxPrice||null;
           msg.model=(proxyProv||pid)+'|'+model;
-          g.noStreamUsage=false;g.foldSystem=false;g.voiceReasoningLow=false;g.noVoiceFast=false;g.compatTried=false;g.transientRetried=false;
+          g.noStreamUsage=false;g.noCacheControl=false;g.foldSystem=false;g.voiceReasoningLow=false;g.noVoiceFast=false;g.compatTried=false;g.transientRetried=false;
           if(g.traceId){
             g.traceSummary.final_provider=proxyProv||pid;
             g.traceSummary.final_model=model;
@@ -2099,6 +2269,7 @@ async function generate(opts){
           const chatMeta={chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80)};
           const decBody=Object.assign(
             {text:lastText,turn_id:g.turnId},
+            routerCtx?{router_context:{summary:routerCtx.summary,recent_messages:routerCtx.recent_messages}}:{},
             chatMeta,
             forceIntent?{force_intent:forceIntent}:{},
             opts.voice?{fast_voice:true}:{},
@@ -2184,7 +2355,7 @@ async function generate(opts){
         g.traceSummary.routing_type='byok_auto';
         trEv('classification_start',{seq:10,source_mode:'byok',operation:'byok_dispatcher',provider:br.dispatcher==='local'?'local':splitM(br.dispatcher)[0],model:br.dispatcher==='local'?'regex_rules':splitM(br.dispatcher)[1]});
       }
-      const dec=await classifyByokDispatcher(br.dispatcher,lastText,signal);
+      const dec=await classifyByokDispatcher(br.dispatcher,lastText,signal,routerCtx);
       if(signal.aborted)return;
       if(g.traceId){
         if(dec.disp_failed){
@@ -2350,8 +2521,72 @@ async function generate(opts){
       }
     }
     if(!g.sysImgGen){
-      activeHist=applyWorkingMemory(chat,activeHist,model,g);
-      g.hist=activeHist;
+      const CE=window.ContextEngine;
+      if(CE&&typeof CE.buildModelContext==='function'){
+        const priorMsgs=chat.messages.slice(0,n);
+        const refHits=(!g.docGenMode&&typeof CE.detectReferencedArtifacts==='function')
+          ?CE.detectReferencedArtifacts(lastText,priorMsgs)
+          :[];
+        const ephDocs=[];
+        for(const hit of refHits){
+          if(signal.aborted)return;
+          try{
+            let txt='';
+            if(hit.kind==='doc'){
+              if(typeof docGetText==='function')txt=await docGetText(hit.id);
+              if(!txt&&hit.docData&&window.DocGen&&typeof DocGen.buildReadableText==='function'){
+                txt=DocGen.buildReadableText(hit.docData)||'';
+              }
+            }else if(hit.kind==='att'&&hit.att){
+              if(typeof fileGetTextBlob==='function'){
+                const tb=await fileGetTextBlob(hit.att);
+                if(tb)txt=await blobText(tb);
+              }
+              if(!txt&&typeof getAttReadableText==='function'){
+                const r=await getAttReadableText(hit.att);
+                txt=(r&&r.text)||'';
+              }
+            }
+            if(txt&&txt.trim()){
+              ephDocs.push({id:hit.id,title:hit.title,text:txt.trim()});
+            }
+          }catch(e){}
+        }
+        if(signal.aborted)return;
+        g.ephemeralDocs=ephDocs;
+        const builtCtx=CE.buildModelContext({
+          rawMessages:priorMsgs,
+          currentUserMsg:lastUserMsg,
+          staticSystem:g.sysOverride||sysPrompt(),
+          memoryPrompt:g.memoryPrompt,
+          chatSummary:g.chatSummary,
+          summaryCovered:g.summaryCovered,
+          pastContext:g.pastContext,
+          ephemeralDocs:ephDocs,
+          searchContext:g.searchContext,
+          providerId:(p&&p.id)||proxyProv||pid,
+          providerType:(p&&p.type)||'oai',
+          model:model,
+          noCacheControl:!!g.noCacheControl
+        });
+        g.builtCtx=builtCtx;
+        g.ctxStats=builtCtx.stats;
+        activeHist=builtCtx.windowMessages;
+        g.hist=activeHist;
+        if(typeof CE.logContextMetrics==='function')CE.logContextMetrics('pre_request',builtCtx.stats);
+        if(g.traceId&&builtCtx.stats){
+          const st=builtCtx.stats;
+          trEv('context_built',{seq:195,operation:'context_builder',meta:{
+            raw_est_tok:st.rawEstTokens,sent_est_tok:st.builtEstTokens,saved_est_tok:st.savedEstTokens,
+            saved_pct:st.savedPct,raw_msgs:st.rawMsgCount,win_msgs:st.windowMsgCount,
+            has_summary:st.summaryUsed,cache_bp:st.cacheControlEnabled,
+            eph_docs:st.ephemeralDocsCount,eph_search:st.ephemeralSearchChars
+          }});
+        }
+      }else{
+        activeHist=applyWorkingMemory(chat,activeHist,model,g);
+        g.hist=activeHist;
+      }
     }
 
     const limitMb=p.type==='anthropic'?28:p.type==='gemini'?18:24;
@@ -2407,6 +2642,13 @@ async function generate(opts){
         g.cancelled=true;return false;
       }
       W=built;
+      const ephText=(g.builtCtx&&g.builtCtx.ephemeralSuffix)||g.searchContext||'';
+      if(ephText&&W.length){
+        const lastW=W[W.length-1];
+        if(lastW&&lastW.role==='user'){
+          lastW.text=(lastW.text?(lastW.text+'\n\n'):'')+ephText;
+        }
+      }
       g.kinds=[];
       W.forEach(m=>m.files.forEach(f=>{if(g.kinds.indexOf(f.kind)<0)g.kinds.push(f.kind)}));
       if(built.info.dropped.length)toast('Старые вложения не переданы модели: не хватило места в запросе');
@@ -2423,16 +2665,11 @@ async function generate(opts){
     if(!(await prepareWire(initialPdfAsText,false)))return;
     if(signal.aborted)return;
 
-    if(g.searchContext&&W.length){
-      const lastW=W[W.length-1];
-      if(lastW&&lastW.role==='user'){
-        lastW.text=(lastW.text?(lastW.text+'\n\n'):'')+g.searchContext;
-      }
-    }
-    const effSys=()=>{
-      if(g.sysOverride)return g.sysOverride;
+    const resolveBuiltCtx=()=>{
+      if(g.sysOverride)return {block1:g.sysOverride,block2:''};
+      if(g.builtCtx)return g.builtCtx;
       const sumBlk=g.chatSummary?('[Краткое резюме предыдущей части диалога:]\n'+g.chatSummary):'';
-      return [sysPrompt(),g.memoryPrompt,sumBlk,g.pastContext].filter(Boolean).join('\n\n').trim();
+      return {block1:sysPrompt(),block2:[g.memoryPrompt,sumBlk,g.pastContext].filter(Boolean).join('\n\n').trim()};
     };
 
     const runProvider=async activeWm=>{
@@ -2507,6 +2744,7 @@ async function generate(opts){
         if(addedImg){
           const nextHist=g.imgRef?g.imgRef.history.concat([lastText]):[lastText];
           msg.imgMeta={
+            attId:addedImg.id,
             prompt:g.imgRef?g.imgRef.basePrompt:lastText,
             history:nextHist.slice(-12),
             provider:result.provider||'managed',
@@ -2533,6 +2771,8 @@ async function generate(opts){
         }
       };
       const tProv0=Date.now();
+      const ctxBlocks=resolveBuiltCtx();
+      const CE=window.ContextEngine;
       if(!useProxy)trEv('provider_request',{seq:210+g.traceSeq,source_mode:'byok',operation:g.docGenMode?'byok_doc_chat':'byok_chat',provider:pid,model:model});
       if(p.type==='oai'){
         const msgs=W.map(m=>m.files.length
@@ -2540,16 +2780,29 @@ async function generate(opts){
               ?{type:'file',file:{filename:f.name||'document.pdf',file_data:'data:application/pdf;base64,'+f.data}}
               :{type:'image_url',image_url:{url:'data:'+f.type+';base64,'+f.data}}))}
           :{role:m.role,content:m.text});
-        const sp=effSys();
         let oaiMsgs=msgs;
-        if(sp){
-          if(g.foldSystem&&msgs.length){
-            const first=msgs[0];
-            oaiMsgs=[typeof first.content==='string'
-              ?{role:first.role,content:sp+'\n\n'+first.content}
-              :{role:first.role,content:[{type:'text',text:sp}].concat(first.content)}].concat(msgs.slice(1));
-          }else{
-            oaiMsgs=[{role:'system',content:sp}].concat(msgs);
+        if(CE&&typeof CE.formatProviderPayload==='function'){
+          const fp=CE.formatProviderPayload({
+            providerType:'oai',
+            providerId:(p.id||proxyProv||pid),
+            model:model,
+            builtCtx:ctxBlocks,
+            wireMessages:msgs,
+            foldSystem:!!g.foldSystem,
+            noCacheControl:!!g.noCacheControl
+          });
+          oaiMsgs=fp.messages;
+        }else{
+          const sp=[ctxBlocks.block1,ctxBlocks.block2].filter(Boolean).join('\n\n').trim();
+          if(sp){
+            if(g.foldSystem&&msgs.length){
+              const first=msgs[0];
+              oaiMsgs=[typeof first.content==='string'
+                ?{role:first.role,content:sp+'\n\n'+first.content}
+                :{role:first.role,content:[{type:'text',text:sp}].concat(first.content)}].concat(msgs.slice(1));
+            }else{
+              oaiMsgs=[{role:'system',content:sp}].concat(msgs);
+            }
           }
         }
         const body={model:model,messages:oaiMsgs,stream:true};
@@ -2590,7 +2843,16 @@ async function generate(opts){
             });
             if(ch.finish_reason==='content_filter')filtered=true;
           }
-          if(j.usage&&j.usage.prompt_tokens!=null){uIn=j.usage.prompt_tokens;uOut=j.usage.completion_tokens||0;got=true}
+          if(j.usage&&j.usage.prompt_tokens!=null){
+            uIn=j.usage.prompt_tokens;
+            uOut=j.usage.completion_tokens||0;
+            const pd=j.usage.prompt_tokens_details||j.usage.input_tokens_details;
+            const cr=Number((pd&&pd.cached_tokens)||j.usage.cache_read_input_tokens)||0;
+            if(cr>0)uCacheRead=Math.max(uCacheRead,cr);
+            const cc=Number(j.usage.cache_creation_input_tokens)||0;
+            if(cc>0)uCacheCreate=Math.max(uCacheCreate,cc);
+            got=true;
+          }
         };
         if(/application\/json/i.test(res.headers.get('content-type')||''))onChunk(await res.json());   // сервис ответил без потока
         else await sse(res,onChunk);
@@ -2602,7 +2864,20 @@ async function generate(opts){
               :{type:'image',source:{type:'base64',media_type:f.type,data:f.data}}).concat(m.text?[{type:'text',text:m.text}]:[])}
           :{role:m.role,content:m.text});
         const body={model:model,max_tokens:Math.max(256,+S.maxTokens||4096),messages:wh,stream:true};
-        if(effSys())body.system=effSys();
+        if(CE&&typeof CE.formatProviderPayload==='function'){
+          const fp=CE.formatProviderPayload({
+            providerType:'anthropic',
+            providerId:(p.id||proxyProv||pid),
+            model:model,
+            builtCtx:ctxBlocks,
+            wireMessages:wh,
+            noCacheControl:!!g.noCacheControl
+          });
+          if(fp.system)body.system=fp.system;
+        }else{
+          const sp=[ctxBlocks.block1,ctxBlocks.block2].filter(Boolean).join('\n\n').trim();
+          if(sp)body.system=sp;
+        }
         const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine,chatId:String(chat.id||''),chatTitle:String(chat.title||'').slice(0,80)}):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
           headers:{'Content-Type':'application/json','x-api-key':c.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)});
         noteProxySwitch(res);
@@ -2618,7 +2893,15 @@ async function generate(opts){
           }else if(j.type==='content_block_delta'&&j.delta){
             if(j.delta.type==='thinking_delta')setGenStatus(g,'thinking');
             else if(j.delta.text&&(!j.delta.type||j.delta.type==='text_delta'))think.feed(j.delta.text);
-          }else if(j.type==='message_start'&&j.message&&j.message.usage){uIn=(j.message.usage.input_tokens||0)+(j.message.usage.cache_read_input_tokens||0);got=true}
+          }else if(j.type==='message_start'&&j.message&&j.message.usage){
+            const u=j.message.usage;
+            const cr=Number(u.cache_read_input_tokens)||0;
+            const cc=Number(u.cache_creation_input_tokens)||0;
+            uIn=(Number(u.input_tokens)||0)+cr+cc;
+            if(cr>0)uCacheRead=Math.max(uCacheRead,cr);
+            if(cc>0)uCacheCreate=Math.max(uCacheCreate,cc);
+            got=true;
+          }
           else if(j.type==='message_delta'&&j.usage){uOut=j.usage.output_tokens||uOut;got=true;if(j.delta&&j.delta.stop_reason==='refusal')filtered=true}
           else if(j.type==='error'){
             const er=new Error((j.error&&j.error.message)||'Ошибка API');er.raw=er.message;
@@ -2635,7 +2918,19 @@ async function generate(opts){
         if(fastNoThink&&!g.noVoiceFast&&/gemini-2\.5|gemini-3/i.test(model)){
           body.generationConfig.thinkingConfig={thinkingBudget:/pro/i.test(model)?128:0};
         }
-        if(effSys())body.systemInstruction={parts:[{text:effSys()}]};
+        if(CE&&typeof CE.formatProviderPayload==='function'){
+          const fp=CE.formatProviderPayload({
+            providerType:'gemini',
+            providerId:(p.id||proxyProv||pid),
+            model:model,
+            builtCtx:ctxBlocks,
+            wireMessages:body.contents
+          });
+          if(fp.systemInstruction)body.systemInstruction=fp.systemInstruction;
+        }else{
+          const sp=[ctxBlocks.block1,ctxBlocks.block2].filter(Boolean).join('\n\n').trim();
+          if(sp)body.systemInstruction={parts:[{text:sp}]};
+        }
         const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine,chatId:String(chat.id||''),chatTitle:String(chat.title||'').slice(0,80)}):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
           {method:'POST',signal:signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
         noteProxySwitch(res);
@@ -2654,7 +2949,13 @@ async function generate(opts){
             if(d&&d.data)addOutFile(g,d.mimeType||d.mime_type,d.data);
           });
           if((j.promptFeedback&&j.promptFeedback.blockReason)||(cand&&/SAFETY|PROHIBITED|BLOCKLIST|SPII/.test(cand.finishReason||'')))filtered=true;
-          if(j.usageMetadata){uIn=j.usageMetadata.promptTokenCount||uIn;uOut=(j.usageMetadata.candidatesTokenCount||0)+(j.usageMetadata.thoughtsTokenCount||0);got=true}
+          if(j.usageMetadata){
+            uIn=j.usageMetadata.promptTokenCount||uIn;
+            uOut=(j.usageMetadata.candidatesTokenCount||0)+(j.usageMetadata.thoughtsTokenCount||0);
+            const cr=Number(j.usageMetadata.cachedContentTokenCount)||0;
+            if(cr>0)uCacheRead=Math.max(uCacheRead,cr);
+            got=true;
+          }
         });
         if(!useProxy)trEv('provider_response',{seq:225+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'ok',duration_ms:Date.now()-tProv0});
       }
@@ -2663,7 +2964,7 @@ async function generate(opts){
         if(g.imgAnimStart)await waitMinImgAnim(g.imgAnimStart,signal,1900);
         const firstImg=msg.files.find(f=>kindOf(f)==='image');
         const nextHist=g.imgRef?g.imgRef.history.concat([lastText]):[lastText];
-        msg.imgMeta={prompt:g.imgRef?g.imgRef.basePrompt:lastText,history:nextHist.slice(-12),provider:proxyProv||pid,model:model};
+        msg.imgMeta={attId:firstImg?firstImg.id:'',prompt:g.imgRef?g.imgRef.basePrompt:lastText,history:nextHist.slice(-12),provider:proxyProv||pid,model:model};
         if(firstImg){
           _justRevealImgId=firstImg.id;
           setTimeout(()=>{if(_justRevealImgId===firstImg.id)_justRevealImgId=''},1400);
@@ -2671,13 +2972,30 @@ async function generate(opts){
       }
       if(g.docGenMode&&window.DocGen&&!g.stopped){
         const docObj=DocGen.parseDocJson(g.docBuffer,lastText,'docx');
+        const docId=uid();
         const built=DocGen.generateDocFile(docObj,'docx');
+        const cleanTxt=(built&&built.readableText)||(typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(docObj):'');
+        let fileId='',fileSize=0;
         if(built&&built.blob){
-          const cleanTxt=built.readableText||(typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(docObj):'');
           addOutBlob(g,built.blob,built.name,built.mime,cleanTxt);
-          msg.docData=docObj;
+          const docFile=(msg.files||[]).find(f=>kindOf(f)!=='image');
+          if(docFile){fileId=docFile.id;fileSize=Number(docFile.size)||built.blob.size}
+        }
+        if(typeof docSave==='function'){
+          g.saves.push(docSave(docId,docObj,cleanTxt));
         }
         const summary=docObj.summary||('Документ «'+docObj.title+'» сформирован. Нажмите на карточку ниже, чтобы открыть, отредактировать или экспортировать его.');
+        // Паттерн «Ссылки вместо контента»: в истории храним только компактную ссылку docRef, а полный текст — в IndexedDB
+        msg.docRef={
+          id:docId,
+          title:String(docObj.title||'Документ'),
+          subtitle:String(docObj.subtitle||''),
+          ext:'docx',
+          summary:String(summary).replace(/\s+/g,' ').trim().slice(0,320),
+          fileId:fileId,
+          size:fileSize
+        };
+        delete msg.docData;
         g.docGenMode=false;
         msg.content=summary;
         paint();
@@ -2693,7 +3011,7 @@ async function generate(opts){
           trEv('fallback',{seq:240+g.traceSeq,operation:'openrouter_web_plugin',status:'fallback',reason:'Модель не поддерживает openrouter:web_search — переключение на плагин web'});
           try{
             g.webMode='openrouter-plugin';
-            uIn=0;uOut=0;got=false;filtered=false;
+            uIn=0;uOut=0;uCacheRead=0;uCacheCreate=0;got=false;filtered=false;
             await runProvider('openrouter-plugin');
             return;
           }catch(e2){e=e2}
@@ -2707,7 +3025,7 @@ async function generate(opts){
             const nEl=idx>=0?box.querySelector('.m.a[data-i="'+idx+'"] .b'):null;
             if(nEl)nEl.innerHTML=statusHtml(g);
           }
-          uIn=0;uOut=0;got=false;filtered=false;
+          uIn=0;uOut=0;uCacheRead=0;uCacheCreate=0;got=false;filtered=false;
           await runProvider(null);
           if(cur===chat){
             syncWebBtn();
@@ -2735,7 +3053,7 @@ async function generate(opts){
     const maxGuard=Math.max(12,(g.autoChain?g.autoChain.length:0)+12);
     for(let guard=0;guard<maxGuard&&!completed;guard++){
       try{
-        uIn=0;uOut=0;got=false;filtered=false;
+        uIn=0;uOut=0;uCacheRead=0;uCacheCreate=0;got=false;filtered=false;
         await runWithWebFallback();
         if(!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)&&!filtered&&(g.needLazySysFallback||(g.autoChain&&g.autoIdx+1<g.autoChain.length))){
           const er=new Error('empty');er.kind='empty';throw er;
@@ -2785,6 +3103,7 @@ async function generate(opts){
               g.needLazySysFallback=false;
               const lazyBody=Object.assign(
                 {text:lastText,fast_route:true},
+                routerCtx?{router_context:{summary:routerCtx.summary,recent_messages:routerCtx.recent_messages}}:{},
                 opts.voice?{fast_voice:true}:{},
                 g.docGenMode?{force_intent:'generate_document'}:{}
               );
@@ -2823,7 +3142,12 @@ async function generate(opts){
             }
           }
         }
-        /* 5) Совместимость OpenAI-прокси для ручного выбора модели (если альтернативной модели для переключения нет) */
+        /* 5) Совместимость OpenAI/Anthropic-прокси для ручного выбора модели (если альтернативной модели для переключения нет) */
+        if(!g.noCacheControl&&errKind==='badreq'&&/cache_control|ephemeral|content.*string|invalid.*content|expected.*string|unexpected.*field/i.test(rawMsg)){
+          g.noCacheControl=true;
+          trEv('retry',{seq:260+guard,operation:'disable_cache_control',status:'retry',reason:'Провайдер отклонил cache_control — повтор без cache_control'});
+          continue;
+        }
         if(!g.compatTried&&p.type==='oai'&&errKind==='badreq'){
           if(p.usage&&!g.noStreamUsage&&/stream_options|include_usage|extra_forbidden|unrecognized|unknown field/i.test(rawMsg)){
             g.compatTried=true;g.noStreamUsage=true;
@@ -2843,8 +3167,8 @@ async function generate(opts){
     if(g.stopped||(e&&e.name==='AbortError')){/* остановлено пользователем */}
     else g.err=e;
   }finally{
-    g.uIn=uIn;g.uOut=uOut;g.got=got;
-    if(completed&&!g.err&&!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)){
+    g.uIn=uIn;g.uOut=uOut;g.uCacheRead=uCacheRead;g.uCacheCreate=uCacheCreate;g.got=got;
+    if(completed&&!g.err&&!g.stopped&&!msg.content&&!(msg.files&&msg.files.length||msg.docRef)){
       const er=new Error('empty');er.kind=filtered?'safety':'empty';g.err=er;   // пустой ответ — тоже ошибка, о которой надо сказать
     }
     if(completed&&!g.err&&g.kinds.length)capSet(pid,model,g.kinds,true);   // модель приняла файлы — запоминаем
@@ -3639,7 +3963,7 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
       };
       if(outImg.model)m.model=(outImg.provider||'managed')+'|'+outImg.model;
       const nextHist=prevHist.concat([editText]).slice(-12);
-      m.imgMeta={prompt:basePrompt||editText,history:nextHist,provider:outImg.provider||'',model:outImg.model||'',fromSystem:!!outImg.fromSystem};
+      m.imgMeta={attId:newId,prompt:basePrompt||editText,history:nextHist,provider:outImg.provider||'',model:outImg.model||'',fromSystem:!!outImg.fromSystem};
       chat.updated=Date.now();
       save();
       if(typeof syncPushChat==='function')syncPushChat(chat);
@@ -3693,7 +4017,7 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
 })();
 
 /* ---------- Полноэкранный просмотр, редактирование и экспорт документа (#docViewer) ---------- */
-const DOC_FS={open:false,editing:false,chat:null,msgIdx:-1,fmt:'docx'};
+const DOC_FS={open:false,editing:false,chat:null,msgIdx:-1,fmt:'docx',docObj:null};
 (function initDocViewer(){
   const sec=$('#docViewer');if(!sec)return;
   const backBtn=$('#docFsBack'),titleEl=$('#docFsTitle'),copyBtn=$('#docFsCopy'),editBtn=$('#docFsEditBtn');
@@ -3702,6 +4026,7 @@ const DOC_FS={open:false,editing:false,chat:null,msgIdx:-1,fmt:'docx'};
   if(copyBtn)copyBtn.innerHTML=ic('copy',19);
 
   const getMsg=()=>(DOC_FS.chat&&DOC_FS.chat.messages&&DOC_FS.chat.messages[DOC_FS.msgIdx])||null;
+  const getDocObj=()=>DOC_FS.docObj||(getMsg()&&getMsg().docData)||null;
 
   function renderFormatBar(){
     const fmts=['docx','pdf','txt','pages'];
@@ -3773,16 +4098,16 @@ const DOC_FS={open:false,editing:false,chat:null,msgIdx:-1,fmt:'docx'};
   }
 
   function renderDocFs(){
-    const m=getMsg();
-    if(!m||!m.docData)return;
-    if(titleEl)titleEl.textContent=m.docData.title||'Документ';
+    const dObj=getDocObj();
+    if(!dObj)return;
+    if(titleEl)titleEl.textContent=dObj.title||'Документ';
     if(editBtn){
       editBtn.textContent=DOC_FS.editing?'Сохранить':'Редактировать';
       editBtn.classList.toggle('pri',DOC_FS.editing);
     }
     if(copyBtn)copyBtn.hidden=DOC_FS.editing;
     if(bodyEl){
-      bodyEl.innerHTML=DOC_FS.editing?renderEditFormHtml(m.docData):renderPaperHtml(m.docData);
+      bodyEl.innerHTML=DOC_FS.editing?renderEditFormHtml(dObj):renderPaperHtml(dObj);
       bodyEl.scrollTop=0;
     }
     renderFormatBar();
@@ -3790,7 +4115,8 @@ const DOC_FS={open:false,editing:false,chat:null,msgIdx:-1,fmt:'docx'};
 
   async function saveDocEdits(){
     const m=getMsg();
-    if(!m||!m.docData||!window.DocGen)return;
+    const curDoc=getDocObj();
+    if(!m||!curDoc||!window.DocGen)return;
     const fields={
       title:($('#docEdTitle')&&$('#docEdTitle').value)||'',
       subtitle:($('#docEdSub')&&$('#docEdSub').value)||'',
@@ -3801,22 +4127,37 @@ const DOC_FS={open:false,editing:false,chat:null,msgIdx:-1,fmt:'docx'};
       sigName:($('#docEdSigName')&&$('#docEdSigName').value)||'',
       sigDate:($('#docEdSigDate')&&$('#docEdSigDate').value)||''
     };
-    const updated=typeof DocGen.applyEditsToDoc==='function'?DocGen.applyEditsToDoc(m.docData,fields):m.docData;
-    m.docData=updated;
+    const updated=typeof DocGen.applyEditsToDoc==='function'?DocGen.applyEditsToDoc(curDoc,fields):curDoc;
+    DOC_FS.docObj=updated;
+    const docId=(m.docRef&&m.docRef.id)||uid();
+    let fileId=(m.docRef&&m.docRef.fileId)||'';
+    let fileSize=(m.docRef&&Number(m.docRef.size))||0;
     try{
       const built=DocGen.generateDocFile(updated,'docx');
+      const cleanTxt=(built&&built.readableText)||(typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(updated):'');
       if(built&&built.blob){
-        const cleanTxt=built.readableText||(typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(updated):'');
         const files=m.files||(m.files=[]);
         const docIdx=files.findIndex(f=>kindOf(f)!=='image');
-        const fileId=docIdx>=0?files[docIdx].id:uid();
-        const entry={id:fileId,name:built.name,type:built.mime,kind:'doc',size:built.blob.size};
+        fileId=docIdx>=0?files[docIdx].id:(fileId||uid());
+        fileSize=built.blob.size;
+        const entry={id:fileId,name:built.name,type:built.mime,kind:'doc',size:fileSize};
         if(docIdx>=0)files[docIdx]=entry;
         else files.push(entry);
         await fileSave(fileId,built.blob);
         if(cleanTxt)await fileSaveText(fileId,cleanTxt);
       }
+      if(typeof docSave==='function')await docSave(docId,updated,cleanTxt);
     }catch(e){}
+    m.docRef={
+      id:docId,
+      title:String(updated.title||'Документ'),
+      subtitle:String(updated.subtitle||''),
+      ext:'docx',
+      summary:String(updated.summary||(m.docRef&&m.docRef.summary)||m.content||'').slice(0,320),
+      fileId:fileId,
+      size:fileSize
+    };
+    delete m.docData;
     if(DOC_FS.chat){
       DOC_FS.chat.updated=Date.now();
       save();
@@ -3830,11 +4171,11 @@ const DOC_FS={open:false,editing:false,chat:null,msgIdx:-1,fmt:'docx'};
   }
 
   function exportDocOnDemand(mode,anchor){
-    const m=getMsg();
-    if(!m||!m.docData||!window.DocGen)return;
+    const dObj=getDocObj();
+    if(!dObj||!window.DocGen)return;
     const fmt=DOC_FS.fmt||'docx';
     try{
-      const out=DocGen.generateDocFile(m.docData,fmt);
+      const out=DocGen.generateDocFile(dObj,fmt);
       if(out&&out.blob)saveFlow(out.blob,out.name,anchor,mode);
       hap();
     }catch(err){
@@ -3846,18 +4187,22 @@ const DOC_FS={open:false,editing:false,chat:null,msgIdx:-1,fmt:'docx'};
     if(!DOC_FS.open)return;
     DOC_FS.open=false;
     DOC_FS.editing=false;
+    DOC_FS.docObj=null;
     sec.classList.remove('open');
     popLayer(closeDocViewer);
   };
 
-  window.openDocViewer=function openDocViewer(msgIdx){
+  window.openDocViewer=async function openDocViewer(msgIdx){
     const m=cur&&cur.messages&&cur.messages[msgIdx];
-    if(!m||!m.docData)return;
+    if(!m||(!m.docRef&&!m.docData))return;
+    const dObj=typeof loadMsgDocData==='function'?await loadMsgDocData(m):(m.docData||null);
+    if(!dObj){toast('Документ недоступен на этом устройстве');return}
     DOC_FS.open=true;
     DOC_FS.editing=false;
     DOC_FS.chat=cur;
     DOC_FS.msgIdx=msgIdx;
     DOC_FS.fmt='docx';
+    DOC_FS.docObj=dObj;
     renderDocFs();
     if(!sec.classList.contains('open')){
       sec.classList.add('open');
@@ -3868,9 +4213,9 @@ const DOC_FS={open:false,editing:false,chat:null,msgIdx:-1,fmt:'docx'};
 
   if(backBtn)backBtn.addEventListener('click',()=>closeDocViewer());
   if(copyBtn)copyBtn.addEventListener('click',()=>{
-    const m=getMsg();
-    if(!m||!m.docData||!window.DocGen)return;
-    const txt=typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(m.docData):'';
+    const dObj=getDocObj();
+    if(!dObj||!window.DocGen)return;
+    const txt=typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(dObj):'';
     if(txt){hap();copyText(txt)}
   });
   if(editBtn)editBtn.addEventListener('click',()=>{

@@ -213,4 +213,5 @@ try{tg&&tg.onEvent&&tg.onEvent('viewportChanged',()=>kbFix())}catch(e){}
     startBgPreload();
   }
 })();
-gcFiles();
+if(typeof migrateLegacyDocs==='function')migrateLegacyDocs().finally(()=>{gcFiles()});
+else gcFiles();

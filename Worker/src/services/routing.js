@@ -1,6 +1,7 @@
 import { getProviderSecret, hasProviderSecret } from "../config/secrets.js";
 import { logErr } from "../core/http.js";
 import { getCoefficientsConfig, knownImagePriceFloor, listCatalogModels } from "./catalog.js";
+import { estimateTextTokens, formatRouterInput, sanitizeRouterContext } from "./context.js";
 import { getUserCredits, normTierId } from "./credits.js";
 import { runPreflightGuardrails } from "./guardrails.js";
 import { loadManaged } from "./managed.js";
@@ -293,7 +294,7 @@ function isSlowThinkingModel(m) {
 }
 
 /* Вызов облачной Decisions-модели СТРОГО для системных запросов (подписка / админ) с соблюдением max_price и быстрым каскадом */
-export async function classifyWithCloudDecision(env, cfg, models, text, tier, trace = null) {
+export async function classifyWithCloudDecision(env, cfg, models, text, tier, trace = null, routerContext = null) {
   const sl = (cfg.slots && cfg.slots.decisions) || { mode: "auto", model: "auto", fallback: "", max_price: null };
   const maxPrice = sl.mode === "manual" ? null : (sl.max_price != null && Number(sl.max_price) > 0 ? Number(sl.max_price) : null);
   const picked = pickModelForSlot(env, cfg, models, "decisions", tier);
@@ -368,13 +369,16 @@ export async function classifyWithCloudDecision(env, cfg, models, text, tier, tr
   const sysMsg =
     "Classify the user message strictly as JSON: " +
     "{\"task\":\"simple_chat|coding|deep_reasoning\",\"intents\":[],\"search_route\":\"weather|finance|schedule|product|place|default\"}. " +
+    "If brief dialogue context is provided, use it ONLY to resolve follow-ups; classify the CURRENT user message only. " +
     "Allowed intents: \"generate_image\" (draw/create/generate image, photo, logo, art), " +
     "\"generate_document\" (draft/export statement, complaint, contract, report, pdf/docx/pages), " +
     "\"web_search\" (current news, weather, prices/rates, schedules/flights/trains, product prices/specs, cafes/places/hours/addresses, web lookup). " +
     "search_route values: \"weather\" (weather/temperature/forecast), \"finance\" (FX rates, crypto, stocks, indices), " +
     "\"schedule\" (flights, trains, timetables, event times), \"product\" (specific product, price, specs, where to buy), " +
     "\"place\" (cafes, restaurants, shops, venues, hours, address), \"default\" (all other queries). Reply with JSON only.";
-  const userSnippet = String(text || "").slice(0, 1200);
+  const rCtx = sanitizeRouterContext(routerContext, text);
+  const userSnippet = formatRouterInput(rCtx);
+  const routerEstTok = estimateTextTokens(userSnippet);
 
   for (let ai = 0; ai < attempts.length; ai++) {
     const { provider: prov, model, maxPrice: mp, nativeDecision } = attempts[ai];
@@ -404,7 +408,7 @@ export async function classifyWithCloudDecision(env, cfg, models, text, tier, tr
                 model: decRes.decision_model || model,
                 status: "ok",
                 duration_ms: Date.now() - t0,
-                meta: { task: decRes.task, intents: decRes.intents, search_route: decRes.search_route }
+                meta: { task: decRes.task, intents: decRes.intents, search_route: decRes.search_route, router_est_tok: routerEstTok }
               });
             }
             return decRes;
@@ -464,7 +468,7 @@ export async function classifyWithCloudDecision(env, cfg, models, text, tier, tr
                 model: actualMdl,
                 status: "ok",
                 duration_ms: Date.now() - t0,
-                meta: { task: parsed.task, intents: parsed.intents, search_route: parsed.search_route }
+                meta: { task: parsed.task, intents: parsed.intents, search_route: parsed.search_route, router_est_tok: routerEstTok }
               });
             }
             return Object.assign(parsed, { decision_model: actualMdl });
@@ -518,7 +522,7 @@ export async function classifyWithCloudDecision(env, cfg, models, text, tier, tr
                 model,
                 status: "ok",
                 duration_ms: Date.now() - t0,
-                meta: { task: parsed.task, intents: parsed.intents, search_route: parsed.search_route }
+                meta: { task: parsed.task, intents: parsed.intents, search_route: parsed.search_route, router_est_tok: routerEstTok }
               });
             }
             return Object.assign(parsed, { decision_model: model });
@@ -574,7 +578,7 @@ export async function classifyWithCloudDecision(env, cfg, models, text, tier, tr
                 model,
                 status: "ok",
                 duration_ms: Date.now() - t0,
-                meta: { task: parsed.task, intents: parsed.intents, search_route: parsed.search_route }
+                meta: { task: parsed.task, intents: parsed.intents, search_route: parsed.search_route, router_est_tok: routerEstTok }
               });
             }
             return Object.assign(parsed, { decision_model: model });
@@ -914,7 +918,7 @@ export function buildImageCandidates(env, cfg, models, tier) {
   return { candidates: out, max_price: maxPrice };
 }
 
-export async function decideSystemRoute(env, { userId, isAdmin, text, forceIntent = "", fastVoice = false, fastRoute = false, preferredAdded = null, trace = null }) {
+export async function decideSystemRoute(env, { userId, isAdmin, text, forceIntent = "", fastVoice = false, fastRoute = false, preferredAdded = null, routerContext = null, trace = null }) {
   const tStart = Date.now();
   const managed = isAdmin ? null : await loadManaged(env, userId);
   const hasManaged = !!managed;
@@ -1016,7 +1020,7 @@ export async function decideSystemRoute(env, { userId, isAdmin, text, forceInten
           meta: { classifier_mode: mode }
         });
       }
-      decision = await classifyWithCloudDecision(env, cfg, models, text, tier, trace);
+      decision = await classifyWithCloudDecision(env, cfg, models, text, tier, trace, routerContext);
       if (!decision && trace) {
         trace.addEvent({
           stage: "fallback",

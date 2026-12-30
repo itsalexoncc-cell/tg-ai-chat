@@ -186,20 +186,38 @@ export async function handleMemory(request, env, url) {
       const coveredCount = Math.max(0, Math.round(Number(body.covered_count) || 0));
       const messages = Array.isArray(body.messages) ? body.messages.slice(0, 40) : [];
       if (!messages.length) return response({ error: "Нет сообщений для сжатия" }, 400);
+      const excludeModel = typeof body.exclude_model === "string" ? body.exclude_model.trim().slice(0, 140) : "";
+      const preferredModels = Array.isArray(body.preferred_models)
+        ? body.preferred_models.slice(0, 6).map(x => String(x || "").trim().slice(0, 140)).filter(Boolean)
+        : [];
 
       let summary = "";
+      let usedModel = "local";
+      let usedEngine = "local";
       if (body.is_byok) {
         // Для BYOK никогда не тратим системные ключи
         summary = summarizeLocal(messages, prevSummary);
       } else {
         const managed = isAdmin ? null : await loadManaged(env, uid);
-        summary = (isAdmin || managed)
-          ? await summarizeWithCloud(env, uid, managed, isAdmin, messages, prevSummary)
-          : summarizeLocal(messages, prevSummary);
+        if (isAdmin || managed) {
+          const sumRes = await summarizeWithCloud(env, uid, managed, isAdmin, messages, prevSummary, {
+            excludeModel,
+            preferredModels
+          });
+          if (sumRes && typeof sumRes === "object") {
+            summary = sumRes.summary || "";
+            usedModel = sumRes.model || "local";
+            usedEngine = sumRes.engine || "local";
+          } else {
+            summary = String(sumRes || "");
+          }
+        } else {
+          summary = summarizeLocal(messages, prevSummary);
+        }
       }
-      if (!summary) return response({ ok: true, summary: "", covered_count: coveredCount });
+      if (!summary) return response({ ok: true, summary: "", covered_count: coveredCount, model: usedModel, engine: usedEngine });
       const saved = await saveChatSummary(env, uid, chatId, { summary, covered_count: coveredCount });
-      return response({ ok: true, summary: saved.summary, covered_count: saved.covered_count, updated_at: saved.updated_at });
+      return response({ ok: true, summary: saved.summary, covered_count: saved.covered_count, updated_at: saved.updated_at, model: usedModel, engine: usedEngine });
     }
 
     // PUT /memory/summary/:chatId — сохранить готовое резюме чата

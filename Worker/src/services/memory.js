@@ -1,9 +1,10 @@
-import { getProviderSecret } from "../config/secrets.js";
+import { getProviderSecret, hasProviderSecret } from "../config/secrets.js";
 import { decryptKey, encryptKey } from "../core/crypto.js";
 import { logErr } from "../core/http.js";
 import { getCoefficientsConfig, listCatalogModels } from "./catalog.js";
+import { sanitizeSnippetText } from "./context.js";
 import { getUserCredits, normTierId } from "./credits.js";
-import { pickModelForSlot } from "./routing.js";
+import { isNativeDecisionApiModel, pickModelForSlot } from "./routing.js";
 
 export const MAX_FACTS_PER_USER = 80;
 export const MAX_FACT_LEN = 280;
@@ -630,8 +631,111 @@ export async function searchPastChats(env, userId, query, excludeChatId = "", li
 
 /* ---------- Вспомогательный вызов быстрой системной LLM (СТРОГО для подписки / админа, не BYOK) ---------- */
 
-async function callFastSystemLlm(env, userId, managed, isAdmin, sysMsg, userMsg, maxTokens = 260, timeoutMs = 4500) {
-  if (!isAdmin && !managed) return "";
+function isSlowSumModel(id) {
+  return /(?:deepseek-r1|\bqwq\b|thinking|reasoner|(^|\/)(?:o1|o3|o4)(?:$|-|:)|-r1(?:$|-|:))/i.test(String(id || ""));
+}
+
+function normalizeModelIdOnly(spec) {
+  const s = String(spec || "").trim();
+  const idx = s.indexOf("|");
+  return (idx >= 0 ? s.slice(idx + 1) : s).trim().toLowerCase();
+}
+
+function inferFastProvider(modelId, byId) {
+  const cat = byId.get(modelId);
+  if (cat && cat.provider) return { provider: cat.provider, max_price: null, is_free: !!cat.is_free };
+  if (modelId.includes("/")) return { provider: "openrouter", max_price: null, is_free: modelId === "openrouter/free" || /:free$/i.test(modelId) };
+  if (/^gemini/i.test(modelId)) return { provider: "gemini", max_price: null, is_free: false };
+  if (/^(llama|mixtral|gemma)/i.test(modelId)) return { provider: "groq", max_price: null, is_free: false };
+  return { provider: "openrouter", max_price: null, is_free: false };
+}
+
+async function invokeFastCandidate(env, cand, sysMsg, userMsg, maxTokens, timeoutMs) {
+  const prov = cand.provider;
+  const model = cand.model;
+  const mp = cand.max_price != null && Number(cand.max_price) > 0 ? Number(cand.max_price) : null;
+
+  if (prov === "openrouter") {
+    const key = getProviderSecret(env, "openrouter");
+    if (!key) return null;
+    const headers = { "Content-Type": "application/json", Authorization: "Bearer " + key };
+    if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
+    const makeBody = (withReason) => {
+      const b = {
+        model,
+        temperature: 0.1,
+        max_tokens: maxTokens,
+        messages: [{ role: "system", content: sysMsg }, { role: "user", content: userMsg }]
+      };
+      if (mp) b.provider = { max_price: { prompt: mp, completion: mp } };
+      if (model === "openrouter/auto") b.cost_tier = "low";
+      if (withReason) b.reasoning = { effort: "none", exclude: true };
+      return b;
+    };
+    let r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST", headers, signal: AbortSignal.timeout(timeoutMs), body: JSON.stringify(makeBody(true))
+    });
+    if (r.status === 400 || r.status === 422) {
+      r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST", headers, signal: AbortSignal.timeout(timeoutMs), body: JSON.stringify(makeBody(false))
+      });
+    }
+    if (!r.ok) return null;
+    const j = await r.json();
+    const text = String((j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "").trim();
+    if (!text) return null;
+    return { text, provider: prov, model: String((j && j.model) || model), usage: (j && j.usage) || null };
+  }
+
+  if (prov === "groq") {
+    const key = getProviderSecret(env, "groq");
+    if (!key) return null;
+    const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        max_tokens: maxTokens,
+        messages: [{ role: "system", content: sysMsg }, { role: "user", content: userMsg }]
+      })
+    });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const text = String((j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "").trim();
+    if (!text) return null;
+    return { text, provider: prov, model, usage: (j && j.usage) || null };
+  }
+
+  if (prov === "gemini") {
+    const key = getProviderSecret(env, "gemini");
+    if (!key) return null;
+    const genCfg = { temperature: 0.1, maxOutputTokens: maxTokens };
+    if (/gemini-2\.5|gemini-3/i.test(model)) genCfg.thinkingConfig = { thinkingBudget: 0 };
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: sysMsg }] },
+        contents: [{ role: "user", parts: [{ text: userMsg }] }],
+        generationConfig: genCfg
+      })
+    });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const parts = (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+    const text = parts.filter(p => p && p.text && !p.thought).map(p => p.text).join(" ").trim();
+    if (!text) return null;
+    return { text, provider: prov, model, usage: (j && j.usageMetadata) || null };
+  }
+
+  return null;
+}
+
+async function callFastSystemLlmDetailed(env, userId, managed, isAdmin, sysMsg, userMsg, maxTokens = 260, timeoutMs = 4500, opts = {}) {
+  if (!isAdmin && !managed) return null;
   try {
     const [cfg, credits, models] = await Promise.all([
       getCoefficientsConfig(env),
@@ -639,93 +743,84 @@ async function callFastSystemLlm(env, userId, managed, isAdmin, sysMsg, userMsg,
       listCatalogModels(env)
     ]);
     const tier = isAdmin ? "infinity" : normTierId(credits && credits.tier, "basic");
-    let picked = pickModelForSlot(env, cfg, models, "decisions", tier);
-    const pickedEntry = picked && picked.model ? (models || []).find(m => m.id === picked.model) : null;
-    const isNativeDec = !!(
-      (pickedEntry && pickedEntry.type === "decision" && picked.model !== "openrouter/auto") ||
-      (picked && Array.isArray(picked.meta && picked.meta.output_modalities) && picked.meta.output_modalities.includes("decisions"))
-    );
-    if (!picked || picked.error || !picked.model || isNativeDec) {
-      picked = pickModelForSlot(env, cfg, models, "simple_chat", tier);
-    }
-    if (!picked || picked.error || !picked.model) return "";
+    const byId = new Map();
+    for (const m of (models || [])) byId.set(m.id, m);
 
-    const prov = picked.provider || (picked.model.includes("/") ? "openrouter" : (/^gemini/i.test(picked.model) ? "gemini" : "groq"));
-    const mp = picked.max_price != null && Number(picked.max_price) > 0 ? Number(picked.max_price) : null;
+    const excludeLower = normalizeModelIdOnly(opts.excludeModel || "");
+    const cands = [];
+    const seen = new Set();
+    const pushCand = (prov, mdl, mp = null) => {
+      const p = String(prov || "").trim().toLowerCase();
+      const m = String(mdl || "").trim();
+      if (!p || !m || m === "auto") return;
+      if (!hasProviderSecret(env, p)) return;
+      if (isSlowSumModel(m)) return;
+      const cat = byId.get(m) || null;
+      if (cat && cat.status === "deprecated") return;
+      if (isNativeDecisionApiModel(cat, m)) return;
+      if (opts.purpose === "summarize" && excludeLower && m.toLowerCase() === excludeLower) return;
+      const sig = p + "|" + m;
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      cands.push({ provider: p, model: m, max_price: mp });
+    };
 
-    if (prov === "openrouter") {
-      const key = getProviderSecret(env, "openrouter");
-      if (!key) return "";
-      const headers = { "Content-Type": "application/json", Authorization: "Bearer " + key };
-      if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
-      const makeBody = (withReason) => {
-        const b = {
-          model: picked.model,
-          temperature: 0.1,
-          max_tokens: maxTokens,
-          messages: [{ role: "system", content: sysMsg }, { role: "user", content: userMsg }]
-        };
-        if (mp) b.provider = { max_price: { prompt: mp, completion: mp } };
-        if (picked.model === "openrouter/auto") b.cost_tier = "low";
-        if (withReason) b.reasoning = { effort: "none", exclude: true };
-        return b;
-      };
-      let r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST", headers, signal: AbortSignal.timeout(timeoutMs), body: JSON.stringify(makeBody(true))
-      });
-      if (r.status === 400) {
-        r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-          method: "POST", headers, signal: AbortSignal.timeout(timeoutMs), body: JSON.stringify(makeBody(false))
-        });
+    if (opts.purpose === "summarize") {
+      // 1. Предпочитаемые быстрые/бесплатные модели от клиента (не равные модели текущего ответа)
+      const prefList = Array.isArray(opts.preferredModels) ? opts.preferredModels : [];
+      for (const spec of prefList) {
+        const s = String(spec || "").trim();
+        if (!s) continue;
+        const idx = s.indexOf("|");
+        const pHint = idx >= 0 ? s.slice(0, idx).trim().toLowerCase() : "";
+        const mId = (idx >= 0 ? s.slice(idx + 1) : s).trim();
+        if (!mId) continue;
+        const inf = inferFastProvider(mId, byId);
+        const prov = (pHint && pHint !== "managed" && hasProviderSecret(env, pHint)) ? pHint : inf.provider;
+        pushCand(prov, mId, inf.max_price);
       }
-      if (!r.ok) return "";
-      const j = await r.json();
-      return String((j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "").trim();
+
+      // 2. Бесплатные и самые дешёвые быстрые системные модели
+      pushCand("openrouter", "openrouter/free", null);
+      const freeCat = (models || []).filter(m =>
+        m && m.type === "text" && m.status !== "deprecated" && m.is_free &&
+        !isSlowSumModel(m.id) && !isNativeDecisionApiModel(m, m.id) && hasProviderSecret(env, m.provider)
+      ).slice(0, 2);
+      for (const fm of freeCat) pushCand(fm.provider, fm.id, null);
+      pushCand("groq", "llama-3.3-70b-versatile", null);
+      pushCand("gemini", "gemini-2.5-flash-lite", null);
+      pushCand("openrouter", "google/gemini-2.5-flash-lite", null);
+      pushCand("openrouter", "openai/gpt-4.1-nano", null);
+      pushCand("openrouter", "openai/gpt-4o-mini", null);
     }
 
-    if (prov === "groq") {
-      const key = getProviderSecret(env, "groq");
-      if (!key) return "";
-      const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
-        signal: AbortSignal.timeout(timeoutMs),
-        body: JSON.stringify({
-          model: picked.model,
-          temperature: 0.1,
-          max_tokens: maxTokens,
-          messages: [{ role: "system", content: sysMsg }, { role: "user", content: userMsg }]
-        })
-      });
-      if (!r.ok) return "";
-      const j = await r.json();
-      return String((j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "").trim();
+    // 3. Слоты simple_chat / decisions
+    const decPick = pickModelForSlot(env, cfg, models, "decisions", tier);
+    if (opts.purpose !== "summarize" && decPick && !decPick.error && decPick.model) {
+      pushCand(decPick.provider || inferFastProvider(decPick.model, byId).provider, decPick.model, decPick.max_price);
+    }
+    const simplePick = pickModelForSlot(env, cfg, models, "simple_chat", tier);
+    if (simplePick && !simplePick.error && simplePick.model) {
+      pushCand(simplePick.provider || inferFastProvider(simplePick.model, byId).provider, simplePick.model, simplePick.max_price);
+    }
+    if (opts.purpose === "summarize" && decPick && !decPick.error && decPick.model) {
+      pushCand(decPick.provider || inferFastProvider(decPick.model, byId).provider, decPick.model, decPick.max_price);
     }
 
-    if (prov === "gemini") {
-      const key = getProviderSecret(env, "gemini");
-      if (!key) return "";
-      const genCfg = { temperature: 0.1, maxOutputTokens: maxTokens };
-      if (/gemini-2\.5|gemini-3/i.test(picked.model)) genCfg.thinkingConfig = { thinkingBudget: 0 };
-      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(picked.model) + ":generateContent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        signal: AbortSignal.timeout(timeoutMs),
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: sysMsg }] },
-          contents: [{ role: "user", parts: [{ text: userMsg }] }],
-          generationConfig: genCfg
-        })
-      });
-      if (!r.ok) return "";
-      const j = await r.json();
-      const parts = (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
-      return parts.filter(p => p && p.text && !p.thought).map(p => p.text).join(" ").trim();
+    const maxTries = opts.purpose === "summarize" ? 2 : 1;
+    for (let i = 0; i < cands.length && i < maxTries; i++) {
+      const res = await invokeFastCandidate(env, cands[i], sysMsg, userMsg, maxTokens, timeoutMs);
+      if (res && res.text) return res;
     }
   } catch (e) {
     logErr("memory.fastLlm", e);
   }
-  return "";
+  return null;
+}
+
+async function callFastSystemLlm(env, userId, managed, isAdmin, sysMsg, userMsg, maxTokens = 260, timeoutMs = 4500) {
+  const res = await callFastSystemLlmDetailed(env, userId, managed, isAdmin, sysMsg, userMsg, maxTokens, timeoutMs, {});
+  return res ? res.text : "";
 }
 
 /* Автоматическое извлечение устойчивых фактов из реплики пользователя (только для системных ключей) */
@@ -753,23 +848,42 @@ export async function extractFactsWithCloud(env, userId, managed, isAdmin, userT
   }
 }
 
-/* Сжатие старой части диалога в краткое резюме (для системных ключей — LLM с fallback на локальное сжатие) */
-export async function summarizeWithCloud(env, userId, managed, isAdmin, messages, prevSummary = "") {
+/* Сжатие старой части диалога в краткое резюме (для системных ключей — дешёвая/альтернативная LLM с fallback на локальное сжатие) */
+export async function summarizeWithCloud(env, userId, managed, isAdmin, messages, prevSummary = "", opts = {}) {
   const list = (Array.isArray(messages) ? messages : [])
     .filter(m => m && typeof m.content === "string" && m.content.trim())
-    .map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content.trim().slice(0, 1200) }));
-  if (!list.length) return String(prevSummary || "").trim();
+    .map(m => ({
+      role: m.role === "assistant" ? "assistant" : "user",
+      content: sanitizeSnippetText(m.content, 900)
+    }))
+    .filter(m => m.content);
+  const cleanPrev = sanitizeSnippetText(prevSummary || "", 800);
+  if (!list.length) return { summary: cleanPrev, model: "local", provider: "local", engine: "local" };
 
   if (isAdmin || managed) {
     const sysMsg =
       "Сожми историю диалога в очень краткое, фактическое резюме на русском языке (до 900 символов). " +
-      "Сохрани ключевые факты, цели пользователя, принятые решения, названия проектов/файлов и открытые вопросы. Без воды и вступлений.";
-    const transcript = (prevSummary ? ("Предыдущее резюме:\n" + prevSummary.slice(0, 600) + "\n\nНовые сообщения:\n") : "") +
+      "Сохрани ключевые факты, цели пользователя, принятые решения, названия/ID документов и открытые вопросы. Без воды и вступлений.";
+    const transcript = (cleanPrev ? ("Предыдущее резюме:\n" + cleanPrev.slice(0, 600) + "\n\nНовые сообщения:\n") : "") +
       list.map(m => (m.role === "assistant" ? "Ассистент: " : "Пользователь: ") + m.content).join("\n").slice(0, 4500);
-    const llmSum = await callFastSystemLlm(env, userId, managed, isAdmin, sysMsg, transcript, 320, 6000);
-    if (llmSum && llmSum.length >= 20) {
-      return llmSum.replace(/\s+/g, " ").trim().slice(0, MAX_SUMMARY_LEN);
+    const llmRes = await callFastSystemLlmDetailed(env, userId, managed, isAdmin, sysMsg, transcript, 320, 6000, {
+      purpose: "summarize",
+      excludeModel: opts && opts.excludeModel ? String(opts.excludeModel) : "",
+      preferredModels: opts && Array.isArray(opts.preferredModels) ? opts.preferredModels : []
+    });
+    if (llmRes && llmRes.text && llmRes.text.length >= 20) {
+      return {
+        summary: llmRes.text.replace(/\s+/g, " ").trim().slice(0, MAX_SUMMARY_LEN),
+        model: llmRes.model || "cloud",
+        provider: llmRes.provider || "",
+        engine: "cloud"
+      };
     }
   }
-  return summarizeLocal(list, prevSummary, MAX_SUMMARY_LEN);
+  return {
+    summary: summarizeLocal(list, cleanPrev, MAX_SUMMARY_LEN),
+    model: "local",
+    provider: "local",
+    engine: "local"
+  };
 }

@@ -511,6 +511,9 @@ function applyPartToMeta(nextMeta, part, credits, unlimited) {
     nextMeta.model = part.model || nextMeta.model || "";
     nextMeta.in = (Number(nextMeta.in) || 0) + (Number(part.in) || 0);
     nextMeta.out = (Number(nextMeta.out) || 0) + (Number(part.out) || 0);
+    if (Number(part.cached_in) > 0) {
+      nextMeta.cached_in = (Number(nextMeta.cached_in) || 0) + Number(part.cached_in);
+    }
     nextMeta.llm_credits = (Number(nextMeta.llm_credits) || 0) + credits;
     if (part.free) nextMeta.free = true;
     appendTxOp(nextMeta, {
@@ -634,17 +637,18 @@ export async function recordTurnSpendTx(env, { userId, turnId, credits, balAfter
   ).bind(credits, balAfter, JSON.stringify(nextMeta), now, now, txId).run();
 }
 
-export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier, provider, model, promptTokens, completionTokens, reqChars, outChars, gotUsage, status, voiceTurn, slot, decisionModel, decisionEngine, chatId, chatTitle }) {
+export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier, provider, model, promptTokens, completionTokens, cachedTokens = 0, reqChars, outChars, gotUsage, status, voiceTurn, slot, decisionModel, decisionEngine, chatId, chatTitle }) {
   try {
     let inTok = Math.max(0, Math.round(Number(promptTokens) || 0));
     let outTok = Math.max(0, Math.round(Number(completionTokens) || 0));
+    const cachedIn = Math.max(0, Math.round(Number(cachedTokens) || 0));
     if (!gotUsage && inTok === 0 && outTok === 0) {
       if (!outChars) {
         await releaseHold(env, userId, hold);
         return;
       }
-      inTok = Math.max(1, Math.ceil((reqChars || 0) / 4));
-      outTok = Math.max(1, Math.ceil(outChars / 4));
+      inTok = Math.max(1, Math.ceil((reqChars || 0) / 3));
+      outTok = Math.max(1, Math.ceil(outChars / 3.5));
     }
     // Базовый расход 1:1 × множитель модели × общий коэффициент тарифа за текст
     const effTier = normTierId(tier || (unlimited ? "infinity" : (freeMode ? "free" : "basic")), "basic");
@@ -701,6 +705,7 @@ export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier
 
     const part = Object.assign(
       { kind: "llm", provider, model, in: inTok, out: outTok },
+      cachedIn > 0 ? { cached_in: cachedIn } : {},
       freeMode ? { free: true } : {},
       slot ? { slot } : {},
       decisionModel ? { decision_model: decisionModel } : {},

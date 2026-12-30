@@ -662,11 +662,11 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
   const ct = String(up.headers.get("Content-Type") || "");
   if (/application\/json/i.test(ct)) {
     const rawText = await up.text();
-    const acc = { inTok: 0, outTok: 0, outChars: 0, got: false };
+    const acc = { inTok: 0, outTok: 0, outChars: 0, cacheReadTok: 0, cacheCreateTok: 0, got: false };
     try { extractUsageFromEvent(JSON.parse(rawText), meta.type, acc); } catch {}
     const settleP = settleUsage(env, {
       userId, hold: billing.hold, unlimited: !!billing.unlimited, freeMode: !!billing.freeMode, tier: billing.tier, provider: d.provider, model,
-      promptTokens: acc.inTok, completionTokens: acc.outTok,
+      promptTokens: acc.inTok, completionTokens: acc.outTok, cachedTokens: acc.cacheReadTok || 0,
       reqChars, outChars: acc.outChars, gotUsage: acc.got, status: "ok", voiceTurn,
       slot: slotName, decisionModel: decModel, decisionEngine: decEngine, chatId, chatTitle
     });
@@ -679,7 +679,7 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
   const reader = up.body.getReader();
   const sseDec = new TextDecoder();
   let sseBuf = "";
-  const acc = { inTok: 0, outTok: 0, outChars: 0, got: false };
+  const acc = { inTok: 0, outTok: 0, outChars: 0, cacheReadTok: 0, cacheCreateTok: 0, got: false };
   let settled = false;
 
   const parseSseBuf = (flush) => {
@@ -699,7 +699,7 @@ export async function managedProxy(request, env, userId, url, ctx, isAdmin = fal
     try { sseBuf += sseDec.decode(); parseSseBuf(true); } catch {}
     const p = settleUsage(env, {
       userId, hold: billing.hold, unlimited: !!billing.unlimited, freeMode: !!billing.freeMode, tier: billing.tier, provider: d.provider, model,
-      promptTokens: acc.inTok, completionTokens: acc.outTok,
+      promptTokens: acc.inTok, completionTokens: acc.outTok, cachedTokens: acc.cacheReadTok || 0,
       reqChars, outChars: acc.outChars, gotUsage: acc.got, status: st || "ok", voiceTurn,
       slot: slotName, decisionModel: decModel, decisionEngine: decEngine, chatId, chatTitle
     });

@@ -238,7 +238,10 @@ export async function handleRouting(request, env, url, ctx) {
       const reqTurnId = typeof body.turn_id === "string" ? body.turn_id.trim() : "";
       const reqChatId = typeof body.chat_id === "string" ? body.chat_id.trim().slice(0, 80) : "";
       const reqChatTitle = typeof body.chat_title === "string" ? body.chat_title.trim().slice(0, 80) : "";
-      const res = await decideSystemRoute(env, { userId: a.userId, isAdmin: a.isAdmin, text, forceIntent, fastVoice, fastRoute, preferredAdded, trace });
+      const routerContext = (body.router_context && typeof body.router_context === "object" && !Array.isArray(body.router_context))
+        ? body.router_context
+        : null;
+      const res = await decideSystemRoute(env, { userId: a.userId, isAdmin: a.isAdmin, text, forceIntent, fastVoice, fastRoute, preferredAdded, routerContext, trace });
       if (trace) await trace.flush(ctx);
       if (!res.ok) {
         return response({ error: res.error, code: res.code }, res.status || 400);
@@ -473,8 +476,8 @@ export async function handleRouting(request, env, url, ctx) {
             provider: "open-meteo",
             model: "open-meteo",
             query,
-            results: (res.ok && Array.isArray(res.results)) ? res.results : [],
-            context_text: res.ok ? res.context_text : liveWeather.summary,
+            results: [],
+            context_text: "",
             credits_charged: billed.charged || 0
           });
         }
@@ -538,6 +541,7 @@ export async function handleRouting(request, env, url, ctx) {
         else await settleP;
       }
 
+      const dropRawSearch = !!(synth.synthesized && synth.payload.route !== "default");
       return response({
         route: synth.payload.route,
         widget_type: synth.payload.widget_type,
@@ -553,8 +557,8 @@ export async function handleRouting(request, env, url, ctx) {
         provider: res.provider,
         model: res.model || res.provider,
         query: res.query,
-        results: res.results,
-        context_text: res.context_text,
+        results: dropRawSearch ? [] : res.results,
+        context_text: dropRawSearch ? "" : res.context_text,
         credits_charged: billed.charged || 0
       });
     }
@@ -665,8 +669,8 @@ export async function handleRouting(request, env, url, ctx) {
             provider: "open-meteo",
             model: "open-meteo",
             query,
-            results: (res.ok && Array.isArray(res.results)) ? res.results : [],
-            context_text: res.ok ? res.context_text : liveWeather.summary
+            results: [],
+            context_text: ""
           });
         }
       }
@@ -717,6 +721,7 @@ export async function handleRouting(request, env, url, ctx) {
         await trace.flush(ctx);
       }
 
+      const dropRawSearch = !!(synth.synthesized && synth.payload.route !== "default");
       return response({
         route: synth.payload.route,
         widget_type: synth.payload.widget_type,
@@ -730,8 +735,8 @@ export async function handleRouting(request, env, url, ctx) {
         provider: res.provider,
         model: res.model || res.provider,
         query: res.query,
-        results: res.results,
-        context_text: res.context_text
+        results: dropRawSearch ? [] : res.results,
+        context_text: dropRawSearch ? "" : res.context_text
       });
     }
 

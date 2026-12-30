@@ -2698,6 +2698,8 @@ const TR_STAGE_LABELS={
   retry:'Повторная попытка (Retry)',
   fallback:'Fallback маршрута',
   model_switch:'Переключение модели',
+  context_built:'Сборка контекста',
+  bg_summarize:'Фоновое сжатие истории',
   completed:'Завершение запроса'
 };
 const TR_STATUS_LABELS={

@@ -482,7 +482,7 @@ function buildRouteSchemaPrompt(route) {
   };
 
   return (
-    `Ты — модуль структурированных ответов поискового шлюза. Маршрут: "${route}". Текущая дата: ${todayRu}.\n` +
+    `Ты — модуль структурированных ответов поискового шлюза. Маршрут: "${route}".\n` +
     `Верни СТРОГО один валидный JSON-объект без markdown-блоков и пояснений вокруг:\n` +
     `{\n` +
     `  "route": "${route}",\n` +
@@ -493,7 +493,7 @@ function buildRouteSchemaPrompt(route) {
     `}\n` +
     `ЖЁСТКИЕ ПРАВИЛА:\n` +
     `1. Все числа, цены, курсы, температуру, время, рейтинги, адреса и URL бери ТОЛЬКО из переданных результатов поиска. Ничего не выдумывай и не угадывай.\n` +
-    `2. КРИТИЧНО ПО АКТУАЛЬНОСТИ: сегодня ${todayRu}. Игнорируй явно устаревшие/архивные сниппеты из кэша поисковиков (например, летние +29°C зимой или прошлогодние котировки). Если источники противоречат друг другу — выбирай показания, соответствующие текущей дате и сезону.\n` +
+    `2. КРИТИЧНО ПО АКТУАЛЬНОСТИ: ориентируйся на текущую дату, указанную в сообщении пользователя. Игнорируй явно устаревшие/архивные сниппеты из кэша поисковиков (например, летние +29°C зимой или прошлогодние котировки). Если источники противоречат друг другу — выбирай показания, соответствующие текущей дате и сезону.\n` +
     `3. Если опционального поля нет в результатах поиска — ставь null (для массивов highlights/forecast — []).\n` +
     `4. Если в результатах поиска НЕТ обязательных данных для "${route}" (например, не найдена температура для weather, цена/курс для finance или время для schedule) — установи "widget_type": null, "data": null и дай честный текстовый ответ по найденной информации в "summary".`
   );
@@ -565,7 +565,7 @@ async function callSynthesisLlm({ provider, model, apiKey, base, maxPrice, appUr
       model,
       max_tokens: maxTokens,
       temperature: jsonMode ? 0.1 : 0.3,
-      system: sysPrompt,
+      system: sysPrompt ? [{ type: "text", text: sysPrompt, cache_control: { type: "ephemeral" } }] : undefined,
       messages
     });
     const r = await fetch(baseUrl + "/v1/messages", {
@@ -587,8 +587,9 @@ async function callSynthesisLlm({ provider, model, apiKey, base, maxPrice, appUr
     const u = (j && j.usage) || {};
     return {
       text,
-      promptTokens: (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0),
+      promptTokens: (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0),
       completionTokens: Number(u.output_tokens) || 0,
+      cachedTokens: Number(u.cache_read_input_tokens) || 0,
       gotUsage: u.input_tokens != null,
       reqChars: reqBody.length,
       outChars: text.length
@@ -648,10 +649,12 @@ async function callSynthesisLlm({ provider, model, apiKey, base, maxPrice, appUr
     ? msg.content
     : (Array.isArray(msg && msg.content) ? msg.content.map(x => (x && x.text) || "").join("") : "");
   const u = (j && j.usage) || {};
+  const pDet = u.prompt_tokens_details || u.input_tokens_details;
   return {
     text,
     promptTokens: Number(u.prompt_tokens) || 0,
     completionTokens: Number(u.completion_tokens) || 0,
+    cachedTokens: Number((pDet && pDet.cached_tokens) || u.cache_read_input_tokens) || 0,
     gotUsage: u.prompt_tokens != null,
     reqChars: reqBody.length,
     outChars: text.length
@@ -718,7 +721,9 @@ export async function synthesizeSearchWidgetResponse({
       "Не выдумывай факты и числа, которых нет в результатах поиска. Отвечай чётко, структурированно и по делу."
     );
 
+  const todayRu = new Date().toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Moscow" });
   const userContent =
+    `Текущая дата: ${todayRu}\n` +
     `Запрос пользователя: ${query}\n\n` +
     `Результаты поиска (${(searchRes && (searchRes.model || searchRes.provider)) || "web"}):\n` +
     `${searchRes.context_text}`;

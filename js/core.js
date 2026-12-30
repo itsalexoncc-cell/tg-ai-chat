@@ -608,6 +608,11 @@ function saveLocalOnly(){
   try{
     const stored=JSON.parse(JSON.stringify(S));
     PROVIDERS.forEach(p=>{if(stored.providers[p.id])stored.providers[p.id].key=''});
+    (stored.chats||[]).forEach(ch=>{
+      (ch.messages||[]).forEach(m=>{
+        if(m&&m.docRef&&m.docData)delete m.docData;
+      });
+    });
     localStorage.setItem(KEY,JSON.stringify(stored));
   }catch(e){}
 }
@@ -704,19 +709,73 @@ function scheduleSettingsSync(){
   clearTimeout(settingsSyncT);
   settingsSyncT=setTimeout(()=>{pushCloudSettings()},900);
 }
+function cleanImgMetaForCloud(raw){
+  if(!raw||typeof raw!=='object')return null;
+  const o={};
+  if(typeof raw.prompt==='string'&&raw.prompt.trim()){
+    o.prompt=raw.prompt.trim().replace(/data:[a-z0-9.+\/-]{3,40};base64,[A-Za-z0-9+\/=\r\n]{100,}/gi,'[изображение]').slice(0,400);
+  }
+  if(Array.isArray(raw.history)&&raw.history.length){
+    o.history=raw.history.slice(-8).filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim().slice(0,200));
+    if(!o.history.length)delete o.history;
+  }
+  if(raw.provider)o.provider=String(raw.provider).slice(0,40);
+  if(raw.model)o.model=String(raw.model).slice(0,120);
+  if(typeof raw.fromSystem==='boolean')o.fromSystem=raw.fromSystem;
+  if(raw.attId)o.attId=String(raw.attId).slice(0,80);
+  if(typeof raw.url==='string'&&/^https?:\/\//i.test(raw.url))o.url=raw.url.slice(0,400);
+  return Object.keys(o).length?o:null;
+}
+function cleanDocRefForCloud(m){
+  const ref=m&&m.docRef&&typeof m.docRef==='object'?m.docRef:(m&&m.docData&&typeof m.docData==='object'?{id:m.docData.id||'',title:m.docData.title||'Документ',subtitle:m.docData.subtitle||'',ext:m.docData.format||'docx',summary:m.docData.summary||''}:null);
+  if(!ref)return null;
+  const o={id:String(ref.id||'').slice(0,80),title:String(ref.title||'Документ').slice(0,140)};
+  if(ref.subtitle)o.subtitle=String(ref.subtitle).slice(0,180);
+  if(ref.ext)o.ext=String(ref.ext).slice(0,12);
+  if(ref.summary)o.summary=String(ref.summary).slice(0,320);
+  if(ref.fileId)o.fileId=String(ref.fileId).slice(0,80);
+  if(Number.isFinite(Number(ref.size))&&Number(ref.size)>=0)o.size=Math.round(Number(ref.size));
+  return (o.id||o.title)?o:null;
+}
 function cleanChatForCloud(c){
   if(!c||!c.id)return null;
   const msgs=(Array.isArray(c.messages)?c.messages:[]).map(m=>{
-    const o={role:m.role==='assistant'?'assistant':'user',content:String(m.content||'')};
+    const content=String(m.content||'').replace(/data:[a-z0-9.+\/-]{3,40};base64,[A-Za-z0-9+\/=\r\n]{120,}/gi,'[изображение]');
+    const o={role:m.role==='assistant'?'assistant':'user',content:content};
     if(m.model)o.model=String(m.model);
     if(m.timestamp)o.timestamp=Number(m.timestamp)||0;
     if(m.widget&&typeof m.widget==='object'&&m.widget.widget_type)o.widget=m.widget;
     if(Array.isArray(m.sources)&&m.sources.length)o.sources=m.sources.slice(0,12).map(s=>({url:String(s.url||''),title:String(s.title||'')}));
     if(Array.isArray(m.attachments)&&m.attachments.length)o.attachments=m.attachments.map(a=>({id:a.id,name:a.name,type:a.type,kind:a.kind,size:a.size,from:a.from}));
     if(Array.isArray(m.files)&&m.files.length)o.files=m.files.map(a=>({id:a.id,name:a.name,type:a.type,kind:a.kind,size:a.size}));
+    const dr=cleanDocRefForCloud(m);if(dr)o.docRef=dr;
+    const im=cleanImgMetaForCloud(m.imgMeta);if(im)o.imgMeta=im;
+    if(m.usage&&typeof m.usage==='object'){
+      o.usage={
+        prompt_tokens:Math.max(0,Math.round(Number(m.usage.prompt_tokens)||0)),
+        completion_tokens:Math.max(0,Math.round(Number(m.usage.completion_tokens)||0)),
+        total_tokens:Math.max(0,Math.round(Number(m.usage.total_tokens)||0)),
+        cached_tokens:Math.max(0,Math.round(Number(m.usage.cached_tokens)||0)),
+        estimated_prompt_tokens:Math.max(0,Math.round(Number(m.usage.estimated_prompt_tokens)||0)),
+        saved_tokens:Math.max(0,Math.round(Number(m.usage.saved_tokens)||0)),
+        source:m.usage.source==='api'?'api':'estimated'
+      };
+    }
     return o;
   });
-  return {id:String(c.id),title:String(c.title||'Новый чат').slice(0,120),model:String(c.model||''),updated:Number(c.updated)||Date.now(),messages:msgs};
+  const out={id:String(c.id),title:String(c.title||'Новый чат').slice(0,120),model:String(c.model||''),updated:Number(c.updated)||Date.now(),messages:msgs};
+  if(typeof c.summary==='string'&&c.summary.trim())out.summary=c.summary.trim().slice(0,1200);
+  if(Number(c.summaryCovered)>0)out.summaryCovered=Math.round(Number(c.summaryCovered));
+  if(c.tokenStats&&typeof c.tokenStats==='object'){
+    out.tokenStats={
+      prompt:Math.max(0,Math.round(Number(c.tokenStats.prompt)||0)),
+      completion:Math.max(0,Math.round(Number(c.tokenStats.completion)||0)),
+      cached:Math.max(0,Math.round(Number(c.tokenStats.cached)||0)),
+      saved_est:Math.max(0,Math.round(Number(c.tokenStats.saved_est)||0)),
+      turns:Math.max(0,Math.round(Number(c.tokenStats.turns)||0))
+    };
+  }
+  return out;
 }
 function syncPushChat(chat){
   if(!chat||!chat.id||!tg||!tg.initData)return;
@@ -844,6 +903,9 @@ async function pullCloudSync(isBoot){
         const rMsgs=Array.isArray(rc.messages)?rc.messages:[];
         if(!lc){
           const added={id:id,title:rc.title||'Новый чат',model:rc.model||'',updated:rUpd,messages:rMsgs};
+          if(typeof rc.summary==='string'&&rc.summary)added.summary=rc.summary;
+          if(Number(rc.summaryCovered)>0)added.summaryCovered=Math.round(Number(rc.summaryCovered));
+          if(rc.tokenStats&&typeof rc.tokenStats==='object')added.tokenStats=rc.tokenStats;
           S.chats.push(added);
           localMap.set(id,added);
           chatsChanged=true;
@@ -854,6 +916,9 @@ async function pullCloudSync(isBoot){
             lc.model=rc.model||lc.model;
             lc.updated=rUpd;
             lc.messages=rMsgs;
+            if(typeof rc.summary==='string'&&rc.summary)lc.summary=rc.summary;
+            if(Number(rc.summaryCovered)>0)lc.summaryCovered=Math.round(Number(rc.summaryCovered));
+            if(rc.tokenStats&&typeof rc.tokenStats==='object')lc.tokenStats=rc.tokenStats;
             chatsChanged=true;
             if(cur&&String(cur.id)===id)curUpdated=true;
           }
