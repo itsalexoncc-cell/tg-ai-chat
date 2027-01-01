@@ -137,7 +137,7 @@ document.addEventListener('touchend',e=>{
   const t=e.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy;
   if(Math.abs(dy)>70||Date.now()-st>700)return;
   if(V.open)return;
-  if(!dOpen&&!bootVisible()&&!$('#settings').classList.contains('open')&&!$('#upd').classList.contains('open')&&!$('#fbPage').classList.contains('open')&&!$('#wallet').classList.contains('open')&&!$('#finPage').classList.contains('open')&&!$('#userAdminPage').classList.contains('open')&&!$('#voicePage').classList.contains('open')&&!$('#voiceCfgPage').classList.contains('open')&&!$('#routingTextPage').classList.contains('open')&&!$('#catalogPage').classList.contains('open')&&!($('#tracePage')&&$('#tracePage').classList.contains('open'))&&!$('#relPage').classList.contains('open')&&!popOpen&&sx<44&&dx>70)openDrawer();
+  if(!dOpen&&!bootVisible()&&!$('#settings').classList.contains('open')&&!$('#upd').classList.contains('open')&&!$('#fbPage').classList.contains('open')&&!$('#wallet').classList.contains('open')&&!$('#finPage').classList.contains('open')&&!$('#userAdminPage').classList.contains('open')&&!$('#voicePage').classList.contains('open')&&!$('#voiceCfgPage').classList.contains('open')&&!$('#routingTextPage').classList.contains('open')&&!($('#imageCfgPage')&&$('#imageCfgPage').classList.contains('open'))&&!$('#catalogPage').classList.contains('open')&&!($('#tracePage')&&$('#tracePage').classList.contains('open'))&&!$('#relPage').classList.contains('open')&&!popOpen&&sx<44&&dx>70)openDrawer();
   else if(dOpen&&dx<-70)closeDrawer();
 },{passive:true});
 
@@ -981,9 +981,9 @@ function extractTxOps(it){
     ops.push({op:isW?'weather':'web_search',label:isW?'Погода (Open-Meteo)':'Поиск в интернете',model:src,inTok:0,outTok:0,cost:it.amt,count:1});
     return ops;
   }
-  if(kind==='image_generation'){
+  if(kind==='image_generation'||kind==='image_edit'){
     const im=m.model?txModelDisplay(m.model):'';
-    ops.push({op:'image_generation',label:'Генерация изображения',model:im,inTok:0,outTok:0,cost:it.amt,count:1});
+    ops.push({op:kind,label:kind==='image_edit'?'Редактирование изображения':'Генерация изображения',model:im,inTok:0,outTok:0,cost:it.amt,count:1});
     return ops;
   }
   if(m.decision_model){

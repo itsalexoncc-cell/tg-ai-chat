@@ -469,6 +469,7 @@
     render(payload,opts){
       opts=opts||{};
       const includeSources=opts.includeSources!==false;
+      const animate=Boolean(opts.animate);
       if(!payload||typeof payload!=='object'){
         return '';
       }
@@ -486,7 +487,7 @@
       const captionHtml=sumText
         ?'<div class="sw-caption">'+renderMarkdownFallback(sumText)+'</div>'
         :'';
-      return '<div class="sw-block">'+cardHtml+captionHtml+'</div>'+srcHtml;
+      return '<div class="sw-block'+(animate?' sw-enter':'')+'">'+cardHtml+captionHtml+'</div>'+srcHtml;
     },
     toCopyText(payload,fallbackContent){
       if(!payload||typeof payload!=='object'||!this.isValidWidget(payload)){

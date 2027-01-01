@@ -2481,7 +2481,8 @@ const CF_SLOTS=[
   {id:'coding',        label:'Код и разработка',         types:['text'],             hint:'Программирование, рефакторинг, отладка'},
   {id:'deep_reasoning',label:'Глубокое рассуждение',     types:['text'],             hint:'Сложная логика, анализ, математика'},
   {id:'decisions',     label:'Decisions (маршрутизация)',types:['decision','text'],  hint:'Классификация и выбор слота в режиме «Авто»'},
-  {id:'image',         label:'Генерация изображений',    types:['image'],            hint:'Создание и редактирование картинок'},
+  {id:'image',         label:'Генерация изображений',    types:['image'],            hint:'Текст → Изобр. · выбор самой дешёвой модели'},
+  {id:'image_edit',    label:'Редактирование изображений',types:['image'],editOnly:true,hint:'Текст + Изобр. → Изобр. · отдельный биллинг и лимит'},
   {id:'stt',           label:'Распознавание речи (STT)', types:['stt'],              hint:'Расшифровка голоса в текст'},
   {id:'tts',           label:'Озвучка речи (TTS)',       types:['tts'],              hint:'Синтез голоса из текста'}
 ];
@@ -2518,12 +2519,17 @@ const VA_FISH_VOICES=[
   {id:'3e18ecf10d624b01a936dcc3308e8dfa',name:'Алексей',sub:'Мужской · живой'}
 ];
 
+const CF_MOD_LBL={text:'Текст',image:'Изобр.',audio:'Аудио',video:'Видео',file:'Файлы',speech:'Речь',transcription:'Транскр.',decisions:'Decisions',embeddings:'Эмбеддинги'};
 function cfFmtPriceNum(n){
-  const v=Number(n)||0;
-  if(v===0)return '0';
-  if(v>=1)return v.toFixed(v>=10?1:2).replace(/\.00$/,'');
-  if(v>=0.01)return v.toFixed(3).replace(/0+$/,'').replace(/\.$/,'');
-  return v.toFixed(5).replace(/0+$/,'').replace(/\.$/,'');
+  const v=Number(n);
+  if(!Number.isFinite(v)||v===0)return '0';
+  const abs=Math.abs(v);
+  let dec=6;
+  if(abs>=100)dec=2;
+  else if(abs>=1)dec=4;
+  else if(abs>=0.001)dec=6;
+  else dec=Math.min(10,Math.max(6,Math.ceil(-Math.log10(abs))+2));
+  return Number(v.toFixed(dec)).toFixed(dec).replace(/\.?0+$/,'')||'0';
 }
 function cfFormatPrice(m){
   if(!m)return '—';
@@ -2531,11 +2537,81 @@ function cfFormatPrice(m){
   if(pi<0||po<0||(m.meta&&m.meta.dynamic_price))return 'Динамическая';
   if(m.is_free)return 'Бесплатно';
   if(pi===0&&po===0)return 'Цена не задана';
+  if(m.type==='image'&&m.price_unit==='per_image'&&!m.price_manual&&pi>0&&pi<0.001){
+    return '$'+cfFmtPriceNum(pi*1e6)+' / 1M ток.';
+  }
   const u=CF_UNIT_LBL[m.price_unit]||'';
   if(m.price_unit==='1m_tokens'){
-    return '$'+cfFmtPriceNum(pi)+(po>0?' / $'+cfFmtPriceNum(po):'')+' '+u;
+    if(pi>0&&po>0)return '$'+cfFmtPriceNum(pi)+' / $'+cfFmtPriceNum(po)+' '+u;
+    if(pi>0)return '$'+cfFmtPriceNum(pi)+' '+u;
+    if(m.type==='image')return '$'+cfFmtPriceNum(po)+' '+u;
+    return '$0 / $'+cfFmtPriceNum(po)+' '+u;
   }
-  return '$'+cfFmtPriceNum(pi)+' '+u;
+  const single=pi>0?pi:po;
+  return '$'+cfFmtPriceNum(single)+' '+u;
+}
+function cfIsImageEditCapable(m){
+  if(!m)return false;
+  const meta=(m.meta&&typeof m.meta==='object')?m.meta:{};
+  if(typeof meta.supports_input_references==='boolean')return meta.supports_input_references;
+  if(Array.isArray(meta.input_modalities)&&meta.input_modalities.length){
+    return meta.input_modalities.map(x=>String(x||'').trim().toLowerCase()).indexOf('image')>=0;
+  }
+  if(typeof meta.modality==='string'&&meta.modality.indexOf('->')>=0){
+    return meta.modality.split('->')[0].toLowerCase().indexOf('image')>=0;
+  }
+  const prov=String(m.provider||'').toLowerCase();
+  if(prov==='gemini')return true;
+  if(prov==='openai')return !/^dall-e-3/i.test(String(m.id||''));
+  return false;
+}
+function cfParseModSide(str,side){
+  const parts=String(str||'').split('->');
+  const raw=side==='in'?parts[0]:(parts[1]||'');
+  return raw.split(/[+,/\s]+/).map(x=>x.trim().toLowerCase()).filter(Boolean);
+}
+function cfGetModalities(m){
+  const meta=(m&&m.meta&&typeof m.meta==='object')?m.meta:{};
+  const inp=Array.from(new Set(
+    (Array.isArray(meta.input_modalities)&&meta.input_modalities.length
+      ?meta.input_modalities.map(x=>String(x).trim().toLowerCase())
+      :cfParseModSide(meta.modality,'in')
+    ).filter(Boolean)
+  ));
+  const out=Array.from(new Set(
+    (Array.isArray(meta.output_modalities)&&meta.output_modalities.length
+      ?meta.output_modalities.map(x=>String(x).trim().toLowerCase())
+      :cfParseModSide(meta.modality,'out')
+    ).filter(Boolean)
+  ));
+  return {inp,out};
+}
+function cfModKey(k){
+  return String(k||'').replace(/[^a-z0-9_-]/g,'');
+}
+function cfModalitiesHtml(m){
+  const {inp,out}=cfGetModalities(m);
+  if(!inp.length&&!out.length)return '';
+  const pill=(k,isOut)=>{
+    const cls=cfModKey(k);
+    const lbl=CF_MOD_LBL[k]||k;
+    return '<span class="cf-mod-pill'+(isOut?' out':'')+(cls?' mod-'+cls:'')+'">'+esc(lbl)+'</span>';
+  };
+  let h='<div class="cf-mods">';
+  if(inp.length){
+    h+='<span class="cf-mod-dir">Вход:</span>'+inp.map(k=>pill(k,false)).join('');
+  }
+  if(out.length){
+    if(inp.length)h+='<span class="cf-mod-arrow" aria-hidden="true">→</span>';
+    h+=out.map(k=>pill(k,true)).join('');
+  }
+  return h+'</div>';
+}
+function cfModalitiesSearchText(m){
+  const {inp,out}=cfGetModalities(m);
+  const all=inp.concat(out);
+  if(!all.length)return '';
+  return all.map(k=>k+' '+(CF_MOD_LBL[k]||'')).join(' ').toLowerCase();
 }
 function cfModelMap(){
   const map=new Map();
@@ -2602,6 +2678,13 @@ function cfPickBtnHtml(slotId,field,mid,isAuto,warnObj,emptyLbl){
     :(m
       ?'<span class="cf-ptag'+(m.is_free?' free':'')+(m.status==='deprecated'?' dep':'')+'">'+(m.status==='deprecated'?'Устарела':esc(cfFormatPrice(m)))+'</span>'
       :(mid?'<span class="cf-ptag dep">Нет в API</span>':''));
+  if(m){
+    return '<button type="button" class="cf-pick has-model'+(isWarn?' warn':'')+'" data-cf="'+(field==='fallback'?'pickfb':'pick')+'" data-slot="'+esc(slotId)+'">'+
+      '<div class="cf-pick-l"><b>'+esc(title)+'</b><small>'+esc(sub)+'</small><div class="cf-pick-meta">'+priceTag+'</div></div>'+
+      '<div class="cf-pick-r">'+ic('chev',15)+'</div>'+
+    '</button>'+
+    (isWarn?'<div class="cf-warn-line">⚠ '+esc(warnObj.message)+': <code>'+esc(warnObj.model)+'</code></div>':'');
+  }
   return '<button type="button" class="cf-pick'+(isWarn?' warn':'')+'" data-cf="'+(field==='fallback'?'pickfb':'pick')+'" data-slot="'+esc(slotId)+'">'+
     '<div class="cf-pick-l"><b>'+esc(title)+'</b><small>'+esc(sub)+'</small></div>'+
     '<div class="cf-pick-r">'+priceTag+ic('chev',15)+'</div>'+
@@ -2610,7 +2693,7 @@ function cfPickBtnHtml(slotId,field,mid,isAuto,warnObj,emptyLbl){
 }
 
 function cfSlotInnerHtml(def){
-  const c=VA.cfg,sl=(c&&c.slots)||{},ib=(c&&c.image_billing)||{},db=(c&&c.decisions_billing)||{base_credits:10,multiplier:1},v=(c&&c.voice)||{},k=VA.keys||{};
+  const c=VA.cfg,sl=(c&&c.slots)||{},ib=(c&&c.image_billing)||{},ieb=(c&&c.image_edit_billing)||{},db=(c&&c.decisions_billing)||{base_credits:10,multiplier:1},v=(c&&c.voice)||{},k=VA.keys||{};
   const s=sl[def.id]||{mode:'auto',model:'auto',fallback:''};
   const isAuto=s.mode==='auto'||s.model==='auto';
   const sw=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot[def.id])||{};
@@ -2618,13 +2701,29 @@ function cfSlotInnerHtml(def){
     ?'<button type="button" class="btn sm cf-add-mini" data-cf="addmodel" data-type="'+def.id+'">+ '+def.id.toUpperCase()+'</button>'
     :'';
   const imgFin=ib.multiplier&&ib.base_credits?Math.max(1,Math.round(ib.base_credits*ib.multiplier)):0;
+  const imgEditBase=ieb.base_credits!=null?ieb.base_credits:750;
+  const imgEditMult=ieb.multiplier!=null?ieb.multiplier:1;
+  const imgEditFin=imgEditMult&&imgEditBase?Math.max(1,Math.round(imgEditBase*imgEditMult)):0;
+  const imgEditLimPro=ieb.pro_daily_limit!=null?ieb.pro_daily_limit:4;
+  const imgEditLimUltra=ieb.ultra_daily_limit!=null?ieb.ultra_daily_limit:20;
   const imgFields=def.id==='image'
     ?'<div class="cf-inline-bar cols-2" style="margin-top:8px">'+
        '<div class="cf-inline-pair"><span>База (ток.)</span><input type="number" inputmode="numeric" min="0" max="1000000" step="10" id="cfImgBase" class="cf-num-in md" value="'+(ib.base_credits!=null?ib.base_credits:500)+'"></div>'+
        '<div class="cf-inline-pair"><span>Коэфф.</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfImgMult" class="cf-num-in sm" value="'+(ib.multiplier!=null?ib.multiplier:1)+'"></div></div>'+
      '</div>'+
-     '<div class="cf-inline-note" id="cfImgPrev">Списание за 1 изображение: <b>'+fmtCr(imgFin)+' ток.</b></div>'
-    :'';
+     '<div class="cf-inline-note" id="cfImgPrev">Списание за 1 генерацию: <b>'+fmtCr(imgFin)+' ток.</b></div>'
+    :(def.id==='image_edit'
+      ?'<div class="cf-inline-bar cols-2" style="margin-top:8px">'+
+         '<div class="cf-inline-pair"><span>База (ток.)</span><input type="number" inputmode="numeric" min="0" max="1000000" step="10" id="cfImgEditBase" class="cf-num-in md" value="'+imgEditBase+'"></div>'+
+         '<div class="cf-inline-pair"><span>Коэфф.</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfImgEditMult" class="cf-num-in sm" value="'+imgEditMult+'"></div></div>'+
+       '</div>'+
+       '<div class="cf-inline-note" id="cfImgEditPrev">Списание за 1 редактирование: <b>'+fmtCr(imgEditFin)+' ток.</b></div>'+
+       '<div class="cf-inline-bar cols-2" style="margin-top:6px">'+
+         '<div class="cf-inline-pair"><span>Pro / Беск. (/день)</span><input type="number" inputmode="numeric" min="0" max="1000" step="1" id="cfImgEditLimPro" class="cf-num-in sm" value="'+imgEditLimPro+'"></div>'+
+         '<div class="cf-inline-pair"><span>Ultra (/день)</span><input type="number" inputmode="numeric" min="0" max="1000" step="1" id="cfImgEditLimUltra" class="cf-num-in sm" value="'+imgEditLimUltra+'"></div>'+
+       '</div>'+
+       '<div class="cf-inline-note">Без ограничений — только у админа (0 = без лимита для тарифа).</div>'
+      :'');
   const decBase=db.base_credits!=null?db.base_credits:10;
   const decMult=db.multiplier!=null?db.multiplier:1;
   const decFin=decMult&&decBase?Math.max(1,Math.round(decBase*decMult)):0;
@@ -2655,9 +2754,9 @@ function cfSlotInnerHtml(def){
          '<button type="button" class="btn sm" data-va="defvoice">Сброс</button>'+
        '</div>')
     :'';
-  const hasMaxPrice=def.id==='simple_chat'||def.id==='coding'||def.id==='deep_reasoning'||def.id==='decisions'||def.id==='image';
+  const hasMaxPrice=def.id==='simple_chat'||def.id==='coding'||def.id==='deep_reasoning'||def.id==='decisions'||def.id==='image'||def.id==='image_edit';
   const mpVal=(s.max_price!=null&&Number(s.max_price)>0)?String(s.max_price):'';
-  const mpUnit=def.id==='image'?'$ / 1 изобр.':'$ / 1M ток.';
+  const mpUnit=(def.id==='image'||def.id==='image_edit')?'$ / 1 изобр.':'$ / 1M ток.';
   const maxPriceHtml=hasMaxPrice
     ?'<div class="cf-maxp-row">'+
        '<div class="cf-maxp-lbl"><b>Макс. цена в «Авто»</b><small>'+mpUnit+' · пусто = без лимита</small></div>'+
@@ -2713,10 +2812,12 @@ function renderVoiceAdmin(){
   const mainIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot!=='stt'&&it.slot!=='tts');
   const voiceIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot==='stt'||it.slot==='tts');
   const textIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>CF_TEXT_IDS.indexOf(it.slot)>=0);
+  const imgIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot==='image'||it.slot==='image_edit');
   const voiceBadge=voiceIssues.length
     ?('⚠ '+voiceIssues.length)
     :(v.enabled===false?'Выкл':('Вкл · ×'+(v.multiplier!=null?v.multiplier:1)));
   const textBadge=textIssues.length?('⚠ '+textIssues.length):'3 слота';
+  const imgBadge=imgIssues.length?('⚠ '+imgIssues.length):'2 слота';
   const catBadge=depCnt?(actCnt+' · ⚠ '+depCnt):(actCnt+' акт.');
 
   const warnBanner=mainIssues.length
@@ -2726,7 +2827,6 @@ function renderVoiceAdmin(){
      '</div>'
     :'';
 
-  const imgDef=CF_SLOTS.find(s=>s.id==='image');
   const decDef=CF_SLOTS.find(s=>s.id==='decisions');
   const decWarn=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot.decisions)||{};
   const searchWarn=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot.search)||{};
@@ -2755,6 +2855,10 @@ function renderVoiceAdmin(){
         '<span>Настройка текста</span>'+
         '<span class="mright"><span class="th-acc-cur'+(textIssues.length?' warn':'')+'">'+esc(textBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
       '</button>'+
+      '<button type="button" class="manbtn cf-nav-btn" data-cf="openimagecfg">'+
+        '<span>Изображения</span>'+
+        '<span class="mright"><span class="th-acc-cur'+(imgIssues.length?' warn':'')+'">'+esc(imgBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
+      '</button>'+
       '<button type="button" class="manbtn cf-nav-btn" data-cf="openvoicecfg">'+
         '<span>Голосовой чат</span>'+
         '<span class="mright"><span class="th-acc-cur'+(voiceIssues.length?' warn':'')+'">'+esc(voiceBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
@@ -2764,9 +2868,6 @@ function renderVoiceAdmin(){
         '<span class="mright"><span class="th-acc-cur'+(depCnt?' warn':'')+'">'+esc(catBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
       '</button>'+
     '</div>'+
-
-    '<h3>Генерация изображений</h3>'+
-    (imgDef?cfSlotCardHtml(imgDef):'')+
 
     '<h3>Веб-поиск</h3>'+
     '<div class="gb va-card cf-slot'+(searchWarn.model||searchWarn.fallback?' warn':'')+'">'+
@@ -2822,16 +2923,6 @@ function renderVoiceAdmin(){
     });
   });
   bindMaxPriceInputs(box);
-  const syncImgFields=()=>{
-    if(!VA.cfg)return;
-    const b=Math.max(0,Math.round(Number($('#cfImgBase').value)||0));
-    const m=Math.max(0,Number($('#cfImgMult').value)||0);
-    VA.cfg.image_billing.base_credits=b;VA.cfg.image_billing.multiplier=m;
-    markVaDirty();
-    const p=$('#cfImgPrev');
-    if(p)p.innerHTML='Списание за 1 изображение: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' ток.</b>';
-  };
-  ['#cfImgBase','#cfImgMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncImgFields)});
   const syncDecFields=()=>{
     if(!VA.cfg)return;
     VA.cfg.decisions_billing=VA.cfg.decisions_billing||{base_credits:10,multiplier:1};
@@ -2883,6 +2974,55 @@ function renderRoutingTextPage(){
     :'';
   box.innerHTML=warnBanner+'<h3>Текстовые слоты</h3>'+CF_TEXT_SLOTS.map(cfSlotCardHtml).join('');
   bindMaxPriceInputs(box);
+}
+
+function renderImageCfgPage(){
+  cfComputeWarnings();
+  const box=$('#imageCfgBody');
+  if(!box)return;
+  if(!VA.cfg){
+    box.innerHTML='<div class="gb"><p class="hint" style="margin:6px 2px">'+(VA.loading?'Загрузка настроек…':'Не удалось загрузить настройки. Нажмите «Обновить» сверху.')+'</p></div>';
+    return;
+  }
+  const imgIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot==='image'||it.slot==='image_edit');
+  const warnBanner=imgIssues.length
+    ?'<div class="cf-alert">'+
+       '<b>⚠ Проблема с моделями изображений ('+imgIssues.length+')</b>'+
+       '<ul>'+imgIssues.map(it=>'<li><b>'+esc(it.label)+'</b> ('+(it.field==='fallback'?'резерв':'основная')+'): <code>'+esc(it.model)+'</code></li>').join('')+'</ul>'+
+     '</div>'
+    :'';
+  const imgDef=CF_SLOTS.find(s=>s.id==='image');
+  const imgEditDef=CF_SLOTS.find(s=>s.id==='image_edit');
+  box.innerHTML=
+    warnBanner+
+    '<h3>Изображения</h3>'+
+    (imgDef?cfSlotCardHtml(imgDef):'')+
+    (imgEditDef?cfSlotCardHtml(imgEditDef):'');
+  bindMaxPriceInputs(box);
+  const syncImgFields=()=>{
+    if(!VA.cfg)return;
+    VA.cfg.image_billing=VA.cfg.image_billing||{base_credits:500,multiplier:1};
+    const b=Math.max(0,Math.round(Number($('#cfImgBase').value)||0));
+    const m=Math.max(0,Number($('#cfImgMult').value)||0);
+    VA.cfg.image_billing.base_credits=b;VA.cfg.image_billing.multiplier=m;
+    markVaDirty();
+    const p=$('#cfImgPrev');
+    if(p)p.innerHTML='Списание за 1 генерацию: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' ток.</b>';
+  };
+  ['#cfImgBase','#cfImgMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncImgFields)});
+  const syncImgEditFields=()=>{
+    if(!VA.cfg)return;
+    VA.cfg.image_edit_billing=VA.cfg.image_edit_billing||{base_credits:750,multiplier:1,pro_daily_limit:4,ultra_daily_limit:20};
+    if($('#cfImgEditBase'))VA.cfg.image_edit_billing.base_credits=Math.max(0,Math.round(Number($('#cfImgEditBase').value)||0));
+    if($('#cfImgEditMult'))VA.cfg.image_edit_billing.multiplier=Math.max(0,Number($('#cfImgEditMult').value)||0);
+    if($('#cfImgEditLimPro'))VA.cfg.image_edit_billing.pro_daily_limit=Math.max(0,Math.min(1000,Math.round(Number($('#cfImgEditLimPro').value)||0)));
+    if($('#cfImgEditLimUltra'))VA.cfg.image_edit_billing.ultra_daily_limit=Math.max(0,Math.min(1000,Math.round(Number($('#cfImgEditLimUltra').value)||0)));
+    markVaDirty();
+    const b=VA.cfg.image_edit_billing.base_credits,m=VA.cfg.image_edit_billing.multiplier;
+    const p=$('#cfImgEditPrev');
+    if(p)p.innerHTML='Списание за 1 редактирование: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' ток.</b>';
+  };
+  ['#cfImgEditBase','#cfImgEditMult','#cfImgEditLimPro','#cfImgEditLimUltra'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncImgEditFields)});
 }
 
 function renderVoiceCfgPage(){
@@ -2973,25 +3113,29 @@ function renderCatalogPage(){
   const mainKeys=[['openrouter','OpenRouter'],['gemini','Gemini'],['groq','Groq'],['deepgram','Deepgram'],['openai','OpenAI']];
   const extraSearchKeys=[['tavily','Tavily'],['brave','Brave'],['exa','Exa'],['serper','Serper'],['perplexity','Perplexity']].filter(x=>k[x[0]]);
   const actCnt=(VA.models||[]).filter(m=>m.status!=='deprecated').length;
-  const depCnt=(VA.models||[]).filter(m=>m.status==='deprecated').length;
+  const depCnt=(VA.models||[]).filter(m=>m.status==='deprecated'&&m.source==='manual').length;
   const lastSyncTxt=(VA.sync&&VA.sync.last_sync_at)?fbDate(VA.sync.last_sync_at):'базовый каталог';
 
   const cq=(VA.catQuery||'').trim().toLowerCase();
   const catList=(VA.models||[]).filter(m=>{
+    if(m.status==='deprecated'&&m.source!=='manual')return false;
     if(VA.catType!=='all'&&m.type!==VA.catType)return false;
-    if(cq&&m.id.toLowerCase().indexOf(cq)<0&&String(m.name||'').toLowerCase().indexOf(cq)<0&&String(m.provider||'').toLowerCase().indexOf(cq)<0)return false;
+    if(cq&&m.id.toLowerCase().indexOf(cq)<0&&String(m.name||'').toLowerCase().indexOf(cq)<0&&String(m.provider||'').toLowerCase().indexOf(cq)<0&&cfModalitiesSearchText(m).indexOf(cq)<0)return false;
     return true;
   });
   const catLimit=VA.catShowAll?catList.length:40;
   const catRows=catList.slice(0,catLimit).map(m=>
     '<div class="cf-mrow'+(m.status==='deprecated'?' dep':'')+'">'+
-      '<div class="cf-mrow-l">'+
-        '<div class="cf-mrow-t"><b>'+esc(m.name||m.id)+'</b><span class="cf-type-pill">'+esc(CF_TYPE_LBL[m.type]||m.type)+'</span>'+(m.status==='deprecated'?'<span class="cf-type-pill dep">Устарела</span>':'')+'</div>'+
-        '<small>'+esc(m.provider)+' · '+esc(m.id)+(m.price_manual?' · ручн.':'')+'</small>'+
-      '</div>'+
-      '<div class="cf-mrow-r">'+
-        '<span class="cf-ptag'+(m.is_free?' free':'')+'">'+esc(cfFormatPrice(m))+'</span>'+
+      '<div class="cf-mrow-head">'+
+        '<div class="cf-mrow-l">'+
+          '<div class="cf-mrow-t"><b>'+esc(m.name||m.id)+'</b><span class="cf-type-pill">'+esc(CF_TYPE_LBL[m.type]||m.type)+'</span>'+(m.status==='deprecated'?'<span class="cf-type-pill dep">Устарела</span>':'')+'</div>'+
+          '<small>'+esc(m.provider)+' · '+esc(m.id)+(m.price_manual?' · ручн.':'')+'</small>'+
+        '</div>'+
         '<button type="button" class="btn sm cf-edit-btn" data-cf="editmodel" data-mid="'+esc(m.id)+'" aria-label="Редактировать цену">'+ic('set',13)+'</button>'+
+      '</div>'+
+      '<div class="cf-mrow-foot">'+
+        cfModalitiesHtml(m)+
+        '<span class="cf-ptag'+(m.is_free?' free':'')+'">'+esc(cfFormatPrice(m))+'</span>'+
       '</div>'+
     '</div>'
   ).join('');
@@ -3031,6 +3175,7 @@ function renderCatalogPage(){
 function renderCfAll(){
   renderVoiceAdmin();
   if($('#routingTextPage')&&$('#routingTextPage').classList.contains('open'))renderRoutingTextPage();
+  if($('#imageCfgPage')&&$('#imageCfgPage').classList.contains('open'))renderImageCfgPage();
   if($('#voiceCfgPage')&&$('#voiceCfgPage').classList.contains('open'))renderVoiceCfgPage();
   if($('#catalogPage')&&$('#catalogPage').classList.contains('open'))renderCatalogPage();
 }
@@ -3046,7 +3191,7 @@ function openModelPickerModal(slotId,field){
     :(isFb?((VA.cfg.slots[slotId]&&VA.cfg.slots[slotId].fallback)||''):((VA.cfg.slots[slotId]&&VA.cfg.slots[slotId].mode==='manual')?VA.cfg.slots[slotId].model:'auto'));
 
   const st={q:'',filter:'all',sortAsc:true};
-  const baseList=(VA.models||[]).filter(m=>def.types.indexOf(m.type)>=0);
+  const baseList=(VA.models||[]).filter(m=>m.status!=='deprecated'&&def.types.indexOf(m.type)>=0&&(slotId!=='image_edit'||cfIsImageEditCapable(m)));
 
   d.classList.remove('context');
   d.innerHTML=
@@ -3074,7 +3219,7 @@ function openModelPickerModal(slotId,field){
     let list=baseList.filter(m=>{
       if(st.filter==='free'&&!m.is_free)return false;
       if(st.filter==='paid'&&m.is_free)return false;
-      if(q&&m.id.toLowerCase().indexOf(q)<0&&String(m.name||'').toLowerCase().indexOf(q)<0&&String(m.provider||'').toLowerCase().indexOf(q)<0)return false;
+      if(q&&m.id.toLowerCase().indexOf(q)<0&&String(m.name||'').toLowerCase().indexOf(q)<0&&String(m.provider||'').toLowerCase().indexOf(q)<0&&cfModalitiesSearchText(m).indexOf(q)<0)return false;
       return true;
     }).slice();
     list.sort((a,b)=>{
@@ -3085,17 +3230,20 @@ function openModelPickerModal(slotId,field){
       return a.id.localeCompare(b.id);
     });
     const topOpt=!isFb
-      ?'<button type="button" class="cf-mp-row'+(curVal==='auto'?' on':'')+'" data-mp="sel" data-id="auto">'+
+      ?'<button type="button" class="cf-mp-row cf-mp-opt'+(curVal==='auto'?' on':'')+'" data-mp="sel" data-id="auto">'+
          '<div class="cf-mp-l"><b>Режим «Авто»</b><small>Автовыбор по доступным ключам и стоимости</small></div>'+
          '<span class="cf-ptag auto">Авто</span>'+
        '</button>'
-      :'<button type="button" class="cf-mp-row'+(!curVal?' on':'')+'" data-mp="sel" data-id="">'+
+      :'<button type="button" class="cf-mp-row cf-mp-opt'+(!curVal?' on':'')+'" data-mp="sel" data-id="">'+
          '<div class="cf-mp-l"><b>Без резервной модели</b><small>Не использовать fallback</small></div>'+
        '</button>';
     const rows=list.slice(0,150).map(m=>
       '<button type="button" class="cf-mp-row'+(curVal===m.id?' on':'')+(m.status==='deprecated'?' dep':'')+'" data-mp="sel" data-id="'+esc(m.id)+'">'+
         '<div class="cf-mp-l"><b>'+esc(m.name||m.id)+'</b><small>'+esc(m.provider)+' · '+esc(m.id)+(m.status==='deprecated'?' · устарела':'')+'</small></div>'+
-        '<span class="cf-ptag'+(m.is_free?' free':'')+(m.status==='deprecated'?' dep':'')+'">'+esc(cfFormatPrice(m))+'</span>'+
+        '<div class="cf-mrow-foot">'+
+          cfModalitiesHtml(m)+
+          '<span class="cf-ptag'+(m.is_free?' free':'')+(m.status==='deprecated'?' dep':'')+'">'+esc(cfFormatPrice(m))+'</span>'+
+        '</div>'+
       '</button>'
     ).join('');
     host.innerHTML=topOpt+(rows||'<div class="hint" style="text-align:center;padding:14px 4px">Подходящих моделей не найдено.</div>')+
@@ -3172,7 +3320,7 @@ function openCatalogModelModal(modelObj,defType,onSaved){
     '<div class="dcard fb fin-dialog" role="dialog" aria-modal="true">'+
       '<div class="fb-h"><h4>'+(isEdit?'Цена и статус модели':'Новая модель в каталоге')+'</h4><button type="button" class="ib" data-cm="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
       (isEdit
-        ?'<p class="hint" style="margin:6px 2px 10px"><code>'+esc(m.id)+'</code> · '+esc(m.provider)+' · '+esc(CF_TYPE_LBL[m.type]||m.type)+'</p>'
+        ?'<p class="hint" style="margin:6px 2px 6px"><code>'+esc(m.id)+'</code> · '+esc(m.provider)+' · '+esc(CF_TYPE_LBL[m.type]||m.type)+'</p>'+cfModalitiesHtml(m)
         :'<label class="um-lbl">ID модели</label><input id="cmId" value="'+esc(m.id)+'" placeholder="Например: deepgram:nova-3 или fish-audio/s3-pro" autocomplete="off" autocapitalize="off" spellcheck="false">'+
          '<div class="um-grid2">'+
            '<div><label class="um-lbl">Провайдер</label><select id="cmProv">'+CF_PROV_OPTS.map(p=>'<option value="'+p+'"'+(p===m.provider?' selected':'')+'>'+p+'</option>').join('')+'</select></div>'+
@@ -3185,8 +3333,8 @@ function openCatalogModelModal(modelObj,defType,onSaved){
         '<label class="um-lbl">Единица стоимости</label>'+
         '<select id="cmUnit">'+Object.keys(CF_UNIT_LBL).map(u=>'<option value="'+u+'"'+(u===m.price_unit?' selected':'')+'>'+CF_UNIT_LBL[u]+'</option>').join('')+'</select>'+
         '<div class="um-grid2">'+
-          '<div><label class="um-lbl">Цена (вход / ед., $)</label><input id="cmPin" type="number" inputmode="decimal" min="0" step="0.0001" value="'+(Number(m.price_input)||0)+'"></div>'+
-          '<div><label class="um-lbl">Цена (выход, $)</label><input id="cmPout" type="number" inputmode="decimal" min="0" step="0.0001" value="'+(Number(m.price_output)||0)+'"></div>'+
+          '<div><label class="um-lbl">Цена (вход / ед., $)</label><input id="cmPin" type="number" inputmode="decimal" min="0" step="any" value="'+esc(cfFmtPriceNum(m.price_input))+'"></div>'+
+          '<div><label class="um-lbl">Цена (выход, $)</label><input id="cmPout" type="number" inputmode="decimal" min="0" step="any" value="'+esc(cfFmtPriceNum(m.price_output))+'"></div>'+
         '</div>'+
       '</div>'+
       (isEdit
@@ -3284,10 +3432,11 @@ async function loadVoiceAdmin(silent,force){
   if(!isAdmin||VA.loading||VA.saving)return;
   if(VA.dirty&&!force)return;
   VA.loading=true;
-  const rf=$('#voiceRefresh'),rf2=$('#voiceCfgRefresh'),rf3=$('#routingTextRefresh');
+  const rf=$('#voiceRefresh'),rf2=$('#voiceCfgRefresh'),rf3=$('#routingTextRefresh'),rf4=$('#imageCfgRefresh');
   if(rf)rf.classList.add('spin');
   if(rf2)rf2.classList.add('spin');
   if(rf3)rf3.classList.add('spin');
+  if(rf4)rf4.classList.add('spin');
   if(!VA.cfg)renderCfAll();
   try{
     const j=await upApi('GET','/admin/coefficients');
@@ -3313,6 +3462,7 @@ async function loadVoiceAdmin(silent,force){
     if(rf)rf.classList.remove('spin');
     if(rf2)rf2.classList.remove('spin');
     if(rf3)rf3.classList.remove('spin');
+    if(rf4)rf4.classList.remove('spin');
     renderCfAll();
   }
 }
@@ -3327,7 +3477,7 @@ async function saveVoiceAdmin(btn){
     if(Number.isFinite(v)&&v>=0)payload.tier_multipliers[inp.dataset.cftier]=v;
   });
   payload.slots=payload.slots||{};
-  document.querySelectorAll('#voicePageBody [data-cfmaxp],#routingTextBody [data-cfmaxp]').forEach(inp=>{
+  document.querySelectorAll('#voicePageBody [data-cfmaxp],#routingTextBody [data-cfmaxp],#imageCfgBody [data-cfmaxp]').forEach(inp=>{
     const sid=inp.dataset.cfmaxp;
     const slObj=payload.slots[sid]||(payload.slots[sid]={mode:'auto',model:'auto',fallback:'',max_price:null});
     const raw=inp.value.trim();
@@ -3340,6 +3490,11 @@ async function saveVoiceAdmin(btn){
   if($('#vaVoiceId'))payload.voice.voice_id=$('#vaVoiceId').value.trim();
   if($('#cfImgBase'))payload.image_billing.base_credits=Math.max(0,Math.round(Number($('#cfImgBase').value)||0));
   if($('#cfImgMult'))payload.image_billing.multiplier=Math.max(0,Number($('#cfImgMult').value)||0);
+  payload.image_edit_billing=payload.image_edit_billing||{base_credits:750,multiplier:1,pro_daily_limit:4,ultra_daily_limit:20};
+  if($('#cfImgEditBase'))payload.image_edit_billing.base_credits=Math.max(0,Math.round(Number($('#cfImgEditBase').value)||0));
+  if($('#cfImgEditMult'))payload.image_edit_billing.multiplier=Math.max(0,Number($('#cfImgEditMult').value)||0);
+  if($('#cfImgEditLimPro'))payload.image_edit_billing.pro_daily_limit=Math.max(0,Math.min(1000,Math.round(Number($('#cfImgEditLimPro').value)||0)));
+  if($('#cfImgEditLimUltra'))payload.image_edit_billing.ultra_daily_limit=Math.max(0,Math.min(1000,Math.round(Number($('#cfImgEditLimUltra').value)||0)));
   payload.decisions_billing=payload.decisions_billing||{base_credits:10,multiplier:1};
   if($('#cfDecBase'))payload.decisions_billing.base_credits=Math.max(0,Math.round(Number($('#cfDecBase').value)||0));
   if($('#cfDecMult'))payload.decisions_billing.multiplier=Math.max(0,Number($('#cfDecMult').value)||0);
@@ -3352,7 +3507,7 @@ async function saveVoiceAdmin(btn){
   payload.guardrails=payload.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
   if($('#cfGuardMax'))payload.guardrails.max_chars=Math.max(2000,Math.min(200000,Math.round(Number($('#cfGuardMax').value)||32000)));
   if($('#cfGuardPat'))payload.guardrails.blocked_patterns=$('#cfGuardPat').value.trim();
-  const btns=[$('#voiceSave'),$('#voiceCfgSave'),$('#routingTextSave')].filter(Boolean);
+  const btns=[$('#voiceSave'),$('#voiceCfgSave'),$('#routingTextSave'),$('#imageCfgSave')].filter(Boolean);
   if(btn&&btns.indexOf(btn)<0)btns.push(btn);
   btns.forEach(b=>{b.disabled=true;b.textContent='Сохранение…'});
   try{
@@ -3411,6 +3566,21 @@ function closeRoutingTextPage(){
   pg.classList.remove('open');
   popLayer(closeRoutingTextPage);
 }
+function openImageCfgPage(){
+  if(!isAdmin)return;
+  const pg=$('#imageCfgPage');if(!pg)return;
+  if(!pg.classList.contains('open')){
+    pg.classList.add('open');
+    pushLayer(closeImageCfgPage);
+  }
+  try{renderImageCfgPage()}catch(e){console.error(e)}
+  if(!VA.loaded)loadVoiceAdmin(false,false);
+}
+function closeImageCfgPage(){
+  const pg=$('#imageCfgPage');if(!pg||!pg.classList.contains('open'))return;
+  pg.classList.remove('open');
+  popLayer(closeImageCfgPage);
+}
 function openVoiceCfgPage(){
   if(!isAdmin)return;
   const pg=$('#voiceCfgPage');if(!pg)return;
@@ -3456,6 +3626,13 @@ if(_rtRef){_rtRef.innerHTML=ic('refresh',20);_rtRef.addEventListener('click',()=
 const _rtSave=$('#routingTextSave');
 if(_rtSave){_rtSave.addEventListener('click',()=>{hap();saveVoiceAdmin(_rtSave)})}
 
+const _icBack=$('#imageCfgBack');
+if(_icBack){_icBack.innerHTML=ic('back',24);_icBack.addEventListener('click',closeImageCfgPage)}
+const _icRef=$('#imageCfgRefresh');
+if(_icRef){_icRef.innerHTML=ic('refresh',20);_icRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false,true)})}
+const _icSave=$('#imageCfgSave');
+if(_icSave){_icSave.addEventListener('click',()=>{hap();saveVoiceAdmin(_icSave)})}
+
 const _vcBack=$('#voiceCfgBack');
 if(_vcBack){_vcBack.innerHTML=ic('back',24);_vcBack.addEventListener('click',closeVoiceCfgPage)}
 const _vcRef=$('#voiceCfgRefresh');
@@ -3475,6 +3652,7 @@ function handleCfClick(e){
   if(cf&&VA.cfg){
     const act=cf.dataset.cf;
     if(act==='openroutingtext'){hap();openRoutingTextPage();return}
+    if(act==='openimagecfg'){hap();openImageCfgPage();return}
     if(act==='openvoicecfg'){hap();openVoiceCfgPage();return}
     if(act==='opencatalog'){hap();openCatalogPage();return}
     if(act==='sync'){hap();syncCatalogAdmin(cf);return}
@@ -3530,7 +3708,7 @@ function handleCfClick(e){
   else if(a==='defvoice'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.voice_id=VA_DEF_VOICE;markVaDirty();hap();renderCfAll()}}
   else if(a==='save'){hap();saveVoiceAdmin(b)}
 }
-['#voicePageBody','#routingTextBody','#voiceCfgBody','#catBody'].forEach(sel=>{
+['#voicePageBody','#routingTextBody','#imageCfgBody','#voiceCfgBody','#catBody'].forEach(sel=>{
   const el=$(sel);
   if(el)el.addEventListener('click',handleCfClick);
 });

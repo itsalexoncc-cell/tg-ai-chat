@@ -1,6 +1,6 @@
 import { getProviderSecret, hasProviderSecret } from "../config/secrets.js";
 import { logErr } from "../core/http.js";
-import { getCoefficientsConfig, knownImagePriceFloor, listCatalogModels } from "./catalog.js";
+import { estimatePerImageFromTokenRate, getCoefficientsConfig, isImageEditCapable, listCatalogModels, tryRecoverOpenRouterFlatPerImage } from "./catalog.js";
 import { estimateTextTokens, formatRouterInput, sanitizeRouterContext } from "./context.js";
 import { getUserCredits, normTierId } from "./credits.js";
 import { runPreflightGuardrails } from "./guardrails.js";
@@ -133,22 +133,20 @@ export function effectiveImagePrice(m) {
   if (m.meta && m.meta.image_price_unknown) return Infinity;
   const pi = Number(m.price_input) || 0;
   const po = Number(m.price_output) || 0;
-  const floor = m.price_manual ? 0 : knownImagePriceFloor(m.id);
   let est = 0;
   if (m.price_unit === "per_image") {
-    est = pi;
-  } else if (m.price_unit === "1m_tokens") {
-    if (po >= 15) {
-      est = (pi * 500 + po * 1290) / 1e6;
-    } else if (floor > 0) {
-      est = floor;
+    if (!m.price_manual && pi > 0 && pi < 0.001) {
+      const flat = tryRecoverOpenRouterFlatPerImage(pi);
+      est = flat > 0 ? flat : estimatePerImageFromTokenRate(m.id, 0, pi * 1e6, true);
     } else {
-      return Infinity;
+      est = pi;
     }
+  } else if (m.price_unit === "1m_tokens") {
+    est = estimatePerImageFromTokenRate(m.id, pi, po, !!(m.meta && m.meta.image_output_per_token));
+    if (est <= 0) return Infinity;
   } else {
     est = pi;
   }
-  if (floor > 0) est = Math.max(est, floor);
   return est > 0 ? est : Infinity;
 }
 
@@ -159,7 +157,7 @@ export function isModelWithinMaxPrice(m, maxPrice, slotId = "") {
   const lim = Number(maxPrice);
   const pi = Number(m.price_input) || 0;
   const po = Number(m.price_output) || 0;
-  const isImg = slotId === "image" || m.type === "image";
+  const isImg = slotId === "image" || slotId === "image_edit" || m.type === "image";
 
   if (isImg) {
     // Для изображений бесплатной считается ТОЛЬКО модель с явным суффиксом :free
@@ -624,10 +622,29 @@ export async function classifyWithCloudDecision(env, cfg, models, text, tier, tr
   return null;
 }
 
+function sortImagePool(a, b, { preferTextOnly = false } = {}) {
+  const aLive = a.source && a.source !== "seed" ? 0 : 1;
+  const bLive = b.source && b.source !== "seed" ? 0 : 1;
+  if (aLive !== bLive) return aLive - bLive;
+  if (preferTextOnly) {
+    const aEdit = isImageEditCapable(a) ? 1 : 0;
+    const bEdit = isImageEditCapable(b) ? 1 : 0;
+    if (aEdit !== bEdit) return aEdit - bEdit;
+  }
+  const aPerImg = a.price_unit === "per_image" ? 0 : 1;
+  const bPerImg = b.price_unit === "per_image" ? 0 : 1;
+  if (aPerImg !== bPerImg) return aPerImg - bPerImg;
+  const ap = effectiveImagePrice(a);
+  const bp = effectiveImagePrice(b);
+  if (ap !== bp) return ap - bp;
+  return a.id.localeCompare(b.id);
+}
+
 export function pickModelForSlot(env, cfg, models, slotId, tier) {
   const sl = (cfg.slots && cfg.slots[slotId]) || { mode: "auto", model: "auto", fallback: "", max_price: null };
   const maxPrice = sl.max_price != null && Number(sl.max_price) > 0 ? Number(sl.max_price) : null;
   const allowFreeFallback = !cfg.routing || cfg.routing.allow_free_fallback !== false;
+  const isImgSlot = slotId === "image" || slotId === "image_edit";
   const byId = new Map();
   for (const m of (models || [])) byId.set(m.id, m);
 
@@ -636,6 +653,7 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
     const hit = byId.get(mid);
     if (!hit || hit.status === "deprecated") return null;
     if (!hasProviderSecret(env, hit.provider)) return null;
+    if (slotId === "image_edit" && !isImageEditCapable(hit)) return null;
     if (enforcePrice && !isModelWithinMaxPrice(hit, maxPrice, slotId)) return null;
     return hit;
   };
@@ -645,7 +663,7 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
     const primary = usable(sl.model, false);
     if (primary) return { provider: primary.provider, model: primary.id, fallback_used: false, max_price: null, meta: primary.meta || {} };
     // Если админ ввёл валидный model ID (например новый slug OpenRouter), которого ещё нет в каталоге
-    if (sl.model && sl.model !== "auto") {
+    if (sl.model && sl.model !== "auto" && slotId !== "image_edit") {
       const inferProv = sl.model.includes("/") ? "openrouter" : (/^gemini/i.test(sl.model) ? "gemini" : (/^(gpt-|dall-e|o1|o3|o4)/i.test(sl.model) ? "openai" : ""));
       if (inferProv && hasProviderSecret(env, inferProv)) {
         return { provider: inferProv, model: sl.model, fallback_used: false, max_price: null, meta: {} };
@@ -657,25 +675,19 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
 
   // 2. Режим «Авто»: отфильтровываем модели, превышающие max_price, и исключаем динамические роутеры (-1) из сортировки по цене
   // Для слота decisions поддерживаем КАК специализированные модели OpenRouter Decisions API (type === "decision"), ТАК И быстрые text-модели
-  const wantTypes = slotId === "image" ? ["image"] : (slotId === "decisions" ? ["decision", "text"] : ["text"]);
+  const wantTypes = isImgSlot ? ["image"] : (slotId === "decisions" ? ["decision", "text"] : ["text"]);
   const activePool = (models || [])
     .filter(m =>
       wantTypes.includes(m.type) &&
       m.status !== "deprecated" &&
       !isDynamicPriceModel(m) &&
       hasProviderSecret(env, m.provider) &&
+      (slotId !== "image_edit" || isImageEditCapable(m)) &&
       isModelWithinMaxPrice(m, maxPrice, slotId)
     )
     .sort((a, b) => {
-      // Для слота изображений живые модели из API/manual всегда приоритетнее статических seed-заглушек
-      if (slotId === "image") {
-        const aLive = a.source && a.source !== "seed" ? 0 : 1;
-        const bLive = b.source && b.source !== "seed" ? 0 : 1;
-        if (aLive !== bLive) return aLive - bLive;
-        const ap = effectiveImagePrice(a);
-        const bp = effectiveImagePrice(b);
-        if (ap !== bp) return ap - bp;
-        return a.id.localeCompare(b.id);
+      if (isImgSlot) {
+        return sortImagePool(a, b, { preferTextOnly: slotId === "image" });
       }
       // Для слота decisions специализированные модели Decisions API идут перед обычными text-моделями
       if (slotId === "decisions") {
@@ -686,7 +698,7 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
       return (Number(a.price_sort) || 0) - (Number(b.price_sort) || 0) || a.id.localeCompare(b.id);
     });
 
-  const isRealFree = (m) => slotId === "image"
+  const isRealFree = (m) => isImgSlot
     ? (!!m.is_free && /:free$/i.test(String(m.id || "")))
     : !!m.is_free;
   const paidPool = activePool.filter(m => !isRealFree(m));
@@ -696,6 +708,28 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
     ? paidPool.filter(m => !isSlowThinkingModel(m))
     : paidPool;
   const effectivePaidPool = fastPaidPool.length ? fastPaidPool : paidPool;
+
+  // Для слотов изображений в режиме «Авто» всегда выбираем строго самую дешёвую подходящую модель
+  // (для image — с приоритетом text-only и per_image; для image_edit — только модели с поддержкой входных изображений).
+  if (isImgSlot) {
+    const livePaid = paidPool.filter(m => m.source && m.source !== "seed");
+    if (livePaid.length) {
+      return { provider: livePaid[0].provider, model: livePaid[0].id, fallback_used: false, max_price: maxPrice, meta: livePaid[0].meta || {} };
+    }
+    if (paidPool.length) {
+      return { provider: paidPool[0].provider, model: paidPool[0].id, fallback_used: false, max_price: maxPrice, meta: paidPool[0].meta || {} };
+    }
+    if (freePool.length && allowFreeFallback) {
+      return { provider: freePool[0].provider, model: freePool[0].id, fallback_used: true, free_fallback: true, max_price: maxPrice, meta: freePool[0].meta || {} };
+    }
+    if (maxPrice != null) {
+      return {
+        error: "В каталоге нет моделей " + (slotId === "image_edit" ? "редактирования " : "") + "изображений дешевле $" + maxPrice + " за картинку. Увеличьте лимит «Макс. цена» в разделе «Коэффициенты» или выберите модель вручную.",
+        code: "no_model_within_price_limit"
+      };
+    }
+    return null;
+  }
 
   // Предпочтительные модели по слотам (для decisions — специализированные модели OpenRouter Decisions API в приоритете, затем быстрые не-thinking LLM)
   const prefBySlot = {
@@ -722,8 +756,7 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
       "deepseek/deepseek-chat-v3-0324",
       "llama-3.3-70b-versatile",
       "openrouter/free"
-    ],
-    image:          ["openai/gpt-image-2", "black-forest-labs/flux.2-klein-4b", "google/gemini-2.5-flash-image", "google/gemini-2.5-flash-image-preview", "google/gemini-3.1-flash-image-preview", "black-forest-labs/flux.2-flex", "openai/gpt-5-image-mini", "openai/gpt-image-1", "gemini-2.5-flash-image", "gpt-image-1-mini"]
+    ]
   };
   const prefs = prefBySlot[slotId] || [];
   // Для слота decisions: если каталог уже синхронизирован с OpenRouter, живые (source !== 'seed') модели Decisions API приоритетнее статических seed
@@ -735,27 +768,6 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
         if (hit) return { provider: hit.provider, model: hit.id, fallback_used: false, max_price: maxPrice, meta: hit.meta || {} };
       }
       return { provider: liveDec[0].provider, model: liveDec[0].id, fallback_used: false, max_price: maxPrice, meta: liveDec[0].meta || {} };
-    }
-  }
-  // Для слота изображений:
-  // - если задан лимит max_price, выбираем самую дешёвую живую модель в пределах лимита;
-  // - иначе ищем среди предпочтительных живых моделей, затем среди seed.
-  if (slotId === "image") {
-    const livePaid = paidPool.filter(m => m.source && m.source !== "seed");
-    if (maxPrice != null && livePaid.length) {
-      return { provider: livePaid[0].provider, model: livePaid[0].id, fallback_used: false, max_price: maxPrice, meta: livePaid[0].meta || {} };
-    }
-    const hasLiveImg = activePool.some(m => m.source && m.source !== "seed");
-    if (hasLiveImg) {
-      for (const id of prefs) {
-        const hit = usable(id, true);
-        if (hit && hit.source && hit.source !== "seed" && !isDynamicPriceModel(hit)) {
-          return { provider: hit.provider, model: hit.id, fallback_used: false, max_price: maxPrice, meta: hit.meta || {} };
-        }
-      }
-      if (livePaid.length) {
-        return { provider: livePaid[0].provider, model: livePaid[0].id, fallback_used: false, max_price: maxPrice, meta: livePaid[0].meta || {} };
-      }
     }
   }
   for (const id of prefs) {
@@ -772,7 +784,7 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
 
   // Если есть платные модели, укладывающиеся в лимит max_price
   if (effectivePaidPool.length && tier !== "free") {
-    const pick = (slotId === "simple_chat" || slotId === "image" || slotId === "decisions")
+    const pick = (slotId === "simple_chat" || slotId === "decisions")
       ? effectivePaidPool[0]
       : effectivePaidPool[Math.min(effectivePaidPool.length - 1, Math.floor(effectivePaidPool.length / 2))];
     return { provider: pick.provider, model: pick.id, fallback_used: false, max_price: maxPrice, meta: pick.meta || {} };
@@ -786,8 +798,8 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
     };
   }
 
-  // Резервная бесплатная модель (openrouter/free в приоритете ТОЛЬКО для текста, никогда для image)
-  if (slotId !== "image" && hasProviderSecret(env, "openrouter")) {
+  // Резервная бесплатная модель (openrouter/free в приоритете ТОЛЬКО для текста, никогда для image/image_edit)
+  if (!isImgSlot && hasProviderSecret(env, "openrouter")) {
     if (slotId === "decisions" && freePool.length) {
       const decFree = freePool.find(m => m.type === "decision");
       if (decFree) {
@@ -843,14 +855,25 @@ export function checkProFeatureAccess({ isAdmin, hasManaged, tier, intent }) {
   };
 }
 
-/* Собирает дедуплицированный каскад кандидатов для генерации изображений:
+/* Собирает дедуплицированный каскад кандидатов для генерации (slotId='image') или редактирования (slotId='image_edit') изображений:
    primary (из pickModelForSlot) -> slot.fallback (в режиме auto СТРОГО с проверкой max_price!) -> остальные модели каталога в пределах max_price. */
-export function buildImageCandidates(env, cfg, models, tier) {
-  const sl = (cfg && cfg.slots && cfg.slots.image) || { mode: "auto", model: "auto", fallback: "", max_price: null };
+export function buildImageCandidates(env, cfg, models, tier, slotId = "image", opts = {}) {
+  const effSlot = slotId === "image_edit" ? "image_edit" : "image";
+  const sl = (cfg && cfg.slots && cfg.slots[effSlot]) || { mode: "auto", model: "auto", fallback: "", max_price: null };
   const maxPrice = sl.max_price != null && Number(sl.max_price) > 0 ? Number(sl.max_price) : null;
   const isManual = sl.mode === "manual";
   const byId = new Map();
   for (const m of (models || [])) byId.set(m.id, m);
+
+  let filteredModels = Array.isArray(models) ? models.slice() : [];
+  if (effSlot === "image_edit" && !isManual) {
+    filteredModels = filteredModels.filter(m => m.type !== "image" || isImageEditCapable(m));
+  } else if (effSlot === "image" && opts && opts.textOnlyOnly) {
+    const textOnlyImgs = filteredModels.filter(m => m.type === "image" && m.status !== "deprecated" && !isImageEditCapable(m));
+    if (textOnlyImgs.length) {
+      filteredModels = filteredModels.filter(m => m.type !== "image" || !isImageEditCapable(m));
+    }
+  }
 
   const out = [];
   const seen = new Set();
@@ -863,44 +886,48 @@ export function buildImageCandidates(env, cfg, models, tier) {
     const cat = byId.get(model);
     const mergedMeta = (meta && Object.keys(meta).length) ? meta : ((cat && cat.meta) || {});
     const outMod = Array.isArray(mergedMeta.output_modalities) ? mergedMeta.output_modalities : null;
-    out.push({ provider, model, output_modalities: outMod });
+    const inMod = Array.isArray(mergedMeta.input_modalities) ? mergedMeta.input_modalities : null;
+    const imageEndpoint = typeof mergedMeta.image_endpoint === "string" ? mergedMeta.image_endpoint : "";
+    const supportsInputRefs = isImageEditCapable(cat || { id: model, provider, meta: mergedMeta });
+    out.push({
+      provider,
+      model,
+      output_modalities: outMod,
+      input_modalities: inMod,
+      image_endpoint: imageEndpoint,
+      supports_input_references: supportsInputRefs
+    });
   };
 
-  const primary = pickModelForSlot(env, cfg, models, "image", tier);
+  const primary = pickModelForSlot(env, cfg, filteredModels, effSlot, tier);
   if (primary && primary.error) return { error: primary.error, code: primary.code || "no_model_within_price_limit", candidates: [] };
   if (primary && primary.model) push(primary.provider, primary.model, primary.meta);
 
   if (sl.fallback && sl.fallback !== "auto") {
     const fb = byId.get(sl.fallback);
     if (fb && fb.status !== "deprecated") {
+      const fbEditOk = effSlot !== "image_edit" || isImageEditCapable(fb);
       // В режиме «Авто» резервная модель НЕ должна обходить заданный лимит max_price!
-      if (isManual || isModelWithinMaxPrice(fb, maxPrice, "image")) {
+      if (fbEditOk && (isManual || isModelWithinMaxPrice(fb, maxPrice, effSlot))) {
         push(fb.provider, fb.id, fb.meta);
       }
-    } else if (sl.fallback.includes("/") && (isManual || maxPrice == null)) {
+    } else if (sl.fallback.includes("/") && effSlot !== "image_edit" && (isManual || maxPrice == null)) {
       push("openrouter", sl.fallback, {});
     }
   }
 
   // В режиме «Авто» добавляем остальные подходящие модели из каталога как резервный каскад
   if (!isManual) {
-    const pool = (models || [])
+    const pool = filteredModels
       .filter(m =>
         m.type === "image" &&
         m.status !== "deprecated" &&
         !isDynamicPriceModel(m) &&
         hasProviderSecret(env, m.provider) &&
-        isModelWithinMaxPrice(m, maxPrice, "image")
+        (effSlot !== "image_edit" || isImageEditCapable(m)) &&
+        isModelWithinMaxPrice(m, maxPrice, effSlot)
       )
-      .sort((a, b) => {
-        const aLive = a.source && a.source !== "seed" ? 0 : 1;
-        const bLive = b.source && b.source !== "seed" ? 0 : 1;
-        if (aLive !== bLive) return aLive - bLive;
-        const ap = effectiveImagePrice(a);
-        const bp = effectiveImagePrice(b);
-        if (ap !== bp) return ap - bp;
-        return a.id.localeCompare(b.id);
-      });
+      .sort((a, b) => sortImagePool(a, b, { preferTextOnly: effSlot === "image" }));
     for (const m of pool) {
       if (out.length >= 5) break;
       push(m.provider, m.id, m.meta);
@@ -909,7 +936,7 @@ export function buildImageCandidates(env, cfg, models, tier) {
 
   if (!isManual && maxPrice != null && !out.length) {
     return {
-      error: "В каталоге нет моделей изображений дешевле $" + maxPrice + " за картинку. Увеличьте лимит «Макс. цена» в разделе «Коэффициенты» или выберите модель вручную.",
+      error: "В каталоге нет моделей " + (effSlot === "image_edit" ? "редактирования " : "") + "изображений дешевле $" + maxPrice + " за картинку. Увеличьте лимит «Макс. цена» в разделе «Коэффициенты» или выберите модель вручную.",
       code: "no_model_within_price_limit",
       candidates: []
     };

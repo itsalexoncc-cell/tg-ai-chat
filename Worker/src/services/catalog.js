@@ -20,7 +20,8 @@ export const SLOT_DEFS = [
   { id: "decisions",      label: "Decisions (маршрутизация)", types: ["decision", "text"], defaultModel: "auto", defaultFallback: "google/gemini-2.5-flash-lite" },
   { id: "stt",            label: "Распознавание речи (STT)",  types: ["stt"],              defaultModel: "auto", defaultFallback: "whisper-large-v3-turbo" },
   { id: "tts",            label: "Озвучка речи (TTS)",        types: ["tts"],              defaultModel: "auto", defaultFallback: "fish-audio/s3-pro:free" },
-  { id: "image",          label: "Генерация изображений",     types: ["image"],            defaultModel: "auto", defaultFallback: "google/gemini-2.5-flash-image" }
+  { id: "image",          label: "Генерация изображений",     types: ["image"],            defaultModel: "auto", defaultFallback: "google/gemini-2.5-flash-image" },
+  { id: "image_edit",     label: "Редактирование изображений",types: ["image"],            defaultModel: "auto", defaultFallback: "google/gemini-2.5-flash-image" }
 ];
 
 export const DEFAULT_COEFF_CFG = {
@@ -43,6 +44,12 @@ export const DEFAULT_COEFF_CFG = {
   image_billing: {
     base_credits: 500,
     multiplier: 1
+  },
+  image_edit_billing: {
+    base_credits: 750,
+    multiplier: 1,
+    pro_daily_limit: 4,
+    ultra_daily_limit: 20
   },
   decisions_billing: {
     base_credits: 10,
@@ -73,7 +80,8 @@ export const DEFAULT_COEFF_CFG = {
     decisions:      { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-lite", max_price: null },
     stt:            { mode: "auto", model: "auto", fallback: "whisper-large-v3-turbo", max_price: null },
     tts:            { mode: "auto", model: "auto", fallback: "fish-audio/s3-pro:free", max_price: null },
-    image:          { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-image", max_price: null }
+    image:          { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-image", max_price: null },
+    image_edit:     { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-image", max_price: null }
   }
 };
 
@@ -81,62 +89,63 @@ export const DEFAULT_COEFF_CFG = {
    Обновляется и дополняется динамически при синхронизации с API провайдеров. */
 export const SEED_MODELS = [
   // ---- Text ----
-  { id: "openrouter/free", provider: "openrouter", type: "text", name: "OpenRouter Free Router", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1 },
-  { id: "meta-llama/llama-3.3-70b-instruct:free", provider: "openrouter", type: "text", name: "Llama 3.3 70B Instruct (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1 },
-  { id: "qwen/qwen3-coder:free", provider: "openrouter", type: "text", name: "Qwen3 Coder (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1 },
-  { id: "google/gemini-2.5-flash-lite", provider: "openrouter", type: "text", name: "Gemini 2.5 Flash-Lite", price_input: 0.1, price_output: 0.4, price_unit: "1m_tokens", is_free: 0 },
-  { id: "openai/gpt-4o-mini", provider: "openrouter", type: "text", name: "GPT-4o mini", price_input: 0.15, price_output: 0.6, price_unit: "1m_tokens", is_free: 0 },
-  { id: "google/gemini-2.5-flash", provider: "openrouter", type: "text", name: "Gemini 2.5 Flash", price_input: 0.3, price_output: 2.5, price_unit: "1m_tokens", is_free: 0 },
-  { id: "deepseek/deepseek-chat-v3-0324", provider: "openrouter", type: "text", name: "DeepSeek V3", price_input: 0.27, price_output: 1.1, price_unit: "1m_tokens", is_free: 0 },
-  { id: "openai/gpt-4.1-mini", provider: "openrouter", type: "text", name: "GPT-4.1 mini", price_input: 0.4, price_output: 1.6, price_unit: "1m_tokens", is_free: 0 },
-  { id: "deepseek/deepseek-r1", provider: "openrouter", type: "text", name: "DeepSeek R1", price_input: 0.55, price_output: 2.19, price_unit: "1m_tokens", is_free: 0 },
-  { id: "anthropic/claude-haiku-4.5", provider: "openrouter", type: "text", name: "Claude Haiku 4.5", price_input: 1.0, price_output: 5.0, price_unit: "1m_tokens", is_free: 0 },
-  { id: "google/gemini-2.5-pro", provider: "openrouter", type: "text", name: "Gemini 2.5 Pro", price_input: 1.25, price_output: 10.0, price_unit: "1m_tokens", is_free: 0 },
-  { id: "openai/gpt-4.1", provider: "openrouter", type: "text", name: "GPT-4.1", price_input: 2.0, price_output: 8.0, price_unit: "1m_tokens", is_free: 0 },
-  { id: "anthropic/claude-sonnet-4", provider: "openrouter", type: "text", name: "Claude Sonnet 4", price_input: 3.0, price_output: 15.0, price_unit: "1m_tokens", is_free: 0 },
-  { id: "gemini-2.5-flash", provider: "gemini", type: "text", name: "Gemini 2.5 Flash (Direct)", price_input: 0.3, price_output: 2.5, price_unit: "1m_tokens", is_free: 0 },
-  { id: "gemini-2.5-pro", provider: "gemini", type: "text", name: "Gemini 2.5 Pro (Direct)", price_input: 1.25, price_output: 10.0, price_unit: "1m_tokens", is_free: 0 },
-  { id: "llama-3.3-70b-versatile", provider: "groq", type: "text", name: "Llama 3.3 70B Versatile (Groq)", price_input: 0.59, price_output: 0.79, price_unit: "1m_tokens", is_free: 0 },
+  { id: "openrouter/free", provider: "openrouter", type: "text", name: "OpenRouter Free Router", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1, meta: { input_modalities: ["text"], output_modalities: ["text"] } },
+  { id: "meta-llama/llama-3.3-70b-instruct:free", provider: "openrouter", type: "text", name: "Llama 3.3 70B Instruct (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1, meta: { input_modalities: ["text"], output_modalities: ["text"] } },
+  { id: "qwen/qwen3-coder:free", provider: "openrouter", type: "text", name: "Qwen3 Coder (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1, meta: { input_modalities: ["text"], output_modalities: ["text"] } },
+  { id: "google/gemini-2.5-flash-lite", provider: "openrouter", type: "text", name: "Gemini 2.5 Flash-Lite", price_input: 0.1, price_output: 0.4, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "audio", "video", "file"], output_modalities: ["text"] } },
+  { id: "openai/gpt-4o-mini", provider: "openrouter", type: "text", name: "GPT-4o mini", price_input: 0.15, price_output: 0.6, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] } },
+  { id: "google/gemini-2.5-flash", provider: "openrouter", type: "text", name: "Gemini 2.5 Flash", price_input: 0.3, price_output: 2.5, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "audio", "video", "file"], output_modalities: ["text"] } },
+  { id: "deepseek/deepseek-chat-v3-0324", provider: "openrouter", type: "text", name: "DeepSeek V3", price_input: 0.27, price_output: 1.1, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["text"] } },
+  { id: "openai/gpt-4.1-mini", provider: "openrouter", type: "text", name: "GPT-4.1 mini", price_input: 0.4, price_output: 1.6, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] } },
+  { id: "deepseek/deepseek-r1", provider: "openrouter", type: "text", name: "DeepSeek R1", price_input: 0.55, price_output: 2.19, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["text"] } },
+  { id: "anthropic/claude-haiku-4.5", provider: "openrouter", type: "text", name: "Claude Haiku 4.5", price_input: 1.0, price_output: 5.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] } },
+  { id: "google/gemini-2.5-pro", provider: "openrouter", type: "text", name: "Gemini 2.5 Pro", price_input: 1.25, price_output: 10.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "audio", "video", "file"], output_modalities: ["text"] } },
+  { id: "openai/gpt-4.1", provider: "openrouter", type: "text", name: "GPT-4.1", price_input: 2.0, price_output: 8.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] } },
+  { id: "anthropic/claude-sonnet-4", provider: "openrouter", type: "text", name: "Claude Sonnet 4", price_input: 3.0, price_output: 15.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] } },
+  { id: "gemini-2.5-flash", provider: "gemini", type: "text", name: "Gemini 2.5 Flash (Direct)", price_input: 0.3, price_output: 2.5, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "audio", "video", "file"], output_modalities: ["text"] } },
+  { id: "gemini-2.5-pro", provider: "gemini", type: "text", name: "Gemini 2.5 Pro (Direct)", price_input: 1.25, price_output: 10.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "audio", "video", "file"], output_modalities: ["text"] } },
+  { id: "llama-3.3-70b-versatile", provider: "groq", type: "text", name: "Llama 3.3 70B Versatile (Groq)", price_input: 0.59, price_output: 0.79, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["text"] } },
 
   // ---- Decisions (OpenRouter Decisions API /api/v1/decisions + роутер) ----
-  { id: "cloudflare/clef-flash", provider: "openrouter", type: "decision", name: "Cloudflare Clef Flash (Decisions)", price_input: 0.04, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { output_modalities: ["decisions"], note: "Быстрая маршрутизация Decisions API" } },
-  { id: "inception/mercury-decide", provider: "openrouter", type: "decision", name: "Inception Mercury Decide", price_input: 0.05, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { output_modalities: ["decisions"], note: "Классификация текста Decisions API" } },
-  { id: "liquid/d1.2", provider: "openrouter", type: "decision", name: "Liquid D1.2 (Decisions)", price_input: 0.06, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { output_modalities: ["decisions"], note: "Триаж и маршрутизация Decisions API" } },
-  { id: "typesafe/jev-1.14", provider: "openrouter", type: "decision", name: "TypeSafe Jev 1.14 (Decisions)", price_input: 0.08, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { output_modalities: ["decisions"], note: "Точная System One модель Decisions API" } },
-  { id: "antdigital/lingdt-decision-fast-1.0:free", provider: "openrouter", type: "decision", name: "LingDT Decision Fast 1.0 (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1, meta: { output_modalities: ["decisions"], note: "Бесплатная модель Decisions API" } },
+  { id: "cloudflare/clef-flash", provider: "openrouter", type: "decision", name: "Cloudflare Clef Flash (Decisions)", price_input: 0.04, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["decisions"], note: "Быстрая маршрутизация Decisions API" } },
+  { id: "inception/mercury-decide", provider: "openrouter", type: "decision", name: "Inception Mercury Decide", price_input: 0.05, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["decisions"], note: "Классификация текста Decisions API" } },
+  { id: "liquid/d1.2", provider: "openrouter", type: "decision", name: "Liquid D1.2 (Decisions)", price_input: 0.06, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["decisions"], note: "Триаж и маршрутизация Decisions API" } },
+  { id: "typesafe/jev-1.14", provider: "openrouter", type: "decision", name: "TypeSafe Jev 1.14 (Decisions)", price_input: 0.08, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["decisions"], note: "Точная System One модель Decisions API" } },
+  { id: "antdigital/lingdt-decision-fast-1.0:free", provider: "openrouter", type: "decision", name: "LingDT Decision Fast 1.0 (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1, meta: { input_modalities: ["text"], output_modalities: ["decisions"], note: "Бесплатная модель Decisions API" } },
   { id: "openrouter/auto", provider: "openrouter", type: "decision", name: "OpenRouter Auto Router", price_input: -1, price_output: -1, price_unit: "1m_tokens", is_free: 0, meta: { dynamic_price: true, note: "Динамическая цена OpenRouter" } },
 
   // ---- STT (распознавание речи) ----
-  { id: "fish-audio/transcribe-2-pro:free", provider: "openrouter", type: "stt", name: "Transcribe 2 Pro (Free)", price_input: 0, price_output: 0, price_unit: "per_min", is_free: 1 },
-  { id: "whisper-large-v3-turbo", provider: "groq", type: "stt", name: "Groq Whisper Large v3 Turbo", price_input: 0.00067, price_output: 0, price_unit: "per_min", is_free: 0, meta: { note: "$0.04/час" } },
-  { id: "whisper-large-v3", provider: "groq", type: "stt", name: "Groq Whisper Large v3", price_input: 0.00185, price_output: 0, price_unit: "per_min", is_free: 0, meta: { note: "$0.111/час" } },
-  { id: "deepgram:nova-3", provider: "deepgram", type: "stt", name: "Deepgram Nova-3", price_input: 0.0043, price_output: 0, price_unit: "per_min", is_free: 0, meta: { note: "Низкая задержка, русский" } },
-  { id: "deepgram:flux-stt", provider: "deepgram", type: "stt", name: "Deepgram Flux STT", price_input: 0.0078, price_output: 0, price_unit: "per_min", is_free: 0, meta: { note: "Разговорный STT" } },
-  { id: "fish-audio/transcribe-2-pro", provider: "openrouter", type: "stt", name: "Transcribe 2 Pro", price_input: 0.003, price_output: 0, price_unit: "per_min", is_free: 0 },
-  { id: "openai/whisper-large-v3-turbo", provider: "openrouter", type: "stt", name: "Whisper Large v3 Turbo (OR)", price_input: 0.001, price_output: 0, price_unit: "per_min", is_free: 0 },
-  { id: "openai/whisper-1", provider: "openrouter", type: "stt", name: "Whisper-1 (OR)", price_input: 0.006, price_output: 0, price_unit: "per_min", is_free: 0 },
-  { id: "gpt-4o-mini-transcribe", provider: "openai", type: "stt", name: "GPT-4o mini Transcribe", price_input: 1.25, price_output: 5.0, price_unit: "1m_tokens", is_free: 0 },
+  { id: "fish-audio/transcribe-2-pro:free", provider: "openrouter", type: "stt", name: "Transcribe 2 Pro (Free)", price_input: 0, price_output: 0, price_unit: "per_min", is_free: 1, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
+  { id: "whisper-large-v3-turbo", provider: "groq", type: "stt", name: "Groq Whisper Large v3 Turbo", price_input: 0.00067, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "$0.04/час" } },
+  { id: "whisper-large-v3", provider: "groq", type: "stt", name: "Groq Whisper Large v3", price_input: 0.00185, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "$0.111/час" } },
+  { id: "deepgram:nova-3", provider: "deepgram", type: "stt", name: "Deepgram Nova-3", price_input: 0.0043, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "Низкая задержка, русский" } },
+  { id: "deepgram:flux-stt", provider: "deepgram", type: "stt", name: "Deepgram Flux STT", price_input: 0.0078, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "Разговорный STT" } },
+  { id: "fish-audio/transcribe-2-pro", provider: "openrouter", type: "stt", name: "Transcribe 2 Pro", price_input: 0.003, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
+  { id: "openai/whisper-large-v3-turbo", provider: "openrouter", type: "stt", name: "Whisper Large v3 Turbo (OR)", price_input: 0.001, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
+  { id: "openai/whisper-1", provider: "openrouter", type: "stt", name: "Whisper-1 (OR)", price_input: 0.006, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
+  { id: "gpt-4o-mini-transcribe", provider: "openai", type: "stt", name: "GPT-4o mini Transcribe", price_input: 1.25, price_output: 5.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
 
   // ---- TTS (озвучка речи) ----
-  { id: "fish-audio/s3-pro:free", provider: "openrouter", type: "tts", name: "Fish Audio S3 Pro (Free)", price_input: 0, price_output: 0, price_unit: "1k_chars", is_free: 1 },
-  { id: "fish-audio/s2.1-pro-free:free", provider: "openrouter", type: "tts", name: "Fish Audio S2.1 Pro (Free)", price_input: 0, price_output: 0, price_unit: "1k_chars", is_free: 1 },
-  { id: "fish-audio/s3-pro", provider: "openrouter", type: "tts", name: "Fish Audio S3 Pro", price_input: 0.015, price_output: 0, price_unit: "1k_chars", is_free: 0 },
-  { id: "fish-audio/s2.1-pro", provider: "openrouter", type: "tts", name: "Fish Audio S2.1 Pro", price_input: 0.012, price_output: 0, price_unit: "1k_chars", is_free: 0 },
-  { id: "deepgram:aura-2", provider: "deepgram", type: "tts", name: "Deepgram Aura-2", price_input: 0.03, price_output: 0, price_unit: "1k_chars", is_free: 0 },
-  { id: "deepgram:flux", provider: "deepgram", type: "tts", name: "Deepgram Flux TTS", price_input: 0.045, price_output: 0, price_unit: "1k_chars", is_free: 0 },
-  { id: "gemini-2.5-flash-preview-tts", provider: "gemini", type: "tts", name: "Gemini 2.5 Flash TTS", price_input: 0.5, price_output: 10.0, price_unit: "1m_tokens", is_free: 0 },
+  { id: "fish-audio/s3-pro:free", provider: "openrouter", type: "tts", name: "Fish Audio S3 Pro (Free)", price_input: 0, price_output: 0, price_unit: "1k_chars", is_free: 1, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
+  { id: "fish-audio/s2.1-pro-free:free", provider: "openrouter", type: "tts", name: "Fish Audio S2.1 Pro (Free)", price_input: 0, price_output: 0, price_unit: "1k_chars", is_free: 1, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
+  { id: "fish-audio/s3-pro", provider: "openrouter", type: "tts", name: "Fish Audio S3 Pro", price_input: 0.015, price_output: 0, price_unit: "1k_chars", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
+  { id: "fish-audio/s2.1-pro", provider: "openrouter", type: "tts", name: "Fish Audio S2.1 Pro", price_input: 0.012, price_output: 0, price_unit: "1k_chars", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
+  { id: "deepgram:aura-2", provider: "deepgram", type: "tts", name: "Deepgram Aura-2", price_input: 0.03, price_output: 0, price_unit: "1k_chars", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
+  { id: "deepgram:flux", provider: "deepgram", type: "tts", name: "Deepgram Flux TTS", price_input: 0.045, price_output: 0, price_unit: "1k_chars", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
+  { id: "gemini-2.5-flash-preview-tts", provider: "gemini", type: "tts", name: "Gemini 2.5 Flash TTS", price_input: 0.5, price_output: 10.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
 
   // ---- Image (генерация изображений) ----
-  { id: "google/gemini-2.5-flash-image", provider: "openrouter", type: "image", name: "Gemini 2.5 Flash Image (Nano Banana)", price_input: 0.039, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "google/gemini-3.1-flash-image", provider: "openrouter", type: "image", name: "Gemini 3.1 Flash Image (Nano Banana 2)", price_input: 0.067, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "google/gemini-3-pro-image", provider: "openrouter", type: "image", name: "Gemini 3 Pro Image", price_input: 0.139, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "black-forest-labs/flux.2-flex", provider: "openrouter", type: "image", name: "FLUX.2 Flex", price_input: 0.06, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "black-forest-labs/flux.2-max", provider: "openrouter", type: "image", name: "FLUX.2 Max", price_input: 0.07, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "openai/gpt-image-1", provider: "openrouter", type: "image", name: "GPT Image 1 (OpenRouter)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "openai/gpt-5-image", provider: "openrouter", type: "image", name: "GPT-5 Image", price_input: 0.2, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "gemini-2.5-flash-image", provider: "gemini", type: "image", name: "Gemini 2.5 Flash Image (Direct)", price_input: 0.039, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "gpt-image-1-mini", provider: "openai", type: "image", name: "GPT Image 1 Mini (Direct)", price_input: 0.015, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "gpt-image-1", provider: "openai", type: "image", name: "GPT Image 1 (Direct)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0 },
+  { id: "meta/muse-image-2", provider: "openrouter", type: "image", name: "Meta: Muse Image 2", price_input: 0.01, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image"], image_endpoint: "images", supports_input_references: true } },
+  { id: "google/gemini-2.5-flash-image", provider: "openrouter", type: "image", name: "Gemini 2.5 Flash Image (Nano Banana)", price_input: 0.039, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"], image_endpoint: "images", supports_input_references: true } },
+  { id: "google/gemini-3.1-flash-image", provider: "openrouter", type: "image", name: "Gemini 3.1 Flash Image (Nano Banana 2)", price_input: 0.067, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"], image_endpoint: "images", supports_input_references: true } },
+  { id: "google/gemini-3-pro-image", provider: "openrouter", type: "image", name: "Gemini 3 Pro Image", price_input: 0.139, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"], image_endpoint: "images", supports_input_references: true } },
+  { id: "black-forest-labs/flux.2-flex", provider: "openrouter", type: "image", name: "FLUX.2 Flex", price_input: 0.06, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["image"], image_endpoint: "images", supports_input_references: false } },
+  { id: "black-forest-labs/flux.2-max", provider: "openrouter", type: "image", name: "FLUX.2 Max", price_input: 0.07, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["image"], image_endpoint: "images", supports_input_references: false } },
+  { id: "openai/gpt-image-1", provider: "openrouter", type: "image", name: "GPT Image 1 (OpenRouter)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"], image_endpoint: "images", supports_input_references: true } },
+  { id: "openai/gpt-5-image", provider: "openrouter", type: "image", name: "GPT-5 Image", price_input: 0.2, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"], image_endpoint: "chat" } },
+  { id: "gemini-2.5-flash-image", provider: "gemini", type: "image", name: "Gemini 2.5 Flash Image (Direct)", price_input: 0.039, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
+  { id: "gpt-image-1-mini", provider: "openai", type: "image", name: "GPT Image 1 Mini (Direct)", price_input: 0.015, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
+  { id: "gpt-image-1", provider: "openai", type: "image", name: "GPT Image 1 (Direct)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
 
   // ---- Search (единый поисковый шлюз: специализированные API + модели провайдеров) ----
   { id: "serper:google", provider: "serper", type: "search", name: "Serper (Google SERP)", price_input: 0.001, price_output: 0, price_unit: "per_req", is_free: 0 },
@@ -229,9 +238,17 @@ export function normCoeffConfig(raw, legacyVoice) {
     dg_voice: dgVoice
   };
 
+  const rieb = o.image_edit_billing && typeof o.image_edit_billing === "object" ? o.image_edit_billing : {};
   const image_billing = {
     base_credits: Math.round(clampNum(rib.base_credits, DEFAULT_COEFF_CFG.image_billing.base_credits, 0, 1000000)),
     multiplier: round2(clampNum(rib.multiplier, DEFAULT_COEFF_CFG.image_billing.multiplier, 0, 100))
+  };
+
+  const image_edit_billing = {
+    base_credits: Math.round(clampNum(rieb.base_credits, DEFAULT_COEFF_CFG.image_edit_billing.base_credits, 0, 1000000)),
+    multiplier: round2(clampNum(rieb.multiplier, DEFAULT_COEFF_CFG.image_edit_billing.multiplier, 0, 100)),
+    pro_daily_limit: Math.round(clampNum(rieb.pro_daily_limit, DEFAULT_COEFF_CFG.image_edit_billing.pro_daily_limit, 0, 1000)),
+    ultra_daily_limit: Math.round(clampNum(rieb.ultra_daily_limit, DEFAULT_COEFF_CFG.image_edit_billing.ultra_daily_limit, 0, 1000))
   };
 
   const decisions_billing = {
@@ -286,7 +303,7 @@ export function normCoeffConfig(raw, legacyVoice) {
     slots[def.id] = { mode, model, fallback, max_price };
   }
 
-  return { tier_multipliers, voice, image_billing, decisions_billing, search, routing, guardrails, slots };
+  return { tier_multipliers, voice, image_billing, image_edit_billing, decisions_billing, search, routing, guardrails, slots };
 }
 
 export function invalidateCoeffCache() {}
@@ -332,6 +349,7 @@ export async function saveCoefficientsConfig(env, raw) {
     tier_multipliers: Object.assign({}, prev.tier_multipliers, (raw && raw.tier_multipliers) || {}),
     voice: Object.assign({}, prev.voice, (raw && raw.voice) || {}),
     image_billing: Object.assign({}, prev.image_billing, (raw && raw.image_billing) || {}),
+    image_edit_billing: Object.assign({}, prev.image_edit_billing, (raw && raw.image_edit_billing) || {}),
     decisions_billing: Object.assign({}, prev.decisions_billing, (raw && raw.decisions_billing) || {}),
     search: Object.assign({}, prev.search, (raw && raw.search) || {}),
     routing: Object.assign({}, prev.routing, (raw && raw.routing) || {}),
@@ -581,23 +599,92 @@ export async function deleteCatalogModel(env, id) {
 
 /* ---------- Синхронизация каталога с API провайдеров ---------- */
 
-/* Минимальные ориентировочные цены ($ за 1 картинку) для популярных мультимодальных image-моделей,
-   у которых OpenRouter API в общем каталоге часто отдаёт только текстовый prompt/completion или цену входного фото. */
-export function knownImagePriceFloor(modelId) {
-  const s = String(modelId || "").toLowerCase();
-  if (!s) return 0;
-  if (/gemini-3(\.\d+)?-pro-image/.test(s)) return 0.139;
-  if (/gemini-3\.1-flash-lite-image/.test(s)) return 0.02;
-  if (/gemini-3\.1-flash-image/.test(s)) return 0.067;
-  if (/gemini-2\.5-flash-image/.test(s)) return 0.039;
-  if (/gpt-5-image-mini/.test(s)) return 0.03;
-  if (/gpt-5-image/.test(s)) return 0.2;
-  if (/gpt-image-1-mini/.test(s)) return 0.015;
-  if (/gpt-image-1(?![\w-])/.test(s)) return 0.04;
-  if (/flux\.2-max/.test(s)) return 0.07;
-  if (/flux\.2-flex/.test(s)) return 0.06;
-  if (/flux\.2-pro/.test(s)) return 0.05;
+/* Искусственные нижние пороги цен отключены: используем точные цены OpenRouter как есть. */
+export function knownImagePriceFloor() {
   return 0;
+}
+
+export function isImageEditCapable(m) {
+  if (!m) return false;
+  const meta = (m.meta && typeof m.meta === "object") ? m.meta : {};
+  if (typeof meta.supports_input_references === "boolean") return meta.supports_input_references;
+  if (Array.isArray(meta.input_modalities) && meta.input_modalities.length) {
+    return meta.input_modalities.map(x => String(x || "").trim().toLowerCase()).includes("image");
+  }
+  if (typeof meta.modality === "string" && meta.modality.includes("->")) {
+    return meta.modality.split("->")[0].toLowerCase().includes("image");
+  }
+  const prov = String(m.provider || "").toLowerCase();
+  if (prov === "gemini") return true;
+  if (prov === "openai") return !/^dall-e-3/i.test(String(m.id || ""));
+  return false;
+}
+
+/* OpenRouter иногда кодирует фиксированную цену за 1 картинку в pricing.image_output
+   как price_per_image / 4175 (USD за 1 токен). Отличаем её от «честных» цен за 1M токенов. */
+export function tryRecoverOpenRouterFlatPerImage(perTokenUsd) {
+  const p = Number(perTokenUsd);
+  if (!Number.isFinite(p) || p <= 0 || p >= 0.001) return 0;
+  const per1M = p * 1e6;
+  const isExactPer1M = Math.abs(per1M - Math.round(per1M * 1000) / 1000) < 1e-6;
+  const perImg4175 = p * 4175;
+  const roundedImg = Math.round(perImg4175 * 100000) / 100000;
+  if (!isExactPer1M && roundedImg >= 0.001 && Math.abs(perImg4175 - roundedImg) < 1e-7) {
+    return roundedImg;
+  }
+  return 0;
+}
+
+export function estimatePerImageFromTokenRate(_modelId, priceInput1M, priceOutput1M, isImageOutputToken) {
+  const pi = Math.max(0, Number(priceInput1M) || 0);
+  const po = Math.max(0, Number(priceOutput1M) || 0);
+  if (isImageOutputToken && po > 0) {
+    const outTokens = po < 20 ? 4175 : 1680;
+    return roundPrice((pi * 500 + po * outTokens) / 1e6);
+  }
+  if (po >= 15) {
+    return roundPrice((pi * 500 + po * 1290) / 1e6);
+  }
+  return 0;
+}
+
+export function isOpenRouterChatOnlyImageModel(modelId) {
+  return /^openai\/gpt-5(?:\.\d+)?-image/i.test(String(modelId || "").trim());
+}
+
+export function isOpenRouterImagesOnlyModel(modelId, meta) {
+  const id = String(modelId || "").trim();
+  if (isOpenRouterChatOnlyImageModel(id)) return false;
+  const outMod = Array.isArray(meta)
+    ? meta
+    : (meta && Array.isArray(meta.output_modalities) ? meta.output_modalities : []);
+  if (outMod.includes("image") && !outMod.includes("text")) return true;
+  return /(?:^|\/)(?:muse-image|flux(?:\.|[-_ ]|\d|$)|seedream|riverflow|gpt-image-|imagen|qwen-image|hy-image|grok-imagine|minimax-[a-z0-9-]*image|mai-image|recraft|krea|ideogram|stable-diffusion|sdxl|dall-e)/i.test(id);
+}
+
+export function resolveOpenRouterImageEndpoint(modelId, meta) {
+  if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+    if (meta.image_endpoint === "images") return "images";
+    if (meta.image_endpoint === "chat") return "chat";
+  }
+  if (isOpenRouterChatOnlyImageModel(modelId)) return "chat";
+  if (isOpenRouterImagesOnlyModel(modelId, meta)) return "images";
+  return "chat";
+}
+
+function extractModalityList(arr) {
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .map(x => (typeof x === "string" ? x : (x && typeof x.type === "string" ? x.type : "")))
+    .map(x => x.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function roundPrice(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  if (n >= 0.0001) return Number(n.toFixed(6));
+  return Number(n.toPrecision(4));
 }
 
 function parseOpenRouterEntry(m, forcedType) {
@@ -605,7 +692,21 @@ function parseOpenRouterEntry(m, forcedType) {
   if (!id) return null;
   const name = String((m && m.name) || id).trim().slice(0, 120);
   const arch = (m && m.architecture) || {};
-  const outMod = Array.isArray(arch.output_modalities) ? arch.output_modalities.map(x => String(x).toLowerCase()) : [];
+  const parseModStr = (str, side) => {
+    const parts = String(str || "").split("->");
+    const raw = side === "in" ? parts[0] : (parts[1] || "");
+    return raw.split(/[+,/\s]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+  };
+  const archIn = extractModalityList(arch.input_modalities);
+  const topIn = extractModalityList(m && m.input_modalities);
+  const inMod = Array.from(new Set(
+    (archIn.length ? archIn : (topIn.length ? topIn : parseModStr(arch.modality, "in"))).filter(Boolean)
+  ));
+  const archOut = extractModalityList(arch.output_modalities);
+  const topOut = extractModalityList(m && m.output_modalities);
+  const outMod = Array.from(new Set(
+    (archOut.length ? archOut : (topOut.length ? topOut : parseModStr(arch.modality, "out"))).filter(Boolean)
+  ));
   let type = forcedType || "text";
   if (!forcedType) {
     if (outMod.includes("decisions")) type = "decision";
@@ -620,11 +721,12 @@ function parseOpenRouterEntry(m, forcedType) {
   const rawComp = Number(pr.completion);
   const rawReason = Number(pr.internal_reasoning);
   const rawImg = Number(pr.image);
-  const rawImgOut = Number(pr.image_output);
+  const rawImgOut = Number(pr.image_output ?? pr.output_image);
   const rawImgTok = Number(pr.image_token);
-  const rawAudio = Number(pr.audio);
-  const rawAudioOut = Number(pr.audio_output);
+  const rawAudio = Number(pr.audio ?? pr.input_audio);
+  const rawAudioOut = Number(pr.audio_output ?? pr.output_audio);
   const rawReq = Number(pr.request);
+  const rawWebSearch = Number(pr.web_search);
   const isDynamic = (Number.isFinite(rawPrompt) && rawPrompt < 0) ||
     (Number.isFinite(rawComp) && rawComp < 0) ||
     id === "openrouter/auto";
@@ -638,11 +740,14 @@ function parseOpenRouterEntry(m, forcedType) {
   const pAudio = Math.max(0, Number.isFinite(rawAudio) ? rawAudio : 0);
   const pAudioOut = Math.max(0, Number.isFinite(rawAudioOut) ? rawAudioOut : 0);
   const pReq = Math.max(0, Number.isFinite(rawReq) ? rawReq : 0);
+  const pWebSearch = Math.max(0, Number.isFinite(rawWebSearch) ? rawWebSearch : 0);
 
   let price_input = 0;
   let price_output = 0;
   let price_unit = "1m_tokens";
   let imagePriceUnknown = false;
+  let imageOutputPerToken = false;
+  const PER_TOKEN_THRESHOLD = 0.001;
 
   if (isDynamic) {
     price_input = -1;
@@ -650,53 +755,86 @@ function parseOpenRouterEntry(m, forcedType) {
     price_unit = type === "image" ? "per_image" : "1m_tokens";
   } else if (type === "image") {
     const isMultimodalText = outMod.includes("text");
-    const floor = knownImagePriceFloor(id);
     price_unit = "per_image";
-    if (pImgOut > 0) {
-      price_input = Number(pImgOut.toFixed(6));
+    if (pImgOut > 0 && pImgOut < PER_TOKEN_THRESHOLD) {
+      const recoveredFlat = tryRecoverOpenRouterFlatPerImage(pImgOut);
+      if (recoveredFlat > 0) {
+        // OpenRouter передаёт фиксированную цену за картинку как price_per_image / 4175
+        price_unit = "per_image";
+        price_input = roundPrice(recoveredFlat);
+        price_output = 0;
+      } else {
+        // Реальная цена за 1 токен изображения (например 0.0000016 = $1.60/1M)
+        price_unit = "1m_tokens";
+        const inTokUsd = pPrompt > 0 ? pPrompt : (pImg > 0 && pImg < PER_TOKEN_THRESHOLD ? pImg : 0);
+        price_input = roundPrice(inTokUsd * 1e6);
+        price_output = roundPrice(pImgOut * 1e6);
+        imageOutputPerToken = true;
+      }
+    } else if (pImgOut >= PER_TOKEN_THRESHOLD) {
+      price_input = roundPrice(pImgOut);
     } else if (pImgTok > 0) {
-      // ~1290 image output tokens за 1 изображение 1K
-      price_input = Number((pImgTok * 1290).toFixed(6));
+      const recoveredFlat = tryRecoverOpenRouterFlatPerImage(pImgTok);
+      if (recoveredFlat > 0) {
+        price_unit = "per_image";
+        price_input = roundPrice(recoveredFlat);
+        price_output = 0;
+      } else {
+        price_unit = "1m_tokens";
+        price_input = roundPrice(pPrompt * 1e6);
+        price_output = roundPrice(pImgTok * 1e6);
+        imageOutputPerToken = true;
+      }
     } else if (pReq > 0) {
-      price_input = Number(pReq.toFixed(6));
-    } else if (pImg > 0 && !isMultimodalText) {
-      // Для image-only моделей (FLUX/Seedream) pricing.image отражает цену генерации;
+      price_input = roundPrice(pReq);
+    } else if (pImg >= PER_TOKEN_THRESHOLD && !isMultimodalText) {
+      // Для image-only моделей (FLUX/Seedream) pricing.image >= $0.001 отражает цену генерации;
       // для multimodal (Gemini/GPT) pricing.image — это цена ВХОДНОГО фото, её нельзя принимать за генерацию.
-      price_input = Number(pImg.toFixed(6));
+      price_input = roundPrice(pImg);
     } else if (pComp >= 15 / 1e6) {
       // Completion >= $15/1M характерен для моделей, где image-output токены включены в completion
-      price_input = Number((pComp * 1290).toFixed(6));
-    } else if (floor > 0) {
-      price_input = floor;
+      price_unit = "1m_tokens";
+      price_input = roundPrice(pPrompt * 1e6);
+      price_output = roundPrice(pComp * 1e6);
+    } else if (pImg >= PER_TOKEN_THRESHOLD) {
+      price_input = roundPrice(pImg);
+    } else if (pPrompt > 0 || pComp > 0 || pReason > 0 || (pImg > 0 && pImg < PER_TOKEN_THRESHOLD)) {
+      price_unit = "1m_tokens";
+      const inTokUsd = pPrompt > 0 ? pPrompt : (pImg > 0 && pImg < PER_TOKEN_THRESHOLD ? pImg : 0);
+      price_input = roundPrice(inTokUsd * 1e6);
+      price_output = roundPrice(Math.max(pComp, pReason) * 1e6);
+      imagePriceUnknown = !/:free$/i.test(id) && price_output < 15;
     } else {
       price_input = 0;
       imagePriceUnknown = !/:free$/i.test(id);
     }
-    if (!/:free$/i.test(id) && floor > 0 && price_input < floor) {
-      price_input = floor;
-      imagePriceUnknown = false;
-    }
   } else if (type === "stt") {
     if (pAudio > 0) {
-      price_input = Number((pAudio * 60).toFixed(6));
+      price_input = roundPrice(pAudio * 60);
       price_unit = "per_min";
-    } else if (pPrompt > 0 || pComp > 0) {
-      price_input = Number((pPrompt * 1e6).toFixed(4));
-      price_output = Number((pComp * 1e6).toFixed(4));
+    } else if (pReq > 0) {
+      price_input = roundPrice(pReq);
+      price_unit = "per_req";
+    } else if (pPrompt > 0 || pComp > 0 || pReason > 0) {
+      price_input = roundPrice(pPrompt * 1e6);
+      price_output = roundPrice(Math.max(pComp, pReason) * 1e6);
       price_unit = "1m_tokens";
     } else {
       price_unit = "per_min";
     }
   } else if (type === "tts") {
     if (pAudioOut > 0) {
-      price_input = Number(pAudioOut.toFixed(6));
+      price_input = roundPrice(pAudioOut);
       price_unit = "1k_chars";
     } else if (pAudio > 0) {
-      price_input = Number(pAudio.toFixed(6));
+      price_input = roundPrice(pAudio);
       price_unit = "1k_chars";
-    } else if (pPrompt > 0 || pComp > 0) {
-      price_input = Number((pPrompt * 1e6).toFixed(4));
-      price_output = Number((pComp * 1e6).toFixed(4));
+    } else if (pReq > 0) {
+      price_input = roundPrice(pReq);
+      price_unit = "per_req";
+    } else if (pPrompt > 0 || pComp > 0 || pReason > 0) {
+      price_input = roundPrice(pPrompt * 1e6);
+      price_output = roundPrice(Math.max(pComp, pReason) * 1e6);
       price_unit = "1m_tokens";
     } else {
       price_unit = "1k_chars";
@@ -704,9 +842,25 @@ function parseOpenRouterEntry(m, forcedType) {
   } else {
     // Для текстовых / reasoning-моделей учитываем max(completion, internal_reasoning),
     // чтобы thinking-токены не проскакивали мимо max_price
-    price_input = Number((pPrompt * 1e6).toFixed(4));
-    price_output = Number((Math.max(pComp, pReason) * 1e6).toFixed(4));
-    price_unit = "1m_tokens";
+    if (pPrompt > 0 || pComp > 0 || pReason > 0) {
+      price_input = roundPrice(pPrompt * 1e6);
+      price_output = roundPrice(Math.max(pComp, pReason) * 1e6);
+      price_unit = "1m_tokens";
+    } else if (pReq > 0) {
+      price_input = roundPrice(pReq);
+      price_unit = "per_req";
+    } else if (pWebSearch > 0) {
+      price_input = roundPrice(pWebSearch);
+      price_unit = "per_req";
+    } else if (pImg > 0) {
+      price_input = roundPrice(pImg);
+      price_unit = "per_image";
+    } else if (pAudio > 0) {
+      price_input = roundPrice(pAudio * 60);
+      price_unit = "per_min";
+    } else {
+      price_unit = "1m_tokens";
+    }
   }
 
   // Image-модель считается бесплатной ТОЛЬКО по явному суффиксу :free (у платных image-моделей prompt/completion часто = 0)
@@ -714,13 +868,21 @@ function parseOpenRouterEntry(m, forcedType) {
     ? 0
     : (type === "image"
       ? (/:free$/i.test(id) ? 1 : 0)
-      : ((/:free$/i.test(id) || (pPrompt === 0 && pComp === 0 && pReason === 0 && pImg === 0 && pImgOut === 0 && pAudio === 0 && pAudioOut === 0 && pReq === 0)) ? 1 : 0));
-  const price_sort = computePriceSort(price_input, price_output, price_unit, is_free);
+      : ((/:free$/i.test(id) || (pPrompt === 0 && pComp === 0 && pReason === 0 && pImg === 0 && pImgOut === 0 && pImgTok === 0 && pAudio === 0 && pAudioOut === 0 && pReq === 0 && pWebSearch === 0)) ? 1 : 0));
+  let price_sort = computePriceSort(price_input, price_output, price_unit, is_free);
+  // Для изображений ставим модели с фиксированной ценой за картинку выше моделей с ценой за 1M токенов
+  if (type === "image" && price_unit === "1m_tokens" && !is_free && price_sort < DYNAMIC_PRICE_SORT - 1000) {
+    price_sort = Number((price_sort + 1000).toFixed(6));
+  }
   const meta = {};
   if (isDynamic) meta.dynamic_price = true;
   if (imagePriceUnknown) meta.image_price_unknown = true;
+  if (imageOutputPerToken) meta.image_output_per_token = true;
   if (m && m.context_length) meta.context_length = Number(m.context_length) || 0;
+  if (inMod.length) meta.input_modalities = inMod;
   if (outMod.length) meta.output_modalities = outMod;
+  if (typeof arch.modality === "string" && arch.modality.trim()) meta.modality = arch.modality.trim();
+  if (type === "image" && !meta.image_endpoint) meta.image_endpoint = resolveOpenRouterImageEndpoint(id, meta);
 
   return { id, provider: "openrouter", type, name, price_input, price_output, price_unit, price_sort, is_free, meta };
 }
@@ -802,9 +964,10 @@ export async function syncModelCatalog(env) {
       headers["HTTP-Referer"] = env.APP_URL;
       headers["X-Title"] = "AI Chat";
     }
-    const [rText, rImg, rTts, rStt, rDec] = await Promise.all([
+    const [rText, rImg, rImgApi, rTts, rStt, rDec] = await Promise.all([
       fetchJsonSafe("https://openrouter.ai/api/v1/models", headers),
       fetchJsonSafe("https://openrouter.ai/api/v1/models?output_modalities=image", headers),
+      fetchJsonSafe("https://openrouter.ai/api/v1/images/models", headers),
       fetchJsonSafe("https://openrouter.ai/api/v1/models?output_modalities=speech", headers),
       fetchJsonSafe("https://openrouter.ai/api/v1/models?output_modalities=transcription", headers),
       fetchJsonSafe("https://openrouter.ai/api/v1/models?output_modalities=decisions", headers)
@@ -833,16 +996,63 @@ export async function syncModelCatalog(env) {
     const nStt = ingest(rStt, "stt");
     const nDec = ingest(rDec, "decision");
 
+    const imagesApiIds = new Set();
+    if (rImgApi && rImgApi.ok && rImgApi.data && Array.isArray(rImgApi.data.data)) {
+      for (const raw of rImgApi.data.data) {
+        const id = cleanModelId(raw && raw.id, 140);
+        if (!id) continue;
+        imagesApiIds.add(id);
+        const supportsParamRef = Boolean(raw.supported_parameters && raw.supported_parameters.input_references != null);
+        const arch = (raw && raw.architecture) || {};
+        const archIn = extractModalityList(arch.input_modalities);
+        const topIn = extractModalityList(raw && raw.input_modalities);
+        const inMod = Array.from(new Set((archIn.length ? archIn : topIn).filter(Boolean)));
+        const archOut = extractModalityList(arch.output_modalities);
+        const topOut = extractModalityList(raw && raw.output_modalities);
+        const outMod = Array.from(new Set((archOut.length ? archOut : topOut).filter(Boolean)));
+        const supportsRef = supportsParamRef || inMod.includes("image");
+        if (seen.has(id)) {
+          const existing = seen.get(id);
+          existing.type = "image";
+          existing.meta = existing.meta && typeof existing.meta === "object" ? existing.meta : {};
+          existing.meta.image_endpoint = "images";
+          existing.meta.supports_input_references = supportsRef;
+          if ((!Array.isArray(existing.meta.input_modalities) || !existing.meta.input_modalities.length) && inMod.length) {
+            existing.meta.input_modalities = inMod;
+          }
+          if ((!Array.isArray(existing.meta.output_modalities) || !existing.meta.output_modalities.length) && outMod.length) {
+            existing.meta.output_modalities = outMod;
+          }
+        } else {
+          const parsed = parseOpenRouterEntry(raw, "image");
+          if (parsed) {
+            parsed.meta = parsed.meta && typeof parsed.meta === "object" ? parsed.meta : {};
+            parsed.meta.image_endpoint = "images";
+            parsed.meta.supports_input_references = supportsRef;
+            seen.set(parsed.id, parsed);
+          }
+        }
+      }
+      if (imagesApiIds.size > 0) {
+        for (const entry of seen.values()) {
+          if (entry.type === "image" && !imagesApiIds.has(entry.id)) {
+            entry.meta = entry.meta && typeof entry.meta === "object" ? entry.meta : {};
+            entry.meta.image_endpoint = isOpenRouterImagesOnlyModel(entry.id, entry.meta) ? "images" : "chat";
+          }
+        }
+      }
+    }
+
     const allOr = Array.from(seen.values());
     if (allOr.length > 0) {
       await batchUpsertApiModels(env, allOr, now, false);
-      // Помечаем пропавшие из API OpenRouter модели как deprecated (если основной список успешно загрузился)
+      // Удаляем пропавшие из API OpenRouter не-ручные модели (если основной список успешно загрузился)
       if (rText.ok && nText > 20) {
         await env.DB.prepare(
-          "UPDATE system_models SET status = 'deprecated', updated_at = ? WHERE provider = 'openrouter' AND source != 'manual' AND type != 'search' AND last_seen_at < ?"
-        ).bind(now, now).run();
+          "DELETE FROM system_models WHERE provider = 'openrouter' AND source != 'manual' AND type != 'search' AND last_seen_at < ?"
+        ).bind(now).run();
       }
-      providersReport.openrouter = { ok: true, count: allOr.length, text: nText, image: nImg, tts: nTts, stt: nStt, decision: nDec };
+      providersReport.openrouter = { ok: true, count: allOr.length, text: nText, image: nImg, images_api: imagesApiIds.size, tts: nTts, stt: nStt, decision: nDec };
     } else {
       providersReport.openrouter = { ok: false, error: rText.error || ("HTTP " + (rText.status || 0)) };
     }
@@ -883,8 +1093,8 @@ export async function syncModelCatalog(env) {
         if (list.length > 0) {
           await batchUpsertApiModels(env, list, now, true);
           await env.DB.prepare(
-            "UPDATE system_models SET status = 'deprecated', updated_at = ? WHERE provider = 'gemini' AND source = 'api' AND last_seen_at < ?"
-          ).bind(now, now).run();
+            "DELETE FROM system_models WHERE provider = 'gemini' AND source = 'api' AND last_seen_at < ?"
+          ).bind(now).run();
         }
         providersReport.gemini = { ok: true, count: list.length };
       } else {
@@ -926,8 +1136,8 @@ export async function syncModelCatalog(env) {
         if (list.length > 0) {
           await batchUpsertApiModels(env, list, now, true);
           await env.DB.prepare(
-            "UPDATE system_models SET status = 'deprecated', updated_at = ? WHERE provider = 'groq' AND source = 'api' AND last_seen_at < ?"
-          ).bind(now, now).run();
+            "DELETE FROM system_models WHERE provider = 'groq' AND source = 'api' AND last_seen_at < ?"
+          ).bind(now).run();
         }
         providersReport.groq = { ok: true, count: list.length };
       } else {
@@ -971,8 +1181,8 @@ export async function syncModelCatalog(env) {
         if (list.length > 0) {
           await batchUpsertApiModels(env, list, now, true);
           await env.DB.prepare(
-            "UPDATE system_models SET status = 'deprecated', updated_at = ? WHERE provider = 'openai' AND source = 'api' AND last_seen_at < ?"
-          ).bind(now, now).run();
+            "DELETE FROM system_models WHERE provider = 'openai' AND source = 'api' AND last_seen_at < ?"
+          ).bind(now).run();
         }
         providersReport.openai = { ok: true, count: list.length };
       } else {
@@ -983,6 +1193,11 @@ export async function syncModelCatalog(env) {
       providersReport.openai = { ok: false, error: "error" };
     }
   }
+
+  // Удаляем ранее накопленные не-ручные устаревшие модели (manual-записи админа не трогаем)
+  await env.DB.prepare(
+    "DELETE FROM system_models WHERE status = 'deprecated' AND source != 'manual'"
+  ).run();
 
   // Подсчитываем итоги по каталогу
   const { results: cntRows } = await env.DB.prepare(

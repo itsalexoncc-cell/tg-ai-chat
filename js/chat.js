@@ -97,8 +97,13 @@ function addSource(g,url,title){
   list.push({url:url,title:lbl});
 }
 /* Структурированная карточка веб-поиска (погода / финансы / расписание / товар / место) */
+let _justRevealWidgetMsg=null;
 function hasWidget(m){return !!(m&&m.widget&&window.WidgetRenderer&&WidgetRenderer.isValidWidget(m.widget))}
-function widgetHtml(m){return WidgetRenderer.render(m.widget,{includeSources:false})}
+function widgetHtml(m,animate){
+  const anim=!!(animate||(m&&_justRevealWidgetMsg===m));
+  if(m&&_justRevealWidgetMsg===m)_justRevealWidgetMsg=null;
+  return WidgetRenderer.render(m.widget,{includeSources:false,animate:anim});
+}
 function sourcesHtml(m){
   if(!m||!m.sources||!m.sources.length)return '';
   return '<div class="srcs">'+m.sources.filter(s=>s&&/^https?:\/\//i.test(s.url)).map(s=>
@@ -406,7 +411,7 @@ function paint(){
 
     if(n&&hasWidget(m)){
       // карточка выводится сразу целиком, без посимвольной печати
-      n.innerHTML=widgetHtml(m);
+      n.innerHTML=widgetHtml(m,true);
       g.idx=m.content.length;g.tail=null;
       updateSendSpace();
     }else if(n){
@@ -665,6 +670,7 @@ function finishGen(g){
 
   if(G===g){G=null;busy=false;abortC=null}
   chat.updated=Date.now();save();
+  if(typeof renderDrawer==='function')renderDrawer();
   if(chat.messages.length&&typeof syncPushChat==='function')syncPushChat(chat);
   if(g.pid==='managed'){WAL.ts=0;FIN.ts.stats=0;FIN.ts.users=0;setTimeout(()=>{loadWallet(true).catch(()=>{})},450)}
 
@@ -1424,6 +1430,7 @@ async function send(){
   if(cur.messages.length===1)cur.title=(text||atts[0].name).replace(/\s+/g,' ').slice(0,42);
   if(S.chats.indexOf(cur)<0)S.chats.unshift(cur);
   cur.updated=Date.now();S.lastModel=cur.model;save();
+  if(typeof renderDrawer==='function')renderDrawer();
   if(typeof syncPushChat==='function')syncPushChat(cur);
   const chosenTool=activeTool;
   activeTool='';syncWebBtn();
@@ -1828,7 +1835,7 @@ async function showGenError(g){
   if(info.kind==='model'&&g.pid==='managed'){syncManaged().then(()=>save()).catch(()=>{})}
   const act=await notice(info.dialog);
   const o=g.opts||{};
-  if(act==='topup')openWallet();
+  if(act==='topup'||act==='ultra')openWallet();
   else if(act==='switch_sub'){if(switchToSubscription())generate({force:o.force,noWeb:o.noWeb})}
   else if(act==='model')openPicker();
   else if(act==='settings')openSettings();
@@ -1841,12 +1848,12 @@ async function showGenError(g){
 function isTextAutoCandidate(mid){
   const s=String(mid||'').trim();
   if(!s||s==='auto')return false;
-  return !/fish-audio|whisper|transcribe|(^|[\/:-])(tts|dall-e|imagen|flux|embed|rerank|moderation|guard)|-image(-|$|:)|image-preview|decision/i.test(s);
+  return !/fish-audio|whisper|transcribe|(^|[\/:-])(tts|dall-e|imagen|flux|muse-image|grok-imagine|hy-image|mai-image|qwen-image|krea|embed|rerank|moderation|guard)|-image(-|$|:)|image-preview|decision/i.test(s);
 }
 function isImageModelCandidate(mid){
   const s=String(mid||'').trim();
   if(!s||s==='auto')return false;
-  return /(^|[\/:-])(dall-e|gpt-image|imagen|flux|sdxl|stable-diffusion|recraft|ideogram|seedream|riverflow)|-image(-|$|:)|image-preview|image-generation/i.test(s);
+  return /(^|[\/:-])(dall-e|gpt-image|imagen|flux|muse-image|grok-imagine|hy-image|mai-image|qwen-image|krea|sdxl|stable-diffusion|recraft|ideogram|seedream|riverflow)|-image(-|$|:)|image-preview|image-generation/i.test(s);
 }
 function mightNeedCloudTools(text){
   const s=String(text||'').trim();
@@ -2144,6 +2151,14 @@ async function generate(opts){
         g.imgRef={attId:prevImg.id,basePrompt:basePrompt,history:prevHist,meta:baseMeta};
       }
     }
+    // Если пользователь прикрепил фото и просит отредактировать / перерисовать — тоже маршрутизируем в image_edit (обход лимита скачиванием блокируется)
+    if(!wantImg&&!explicitTool&&!opts.allowTextFallback&&!opts.voice&&lastUserMsg&&Array.isArray(lastUserMsg.attachments)){
+      const userImg=lastUserMsg.attachments.find(a=>a&&kindOf(a)==='image'&&a.id);
+      if(userImg&&typeof isImgRedoRequest==='function'&&isImgRedoRequest(lastText)){
+        wantImg=true;
+        g.imgEditMode=true;
+      }
+    }
 
     const applySearchRes=sr=>{
       if(!sr)return;
@@ -2416,9 +2431,13 @@ async function generate(opts){
     }
 
     /* ---------- Обработка интента: Генерация изображения (сначала добавленные модели из списка, затем системный API) ---------- */
+    if(!wantImg&&!opts.allowTextFallback&&!opts.voice&&!isSysAuto&&((p&&p.id==='openrouter')||proxyProv==='openrouter')&&isOpenRouterImagesOnlyClient(model)){
+      wantImg=true;
+    }
     if(wantImg){
       const allowSysImg=useProxy&&hasProAccess();
-      const imgChain=buildAutoImageCandidates(g.imgRef?g.imgRef.meta:null,allowSysImg);
+      const prefImgMeta=g.imgRef?g.imgRef.meta:((!isSysAuto&&isImageModelCandidate(model))?{provider:proxyProv||pid,model:model,fromSystem:useProxy}:null);
+      const imgChain=buildAutoImageCandidates(prefImgMeta,allowSysImg);
       if(!imgChain.length){
         if(useProxy){
           const resGate=await promptProGate('Генерация изображений — на Pro / Ultra','Генерация изображений на системных ключах доступна на тарифах Pro, Ultra и Бесконечность.');
@@ -2675,7 +2694,11 @@ async function generate(opts){
     const runProvider=async activeWm=>{
       const think=thinkFilter(push,()=>setGenStatus(g,'thinking'));
       if(g.imgChain&&g.imgChain.length){
-        const refPayload=(g.imgRef&&g.imgRef.attId)?await prepareRefImage(g.imgRef.attId):null;
+        let refPayload=(g.imgRef&&g.imgRef.attId)?await prepareRefImage(g.imgRef.attId):null;
+        if(!refPayload&&lastUserMsg&&Array.isArray(lastUserMsg.attachments)){
+          const attImg=lastUserMsg.attachments.find(a=>a&&kindOf(a)==='image'&&a.id);
+          if(attImg)refPayload=await prepareRefImage(attImg.id);
+        }
         const ctxPrompt=g.imgRef?buildImgContextPrompt(g.imgRef.basePrompt,g.imgRef.history,lastText):lastText.slice(0,4000);
         let lastImgErr=null;
         let result=null;
@@ -2703,19 +2726,28 @@ async function generate(opts){
               result={images:[{mime:r.mime||'image/png',b64:r.b64}],text:'',provider:r.provider||cand.id,model:r.model||cand.model,fromSystem:false};
               break;
             }else{
+              const isEditReq=!!(g.imgEditMode||g.imgRef||refPayload);
               const reqBody=Object.assign(
-                {prompt:ctxPrompt,turn_id:g.turnId,chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80),slot:g.slot||'image'},
-                g.imgRef?{is_edit:true,edit_prompt:lastText.slice(0,2000)}:{},
+                {prompt:ctxPrompt,turn_id:g.turnId,chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80),slot:isEditReq?'image_edit':'image'},
+                isEditReq?{is_edit:true,edit_prompt:lastText.slice(0,2000)}:{},
                 (cand.provider&&cand.model)?{preferred_provider:cand.provider,preferred_model:cand.model}:{},
                 refPayload?{reference_image:refPayload}:{},
                 g.decisionModel?{decision_model:g.decisionModel}:{},
                 g.decisionEngine?{decision_engine:g.decisionEngine}:{}
               );
-              const j=await cloudJson('POST','/images/generate',reqBody,g.traceId);
+              const j=await cloudJson('POST','/images/generate',reqBody,g.traceId,{timeoutMs:120000,signal:signal});
               if(signal.aborted)return;
-              if(j&&Array.isArray(j.images)&&j.images.some(x=>x&&x.b64)){
-                result={images:j.images,text:j.text||'',provider:j.provider||'managed',model:j.model||cand.model||'',fromSystem:true};
-                break;
+              if(j&&Array.isArray(j.images)&&j.images.some(x=>x&&(x.b64||x.url))){
+                const resolvedImgs=[];
+                for(const im of j.images){
+                  const rr=await resolveClientImageItem(im,signal);
+                  if(rr&&rr.b64)resolvedImgs.push(rr);
+                }
+                if(signal.aborted)return;
+                if(resolvedImgs.length){
+                  result={images:resolvedImgs,text:j.text||'',provider:j.provider||'managed',model:j.model||cand.model||'',fromSystem:true};
+                  break;
+                }
               }
               throw new Error((j&&j.text)||'Модель не вернула изображение');
             }
@@ -2725,7 +2757,7 @@ async function generate(opts){
             if(cand.kind==='byok'){
               trEv('provider_error',{seq:213+ci,source_mode:'byok',operation:'byok_image_generation',provider:cand.id,model:cand.model,status:'error',reason:String((err&&(err.raw||err.message))||'Ошибка генерации').slice(0,180)});
             }
-            if(err&&err.cloud&&(err.code==='no_credits'||err.code==='guardrail_blocked'||err.code==='pro_required'))break;
+            if(err&&err.cloud&&(err.code==='no_credits'||err.code==='guardrail_blocked'||err.code==='pro_required'||err.code==='tier_required'||err.code==='image_edit_limit'))break;
           }
         }
         if(!result){
@@ -3039,7 +3071,7 @@ async function generate(opts){
 
     if(g.synth&&!g.docGenMode&&!g.sysImgGen&&!g.byokImgDirect){
       msg.content=g.synth.payload.summary;
-      if(g.synth.widget)msg.widget=g.synth.widget;
+      if(g.synth.widget){msg.widget=g.synth.widget;_justRevealWidgetMsg=msg}
       if(g.synth.llm&&useProxy){
         msg.model=g.synth.llm;
         const sm=splitM(g.synth.llm);
@@ -3097,7 +3129,7 @@ async function generate(opts){
         }
         /* 4) Режим «Авто»: при любом отказе модели сразу переключаемся на следующую добавленную, затем на системный API Worker (без повторных попыток к упавшей модели) */
         if(g.autoChain&&g.applyAutoCandidate){
-          const blockedCloud=!!(e&&e.cloud&&(e.code==='no_credits'||e.code==='guardrail_blocked'||e.code==='pro_required'));
+          const blockedCloud=!!(e&&e.cloud&&(e.code==='no_credits'||e.code==='guardrail_blocked'||e.code==='pro_required'||e.code==='tier_required'||e.code==='image_edit_limit'));
           if(!blockedCloud){
             if(g.autoIdx+1>=g.autoChain.length&&g.needLazySysFallback){
               g.needLazySysFallback=false;
@@ -3510,6 +3542,7 @@ function openConn(view){
 
 /* ---------- drawer ---------- */
 let dOpen=false;
+let _drawerListKey='',_drawerSelId='',_drawerWalKey='',_drawerResetTm=0;
 function walRingHtml(pct,valTxt,label,cls,compactLbl){
   const p=Math.max(0,Math.min(100,Number(pct)||0));
   const r=9,c=2*Math.PI*r,off=c*(1-p/100);
@@ -3525,39 +3558,57 @@ function walRingHtml(pct,valTxt,label,cls,compactLbl){
     '<span class="dr-ring-info"><b class="dr-ring-txt">'+txtHtml+'</b>'+(label?'<small class="dr-ring-lbl'+(compactLbl?' half':'')+'">'+esc(label)+'</small>':'')+'</span>'+
   '</span>';
 }
-function syncDrawerWal(){
-  if(typeof updateComposer==='function')updateComposer();
+function syncDrawerWal(force,skipComposer){
+  if(!skipComposer&&typeof updateComposer==='function')updateComposer();
   const b=$('#btnDrawerWal');if(!b)return;
   const c=S.providers.managed,cr=(typeof WAL==='object'&&WAL&&WAL.data)||c.credits,show=!isAdmin&&(isAvail('managed')||(cr&&cr.enabled));
-  b.hidden=!show;
-  if(!show)return;
+  const topEl=b.querySelector('.dr-topup');
+  const hasTopIc=!!(topEl&&topEl.firstChild);
+  if(!show){
+    const k='hidden';
+    if(!force&&_drawerWalKey===k)return;
+    _drawerWalKey=k;
+    b.hidden=true;
+    return;
+  }
   const isInf=!!(cr&&cr.unlimited);
   const activeTier=normTier(isInf?'infinity':((cr&&cr.tier)||(typeof getActiveTier==='function'?getActiveTier():'basic')));
   const bal=Math.max(0,Number(cr&&cr.balance)||0);
   const freeActive=!isInf&&(!!(cr&&cr.free_active)||activeTier==='free'||bal<=0);
+  let walKey='';
+  let dPct=0,wPct=0,pct=0;
+  if(isInf){
+    walKey='inf|'+hasTopIc;
+  }else if(freeActive){
+    const dLim=Math.max(1,Number(cr&&cr.free_daily_limit)||FREE_DAILY_LIMIT);
+    const wLim=Math.max(1,Number(cr&&cr.free_weekly_limit)||FREE_WEEKLY_LIMIT);
+    const dRem=cr&&cr.free_daily_remaining!=null?Math.max(0,Number(cr.free_daily_remaining)||0):dLim;
+    const wRem=cr&&cr.free_weekly_remaining!=null?Math.max(0,Number(cr.free_weekly_remaining)||0):wLim;
+    dPct=Math.round(Math.min(100,Math.max(0,dRem/dLim*100)));
+    wPct=Math.round(Math.min(100,Math.max(0,wRem/wLim*100)));
+    walKey='free|'+activeTier+'|'+dPct+'|'+wPct+'|'+hasTopIc;
+  }else{
+    const gr=Math.max(bal,Number(cr&&cr.total_granted)||0);
+    pct=gr>0?Math.round(Math.min(100,Math.max(0,bal/gr*100))):0;
+    walKey='paid|'+activeTier+'|'+pct+'|'+hasTopIc;
+  }
+  if(!force&&walKey===_drawerWalKey)return;
+  _drawerWalKey=walKey;
+  b.hidden=false;
   const balEl=$('#drWalBal');
   if(balEl){
     if(isInf){
       balEl.innerHTML=walRingHtml(100,'∞','tok.','inf');
     }else if(freeActive){
-      const dLim=Math.max(1,Number(cr&&cr.free_daily_limit)||FREE_DAILY_LIMIT);
-      const wLim=Math.max(1,Number(cr&&cr.free_weekly_limit)||FREE_WEEKLY_LIMIT);
-      const dRem=cr&&cr.free_daily_remaining!=null?Math.max(0,Number(cr.free_daily_remaining)||0):dLim;
-      const wRem=cr&&cr.free_weekly_remaining!=null?Math.max(0,Number(cr.free_weekly_remaining)||0):wLim;
-      const dPct=Math.round(Math.min(100,Math.max(0,dRem/dLim*100)));
-      const wPct=Math.round(Math.min(100,Math.max(0,wRem/wLim*100)));
       balEl.innerHTML='<span class="dr-ring-pair">'+
         walRingHtml(dPct,dPct+'%','D','',true)+
         walRingHtml(wPct,wPct+'%','W','',true)+
       '</span>';
     }else{
-      const gr=Math.max(bal,Number(cr&&cr.total_granted)||0);
-      const pct=gr>0?Math.round(Math.min(100,Math.max(0,bal/gr*100))):0;
       balEl.innerHTML=walRingHtml(pct,pct+'%','tok.');
     }
   }
-  const topEl=b.querySelector('.dr-topup');
-  if(topEl)topEl.innerHTML=ic('wallet',16);
+  if(topEl&&!hasTopIc)topEl.innerHTML=ic('wallet',16);
   const tierEl=$('#drWalTier');
   if(tierEl&&typeof tierBadgeHtml==='function'){
     tierEl.innerHTML=isInf?'':tierBadgeHtml(activeTier,'sz-sm');
@@ -3587,14 +3638,58 @@ function syncDrawerWal(){
   }
   b.setAttribute('aria-label',isInf?'Кошелёк · Безлимит':'Кошелёк · Пополнить');
 }
-function openDrawer(){if(dOpen)return;dOpen=true;$('#q').value='';renderDrawer();syncDrawerWal();$('#drawer').classList.add('open');$('#scrim').classList.add('on');pushLayer(closeDrawer);inp.blur();if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{})}
-function closeDrawer(){if(!dOpen)return;dOpen=false;$('#drawer').classList.remove('open');$('#scrim').classList.remove('on');popLayer(closeDrawer)}
+function syncDrawerSel(){
+  const id=cur?String(cur.id):'';
+  if(_drawerSelId===id)return;
+  const listEl=$('#chatList');if(!listEl)return;
+  const prev=listEl.querySelector('.ci.sel');
+  if(prev)prev.classList.remove('sel');
+  if(id){
+    const next=listEl.querySelector('.ci[data-id="'+id.replace(/"/g,'\\"')+'"]');
+    if(next)next.classList.add('sel');
+  }
+  _drawerSelId=id;
+}
+function openDrawer(){
+  if(dOpen)return;
+  dOpen=true;
+  if(_drawerResetTm){clearTimeout(_drawerResetTm);_drawerResetTm=0}
+  const qEl=$('#q');
+  if(qEl&&qEl.value){qEl.value='';renderDrawer()}
+  else renderDrawer();
+  syncDrawerWal(false,true);
+  $('#drawer').classList.add('open');
+  $('#scrim').classList.add('on');
+  pushLayer(closeDrawer);
+  if(document.activeElement===inp)inp.blur();
+  if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{});
+}
+function closeDrawer(){
+  if(!dOpen)return;
+  dOpen=false;
+  $('#drawer').classList.remove('open');
+  $('#scrim').classList.remove('on');
+  popLayer(closeDrawer);
+  const qEl=$('#q');
+  if(qEl&&qEl.value){
+    if(_drawerResetTm)clearTimeout(_drawerResetTm);
+    _drawerResetTm=setTimeout(()=>{
+      _drawerResetTm=0;
+      if(!dOpen){qEl.value='';renderDrawer()}
+    },300);
+  }
+}
 $('#btnMenu').addEventListener('click',openDrawer);
 $('#scrim').addEventListener('click',closeDrawer);
 const grp=t=>{const d=new Date();d.setHours(0,0,0,0);const day=864e5;
   if(t>=d.getTime())return 'Сегодня';if(t>=d.getTime()-day)return 'Вчера';if(t>=d.getTime()-7*day)return 'Последние 7 дней';return 'Ранее'};
-function renderDrawer(){
+function renderDrawer(force){
   const q=$('#q').value.trim().toLowerCase();
+  const dayKey=new Date().toDateString();
+  const listKey=dayKey+'\n'+q+'\n'+S.chats.map(c=>c.id+'\t'+c.updated+'\t'+c.title+(q?'\t'+c.messages.length:'')).join('\n');
+  if(!force&&listKey===_drawerListKey){syncDrawerSel();return}
+  _drawerListKey=listKey;
+  _drawerSelId=cur?String(cur.id):'';
   const list=S.chats.filter(c=>!q||c.title.toLowerCase().indexOf(q)>=0||c.messages.some(m=>m.content.toLowerCase().indexOf(q)>=0)).sort((a,b)=>b.updated-a.updated);
   if(!list.length){$('#chatList').innerHTML='<div class="noc">'+(q?'Ничего не найдено':'Пока нет чатов')+'</div>';return}
   let h='',g='';
@@ -3604,7 +3699,7 @@ function renderDrawer(){
   });
   $('#chatList').innerHTML=h;
 }
-$('#q').addEventListener('input',renderDrawer);
+$('#q').addEventListener('input',()=>renderDrawer());
 function startNew(){stopGen();closeDrawer();newChat();hap()}
 $('#btnNew2').addEventListener('click',startNew);
 $('#chatList').addEventListener('click',async e=>{
@@ -3618,7 +3713,7 @@ $('#chatList').addEventListener('click',async e=>{
     return;
   }
   stopGen();
-  keepSpaceChat=null;cur=chat;errMsg='';closeDrawer();renderAll();stick=true;
+  keepSpaceChat=null;cur=chat;errMsg='';syncDrawerSel();closeDrawer();renderAll();stick=true;
 });
 function menuSheet(chat,anchor){
   return new Promise(res=>{
@@ -3693,6 +3788,56 @@ async function prepareRefImage(attId){
     }finally{URL.revokeObjectURL(u)}
   }catch(e){return null}
 }
+function isOpenRouterChatOnlyImgClient(mid){
+  return /^openai\/gpt-5(?:\.\d+)?-image/i.test(String(mid||'').trim());
+}
+function isOpenRouterImagesOnlyClient(mid){
+  const s=String(mid||'').trim();
+  if(!s||isOpenRouterChatOnlyImgClient(s))return false;
+  return /(?:^|\/)(?:muse-image|flux(?:\.|[-_ ]|\d|$)|seedream|riverflow|gpt-image-|imagen|qwen-image|hy-image|grok-imagine|minimax-[a-z0-9-]*image|mai-image|recraft|krea|ideogram|stable-diffusion|sdxl|dall-e)/i.test(s);
+}
+function resolveOpenRouterImgEndpointClient(mid){
+  const s=String(mid||'').trim();
+  if(isOpenRouterChatOnlyImgClient(s))return 'chat';
+  if(isOpenRouterImagesOnlyClient(s)||/gemini-[\w.-]*image/i.test(s))return 'images';
+  return 'chat';
+}
+async function resolveClientImageItem(item,signal){
+  if(!item)return null;
+  if(typeof item==='string'){
+    const mm=/^data:([^;,]+);base64,(.+)$/i.exec(item.trim());
+    if(mm)return {mime:mm[1].toLowerCase().trim()||'image/png',b64:mm[2].replace(/\s+/g,'')};
+    if(/^https:\/\//i.test(item.trim()))item={url:item.trim()};
+    else return null;
+  }
+  const rawMime=String(item.mime||item.media_type||item.mime_type||'').toLowerCase().split(';')[0].trim();
+  const rawB64=typeof item.b64==='string'?item.b64:(typeof item.b64_json==='string'?item.b64_json:'');
+  if(rawB64){
+    return {mime:rawMime||'image/png',b64:rawB64.replace(/\s+/g,'')};
+  }
+  const u=String((item.image_url&&item.image_url.url)||item.url||'').trim();
+  if(!u)return null;
+  const dm=/^data:([^;,]+);base64,(.+)$/i.exec(u);
+  if(dm)return {mime:dm[1].toLowerCase().trim()||rawMime||'image/png',b64:dm[2].replace(/\s+/g,'')};
+  if(/^https:\/\//i.test(u)){
+    const res=await fetch(u,{signal:signal});
+    if(!res.ok)return null;
+    const blob=await res.blob();
+    const b64Str=await b64(blob);
+    if(!b64Str)return null;
+    const hdrMime=String(rawMime||blob.type||res.headers.get('content-type')||'image/png').toLowerCase().split(';')[0].trim();
+    return {mime:hdrMime.startsWith('image/')?hdrMime:'image/png',b64:b64Str};
+  }
+  return null;
+}
+function isOrNeedsImagesApiErr(err){
+  const t=String((err&&(err.raw||err.message))||'');
+  return /(?:use|via)\s+(?:the\s+)?\/?api\/v1\/images|cannot be used with(?: the)?\s+chat\/completions|image generation model.*chat\/completions/i.test(t);
+}
+function isOrNeedsChatApiErr(err){
+  const t=String((err&&(err.raw||err.message))||'');
+  return /(?:use|via)\s+(?:the\s+)?\/?api\/v1\/chat\/completions|not supported on(?: the)?\s+\/?api\/v1\/images|does not support(?: the)?\s+images?\s+(?:api|endpoint)/i.test(t);
+}
 async function editImageViaByok(chosen,ctxPrompt,editText,refPayload,signal){
   const multimodalPrompt=refPayload
     ?('Отредактируй приложенное изображение строго по указанию пользователя, сохранив общую композицию и стиль.\nПравка: '+editText+'\nПолный контекст: '+ctxPrompt).slice(0,3900)
@@ -3729,25 +3874,73 @@ async function editImageViaByok(chosen,ctxPrompt,editText,refPayload,signal){
     }
     throw new Error('Модель Gemini не вернула изображение');
   }
-  // OpenRouter multimodal chat/completions
-  const content=refPayload
-    ?[{type:'image_url',image_url:{url:'data:'+refPayload.mime+';base64,'+refPayload.data}},{type:'text',text:multimodalPrompt}]
-    :ctxPrompt;
-  const res=await fetch(chosen.base+'/chat/completions',{
-    method:'POST',signal:signal,
-    headers:{'Content-Type':'application/json',Authorization:'Bearer '+chosen.key},
-    body:JSON.stringify({model:chosen.model,modalities:['image','text'],messages:[{role:'user',content:content}]})
-  });
-  if(!res.ok)throw await apiErr(res);
-  const j=await res.json();
-  const msg=j&&j.choices&&j.choices[0]&&j.choices[0].message;
-  const imgs=(msg&&Array.isArray(msg.images))?msg.images:[];
-  for(let i=0;i<imgs.length;i++){
-    const u=imgs[i]&&((imgs[i].image_url&&imgs[i].image_url.url)||imgs[i].url);
-    const mm=/^data:([^;,]+);base64,(.+)$/.exec(u||'');
-    if(mm)return {mime:mm[1],b64:mm[2],provider:'openrouter',model:chosen.model};
+  // OpenRouter: /images для image-generation моделей, /chat/completions для мультимодальных chat-only моделей
+  const orBase=String(chosen.base||'').replace(/\/+$/,'');
+  const orHeaders={'Content-Type':'application/json',Authorization:'Bearer '+chosen.key};
+  const callOr=async targetEp=>{
+    if(targetEp==='images'){
+      const orBody={model:chosen.model,prompt:refPayload?multimodalPrompt:ctxPrompt};
+      if(refPayload){
+        orBody.input_references=[{type:'image_url',image_url:{url:'data:'+refPayload.mime+';base64,'+refPayload.data}}];
+      }
+      const res=await fetch(orBase+'/images',{
+        method:'POST',signal:signal,headers:orHeaders,body:JSON.stringify(orBody)
+      });
+      if(!res.ok)throw await apiErr(res);
+      const j=await res.json();
+      const arr=(j&&Array.isArray(j.data))?j.data:[];
+      for(let i=0;i<arr.length;i++){
+        const resolved=await resolveClientImageItem(arr[i],signal);
+        if(resolved&&resolved.b64)return {mime:resolved.mime||'image/png',b64:resolved.b64,provider:'openrouter',model:chosen.model};
+      }
+      throw new Error('Модель не вернула изображение');
+    }
+    const content=refPayload
+      ?[{type:'image_url',image_url:{url:'data:'+refPayload.mime+';base64,'+refPayload.data}},{type:'text',text:multimodalPrompt}]
+      :ctxPrompt;
+    const res=await fetch(orBase+'/chat/completions',{
+      method:'POST',signal:signal,headers:orHeaders,
+      body:JSON.stringify({model:chosen.model,modalities:['image','text'],messages:[{role:'user',content:content}]})
+    });
+    if(!res.ok)throw await apiErr(res);
+    const j=await res.json();
+    const msg=j&&j.choices&&j.choices[0]&&j.choices[0].message;
+    const imgs=(msg&&Array.isArray(msg.images))?msg.images:[];
+    for(let i=0;i<imgs.length;i++){
+      const resolved=await resolveClientImageItem(imgs[i],signal);
+      if(resolved&&resolved.b64)return {mime:resolved.mime||'image/png',b64:resolved.b64,provider:'openrouter',model:chosen.model};
+    }
+    const mc=msg&&msg.content;
+    if(Array.isArray(mc)){
+      for(let i=0;i<mc.length;i++){
+        const part=mc[i];
+        if(part&&(part.type==='image_url'||part.type==='image'||part.image_url||part.url)){
+          const resolved=await resolveClientImageItem(part,signal);
+          if(resolved&&resolved.b64)return {mime:resolved.mime||'image/png',b64:resolved.b64,provider:'openrouter',model:chosen.model};
+        }
+      }
+    }else if(typeof mc==='string'){
+      const dm=/(data:image\/[^;\s)]+;base64,[A-Za-z0-9+/=]+)/i.exec(mc);
+      if(dm){
+        const resolved=await resolveClientImageItem(dm[1],signal);
+        if(resolved&&resolved.b64)return {mime:resolved.mime||'image/png',b64:resolved.b64,provider:'openrouter',model:chosen.model};
+      }
+    }
+    throw new Error('Модель не вернула изображение');
+  };
+  const primaryEp=resolveOpenRouterImgEndpointClient(chosen.model);
+  try{
+    return await callOr(primaryEp);
+  }catch(err){
+    if(signal&&signal.aborted)throw err;
+    if(primaryEp==='chat'&&isOrNeedsImagesApiErr(err)){
+      return await callOr('images');
+    }
+    if(primaryEp==='images'&&!isOpenRouterImagesOnlyClient(chosen.model)&&isOrNeedsChatApiErr(err)){
+      return await callOr('chat');
+    }
+    throw err;
   }
-  throw new Error('Модель не вернула изображение');
 }
 
 const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,abort:null,changed:false,editCount:0};
@@ -3808,7 +4001,16 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
   }
   if(sendBtn)sendBtn.addEventListener('click',()=>submitImgEdit());
   if(closeBtn)closeBtn.addEventListener('click',()=>closeImgEditor());
-  if(bg)bg.addEventListener('click',()=>{if(!IMG_ED.busy)closeImgEditor()});
+  const isImgEdInteractive=t=>!!(t&&t.closest&&t.closest('#imgEdFrame,#imgEdCap,#imgEdClose,#imgEdBadge'));
+  let imgEdDownEmpty=false;
+  ov.addEventListener('pointerdown',e=>{
+    imgEdDownEmpty=IMG_ED.open&&!IMG_ED.busy&&!isImgEdInteractive(e.target);
+  });
+  ov.addEventListener('click',e=>{
+    if(!IMG_ED.open||IMG_ED.busy)return;
+    if(isImgEdInteractive(e.target)){imgEdDownEmpty=false;return}
+    if(imgEdDownEmpty||e.detail===0){imgEdDownEmpty=false;closeImgEditor()}
+  });
 
   window.closeImgEditor=function closeImgEditor(){
     if(!IMG_ED.open)return;
@@ -3945,22 +4147,24 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
                 turn_id:'ie_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),
                 chat_id:String(chat.id||''),
                 chat_title:String(chat.title||'').slice(0,80),
-                slot:'image'
+                slot:'image_edit'
               },
               (cand.provider&&cand.model)?{preferred_provider:cand.provider,preferred_model:cand.model}:{},
               refPayload?{reference_image:refPayload}:{}
             );
-            const j=await cloudJson('POST','/images/generate',reqBody,traceId);
+            const j=await cloudJson('POST','/images/generate',reqBody,traceId,{timeoutMs:120000,signal:ac.signal});
             if(ac.signal.aborted)return;
-            const first=j&&Array.isArray(j.images)&&j.images.find(x=>x&&x.b64);
-            if(!first)throw new Error((j&&j.text)||'Модель не вернула отредактированное изображение');
+            const firstRaw=j&&Array.isArray(j.images)&&j.images.find(x=>x&&(x.b64||x.url));
+            const first=firstRaw?await resolveClientImageItem(firstRaw,ac.signal):null;
+            if(ac.signal.aborted)return;
+            if(!first||!first.b64)throw new Error((j&&j.text)||'Модель не вернула отредактированное изображение');
             outImg={mime:first.mime||'image/png',b64:first.b64,provider:j.provider||'managed',model:j.model||cand.model||'',fromSystem:true};
             break;
           }
         }catch(err){
           if(ac.signal.aborted)return;
           lastEditErr=err;
-          if(err&&err.cloud&&(err.code==='no_credits'||err.code==='guardrail_blocked'||err.code==='pro_required'))break;
+          if(err&&err.cloud&&(err.code==='no_credits'||err.code==='guardrail_blocked'||err.code==='pro_required'||err.code==='tier_required'||err.code==='image_edit_limit'))break;
         }
       }
       if(!outImg)throw lastEditErr||new Error('Не удалось перерисовать изображение');
@@ -4037,8 +4241,23 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
       if(!ac.signal.aborted){
         if(paintEl)paintEl.hidden=true;
         if(frame)frame.classList.remove('painting');
-        const msgTxt=(err&&(err.raw||err.message))||'Не удалось перерисовать изображение';
-        toast(msgTxt);
+        if(err&&err.cloud&&err.code==='image_edit_limit'){
+          const canUltra=!Array.isArray(err.requiredTiers)||err.requiredTiers.indexOf('ultra')>=0;
+          const act=await notice({
+            icon:'lock',
+            title:'Лимит редактирования на сегодня исчерпан',
+            text:(err.raw||err.message||'Достигнут дневной лимит редактирования изображений.'),
+            actions:canUltra
+              ?[{id:'ultra',label:'Перейти на Ultra',kind:'pri'},{id:'wait',label:'Подождать сброса',kind:'ghost'}]
+              :[{id:'wait',label:'Подождать сброса',kind:'pri'}],
+            dismiss:'wait',
+            keepActions:true
+          });
+          if(act==='ultra'){close();setTimeout(openWallet,60)}
+        }else{
+          const msgTxt=(err&&(err.raw||err.message))||'Не удалось перерисовать изображение';
+          toast(msgTxt);
+        }
       }
     }finally{
       if(IMG_ED.abort===ac)IMG_ED.abort=null;

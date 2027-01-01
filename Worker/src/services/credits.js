@@ -57,6 +57,73 @@ export function computeFreeQuota(row, now = Date.now(), limits = null) {
   };
 }
 
+function formatResetInRu(now = Date.now()) {
+  const d = new Date(now);
+  const resetAt = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0);
+  const diffMin = Math.max(1, Math.ceil((resetAt - now) / 60000));
+  const h = Math.floor(diffMin / 60);
+  const m = diffMin % 60;
+  const resetIn = h > 0 ? (m > 0 ? `через ${h} ч ${m} мин` : `через ${h} ч`) : `через ${m} мин`;
+  return { resetAt, resetIn };
+}
+
+export async function checkImageEditDailyLimit(env, userId, tier, editBillingCfg = null, isAdmin = false) {
+  if (isAdmin) return { allowed: true, unlimited: true, limit: 0, used: 0, remaining: Infinity };
+  const t = normTierId(tier, "basic");
+  let limit = 4;
+  if (t === "ultra") {
+    limit = editBillingCfg && editBillingCfg.ultra_daily_limit != null
+      ? Math.max(0, Math.round(Number(editBillingCfg.ultra_daily_limit)))
+      : 20;
+  } else {
+    limit = editBillingCfg && editBillingCfg.pro_daily_limit != null
+      ? Math.max(0, Math.round(Number(editBillingCfg.pro_daily_limit)))
+      : 4;
+  }
+  if (limit === 0) return { allowed: true, unlimited: true, limit: 0, used: 0, remaining: Infinity };
+  const now = Date.now();
+  const dayKey = getUtcDayKey(now);
+  let used = 0;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT COALESCE(img_edit_day_key, '') AS img_edit_day_key, COALESCE(img_edit_day_count, 0) AS img_edit_day_count FROM user_balances WHERE telegram_user_id = ?"
+    ).bind(userId).first();
+    if (row && String(row.img_edit_day_key || "") === dayKey) {
+      used = Math.max(0, Number(row.img_edit_day_count) || 0);
+    }
+  } catch (e) {
+    logErr("img_edit_quota_read", e);
+  }
+  const remaining = Math.max(0, limit - used);
+  const { resetAt, resetIn } = formatResetInRu(now);
+  return {
+    allowed: used < limit,
+    unlimited: false,
+    limit,
+    used,
+    remaining,
+    dayKey,
+    resetAt,
+    resetIn
+  };
+}
+
+export async function incrementImageEditDailyUsage(env, userId, now = Date.now()) {
+  const dayKey = getUtcDayKey(now);
+  try {
+    await env.DB.prepare(`
+      INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, img_edit_day_key, img_edit_day_count, updated_at)
+      VALUES (?, 0, 0, 0, 0, 0, 'basic', ?, 1, ?)
+      ON CONFLICT(telegram_user_id) DO UPDATE SET
+        img_edit_day_count = CASE WHEN user_balances.img_edit_day_key = excluded.img_edit_day_key THEN user_balances.img_edit_day_count + 1 ELSE 1 END,
+        img_edit_day_key = excluded.img_edit_day_key,
+        updated_at = excluded.updated_at
+    `).bind(userId, dayKey, now).run();
+  } catch (e) {
+    logErr("img_edit_quota_inc", e);
+  }
+}
+
 export async function getUserCredits(env, userId, managedData, isAdmin = false) {
   const now = Date.now();
   const [row, limits] = await Promise.all([

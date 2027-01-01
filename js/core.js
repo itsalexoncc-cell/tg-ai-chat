@@ -487,22 +487,39 @@ async function fetchRetry(url,init,opts){
   const canRetry=opts.retry!=null?!!opts.retry:RETRY_METHODS.has(method);
   const maxTries=canRetry?(opts.tries||3):1;
   const timeoutMs=opts.timeoutMs||18000;
+  const extSig=opts.signal||init.signal||null;
+  if(extSig&&extSig.aborted){
+    throw Object.assign(new Error('Aborted'),{name:'AbortError'});
+  }
   let lastErr=null;
   for(let attempt=0;attempt<maxTries;attempt++){
     if(attempt>0)await new Promise(r=>setTimeout(r,attempt===1?600:1400));
+    if(extSig&&extSig.aborted){
+      throw Object.assign(new Error('Aborted'),{name:'AbortError'});
+    }
     const ctrl=typeof AbortController!=='undefined'?new AbortController():null;
-    const t=ctrl?setTimeout(()=>{try{ctrl.abort()}catch(e){}},timeoutMs):0;
+    let timedOut=false;
+    const onExtAbort=extSig&&ctrl?()=>{try{ctrl.abort()}catch(e){}}:null;
+    if(extSig&&onExtAbort){
+      try{extSig.addEventListener('abort',onExtAbort,{once:true})}catch(e){}
+    }
+    const t=ctrl?setTimeout(()=>{timedOut=true;try{ctrl.abort()}catch(e){}},timeoutMs):0;
+    const cleanup=()=>{
+      if(t)clearTimeout(t);
+      if(extSig&&onExtAbort){try{extSig.removeEventListener('abort',onExtAbort)}catch(e){}}
+    };
     try{
       const res=await fetch(url,ctrl?Object.assign({},init,{signal:ctrl.signal}):init);
-      if(t)clearTimeout(t);
+      cleanup();
       if(canRetry&&RETRY_STATUSES.has(res.status)&&attempt+1<maxTries){
         try{res.body&&res.body.cancel&&res.body.cancel()}catch(e){}
         continue;
       }
       return res;
     }catch(e){
-      if(t)clearTimeout(t);
-      const isTimeout=ctrl&&ctrl.signal.aborted;
+      cleanup();
+      if(extSig&&extSig.aborted)throw e;
+      const isTimeout=timedOut;
       const err=isTimeout?Object.assign(new Error('timeout'),{status:504,raw:'Превышено время ожидания сервера'}):e;
       lastErr=err;
       if(!canRetry||attempt+1>=maxTries)throw err;
@@ -968,7 +985,7 @@ async function pullCloudSync(isBoot){
         if(curDeleted&&!busy&&typeof newChat==='function')newChat();
         else if(curUpdated&&!busy&&typeof renderMsgs==='function')renderMsgs();
         if(uiChanged&&typeof renderTop==='function')renderTop();
-        if((chatsChanged||uiChanged)&&typeof dOpen!=='undefined'&&dOpen&&typeof renderDrawer==='function')renderDrawer();
+        if((chatsChanged||uiChanged)&&typeof renderDrawer==='function')renderDrawer();
         if(uiChanged&&typeof popOpen!=='undefined'&&popOpen&&typeof closePicker==='function'&&typeof openPicker==='function'){closePicker();openPicker()}
         if(uiChanged&&$('#settings')&&$('#settings').classList.contains('open')&&typeof renderSettings==='function')renderSettings();
         if(uiChanged&&$('#manual')&&$('#manual').classList.contains('open')&&typeof renderProvs==='function')renderProvs();
@@ -1054,12 +1071,17 @@ function sendAdminTraceEvents(traceId,summary,events){
     body:JSON.stringify({trace_id:traceId,summary:summary||{},events:Array.isArray(events)?events:[]})
   }).catch(()=>{});
 }
-async function cloudJson(method,path,body,traceId){
+async function cloudJson(method,path,body,traceId,opts){
   if(!tg||!tg.initData)throw needTg();
   const h={'X-Telegram-Init-Data':tg.initData};
   if(body!==undefined)h['Content-Type']='application/json';
   if(isAdmin&&traceId)h['X-Trace-Id']=String(traceId);
-  const res=await fetchRetry(CLOUD_API+path,{method:method,headers:h,body:body!==undefined?JSON.stringify(body):undefined});
+  const reqOpts=Object.assign({},opts||{});
+  if(!reqOpts.timeoutMs){
+    if(path==='/images/generate')reqOpts.timeoutMs=120000;
+    else if(path==='/search/web'||path==='/byok/search')reqOpts.timeoutMs=45000;
+  }
+  const res=await fetchRetry(CLOUD_API+path,{method:method,headers:h,body:body!==undefined?JSON.stringify(body):undefined},reqOpts);
   let j={};try{j=await res.json()}catch(e){}
   if(!res.ok)throw cloudErr(res,j);
   return j;
@@ -1206,6 +1228,7 @@ function newChat(){
   const a=avail();
   cur={id:uid(),title:'Новый чат',model:a.includes(S.lastModel)?S.lastModel:(a[0]||''),messages:[],updated:Date.now()};
   errMsg='';renderAll();
+  if(typeof syncDrawerSel==='function')syncDrawerSel();
 }
 
 /* ---------- helpers ---------- */
@@ -1400,12 +1423,16 @@ async function apiErr(res){
   if(body&&typeof body.code==='string'&&APP_CODES.indexOf(body.code)>=0){er.cloud=true;er.code=body.code}   // ответил наш сервер, а не провайдер ИИ
   return er;
 }
-const APP_CODES=['need_telegram','session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server','rate','guardrail_blocked','tier_required','byok_key_required','byok_no_system_decision','voice_overloaded','no_model_within_price_limit','search_not_configured'];
+const APP_CODES=['need_telegram','session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server','rate','guardrail_blocked','tier_required','byok_key_required','byok_no_system_decision','voice_overloaded','no_model_within_price_limit','search_not_configured','image_edit_limit'];
 const needTg=()=>{const er=new Error('need telegram');er.cloud=true;er.code='need_telegram';return er};
 /* Ошибка собственного сервера (Worker) */
 function cloudErr(res,j){
   const er=new Error((j&&j.error)||('Ошибка '+res.status));
   er.status=res.status;er.code=j&&j.code;er.cloud=true;er.raw=(j&&j.error)||'';
+  if(j&&j.edit_limit!=null)er.editLimit=j.edit_limit;
+  if(j&&j.edit_used!=null)er.editUsed=j.edit_used;
+  if(j&&j.reset_in)er.resetIn=j.reset_in;
+  if(j&&Array.isArray(j.required_tiers))er.requiredTiers=j.required_tiers;
   return er;
 }
 
@@ -1423,6 +1450,7 @@ function classify(e,ctx){
     if(e.code==='no_credits')return 'nocredits';
     if(e.code==='guardrail_blocked')return 'guardrail';
     if(e.code==='tier_required')return 'tier_req';
+    if(e.code==='image_edit_limit')return 'img_edit_limit';
     if(e.code==='byok_key_required')return 'byok_key';
     if(e.code==='upstream')return 'server';
     if(e.code==='rate'||st===429)return 'rate';
@@ -1455,6 +1483,7 @@ const ACT={
   retry:{id:'retry',label:'Повторить',kind:'pri'},
   model:{id:'model',label:'Выбрать другую модель',kind:'pri'},
   topup:{id:'topup',label:'Пополнить баланс',kind:'pri'},
+  ultra:{id:'ultra',label:'Перейти на Ultra',kind:'pri'},
   switch_sub:{id:'switch_sub',label:'Перейти на подписку',kind:'pri'},
   settings:{id:'settings',label:'Открыть настройки',kind:'pri'},
   text:{id:'text',label:'Отправить без файлов',kind:''},
@@ -1540,6 +1569,16 @@ function copyFor(kind,ctx,e){
         text:/[А-Яа-яЁё]/.test(tt)?tt:'Генерация изображений, документов и системный веб-поиск на системных ключах доступны на тарифах Pro и Ultra.',
         tips:['Перейдите на тариф Pro или Ultra в кошельке.','Либо подключите свой API-ключ (OpenRouter, Google Gemini или OpenAI) в настройках.'],
         acts:['topup','settings','close'],keepActions:true,notError:true};
+    }
+    case 'img_edit_limit': {
+      const lt=String((e&&(e.raw||e.message))||'');
+      const canUltra=!e||!Array.isArray(e.requiredTiers)||e.requiredTiers.indexOf('ultra')>=0;
+      return {icon:'lock',title:'Лимит редактирования на сегодня исчерпан',
+        text:/[А-Яа-яЁё]/.test(lt)?lt:(canUltra?'Дневной лимит редактирования изображений исчерпан. Подождите сброса лимита или перейдите на тариф Ultra.':'Дневной лимит редактирования изображений исчерпан. Подождите сброса лимита.'),
+        tips:canUltra
+          ?['Вы можете продолжать генерировать новые изображения по текстовому описанию.','На тарифе Ultra доступен повышенный дневной лимит редактирования изображений.']
+          :['Вы можете продолжать генерировать новые изображения по текстовому описанию.'],
+        acts:canUltra?['ultra','close']:['close'],keepActions:true,notError:true};
     }
     case 'byok_key': {
       const bt=String((e&&(e.raw||e.message))||'');
@@ -1668,7 +1707,7 @@ async function showError(e,ctx){
   if(e&&e.name==='AbortError')return null;
   const info=errInfo(e,ctx);
   const act=await notice(info.dialog);
-  if(act==='topup')openWallet();
+  if(act==='topup'||act==='ultra')openWallet();
   else if(act==='switch_sub')switchToSubscription();
   else if(act==='model')openPicker();
   else if(act==='settings')openSettings();
@@ -1694,7 +1733,7 @@ function stopSeasonFx(){
   }
 }
 function isAdminViewOpen(){
-  return ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#catalogPage','#tracePage','#userAdminPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
+  return ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#imageCfgPage','#catalogPage','#tracePage','#userAdminPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
 }
 function syncAdminThemeScope(){
   const open=isAdminViewOpen();
@@ -1712,7 +1751,7 @@ function syncAdminThemeScope(){
 }
 if(window.MutationObserver){
   const adminThemeObs=new MutationObserver(syncAdminThemeScope);
-  ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#catalogPage','#tracePage','#userAdminPage'].forEach(sel=>{
+  ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#imageCfgPage','#catalogPage','#tracePage','#userAdminPage'].forEach(sel=>{
     const el=$(sel);
     if(el)adminThemeObs.observe(el,{attributes:true,attributeFilter:['class']});
   });
