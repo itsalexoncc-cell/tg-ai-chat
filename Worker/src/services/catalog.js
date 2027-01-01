@@ -127,13 +127,14 @@ export const SEED_MODELS = [
   { id: "gemini-2.5-flash-preview-tts", provider: "gemini", type: "tts", name: "Gemini 2.5 Flash TTS", price_input: 0.5, price_output: 10.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
 
   // ---- Image (генерация изображений) ----
-  { id: "google/gemini-2.5-flash-image", provider: "openrouter", type: "image", name: "Gemini 2.5 Flash Image (Nano Banana)", price_input: 0.039, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
-  { id: "google/gemini-3.1-flash-image", provider: "openrouter", type: "image", name: "Gemini 3.1 Flash Image (Nano Banana 2)", price_input: 0.067, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
-  { id: "google/gemini-3-pro-image", provider: "openrouter", type: "image", name: "Gemini 3 Pro Image", price_input: 0.139, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
-  { id: "black-forest-labs/flux.2-flex", provider: "openrouter", type: "image", name: "FLUX.2 Flex", price_input: 0.06, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["image"] } },
-  { id: "black-forest-labs/flux.2-max", provider: "openrouter", type: "image", name: "FLUX.2 Max", price_input: 0.07, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["image"] } },
-  { id: "openai/gpt-image-1", provider: "openrouter", type: "image", name: "GPT Image 1 (OpenRouter)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
-  { id: "openai/gpt-5-image", provider: "openrouter", type: "image", name: "GPT-5 Image", price_input: 0.2, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
+  { id: "meta/muse-image-2", provider: "openrouter", type: "image", name: "Meta: Muse Image 2", price_input: 0.01, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image"], image_endpoint: "images", supports_input_references: true } },
+  { id: "google/gemini-2.5-flash-image", provider: "openrouter", type: "image", name: "Gemini 2.5 Flash Image (Nano Banana)", price_input: 0.039, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"], image_endpoint: "images", supports_input_references: true } },
+  { id: "google/gemini-3.1-flash-image", provider: "openrouter", type: "image", name: "Gemini 3.1 Flash Image (Nano Banana 2)", price_input: 0.067, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"], image_endpoint: "images", supports_input_references: true } },
+  { id: "google/gemini-3-pro-image", provider: "openrouter", type: "image", name: "Gemini 3 Pro Image", price_input: 0.139, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"], image_endpoint: "images", supports_input_references: true } },
+  { id: "black-forest-labs/flux.2-flex", provider: "openrouter", type: "image", name: "FLUX.2 Flex", price_input: 0.06, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["image"], image_endpoint: "images", supports_input_references: false } },
+  { id: "black-forest-labs/flux.2-max", provider: "openrouter", type: "image", name: "FLUX.2 Max", price_input: 0.07, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["image"], image_endpoint: "images", supports_input_references: false } },
+  { id: "openai/gpt-image-1", provider: "openrouter", type: "image", name: "GPT Image 1 (OpenRouter)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"], image_endpoint: "images", supports_input_references: true } },
+  { id: "openai/gpt-5-image", provider: "openrouter", type: "image", name: "GPT-5 Image", price_input: 0.2, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"], image_endpoint: "chat" } },
   { id: "gemini-2.5-flash-image", provider: "gemini", type: "image", name: "Gemini 2.5 Flash Image (Direct)", price_input: 0.039, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
   { id: "gpt-image-1-mini", provider: "openai", type: "image", name: "GPT Image 1 Mini (Direct)", price_input: 0.015, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
   { id: "gpt-image-1", provider: "openai", type: "image", name: "GPT Image 1 (Direct)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
@@ -600,6 +601,38 @@ export function knownImagePriceFloor(modelId) {
   return 0;
 }
 
+export function isOpenRouterChatOnlyImageModel(modelId) {
+  return /^openai\/gpt-5(?:\.\d+)?-image/i.test(String(modelId || "").trim());
+}
+
+export function isOpenRouterImagesOnlyModel(modelId, meta) {
+  const id = String(modelId || "").trim();
+  if (isOpenRouterChatOnlyImageModel(id)) return false;
+  const outMod = Array.isArray(meta)
+    ? meta
+    : (meta && Array.isArray(meta.output_modalities) ? meta.output_modalities : []);
+  if (outMod.includes("image") && !outMod.includes("text")) return true;
+  return /(?:^|\/)(?:muse-image|flux(?:\.|[-_ ]|\d|$)|seedream|riverflow|gpt-image-|imagen|qwen-image|hy-image|grok-imagine|minimax-[a-z0-9-]*image|mai-image|recraft|krea|ideogram|stable-diffusion|sdxl|dall-e)/i.test(id);
+}
+
+export function resolveOpenRouterImageEndpoint(modelId, meta) {
+  if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+    if (meta.image_endpoint === "images") return "images";
+    if (meta.image_endpoint === "chat") return "chat";
+  }
+  if (isOpenRouterChatOnlyImageModel(modelId)) return "chat";
+  if (isOpenRouterImagesOnlyModel(modelId, meta)) return "images";
+  return "chat";
+}
+
+function extractModalityList(arr) {
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .map(x => (typeof x === "string" ? x : (x && typeof x.type === "string" ? x.type : "")))
+    .map(x => x.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 function roundPrice(v) {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) return 0;
@@ -617,17 +650,15 @@ function parseOpenRouterEntry(m, forcedType) {
     const raw = side === "in" ? parts[0] : (parts[1] || "");
     return raw.split(/[+,/\s]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
   };
+  const archIn = extractModalityList(arch.input_modalities);
+  const topIn = extractModalityList(m && m.input_modalities);
   const inMod = Array.from(new Set(
-    (Array.isArray(arch.input_modalities) && arch.input_modalities.length
-      ? arch.input_modalities.map(x => String(x).trim().toLowerCase())
-      : parseModStr(arch.modality, "in")
-    ).filter(Boolean)
+    (archIn.length ? archIn : (topIn.length ? topIn : parseModStr(arch.modality, "in"))).filter(Boolean)
   ));
+  const archOut = extractModalityList(arch.output_modalities);
+  const topOut = extractModalityList(m && m.output_modalities);
   const outMod = Array.from(new Set(
-    (Array.isArray(arch.output_modalities) && arch.output_modalities.length
-      ? arch.output_modalities.map(x => String(x).trim().toLowerCase())
-      : parseModStr(arch.modality, "out")
-    ).filter(Boolean)
+    (archOut.length ? archOut : (topOut.length ? topOut : parseModStr(arch.modality, "out"))).filter(Boolean)
   ));
   let type = forcedType || "text";
   if (!forcedType) {
@@ -776,6 +807,7 @@ function parseOpenRouterEntry(m, forcedType) {
   if (inMod.length) meta.input_modalities = inMod;
   if (outMod.length) meta.output_modalities = outMod;
   if (typeof arch.modality === "string" && arch.modality.trim()) meta.modality = arch.modality.trim();
+  if (type === "image" && !meta.image_endpoint) meta.image_endpoint = resolveOpenRouterImageEndpoint(id, meta);
 
   return { id, provider: "openrouter", type, name, price_input, price_output, price_unit, price_sort, is_free, meta };
 }
@@ -857,9 +889,10 @@ export async function syncModelCatalog(env) {
       headers["HTTP-Referer"] = env.APP_URL;
       headers["X-Title"] = "AI Chat";
     }
-    const [rText, rImg, rTts, rStt, rDec] = await Promise.all([
+    const [rText, rImg, rImgApi, rTts, rStt, rDec] = await Promise.all([
       fetchJsonSafe("https://openrouter.ai/api/v1/models", headers),
       fetchJsonSafe("https://openrouter.ai/api/v1/models?output_modalities=image", headers),
+      fetchJsonSafe("https://openrouter.ai/api/v1/images/models", headers),
       fetchJsonSafe("https://openrouter.ai/api/v1/models?output_modalities=speech", headers),
       fetchJsonSafe("https://openrouter.ai/api/v1/models?output_modalities=transcription", headers),
       fetchJsonSafe("https://openrouter.ai/api/v1/models?output_modalities=decisions", headers)
@@ -888,6 +921,53 @@ export async function syncModelCatalog(env) {
     const nStt = ingest(rStt, "stt");
     const nDec = ingest(rDec, "decision");
 
+    const imagesApiIds = new Set();
+    if (rImgApi && rImgApi.ok && rImgApi.data && Array.isArray(rImgApi.data.data)) {
+      for (const raw of rImgApi.data.data) {
+        const id = cleanModelId(raw && raw.id, 140);
+        if (!id) continue;
+        imagesApiIds.add(id);
+        const supportsParamRef = Boolean(raw.supported_parameters && raw.supported_parameters.input_references != null);
+        const arch = (raw && raw.architecture) || {};
+        const archIn = extractModalityList(arch.input_modalities);
+        const topIn = extractModalityList(raw && raw.input_modalities);
+        const inMod = Array.from(new Set((archIn.length ? archIn : topIn).filter(Boolean)));
+        const archOut = extractModalityList(arch.output_modalities);
+        const topOut = extractModalityList(raw && raw.output_modalities);
+        const outMod = Array.from(new Set((archOut.length ? archOut : topOut).filter(Boolean)));
+        const supportsRef = supportsParamRef || inMod.includes("image");
+        if (seen.has(id)) {
+          const existing = seen.get(id);
+          existing.type = "image";
+          existing.meta = existing.meta && typeof existing.meta === "object" ? existing.meta : {};
+          existing.meta.image_endpoint = "images";
+          existing.meta.supports_input_references = supportsRef;
+          if ((!Array.isArray(existing.meta.input_modalities) || !existing.meta.input_modalities.length) && inMod.length) {
+            existing.meta.input_modalities = inMod;
+          }
+          if ((!Array.isArray(existing.meta.output_modalities) || !existing.meta.output_modalities.length) && outMod.length) {
+            existing.meta.output_modalities = outMod;
+          }
+        } else {
+          const parsed = parseOpenRouterEntry(raw, "image");
+          if (parsed) {
+            parsed.meta = parsed.meta && typeof parsed.meta === "object" ? parsed.meta : {};
+            parsed.meta.image_endpoint = "images";
+            parsed.meta.supports_input_references = supportsRef;
+            seen.set(parsed.id, parsed);
+          }
+        }
+      }
+      if (imagesApiIds.size > 0) {
+        for (const entry of seen.values()) {
+          if (entry.type === "image" && !imagesApiIds.has(entry.id)) {
+            entry.meta = entry.meta && typeof entry.meta === "object" ? entry.meta : {};
+            entry.meta.image_endpoint = isOpenRouterImagesOnlyModel(entry.id, entry.meta) ? "images" : "chat";
+          }
+        }
+      }
+    }
+
     const allOr = Array.from(seen.values());
     if (allOr.length > 0) {
       await batchUpsertApiModels(env, allOr, now, false);
@@ -897,7 +977,7 @@ export async function syncModelCatalog(env) {
           "UPDATE system_models SET status = 'deprecated', updated_at = ? WHERE provider = 'openrouter' AND source != 'manual' AND type != 'search' AND last_seen_at < ?"
         ).bind(now, now).run();
       }
-      providersReport.openrouter = { ok: true, count: allOr.length, text: nText, image: nImg, tts: nTts, stt: nStt, decision: nDec };
+      providersReport.openrouter = { ok: true, count: allOr.length, text: nText, image: nImg, images_api: imagesApiIds.size, tts: nTts, stt: nStt, decision: nDec };
     } else {
       providersReport.openrouter = { ok: false, error: rText.error || ("HTTP " + (rText.status || 0)) };
     }

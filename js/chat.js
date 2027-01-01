@@ -1848,12 +1848,12 @@ async function showGenError(g){
 function isTextAutoCandidate(mid){
   const s=String(mid||'').trim();
   if(!s||s==='auto')return false;
-  return !/fish-audio|whisper|transcribe|(^|[\/:-])(tts|dall-e|imagen|flux|embed|rerank|moderation|guard)|-image(-|$|:)|image-preview|decision/i.test(s);
+  return !/fish-audio|whisper|transcribe|(^|[\/:-])(tts|dall-e|imagen|flux|muse-image|grok-imagine|hy-image|mai-image|qwen-image|krea|embed|rerank|moderation|guard)|-image(-|$|:)|image-preview|decision/i.test(s);
 }
 function isImageModelCandidate(mid){
   const s=String(mid||'').trim();
   if(!s||s==='auto')return false;
-  return /(^|[\/:-])(dall-e|gpt-image|imagen|flux|sdxl|stable-diffusion|recraft|ideogram|seedream|riverflow)|-image(-|$|:)|image-preview|image-generation/i.test(s);
+  return /(^|[\/:-])(dall-e|gpt-image|imagen|flux|muse-image|grok-imagine|hy-image|mai-image|qwen-image|krea|sdxl|stable-diffusion|recraft|ideogram|seedream|riverflow)|-image(-|$|:)|image-preview|image-generation/i.test(s);
 }
 function mightNeedCloudTools(text){
   const s=String(text||'').trim();
@@ -2423,9 +2423,13 @@ async function generate(opts){
     }
 
     /* ---------- Обработка интента: Генерация изображения (сначала добавленные модели из списка, затем системный API) ---------- */
+    if(!wantImg&&!opts.allowTextFallback&&!opts.voice&&!isSysAuto&&((p&&p.id==='openrouter')||proxyProv==='openrouter')&&isOpenRouterImagesOnlyClient(model)){
+      wantImg=true;
+    }
     if(wantImg){
       const allowSysImg=useProxy&&hasProAccess();
-      const imgChain=buildAutoImageCandidates(g.imgRef?g.imgRef.meta:null,allowSysImg);
+      const prefImgMeta=g.imgRef?g.imgRef.meta:((!isSysAuto&&isImageModelCandidate(model))?{provider:proxyProv||pid,model:model,fromSystem:useProxy}:null);
+      const imgChain=buildAutoImageCandidates(prefImgMeta,allowSysImg);
       if(!imgChain.length){
         if(useProxy){
           const resGate=await promptProGate('Генерация изображений — на Pro / Ultra','Генерация изображений на системных ключах доступна на тарифах Pro, Ultra и Бесконечность.');
@@ -2682,7 +2686,11 @@ async function generate(opts){
     const runProvider=async activeWm=>{
       const think=thinkFilter(push,()=>setGenStatus(g,'thinking'));
       if(g.imgChain&&g.imgChain.length){
-        const refPayload=(g.imgRef&&g.imgRef.attId)?await prepareRefImage(g.imgRef.attId):null;
+        let refPayload=(g.imgRef&&g.imgRef.attId)?await prepareRefImage(g.imgRef.attId):null;
+        if(!refPayload&&lastUserMsg&&Array.isArray(lastUserMsg.attachments)){
+          const attImg=lastUserMsg.attachments.find(a=>a&&kindOf(a)==='image'&&a.id);
+          if(attImg)refPayload=await prepareRefImage(attImg.id);
+        }
         const ctxPrompt=g.imgRef?buildImgContextPrompt(g.imgRef.basePrompt,g.imgRef.history,lastText):lastText.slice(0,4000);
         let lastImgErr=null;
         let result=null;
@@ -2720,9 +2728,17 @@ async function generate(opts){
               );
               const j=await cloudJson('POST','/images/generate',reqBody,g.traceId);
               if(signal.aborted)return;
-              if(j&&Array.isArray(j.images)&&j.images.some(x=>x&&x.b64)){
-                result={images:j.images,text:j.text||'',provider:j.provider||'managed',model:j.model||cand.model||'',fromSystem:true};
-                break;
+              if(j&&Array.isArray(j.images)&&j.images.some(x=>x&&(x.b64||x.url))){
+                const resolvedImgs=[];
+                for(const im of j.images){
+                  const rr=await resolveClientImageItem(im,signal);
+                  if(rr&&rr.b64)resolvedImgs.push(rr);
+                }
+                if(signal.aborted)return;
+                if(resolvedImgs.length){
+                  result={images:resolvedImgs,text:j.text||'',provider:j.provider||'managed',model:j.model||cand.model||'',fromSystem:true};
+                  break;
+                }
               }
               throw new Error((j&&j.text)||'Модель не вернула изображение');
             }
@@ -3763,6 +3779,56 @@ async function prepareRefImage(attId){
     }finally{URL.revokeObjectURL(u)}
   }catch(e){return null}
 }
+function isOpenRouterChatOnlyImgClient(mid){
+  return /^openai\/gpt-5(?:\.\d+)?-image/i.test(String(mid||'').trim());
+}
+function isOpenRouterImagesOnlyClient(mid){
+  const s=String(mid||'').trim();
+  if(!s||isOpenRouterChatOnlyImgClient(s))return false;
+  return /(?:^|\/)(?:muse-image|flux(?:\.|[-_ ]|\d|$)|seedream|riverflow|gpt-image-|imagen|qwen-image|hy-image|grok-imagine|minimax-[a-z0-9-]*image|mai-image|recraft|krea|ideogram|stable-diffusion|sdxl|dall-e)/i.test(s);
+}
+function resolveOpenRouterImgEndpointClient(mid){
+  const s=String(mid||'').trim();
+  if(isOpenRouterChatOnlyImgClient(s))return 'chat';
+  if(isOpenRouterImagesOnlyClient(s)||/gemini-[\w.-]*image/i.test(s))return 'images';
+  return 'chat';
+}
+async function resolveClientImageItem(item,signal){
+  if(!item)return null;
+  if(typeof item==='string'){
+    const mm=/^data:([^;,]+);base64,(.+)$/i.exec(item.trim());
+    if(mm)return {mime:mm[1].toLowerCase().trim()||'image/png',b64:mm[2].replace(/\s+/g,'')};
+    if(/^https:\/\//i.test(item.trim()))item={url:item.trim()};
+    else return null;
+  }
+  const rawMime=String(item.mime||item.media_type||item.mime_type||'').toLowerCase().split(';')[0].trim();
+  const rawB64=typeof item.b64==='string'?item.b64:(typeof item.b64_json==='string'?item.b64_json:'');
+  if(rawB64){
+    return {mime:rawMime||'image/png',b64:rawB64.replace(/\s+/g,'')};
+  }
+  const u=String((item.image_url&&item.image_url.url)||item.url||'').trim();
+  if(!u)return null;
+  const dm=/^data:([^;,]+);base64,(.+)$/i.exec(u);
+  if(dm)return {mime:dm[1].toLowerCase().trim()||rawMime||'image/png',b64:dm[2].replace(/\s+/g,'')};
+  if(/^https:\/\//i.test(u)){
+    const res=await fetch(u,{signal:signal});
+    if(!res.ok)return null;
+    const blob=await res.blob();
+    const b64Str=await b64(blob);
+    if(!b64Str)return null;
+    const hdrMime=String(rawMime||blob.type||res.headers.get('content-type')||'image/png').toLowerCase().split(';')[0].trim();
+    return {mime:hdrMime.startsWith('image/')?hdrMime:'image/png',b64:b64Str};
+  }
+  return null;
+}
+function isOrNeedsImagesApiErr(err){
+  const t=String((err&&(err.raw||err.message))||'');
+  return /(?:use|via)\s+(?:the\s+)?\/?api\/v1\/images|cannot be used with(?: the)?\s+chat\/completions|image generation model.*chat\/completions/i.test(t);
+}
+function isOrNeedsChatApiErr(err){
+  const t=String((err&&(err.raw||err.message))||'');
+  return /(?:use|via)\s+(?:the\s+)?\/?api\/v1\/chat\/completions|not supported on(?: the)?\s+\/?api\/v1\/images|does not support(?: the)?\s+images?\s+(?:api|endpoint)/i.test(t);
+}
 async function editImageViaByok(chosen,ctxPrompt,editText,refPayload,signal){
   const multimodalPrompt=refPayload
     ?('Отредактируй приложенное изображение строго по указанию пользователя, сохранив общую композицию и стиль.\nПравка: '+editText+'\nПолный контекст: '+ctxPrompt).slice(0,3900)
@@ -3799,25 +3865,73 @@ async function editImageViaByok(chosen,ctxPrompt,editText,refPayload,signal){
     }
     throw new Error('Модель Gemini не вернула изображение');
   }
-  // OpenRouter multimodal chat/completions
-  const content=refPayload
-    ?[{type:'image_url',image_url:{url:'data:'+refPayload.mime+';base64,'+refPayload.data}},{type:'text',text:multimodalPrompt}]
-    :ctxPrompt;
-  const res=await fetch(chosen.base+'/chat/completions',{
-    method:'POST',signal:signal,
-    headers:{'Content-Type':'application/json',Authorization:'Bearer '+chosen.key},
-    body:JSON.stringify({model:chosen.model,modalities:['image','text'],messages:[{role:'user',content:content}]})
-  });
-  if(!res.ok)throw await apiErr(res);
-  const j=await res.json();
-  const msg=j&&j.choices&&j.choices[0]&&j.choices[0].message;
-  const imgs=(msg&&Array.isArray(msg.images))?msg.images:[];
-  for(let i=0;i<imgs.length;i++){
-    const u=imgs[i]&&((imgs[i].image_url&&imgs[i].image_url.url)||imgs[i].url);
-    const mm=/^data:([^;,]+);base64,(.+)$/.exec(u||'');
-    if(mm)return {mime:mm[1],b64:mm[2],provider:'openrouter',model:chosen.model};
+  // OpenRouter: /images для image-generation моделей, /chat/completions для мультимодальных chat-only моделей
+  const orBase=String(chosen.base||'').replace(/\/+$/,'');
+  const orHeaders={'Content-Type':'application/json',Authorization:'Bearer '+chosen.key};
+  const callOr=async targetEp=>{
+    if(targetEp==='images'){
+      const orBody={model:chosen.model,prompt:refPayload?multimodalPrompt:ctxPrompt};
+      if(refPayload){
+        orBody.input_references=[{type:'image_url',image_url:{url:'data:'+refPayload.mime+';base64,'+refPayload.data}}];
+      }
+      const res=await fetch(orBase+'/images',{
+        method:'POST',signal:signal,headers:orHeaders,body:JSON.stringify(orBody)
+      });
+      if(!res.ok)throw await apiErr(res);
+      const j=await res.json();
+      const arr=(j&&Array.isArray(j.data))?j.data:[];
+      for(let i=0;i<arr.length;i++){
+        const resolved=await resolveClientImageItem(arr[i],signal);
+        if(resolved&&resolved.b64)return {mime:resolved.mime||'image/png',b64:resolved.b64,provider:'openrouter',model:chosen.model};
+      }
+      throw new Error('Модель не вернула изображение');
+    }
+    const content=refPayload
+      ?[{type:'image_url',image_url:{url:'data:'+refPayload.mime+';base64,'+refPayload.data}},{type:'text',text:multimodalPrompt}]
+      :ctxPrompt;
+    const res=await fetch(orBase+'/chat/completions',{
+      method:'POST',signal:signal,headers:orHeaders,
+      body:JSON.stringify({model:chosen.model,modalities:['image','text'],messages:[{role:'user',content:content}]})
+    });
+    if(!res.ok)throw await apiErr(res);
+    const j=await res.json();
+    const msg=j&&j.choices&&j.choices[0]&&j.choices[0].message;
+    const imgs=(msg&&Array.isArray(msg.images))?msg.images:[];
+    for(let i=0;i<imgs.length;i++){
+      const resolved=await resolveClientImageItem(imgs[i],signal);
+      if(resolved&&resolved.b64)return {mime:resolved.mime||'image/png',b64:resolved.b64,provider:'openrouter',model:chosen.model};
+    }
+    const mc=msg&&msg.content;
+    if(Array.isArray(mc)){
+      for(let i=0;i<mc.length;i++){
+        const part=mc[i];
+        if(part&&(part.type==='image_url'||part.type==='image'||part.image_url||part.url)){
+          const resolved=await resolveClientImageItem(part,signal);
+          if(resolved&&resolved.b64)return {mime:resolved.mime||'image/png',b64:resolved.b64,provider:'openrouter',model:chosen.model};
+        }
+      }
+    }else if(typeof mc==='string'){
+      const dm=/(data:image\/[^;\s)]+;base64,[A-Za-z0-9+/=]+)/i.exec(mc);
+      if(dm){
+        const resolved=await resolveClientImageItem(dm[1],signal);
+        if(resolved&&resolved.b64)return {mime:resolved.mime||'image/png',b64:resolved.b64,provider:'openrouter',model:chosen.model};
+      }
+    }
+    throw new Error('Модель не вернула изображение');
+  };
+  const primaryEp=resolveOpenRouterImgEndpointClient(chosen.model);
+  try{
+    return await callOr(primaryEp);
+  }catch(err){
+    if(signal&&signal.aborted)throw err;
+    if(primaryEp==='chat'&&isOrNeedsImagesApiErr(err)){
+      return await callOr('images');
+    }
+    if(primaryEp==='images'&&!isOpenRouterImagesOnlyClient(chosen.model)&&isOrNeedsChatApiErr(err)){
+      return await callOr('chat');
+    }
+    throw err;
   }
-  throw new Error('Модель не вернула изображение');
 }
 
 const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,abort:null,changed:false,editCount:0};
@@ -4031,8 +4145,10 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
             );
             const j=await cloudJson('POST','/images/generate',reqBody,traceId);
             if(ac.signal.aborted)return;
-            const first=j&&Array.isArray(j.images)&&j.images.find(x=>x&&x.b64);
-            if(!first)throw new Error((j&&j.text)||'Модель не вернула отредактированное изображение');
+            const firstRaw=j&&Array.isArray(j.images)&&j.images.find(x=>x&&(x.b64||x.url));
+            const first=firstRaw?await resolveClientImageItem(firstRaw,ac.signal):null;
+            if(ac.signal.aborted)return;
+            if(!first||!first.b64)throw new Error((j&&j.text)||'Модель не вернула отредактированное изображение');
             outImg={mime:first.mime||'image/png',b64:first.b64,provider:j.provider||'managed',model:j.model||cand.model||'',fromSystem:true};
             break;
           }

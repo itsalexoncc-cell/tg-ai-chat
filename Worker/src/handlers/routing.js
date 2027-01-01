@@ -6,7 +6,12 @@ import { decryptKey } from "../core/crypto.js";
 import { decoder, logErr, readJson, readLimited, response } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
-import { getCoefficientsConfig, listCatalogModels } from "../services/catalog.js";
+import {
+  getCoefficientsConfig,
+  isOpenRouterImagesOnlyModel,
+  listCatalogModels,
+  resolveOpenRouterImageEndpoint
+} from "../services/catalog.js";
 import { chargeDecisionsCredits, chargeFixedCredits, getUserCredits, normTierId, settleUsage } from "../services/credits.js";
 import { runPreflightGuardrails } from "../services/guardrails.js";
 import { loadManaged } from "../services/managed.js";
@@ -27,6 +32,7 @@ import { createAdminTraceRecorder, extractRequestTraceId } from "../services/adm
 
 const STT_MAX_BODY = 10 * 1024 * 1024;
 const TTS_MAX_BODY = 65536;
+const IMG_DOWNLOAD_MAX_BYTES = 12 * 1024 * 1024;
 const MIME_MAP = { wav: "audio/wav", mp3: "audio/mpeg", webm: "audio/webm", ogg: "audio/ogg", m4a: "audio/mp4" };
 const BYOK_LLM_PROVS = ["openrouter", "openai", "gemini", "anthropic", "groq", "deepseek", "mistral", "xai"];
 const BYOK_DEFAULT_MODELS = {
@@ -47,13 +53,85 @@ function b64ToUint8(b64) {
   return out;
 }
 
+function bytesToBase64(uint8) {
+  const CHUNK = 0x8000;
+  let bin = "";
+  for (let i = 0; i < uint8.length; i += CHUNK) {
+    bin += String.fromCharCode(...uint8.subarray(i, i + CHUNK));
+  }
+  return btoa(bin);
+}
+
 function cleanSttText(raw) {
   return String(raw || "").replace(/<\|[^|<>]{1,64}\|>/g, " ").replace(/\s+/g, " ").trim();
 }
 
+function normalizeImageMime(raw) {
+  const s = String(raw || "").toLowerCase().split(";")[0].trim();
+  if (s === "image/jpg") return "image/jpeg";
+  if (/^image\/(png|jpeg|webp|gif|svg\+xml)$/.test(s)) return s;
+  return "image/png";
+}
+
 function parseDataUrl(u) {
   const m = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(u || "").trim());
-  return m ? { mime: m[1].toLowerCase(), b64: m[2] } : null;
+  return m ? { mime: normalizeImageMime(m[1]), b64: m[2] } : null;
+}
+
+function isSafeImageDownloadUrl(raw) {
+  try {
+    const u = new URL(String(raw || "").trim());
+    if (u.protocol !== "https:") return false;
+    const h = u.hostname.toLowerCase();
+    if (!h || h === "localhost" || h === "0.0.0.0" || h === "::1" || h === "[::1]") return false;
+    if (h.endsWith(".local") || h.endsWith(".internal")) return false;
+    if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) return false;
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function materializeGeneratedImages(images) {
+  const out = [];
+  for (const im of (Array.isArray(images) ? images : [])) {
+    if (!im) continue;
+    const mime = normalizeImageMime(im.mime);
+    if (im.b64) {
+      out.push({ mime, b64: String(im.b64) });
+      continue;
+    }
+    if (im.url && isSafeImageDownloadUrl(im.url)) {
+      try {
+        const res = await fetch(im.url, { method: "GET", signal: AbortSignal.timeout(20000) });
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          if (buf.byteLength > 0 && buf.byteLength <= IMG_DOWNLOAD_MAX_BYTES) {
+            const ct = String(res.headers.get("content-type") || "").toLowerCase().split(";")[0].trim();
+            const finalMime = /^image\//.test(ct) ? normalizeImageMime(ct) : mime;
+            out.push({ mime: finalMime, b64: bytesToBase64(new Uint8Array(buf)) });
+            continue;
+          }
+        }
+      } catch (e) {
+        logErr("image_url_download", e);
+      }
+      out.push({ mime, url: String(im.url) });
+    }
+  }
+  return out;
+}
+
+function pushUrlOrDataImage(images, rawUrl, fallbackMime = "image/png") {
+  const u = String(rawUrl || "").trim();
+  if (!u) return;
+  const parsed = parseDataUrl(u);
+  if (parsed) {
+    images.push(parsed);
+  } else if (/^https?:\/\//i.test(u)) {
+    images.push({ mime: normalizeImageMime(fallbackMime), url: u });
+  }
 }
 
 function extractGeneratedImages(provider, j) {
@@ -62,26 +140,44 @@ function extractGeneratedImages(provider, j) {
   if (!j || typeof j !== "object") return { images, text: "" };
 
   if (provider === "openrouter") {
+    // 1. Формат OpenRouter Images API (/api/v1/images): data[].b64_json | data[].url + media_type
+    if (Array.isArray(j.data)) {
+      for (const item of j.data) {
+        if (!item || typeof item !== "object") continue;
+        const mime = normalizeImageMime(item.media_type || item.mime_type || item.content_type || "image/png");
+        if (typeof item.b64_json === "string" && item.b64_json.trim()) {
+          const rawB64 = item.b64_json.trim();
+          const asData = parseDataUrl(rawB64);
+          if (asData) images.push(asData);
+          else images.push({ mime, b64: rawB64 });
+        } else if (typeof item.url === "string" && item.url.trim()) {
+          pushUrlOrDataImage(images, item.url, mime);
+        }
+        if (item.revised_prompt) texts.push(String(item.revised_prompt));
+      }
+    }
+    // 2. Формат Chat Completions (/api/v1/chat/completions): choices[0].message.images / content
     const msg = j.choices && j.choices[0] && j.choices[0].message;
     if (msg) {
       if (Array.isArray(msg.images)) {
         for (const im of msg.images) {
           const u = (im && im.image_url && im.image_url.url) || (im && im.url) || "";
-          const parsed = parseDataUrl(u);
-          if (parsed) images.push(parsed);
+          const mime = (im && (im.media_type || im.mime_type)) || "image/png";
+          pushUrlOrDataImage(images, u, mime);
         }
       }
       if (typeof msg.content === "string" && msg.content.trim()) {
-        const parsed = parseDataUrl(msg.content.trim());
+        const trimmed = msg.content.trim();
+        const parsed = parseDataUrl(trimmed);
         if (parsed) images.push(parsed);
-        else texts.push(msg.content.trim());
+        else texts.push(trimmed);
       } else if (Array.isArray(msg.content)) {
         for (const p of msg.content) {
           if (!p) continue;
           if (p.type === "text" && p.text) texts.push(String(p.text));
           const u = (p.image_url && p.image_url.url) || p.url || "";
-          const parsed = parseDataUrl(u);
-          if (parsed) images.push(parsed);
+          const mime = p.media_type || p.mime_type || "image/png";
+          pushUrlOrDataImage(images, u, mime);
         }
       }
     }
@@ -92,19 +188,33 @@ function extractGeneratedImages(provider, j) {
       if (p.text) texts.push(String(p.text));
       const inl = p.inlineData || p.inline_data;
       if (inl && inl.data) {
-        images.push({ mime: String(inl.mimeType || inl.mime_type || "image/png"), b64: String(inl.data) });
+        images.push({ mime: normalizeImageMime(inl.mimeType || inl.mime_type || "image/png"), b64: String(inl.data) });
       }
     }
   } else if (provider === "openai") {
     const arr = Array.isArray(j.data) ? j.data : [];
     for (const item of arr) {
-      if (item && item.b64_json) {
-        images.push({ mime: "image/png", b64: String(item.b64_json) });
+      if (!item || typeof item !== "object") continue;
+      const mime = normalizeImageMime(item.media_type || item.mime_type || "image/png");
+      if (item.b64_json) {
+        images.push({ mime, b64: String(item.b64_json) });
+      } else if (item.url) {
+        pushUrlOrDataImage(images, item.url, mime);
       }
-      if (item && item.revised_prompt) texts.push(String(item.revised_prompt));
+      if (item.revised_prompt) texts.push(String(item.revised_prompt));
     }
   }
   return { images, text: texts.join("\n").trim() };
+}
+
+function isOpenRouterNeedsImagesApiError(status, errText) {
+  if (status !== 400 && status !== 404 && status !== 405 && status !== 422 && status !== 500) return false;
+  return /(?:use|via)\s+(?:the\s+)?\/?api\/v1\/images|cannot be used with(?: the)?\s+chat\/completions|does not support\s+chat\/completions|image generation model.*chat\/completions|only supports?\s+(?:the\s+)?images?\s+(?:api|endpoint)/i.test(String(errText || ""));
+}
+
+function isOpenRouterNeedsChatApiError(status, errText) {
+  if (status !== 400 && status !== 404 && status !== 405 && status !== 422) return false;
+  return /(?:use|via)\s+(?:the\s+)?\/?api\/v1\/chat\/completions|not supported on(?: the)?\s+\/?api\/v1\/images|does not support(?: the)?\s+images?\s+(?:api|endpoint)|not an image api model/i.test(String(errText || ""));
 }
 
 async function readUpstreamError(res, fallback) {
@@ -129,7 +239,7 @@ function preferredOpenRouterImageModalities(modelId, outputModalities) {
     if (hasImg && !hasTxt) return [["image"], ["image", "text"]];
     if (hasImg && hasTxt) return [["image", "text"], ["image"]];
   }
-  if (/(?:flux|imagen|seedream|recraft|ideogram|riverflow|stable-diffusion|sdxl|dall-e)/i.test(String(modelId || ""))) {
+  if (/(?:muse-image|flux|imagen|seedream|recraft|ideogram|riverflow|grok-imagine|hy-image|mai-image|qwen-image|krea|stable-diffusion|sdxl|dall-e)/i.test(String(modelId || ""))) {
     return [["image"], ["image", "text"]];
   }
   return [["image", "text"], ["image"]];
@@ -960,13 +1070,28 @@ export async function handleRouting(request, env, url, ctx) {
             : ((prefProv === "gemini" && gemKey) ? "gemini"
               : ((prefProv === "openai" && oaiKey) ? "openai" : ""));
           if (effProv) {
-            const catHit = Array.isArray(catModels) ? catModels.find(m => m && m.provider === effProv && m.model === prefModel) : null;
+            const catHit = Array.isArray(catModels) ? catModels.find(m => m && m.provider === effProv && m.id === prefModel) : null;
+            const hitMeta = (catHit && catHit.meta && typeof catHit.meta === "object") ? catHit.meta : {};
             candidates.unshift({
               provider: effProv,
               model: prefModel,
-              output_modalities: catHit && Array.isArray(catHit.output_modalities) ? catHit.output_modalities : null
+              output_modalities: Array.isArray(hitMeta.output_modalities) ? hitMeta.output_modalities : null,
+              input_modalities: Array.isArray(hitMeta.input_modalities) ? hitMeta.input_modalities : null,
+              image_endpoint: typeof hitMeta.image_endpoint === "string" ? hitMeta.image_endpoint : "",
+              supports_input_references: typeof hitMeta.supports_input_references === "boolean"
+                ? hitMeta.supports_input_references
+                : (Array.isArray(hitMeta.input_modalities) ? hitMeta.input_modalities.includes("image") : null)
             });
           }
+        }
+      }
+
+      // При редактировании (refImg) стабильно предпочитаем модели с поддержкой input_references
+      if (isEdit && refImg && candidates.length > 1) {
+        const refCapable = candidates.filter(c => c.supports_input_references !== false);
+        const refOnlyText = candidates.filter(c => c.supports_input_references === false);
+        if (refCapable.length && refOnlyText.length) {
+          candidates.splice(0, candidates.length, ...refCapable, ...refOnlyText);
         }
       }
 
@@ -1013,71 +1138,142 @@ export async function handleRouting(request, env, url, ctx) {
         if (prov === "openrouter" && orKey) {
           const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };
           if (env.APP_URL) { headers["HTTP-Referer"] = env.APP_URL; headers["X-Title"] = "AI Chat"; }
-          const modPlans = preferredOpenRouterImageModalities(mdl, cand.output_modalities);
-          const msgContent = refImg
-            ? [
-              { type: "image_url", image_url: { url: "data:" + refImg.mime + ";base64," + refImg.data } },
-              { type: "text", text: multimodalPrompt }
-            ]
-            : prompt;
-          const orBody = {
-            model: mdl,
-            modalities: modPlans[0] || ["image", "text"],
-            messages: [{ role: "user", content: msgContent }]
-          };
-          if (trace) {
-            trace.addEvent({
-              stage: "provider_request",
-              operation: imgOp,
-              provider: "openrouter",
-              model: mdl,
-              status: "ok"
-            });
-          }
-          let up;
-          try {
-            up = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-              method: "POST",
-              headers,
-              body: JSON.stringify(orBody)
-            });
-          } catch {
-            lastStatus = 502;
-            lastErr = "Нет ответа от OpenRouter при генерации изображения";
-            if (trace) {
-              trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
-            }
-            continue;
-          }
-          if (!up.ok) {
-            lastStatus = up.status;
-            lastErr = await readUpstreamError(up, "Ошибка генерации изображения (" + up.status + ")");
-            if (trace) {
-              trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: `HTTP ${up.status}: ${lastErr}` });
-            }
-            continue;
-          }
-          let okJson = null;
-          try { okJson = await up.json(); } catch { okJson = null; }
-          if (okJson) {
-            const ex = extractGeneratedImages("openrouter", okJson);
-            if (ex.images.length) {
-              usedProv = "openrouter";
-              usedModel = mdl;
-              extracted = ex;
-              if (trace) {
-                trace.addEvent({ stage: "provider_response", operation: imgOp, provider: "openrouter", model: mdl, status: "ok", duration_ms: Date.now() - tCand, meta: { images_count: ex.images.length } });
+          const primaryEp = resolveOpenRouterImageEndpoint(mdl, cand);
+
+          const runOpenRouterAttempt = async (ep) => {
+            const epPath = ep === "images" ? "/api/v1/images" : "/api/v1/chat/completions";
+            const targetUrl = "https://openrouter.ai" + epPath;
+            let orBody;
+            if (ep === "images") {
+              const useRef = Boolean(refImg && cand.supports_input_references !== false);
+              orBody = {
+                model: mdl,
+                prompt: useRef ? multimodalPrompt : prompt
+              };
+              if (useRef) {
+                orBody.input_references = [
+                  { type: "image_url", image_url: { url: "data:" + refImg.mime + ";base64," + refImg.data } }
+                ];
               }
-              break;
+            } else {
+              const modPlans = preferredOpenRouterImageModalities(mdl, cand.output_modalities);
+              const msgContent = refImg
+                ? [
+                  { type: "image_url", image_url: { url: "data:" + refImg.mime + ";base64," + refImg.data } },
+                  { type: "text", text: multimodalPrompt }
+                ]
+                : prompt;
+              orBody = {
+                model: mdl,
+                modalities: modPlans[0] || ["image", "text"],
+                messages: [{ role: "user", content: msgContent }]
+              };
             }
-            lastStatus = 502;
-            lastErr = ex.text
-              ? ("Модель " + mdl + " ответила текстом вместо изображения: " + ex.text.slice(0, 160))
-              : ("Модель " + mdl + " не вернула изображение");
+
             if (trace) {
-              trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
+              trace.addEvent({
+                stage: "provider_request",
+                operation: imgOp,
+                provider: "openrouter",
+                model: mdl,
+                status: "ok",
+                meta: { endpoint: epPath }
+              });
+            }
+
+            let up;
+            try {
+              up = await fetch(targetUrl, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(orBody)
+              });
+            } catch {
+              const err = "Нет ответа от OpenRouter при генерации изображения";
+              if (trace) {
+                trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: err, meta: { endpoint: epPath } });
+              }
+              return { ok: false, status: 502, err };
+            }
+            if (!up.ok) {
+              const err = await readUpstreamError(up, "Ошибка генерации изображения (" + up.status + ")");
+              if (trace) {
+                trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: `HTTP ${up.status}: ${err}`, meta: { endpoint: epPath } });
+              }
+              return { ok: false, status: up.status, err };
+            }
+            let okJson = null;
+            try { okJson = await up.json(); } catch { okJson = null; }
+            if (okJson) {
+              const rawEx = extractGeneratedImages("openrouter", okJson);
+              const images = await materializeGeneratedImages(rawEx.images);
+              if (images.length) {
+                return { ok: true, ex: { images, text: rawEx.text }, endpoint: epPath };
+              }
+              const err = rawEx.text
+                ? ("Модель " + mdl + " ответила текстом вместо изображения: " + rawEx.text.slice(0, 160))
+                : ("Модель " + mdl + " не вернула изображение");
+              if (trace) {
+                trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: err, meta: { endpoint: epPath } });
+              }
+              return { ok: false, status: 502, err };
+            }
+            const err = "Модель " + mdl + " вернула пустой ответ";
+            if (trace) {
+              trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: err, meta: { endpoint: epPath } });
+            }
+            return { ok: false, status: 502, err };
+          };
+
+          let orRes = await runOpenRouterAttempt(primaryEp);
+          if (!orRes.ok) {
+            if (primaryEp === "chat" && isOpenRouterNeedsImagesApiError(orRes.status, orRes.err)) {
+              if (trace) {
+                trace.addEvent({
+                  stage: "fallback",
+                  operation: "openrouter_endpoint_switch",
+                  provider: "openrouter",
+                  model: mdl,
+                  status: "fallback",
+                  reason: "Модель требует /api/v1/images вместо /api/v1/chat/completions"
+                });
+              }
+              orRes = await runOpenRouterAttempt("images");
+            } else if (primaryEp === "images" && !isOpenRouterImagesOnlyModel(mdl, cand) && isOpenRouterNeedsChatApiError(orRes.status, orRes.err)) {
+              if (trace) {
+                trace.addEvent({
+                  stage: "fallback",
+                  operation: "openrouter_endpoint_switch",
+                  provider: "openrouter",
+                  model: mdl,
+                  status: "fallback",
+                  reason: "Модель требует /api/v1/chat/completions вместо /api/v1/images"
+                });
+              }
+              orRes = await runOpenRouterAttempt("chat");
             }
           }
+
+          if (orRes.ok) {
+            usedProv = "openrouter";
+            usedModel = mdl;
+            extracted = orRes.ex;
+            if (trace) {
+              trace.addEvent({
+                stage: "provider_response",
+                operation: imgOp,
+                provider: "openrouter",
+                model: mdl,
+                status: "ok",
+                duration_ms: Date.now() - tCand,
+                meta: { images_count: orRes.ex.images.length, endpoint: orRes.endpoint }
+              });
+            }
+            break;
+          }
+          lastStatus = orRes.status;
+          lastErr = orRes.err;
+          continue;
         } else if (prov === "gemini" && gemKey) {
           const gModel = /^gemini/i.test(mdl) ? mdl : "gemini-2.5-flash-image";
           const parts = refImg
@@ -1183,13 +1379,14 @@ export async function handleRouting(request, env, url, ctx) {
           }
           let j = null;
           try { j = await up.json(); } catch {}
-          const ex = extractGeneratedImages("openai", j);
-          if (ex.images.length) {
+          const rawEx = extractGeneratedImages("openai", j);
+          const images = await materializeGeneratedImages(rawEx.images);
+          if (images.length) {
             usedProv = "openai";
             usedModel = oModel;
-            extracted = ex;
+            extracted = { images, text: rawEx.text };
             if (trace) {
-              trace.addEvent({ stage: "provider_response", operation: imgOp, provider: "openai", model: oModel, status: "ok", duration_ms: Date.now() - tCand, meta: { images_count: ex.images.length } });
+              trace.addEvent({ stage: "provider_response", operation: imgOp, provider: "openai", model: oModel, status: "ok", duration_ms: Date.now() - tCand, meta: { images_count: images.length } });
             }
             break;
           }

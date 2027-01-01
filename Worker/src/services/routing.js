@@ -863,7 +863,19 @@ export function buildImageCandidates(env, cfg, models, tier) {
     const cat = byId.get(model);
     const mergedMeta = (meta && Object.keys(meta).length) ? meta : ((cat && cat.meta) || {});
     const outMod = Array.isArray(mergedMeta.output_modalities) ? mergedMeta.output_modalities : null;
-    out.push({ provider, model, output_modalities: outMod });
+    const inMod = Array.isArray(mergedMeta.input_modalities) ? mergedMeta.input_modalities : null;
+    const imageEndpoint = typeof mergedMeta.image_endpoint === "string" ? mergedMeta.image_endpoint : "";
+    const supportsInputRefs = typeof mergedMeta.supports_input_references === "boolean"
+      ? mergedMeta.supports_input_references
+      : (inMod ? inMod.includes("image") : null);
+    out.push({
+      provider,
+      model,
+      output_modalities: outMod,
+      input_modalities: inMod,
+      image_endpoint: imageEndpoint,
+      supports_input_references: supportsInputRefs
+    });
   };
 
   const primary = pickModelForSlot(env, cfg, models, "image", tier);
