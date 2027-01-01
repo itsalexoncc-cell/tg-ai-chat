@@ -11,14 +11,20 @@
   const DEFAULT_FISH_VOICE='6d23d3209d6849e0b24ddae6f734afe9'; // Екатерина (постоянный русский голос Fish Audio)
   const SILENT_WAV='data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
+  function isAndroidVoice(){
+    return (typeof IS_ANDROID!=='undefined'&&IS_ANDROID)||/Android/i.test(navigator.userAgent||'');
+  }
+
   const V={
     open:false,
     state:'idle',      // idle | listening | transcribing | thinking | speaking | muted | error
     muted:false,
+    requestingMic:false,
     stream:null,
     ctx:null,
     micSrc:null,
     inAnalyser:null,
+    inSink:null,
     outAnalyser:null,
     audioEl:null,
     raf:0,
@@ -42,6 +48,7 @@
     // Web Speech fallback (если нет ключа OpenRouter/Groq/OpenAI)
     srRec:null,
     srText:'',
+    srFailCount:0,
 
     // Очередь TTS и текущий ход
     turnId:0,
@@ -145,9 +152,11 @@
       add({kind:'server-voice-free',model:'free-stt',label:'Free STT'});
     }
 
-    // 3. Встроенная диктовка браузера как последний резерв
-    const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-    if(SR)add({kind:'browser',label:'Диктовка'});
+    // 3. Встроенная диктовка браузера — только если нет ни одного API/серверного STT
+    if(!list.length){
+      const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+      if(SR)add({kind:'browser',label:'Диктовка'});
+    }
     return list;
   }
   function buildTtsChain(){
@@ -410,6 +419,13 @@
     return btoa(bin);
   }
 
+  function releaseMicStream(){
+    if(V.micSrc){try{V.micSrc.disconnect()}catch(e){}V.micSrc=null}
+    if(V.inAnalyser){try{V.inAnalyser.disconnect()}catch(e){}V.inAnalyser=null}
+    if(V.inSink){try{V.inSink.disconnect()}catch(e){}V.inSink=null}
+    if(V.stream){try{V.stream.getTracks().forEach(t=>t.stop())}catch(e){}V.stream=null}
+  }
+
   /* ---------- инициализация микрофона и AudioContext ---------- */
   async function initAudioGraph(){
     if(V.sttCfg&&V.sttCfg.kind==='browser'){
@@ -426,13 +442,33 @@
       throw new Error('Браузер не поддерживает запись с микрофона');
     }
 
-    V.stream=await navigator.mediaDevices.getUserMedia({
-      audio:{
-        echoCancellation:true,
-        noiseSuppression:true,
-        autoGainControl:true
+    V.requestingMic=true;
+    let stream;
+    try{
+      try{
+        stream=await navigator.mediaDevices.getUserMedia({
+          audio:{
+            echoCancellation:true,
+            noiseSuppression:true,
+            autoGainControl:true
+          }
+        });
+      }catch(e){
+        const nm=e&&e.name;
+        if(nm==='OverconstrainedError'||nm==='NotReadableError'||nm==='TypeError'){
+          stream=await navigator.mediaDevices.getUserMedia({audio:true});
+        }else{
+          throw e;
+        }
       }
-    });
+    }finally{
+      V.requestingMic=false;
+    }
+    if(!V.open){
+      try{stream.getTracks().forEach(t=>t.stop())}catch(e){}
+      return;
+    }
+    V.stream=stream;
 
     const AC=window.AudioContext||window.webkitAudioContext;
     if(!V.ctx)V.ctx=new AC();
@@ -445,6 +481,15 @@
     V.inAnalyser.fftSize=512;
     V.inAnalyser.smoothingTimeConstant=0.7;
     V.micSrc.connect(V.inAnalyser);
+    if(isAndroidVoice()){
+      try{
+        const sink=V.ctx.createGain();
+        sink.gain.value=0;
+        V.inAnalyser.connect(sink);
+        sink.connect(V.ctx.destination);
+        V.inSink=sink;
+      }catch(e){}
+    }
 
     V.outAnalyser=V.ctx.createAnalyser();
     V.outAnalyser.fftSize=256;
@@ -477,11 +522,17 @@
     V.speechMs=0;
     V.silenceMs=0;
     try{
+      let rec;
       const opts=V.recMime?{mimeType:V.recMime}:undefined;
-      const rec=new MediaRecorder(V.stream,opts);
+      try{
+        rec=new MediaRecorder(V.stream,opts);
+      }catch(e){
+        rec=new MediaRecorder(V.stream);
+      }
       V.recorder=rec;
       rec.ondataavailable=e=>{if(e.data&&e.data.size>0)V.recBlobs.push(e.data)};
-      rec.start(200);
+      if(isAndroidVoice())rec.start();
+      else rec.start(200);
       setState('listening',isManual?'Говорите… (нажмите чтобы отправить)':'Слышу вас…');
     }catch(e){
       V.recording=false;
@@ -524,8 +575,10 @@
       const turnKey='v'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
       V.billingTurn=turnKey;
       try{
-        const ab=await blob.arrayBuffer();
-        const text=await transcribeAudio(ab,fmt,mime,turnKey);
+        const rawAb=await blob.arrayBuffer();
+        const norm=await normalizeSttAudio(rawAb,fmt,mime);
+        if(!V.open||myTurn!==V.turnId)return;
+        const text=await transcribeAudio(norm.ab,norm.fmt,norm.mime,turnKey);
         if(!V.open||myTurn!==V.turnId)return;
         const clean=cleanSttText(text);
         if(!clean||clean.length<2){
@@ -571,6 +624,7 @@
     V.srRec=r;
     V.srText='';
     r.onresult=e=>{
+      V.srFailCount=0;
       let t='';
       for(let i=0;i<e.results.length;i++)t+=e.results[i][0].transcript;
       V.srText=t.trim();
@@ -595,6 +649,11 @@
       const err=ev&&ev.error;
       if(err==='not-allowed'||err==='service-not-allowed'){
         setState('error','Диктовка недоступна в этом клиенте — подключите OpenRouter, Groq или OpenAI');
+        return;
+      }
+      V.srFailCount=(V.srFailCount||0)+1;
+      if(V.srFailCount>=3){
+        setState('error','Встроенная диктовка недоступна — подключите ключ STT или нажмите, чтобы повторить');
         return;
       }
       if(V.open&&V.state==='listening'&&!V.muted){
@@ -626,6 +685,52 @@
     str(36,'data');v.setUint32(40,pcmBytes.byteLength,true);
     new Uint8Array(buf,44).set(pcmBytes);
     return buf;
+  }
+  function audioBufferToWav16k(audioBuf){
+    const srcRate=audioBuf.sampleRate;
+    const srcLen=audioBuf.length;
+    const numCh=audioBuf.numberOfChannels||1;
+    const dstRate=16000;
+    const dstLen=Math.max(1,Math.round(srcLen*dstRate/srcRate));
+    const ratio=srcRate/dstRate;
+    const channels=[];
+    for(let c=0;c<numCh;c++)channels.push(audioBuf.getChannelData(c));
+    const pcm=new Uint8Array(dstLen*2);
+    const dv=new DataView(pcm.buffer);
+    for(let i=0;i<dstLen;i++){
+      const pos=i*ratio;
+      const i0=Math.floor(pos);
+      const i1=Math.min(srcLen-1,i0+1);
+      const frac=pos-i0;
+      let sample=0;
+      for(let c=0;c<numCh;c++){
+        const ch=channels[c];
+        sample+=ch[i0]+(ch[i1]-ch[i0])*frac;
+      }
+      sample/=numCh;
+      if(sample>1)sample=1;
+      else if(sample<-1)sample=-1;
+      dv.setInt16(i*2,sample<0?sample*0x8000:sample*0x7fff,true);
+    }
+    return pcm16ToWav(pcm,dstRate);
+  }
+  async function normalizeSttAudio(ab,fmt,mime){
+    if(fmt==='m4a'||fmt==='wav'||fmt==='mp3'){
+      return {ab:ab,fmt:fmt,mime:mime};
+    }
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC)return {ab:ab,fmt:fmt,mime:mime};
+    let tmpCtx=null;
+    const ctx=V.ctx||(tmpCtx=new AC());
+    try{
+      const decoded=await ctx.decodeAudioData(ab.slice(0));
+      const wavBuf=audioBufferToWav16k(decoded);
+      return {ab:wavBuf,fmt:'wav',mime:'audio/wav'};
+    }catch(e){
+      return {ab:ab,fmt:fmt,mime:mime};
+    }finally{
+      if(tmpCtx){try{tmpCtx.close()}catch(e){}}
+    }
   }
 
   /* ---------- отправка аудио в STT с авто-переключением при 402/401/403/429 ---------- */
@@ -706,10 +811,13 @@
     for(let i=0;i<chain.length;i++){
       const cfg=chain[i];
       if(cfg.kind==='browser'){
-        if(overloaded)throw new Error(VOICE_OVERLOAD_MSG);
+        if(lastErr||overloaded)break;
         V.sttCfg=cfg;
         V.sttChain=[cfg];
+        V.srFailCount=0;
+        releaseMicStream();
         toast('Переключено на встроенную диктовку');
+        startBrowserStt();
         return '';
       }
       try{
@@ -729,8 +837,13 @@
           throw new Error(VOICE_OVERLOAD_MSG);
         }
         const msg=String((e&&e.message)||'');
-        if(e&&(e.status===402||e.status===401||e.status===403||e.status===429||e.status===400||e.status===404||e.status>=500||/no credits|insufficient|quota|billing|balance|not found|unsupported/i.test(msg))){
-          chain.splice(i,1);i--;
+        const isServer=cfg.kind==='server-voice'||cfg.kind==='server-voice-free';
+        const isPermFail=e&&(e.status===402||e.status===401||e.status===403||e.status===404||/no credits|insufficient|quota|billing|balance|not found|unsupported/i.test(msg));
+        const isRetryable=e&&(e.status===400||e.status===429||e.status>=500||isPermFail);
+        if(isRetryable){
+          if(!isServer&&isPermFail){
+            chain.splice(i,1);i--;
+          }
           continue;
         }
         throw e;
@@ -1301,6 +1414,8 @@
     V.lastFrameTs=performance.now();
     V.spkLvl=0;
     V.micLvl=0;
+    let lastCssTs=0,lastLvl='',lastSpk='',lastPulse='';
+    const cssMinMs=isAndroidVoice()?33:0;
 
     const step=(now)=>{
       if(!V.open)return;
@@ -1404,10 +1519,12 @@
 
       const pulse=V.state==='speaking'?V.spkLvl:(V.state==='listening'&&!V.muted?V.micLvl:0);
 
-      if(V.orb){
-        V.orb.style.setProperty('--lvl',level.toFixed(3));
-        V.orb.style.setProperty('--spk',V.spkLvl.toFixed(3));
-        V.orb.style.setProperty('--pulse',pulse.toFixed(3));
+      if(V.orb&&(!cssMinMs||now-lastCssTs>=cssMinMs)){
+        lastCssTs=now;
+        const lv=level.toFixed(3),sp=V.spkLvl.toFixed(3),pl=pulse.toFixed(3);
+        if(lv!==lastLvl){lastLvl=lv;V.orb.style.setProperty('--lvl',lv)}
+        if(sp!==lastSpk){lastSpk=sp;V.orb.style.setProperty('--spk',sp)}
+        if(pl!==lastPulse){lastPulse=pl;V.orb.style.setProperty('--pulse',pl)}
       }
       V.raf=requestAnimationFrame(step);
     };
@@ -1524,10 +1641,8 @@
     if(busy)stopGen();
     releaseWakeLock();
 
-    if(V.micSrc){try{V.micSrc.disconnect()}catch(e){}V.micSrc=null}
-    if(V.inAnalyser){try{V.inAnalyser.disconnect()}catch(e){}V.inAnalyser=null}
+    releaseMicStream();
     if(V.outAnalyser){try{V.outAnalyser.disconnect()}catch(e){}V.outAnalyser=null}
-    if(V.stream){try{V.stream.getTracks().forEach(t=>t.stop())}catch(e){}V.stream=null}
 
     if(V.el){V.el.classList.remove('on');V.el.dataset.state='idle'}
     popLayer(closeVoice);
@@ -1547,6 +1662,6 @@
   setTimeout(preloadVoiceCloud,2500);
 
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden&&V.open)closeVoice();
+    if(document.hidden&&V.open&&!V.requestingMic)closeVoice();
   });
 })();
