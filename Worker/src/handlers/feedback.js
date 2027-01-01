@@ -30,7 +30,8 @@ export async function handleFeedback(request, env, url) {
       const anonymous = type === "code" ? 0 : (body.anonymous ? 1 : 0);
 
       if (type === "code") {
-        if (!text) text = isWelcomeBonus ? WELCOME_BONUS_TEXT : "Заявка на получение доступа";
+        if (isWelcomeBonus) text = WELCOME_BONUS_TEXT;
+        else if (!text) text = "Заявка на получение доступа";
         try { await touchUser(env, a.user); } catch {}
       } else if (text.length < 3) {
         return response({ error: "Сообщение слишком короткое" }, 400);

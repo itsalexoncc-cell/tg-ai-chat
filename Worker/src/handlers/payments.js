@@ -59,7 +59,7 @@ export async function handleSuccessfulPayment(env, msg) {
       "SELECT p.user_id, p.credits, 0, p.credits, 0, COALESCE(NULLIF(p.tier, ''), 'basic'), ? FROM payments p " +
       "WHERE p.id = ? AND p.status = 'paid' AND p.is_test = 0 AND p.tg_charge_id = ? " + noTx + " " +
       "ON CONFLICT(telegram_user_id) DO UPDATE SET balance = balance + excluded.balance, total_granted = total_granted + excluded.total_granted, " +
-      "tier = CASE WHEN (SELECT p2.tier FROM payments p2 WHERE p2.id = ?) IN ('basic','pro','ultra') THEN excluded.tier ELSE user_balances.tier END, updated_at = excluded.updated_at"
+      "tier = CASE WHEN (SELECT p2.tier FROM payments p2 WHERE p2.id = ?) IN ('basic','pro','ultra') THEN excluded.tier WHEN COALESCE(NULLIF(user_balances.tier, ''), 'free') = 'free' THEN 'basic' ELSE user_balances.tier END, updated_at = excluded.updated_at"
     ).bind(now, pid, chargeId, txId, legacy, pid),
     env.DB.prepare(
       "INSERT INTO credit_transactions (id, user_id, type, amount, balance_after, meta, created_at) " +
