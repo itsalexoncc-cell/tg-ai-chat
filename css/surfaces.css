@@ -1206,43 +1206,25 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 /* Панель форматирования текста рассылки */
 .fmt-bar{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 8px}
 .fmt-bar .btn.sm{height:34px;min-width:40px;padding:0 12px;font-size:13.5px}
-.ce-btn{display:inline-flex;align-items:center;gap:5px}
-.ce-btn.on{background:var(--accent,#3b82f6)!important;color:#fff!important}
 
-/* Панель фирменных Telegram Custom Emoji (ruvchat) */
-.ce-panel{margin:0 0 10px;padding:12px;border-radius:18px;background:var(--deb-bg,rgba(255,255,255,.04));border:1px solid var(--border,rgba(255,255,255,.1));display:flex;flex-direction:column;gap:9px}
+/* Компактное окно выбора эмодзи */
+.ce-panel{margin:8px 0 2px;padding:8px;border-radius:18px;background:var(--deb-bg,rgba(255,255,255,.04));border:1px solid var(--border,rgba(255,255,255,.1));display:flex;flex-direction:column;gap:7px}
 .ce-panel[hidden]{display:none}
-.ce-hd{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.ce-st{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
-.ce-st b{display:block;font-size:13px;font-weight:700;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ce-st small{display:block;font-size:11.5px;color:var(--muted);line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ce-dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--muted);opacity:.6}
-.ce-dot.ok{background:#4ade80;opacity:1;box-shadow:0 0 8px rgba(74,222,128,.6)}
-.ce-dot.err{background:#f87171;opacity:1;box-shadow:0 0 8px rgba(248,113,113,.6)}
-.ce-dot.load{background:#f59e0b;opacity:1;animation:cePulse 1s ease-in-out infinite}
-@keyframes cePulse{0%,100%{opacity:.45}50%{opacity:1}}
-.ce-err{padding:9px 11px;border-radius:13px;background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.3);color:#fca5a5;font-size:12px;line-height:1.38}
+.ce-bar{display:flex;align-items:center;gap:6px}
+.ce-bar .ce-search{flex:1;min-width:0;width:auto;height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--border,rgba(255,255,255,.12));background:var(--bg,rgba(0,0,0,.2));color:var(--text);font-size:13.5px}
+.ce-ref-btn{flex:none;width:34px;height:34px;border-radius:50%;border:0;display:grid;place-items:center;background:rgba(127,127,140,.16);color:var(--text);cursor:pointer;transition:transform .12s ease,background .15s ease,opacity .15s ease}
+.ce-ref-btn:active:not(:disabled){transform:scale(.92);background:rgba(127,127,140,.28)}
+.ce-ref-btn:disabled{opacity:.65}
+.ce-ref-btn.spin svg{animation:spin .8s linear infinite}
+.ce-err{padding:7px 10px;border-radius:12px;background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.3);color:#fca5a5;font-size:12px;line-height:1.35}
 .ce-err[hidden]{display:none}
-.ce-err b{display:block;color:#fecaca;margin-bottom:3px}
-.ce-err p{margin:3px 0 0}
-.ce-err .ce-alt{color:var(--text);opacity:.85}
 :root[data-theme="light"] .ce-err{background:#fef2f2;border-color:#fecaca;color:#991b1b}
-:root[data-theme="light"] .ce-err b{color:#7f1d1d}
-.ce-hint{margin:0;font-size:11.5px;color:var(--muted);line-height:1.35}
-.ce-hint[hidden]{display:none}
-.ce-search{width:100%;height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--border,rgba(255,255,255,.12));background:var(--bg,rgba(0,0,0,.2));color:var(--text);font-size:13.5px}
-.ce-filters{display:flex;gap:6px;flex-wrap:wrap}
-.ce-filters[hidden]{display:none}
-.ce-chip{padding:4px 10px;border-radius:999px;font-size:12px;font-weight:500;color:var(--muted);background:rgba(127,127,140,.14);border:0;cursor:pointer;transition:background .15s,color .15s}
-.ce-chip.on{background:var(--text);color:var(--bg)}
-.ce-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;max-height:220px;overflow-y:auto;padding:2px;overscroll-behavior:contain}
-.ce-empty{grid-column:1/-1;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--muted)}
-.ce-tile{position:relative;aspect-ratio:1/1;min-height:42px;border-radius:12px;border:1px solid transparent;background:rgba(127,127,140,.1);display:grid;place-items:center;padding:4px;cursor:pointer;transition:transform .12s ease,background .15s ease,border-color .15s ease}
+.ce-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(40px,1fr));gap:4px;max-height:186px;overflow-y:auto;padding:2px;overscroll-behavior:contain}
+.ce-empty{grid-column:1/-1;padding:16px 8px;text-align:center;font-size:12.5px;color:var(--muted)}
+.ce-tile{position:relative;aspect-ratio:1/1;min-height:40px;border-radius:11px;border:1px solid transparent;background:rgba(127,127,140,.08);display:grid;place-items:center;padding:3px;cursor:pointer;transition:transform .12s ease,background .15s ease,border-color .15s ease}
 .ce-tile:active{transform:scale(.92);background:rgba(127,127,140,.22)}
 .ce-tile.is-new{border-color:rgba(74,222,128,.7);box-shadow:0 0 0 2px rgba(74,222,128,.22);animation:ceNewGlow 1.6s ease-out 1}
 @keyframes ceNewGlow{0%{box-shadow:0 0 0 5px rgba(74,222,128,.45)}100%{box-shadow:0 0 0 2px rgba(74,222,128,.22)}}
-.ce-badge{position:absolute;right:2px;bottom:2px;min-width:13px;height:13px;padding:0 3px;border-radius:999px;background:rgba(0,0,0,.62);color:#fff;font-size:8.5px;font-weight:700;line-height:13px;text-align:center;pointer-events:none}
-:root[data-theme="light"] .ce-badge{background:rgba(15,23,42,.65)}
 
 /* Рендер Custom Emoji в сетке и в предпросмотре Telegram */
 .ce-media,.tg-ce{position:relative;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;line-height:1}
@@ -1267,10 +1249,14 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 :root[data-theme="light"] .ce-repaint img,:root[data-theme="light"] .ce-repaint .ce-lottie{filter:brightness(0)}
 
 /* Визуальный inline-редактор заголовка и текста публикации (без видимых ID) */
+.ce-ed-wrap{position:relative}
 .ce-ed{width:100%;background:var(--deb-bg);border:0;box-shadow:var(--deb-sh);padding:12px 16px;font-size:16px;line-height:1.45;color:var(--text);outline:none;-webkit-user-select:text;user-select:text;word-break:break-word;overflow-wrap:anywhere;cursor:text}
 .ce-ed-title{min-height:46px;border-radius:999px;white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .ce-ed-title::-webkit-scrollbar{display:none}
-.ce-ed-body{min-height:180px;max-height:52vh;overflow-y:auto;border-radius:24px;white-space:pre-wrap;overscroll-behavior:contain}
+.ce-ed-body{min-height:180px;max-height:52vh;overflow-y:auto;border-radius:24px;padding:12px 16px 48px;white-space:pre-wrap;overscroll-behavior:contain}
+.ce-fab{position:absolute;right:10px;bottom:10px;width:34px;height:34px;border-radius:50%;border:0;display:grid;place-items:center;background:rgba(127,127,140,.16);color:var(--muted);cursor:pointer;z-index:2;transition:transform .12s ease,background .15s ease,color .15s ease}
+.ce-fab:active{transform:scale(.92)}
+.ce-fab.on{background:var(--accent,#3b82f6);color:#fff}
 .ce-ed:empty::before{content:attr(data-placeholder);color:var(--muted);opacity:.65;pointer-events:none}
 .ce-ed-title:empty::before{white-space:nowrap}
 .ce-ed-body:empty::before{white-space:pre-wrap}

@@ -453,11 +453,11 @@ async function ceImport(manual){
       const remCnt=Number(j.removed_count)||0;
       if(addCnt>0){
         scrollNew=true;
-        toast('Обновлено: +'+addCnt+' новых (всего '+CE.items.length+')');
+        toast('+'+addCnt+' новых (всего '+CE.items.length+')');
       }else if(remCnt>0){
-        toast('Обновлено: удалено '+remCnt+' (всего '+CE.items.length+')');
+        toast('Обновлено: '+CE.items.length);
       }else{
-        toast('Актуально: '+CE.items.length+' эмодзи (если только что добавили в @Stickers, кэш Telegram обновляется 1–5 мин)');
+        toast('Обновлено: '+CE.items.length);
       }
     }else{
       CE.newIds=new Set();
@@ -505,26 +505,20 @@ function ceMatchesQuery(it,q){
 function ceRenderGrid(){
   const grid=$('#uCeGrid');if(!grid)return;
   if(CE.importing&&!CE.items.length){
-    grid.innerHTML='<div class="ce-empty">Импорт набора «'+esc(CE.setName)+'» из Telegram…</div>';return;
+    grid.innerHTML='<div class="ce-empty">Загрузка…</div>';return;
   }
   if(!CE.items.length){
-    grid.innerHTML='<div class="ce-empty">Набор ещё не загружен. Нажмите «Импортировать» выше.</div>';return;
+    grid.innerHTML='<div class="ce-empty">Нажмите обновить</div>';return;
   }
   const q=CE.query.trim().toLowerCase();
-  const list=CE.items.filter(it=>{
-    if(CE.filter==='anim'&&!it.is_animated)return false;
-    if(CE.filter==='video'&&!it.is_video)return false;
-    if(CE.filter==='static'&&(it.is_animated||it.is_video))return false;
-    return ceMatchesQuery(it,q);
-  });
+  const list=CE.items.filter(it=>ceMatchesQuery(it,q));
   if(!list.length){
-    grid.innerHTML='<div class="ce-empty">По запросу «'+esc(CE.query)+'» ничего не найдено.</div>';return;
+    grid.innerHTML='<div class="ce-empty">Ничего не найдено</div>';return;
   }
   grid.innerHTML=list.map(it=>{
     const isNew=CE.newIds&&CE.newIds.has(it.custom_emoji_id);
-    const badge=it.is_animated?'<span class="ce-badge">A</span>':it.is_video?'<span class="ce-badge">V</span>':'';
     return '<button type="button" class="ce-tile'+(isNew?' is-new':'')+'" data-ce="pick" data-id="'+esc(it.custom_emoji_id)+'" data-emoji="'+esc(it.emoji)+'" title="'+esc(it.emoji)+'" aria-label="Вставить эмодзи '+esc(it.emoji)+'">'+
-      ceMediaHtml(it,false)+badge+'</button>';
+      ceMediaHtml(it,false)+'</button>';
   }).join('');
   ceBindMediaFallback(grid);
 }
@@ -533,60 +527,26 @@ function ceRenderPanel(){
   if(btn){
     btn.classList.toggle('on',CE.open);
     btn.setAttribute('aria-expanded',CE.open?'true':'false');
-    const cnt=CE.items.length;
-    btn.innerHTML='✨ <span>'+esc(CE.setName)+(cnt?' · '+cnt:'')+'</span>';
   }
   const panel=$('#uCePanel');if(!panel)return;
   panel.hidden=!CE.open;
   if(!CE.open)return;
 
+  const ref=$('#uCeRef');
+  if(ref){
+    ref.disabled=CE.importing;
+    ref.classList.toggle('spin',CE.importing||CE.loading);
+  }
   const st=CE.set;
   const isErr=(st&&st.status==='error')||!!CE.error;
-  const isOk=st&&st.status==='ok'&&!CE.error;
-  const dotCls=CE.importing||CE.loading?'load':isErr?'err':isOk?'ok':'';
-  const stLbl=CE.importing?'Синхронизация…':CE.loading?'Загрузка…':isErr?'Ошибка':isOk?'Синхронизирован':'Не импортирован';
-  const syncTs=st&&st.synced_at?new Date(st.synced_at).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
-  const fmtSum=ceFormatSummary(st);
-  const subParts=[CE.items.length+' шт.'];
-  if(fmtSum)subParts.push(fmtSum);
-  if(syncTs)subParts.push(syncTs);
-
-  const hd=$('#uCeHead');
-  if(hd){
-    const btnTxt=CE.importing?'Загрузка…':(isErr?'Повторить':(CE.items.length?'Обновить':'Импортировать'));
-    hd.innerHTML='<div class="ce-st"><span class="ce-dot '+dotCls+'"></span><div style="min-width:0"><b>'+esc((st&&st.title)||CE.setName)+' · '+esc(stLbl)+'</b><small>'+esc(subParts.join(' · '))+'</small></div></div>'+
-      '<button type="button" class="btn sm" data-ce="import"'+(CE.importing?' disabled':'')+'>'+esc(btnTxt)+'</button>';
-  }
   const errBox=$('#uCeErr');
   if(errBox){
-    const errObj=CE.error||(isErr&&st.last_error?{error:st.last_error,reason:'',alternative:''}:null);
-    if(errObj){
+    const msg=CE.error?CE.error.error:(isErr&&st&&st.last_error?st.last_error:'');
+    if(msg){
       errBox.hidden=false;
-      errBox.innerHTML='<b>'+esc(errObj.error)+'</b>'+
-        (errObj.reason?'<p>'+esc(errObj.reason)+'</p>':'')+
-        (errObj.alternative?'<p class="ce-alt">'+esc(errObj.alternative)+'</p>':'');
+      errBox.textContent=msg;
     }else{
-      errBox.hidden=true;errBox.innerHTML='';
-    }
-  }
-  const hintBox=$('#uCeHint');
-  if(hintBox){
-    const h=(st&&st.bot_can_use_hint)||'';
-    hintBox.hidden=!h;
-    hintBox.textContent=h;
-  }
-  const flt=$('#uCeFilters');
-  if(flt){
-    const types=[];
-    if(st&&st.animated_count)types.push(['anim','Аним ('+st.animated_count+')']);
-    if(st&&st.video_count)types.push(['video','Видео ('+st.video_count+')']);
-    if(st&&st.static_count)types.push(['static','Стат ('+st.static_count+')']);
-    if(types.length>1){
-      flt.hidden=false;
-      const all=[['all','Все ('+CE.items.length+')']].concat(types);
-      flt.innerHTML=all.map(x=>'<button type="button" class="ce-chip'+(CE.filter===x[0]?' on':'')+'" data-ce="filter" data-f="'+x[0]+'">'+esc(x[1])+'</button>').join('');
-    }else{
-      flt.hidden=true;flt.innerHTML='';CE.filter='all';
+      errBox.hidden=true;errBox.textContent='';
     }
   }
   ceRenderGrid();
@@ -904,7 +864,7 @@ function upRenderMeta(compiled){
   const parts=[];
   const maxTxt=CE.limits.text_max||4000;
   const maxCap=CE.limits.caption_max||1024;
-  parts.push(m.text.length+'/'+maxTxt+' UTF-16');
+  parts.push(m.text.length+'/'+maxTxt);
   if(m.customEmojiCount)parts.push('✨ '+m.customEmojiCount);
   if(UP.media.length&&m.text.length>maxCap)parts.push('текст отправится 2-м сообщением (>'+maxCap+')');
   if(UP.draftStatus)parts.push(UP.draftStatus);
@@ -3169,18 +3129,21 @@ function buildRelPage(){
       '<div class="atts" id="uAtts"></div>'+
       '<label>Заголовок</label><div id="uTitle" class="ce-ed ce-ed-title" contenteditable="true" role="textbox" aria-label="Заголовок" data-placeholder="🚀 Вышло новое обновление!" spellcheck="true"></div>'+
       '<label>Текст</label>'+
-      '<div class="fmt-bar" id="uFmt"><button type="button" class="btn sm" data-fmt="b" aria-label="Жирный"><b>Ж</b></button><button type="button" class="btn sm" data-fmt="i" aria-label="Курсив"><i>К</i></button><button type="button" class="btn sm" data-fmt="code" aria-label="Код">&lt;/&gt;</button><button type="button" class="btn sm" data-fmt="link" aria-label="Вставить ссылку">🔗 Ссылка</button><button type="button" class="btn sm ce-btn" id="uCeBtn" data-ce="toggle" aria-expanded="false" aria-controls="uCePanel">✨ ruvchat</button></div>'+
+      '<div class="fmt-bar" id="uFmt"><button type="button" class="btn sm" data-fmt="b" aria-label="Жирный"><b>Ж</b></button><button type="button" class="btn sm" data-fmt="i" aria-label="Курсив"><i>К</i></button><button type="button" class="btn sm" data-fmt="code" aria-label="Код">&lt;/&gt;</button><button type="button" class="btn sm" data-fmt="link" aria-label="Вставить ссылку">🔗 Ссылка</button></div>'+
+      '<div class="ce-ed-wrap">'+
+        '<div id="uText" class="ce-ed ce-ed-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Текст" data-placeholder="Версия 1.5&#10;&#10;Что нового:&#10;• Добавлена новая функция&#10;• Улучшена скорость работы&#10;• Исправлены ошибки&#10;&#10;Спасибо, что пользуетесь нашим ботом! ❤️" spellcheck="true"></div>'+
+        '<button type="button" class="ce-fab" id="uCeBtn" data-ce="toggle" aria-expanded="false" aria-controls="uCePanel" aria-label="Эмодзи"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M8.5 14.5a4.2 4.2 0 0 0 7 0"/><circle cx="9" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r="1" fill="currentColor" stroke="none"/></svg></button>'+
+      '</div>'+
       '<div id="uCePanel" class="ce-panel" hidden>'+
-        '<div class="ce-hd" id="uCeHead"></div>'+
+        '<div class="ce-bar">'+
+          '<input type="search" id="uCeSearch" class="ce-search" placeholder="Поиск" autocomplete="off">'+
+          '<button type="button" class="ce-ref-btn" id="uCeRef" data-ce="import" aria-label="Обновить" title="Обновить">'+ic('refresh',16)+'</button>'+
+        '</div>'+
         '<div class="ce-err" id="uCeErr" hidden></div>'+
-        '<p class="ce-hint" id="uCeHint" hidden></p>'+
-        '<input type="search" id="uCeSearch" class="ce-search" placeholder="Поиск по эмодзи, слову (огонь, звезда…) или ID" autocomplete="off">'+
-        '<div class="ce-filters" id="uCeFilters" hidden></div>'+
         '<div class="ce-grid" id="uCeGrid"></div>'+
       '</div>'+
-      '<div id="uText" class="ce-ed ce-ed-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Текст" data-placeholder="Версия 1.5&#10;&#10;Что нового:&#10;• Добавлена новая функция&#10;• Улучшена скорость работы&#10;• Исправлены ошибки&#10;&#10;Спасибо, что пользуетесь нашим ботом! ❤️" spellcheck="true"></div>'+
       '<div class="u-meta" id="uMeta"></div>'+
-      '<p class="hint" style="margin:6px 0 0">Форматирование: **жирный**, *курсив*, `код`, [ссылка](https://…), фирменные эмодзи ✨ ruvchat вставляются в позицию курсора.</p></div>'+
+      '<p class="hint" style="margin:6px 0 0">Форматирование: **жирный**, *курсив*, `код`, [ссылка](https://…)</p></div>'+
       '<h3>Предпросмотр</h3><div id="uPrev"></div>'+
       '<p class="hint" id="uCount"></p>'+
       '<div class="btns one"><button class="btn" data-u="test">Тест себе</button><button class="btn pri" data-u="send">Разослать всем</button></div>'+
