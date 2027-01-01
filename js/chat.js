@@ -3493,7 +3493,7 @@ function openConn(view){
        '<div class="cn-t">Для начала работы подключите API</div>'+
        '<div class="cn-have"><button class="btn pri cn-b" data-cn="have">У меня есть API-ключ</button><button class="cn-ibtn" data-cn="help" aria-label="Как получить API-ключ?">i</button></div>'+
        '<div class="cn-sep"></div>'+
-       '<button class="btn cn-b" data-cn="claimbonus">Получить API-ключ</button>'+
+       '<button class="btn cn-b" data-cn="claimbonus">🎁 Получить доступ · 50 000 токенов</button>'+
        '<div class="cn-f">Подключение занимает всего несколько минут</div></div>';
   d.classList.add('on');
   const card=d.querySelector('.dcard');if(card)card.scrollTop=0;
@@ -3523,7 +3523,7 @@ function openConn(view){
             :'Заявка на приветственный бонус отправлена администратору. Как только доступ будет готов, бот пришлёт кнопку подключения прямо в чат Telegram.'
         });
       }else{
-        b.disabled=false;b.textContent='Получить API-ключ';
+        b.disabled=false;b.textContent='🎁 Получить доступ · 50 000 токенов';
       }
     }
     else if(a==='sendreq'){

@@ -1,5 +1,7 @@
 'use strict';
 const tg=window.Telegram&&window.Telegram.WebApp;
+const IS_ANDROID=(()=>{try{const p=tg&&tg.platform;return p==='android'||p==='android_x'||((!p||p==='unknown')&&/Android/i.test(navigator.userAgent||''));}catch(e){return false}})();
+if(IS_ANDROID){try{document.documentElement.dataset.android='1'}catch(e){}}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>(window.crypto&&crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
@@ -1872,15 +1874,16 @@ function startSeasonFx(effect){
   }
 
   SFX.parts=[];
+  const scaleCnt=n=>IS_ANDROID?Math.max(4,Math.round(n*0.55)):n;
   if(isEdge){
-    const count=effect==='halloween'?12:effect==='easter'?12:effect==='solstice'?9:10;
+    const count=scaleCnt(effect==='halloween'?12:effect==='easter'?12:effect==='solstice'?9:10);
     for(let i=0;i<count;i++){
       const p={slot:i};
       spawnEdgeParticle(p,true);
       SFX.parts.push(p);
     }
   }else{
-    const count=effect==='rain'?30:effect==='stars'?24:22;
+    const count=scaleCnt(effect==='rain'?30:effect==='stars'?24:22);
     for(let i=0;i<count;i++){
       const op=0.28+Math.random()*0.50;
       SFX.parts.push({
@@ -1973,11 +1976,13 @@ function startSeasonFx(effect){
 
   let canvasDirty=true;
   /* Порог 12ms: на 120 Гц мягко ограничивает до 60 FPS, на 60 Гц даёт плавные 60 FPS,
-     а в режиме энергосбережения iOS (30 Гц) НЕ режет частоту вдвое до 15 FPS! */
-  const FRAME_MS=12;
+     а в режиме энергосбережения iOS (30 Гц) НЕ режет частоту вдвое до 15 FPS!
+     На Android ограничиваем до ~30 FPS и ставим на паузу во время голосового режима. */
+  const FRAME_MS=IS_ANDROID?33:12;
   function tick(now){
     if(SFX.mode!==effect||document.hidden||isAdminViewOpen()){SFX.raf=0;return}
     SFX.raf=requestAnimationFrame(tick);
+    if(IS_ANDROID&&typeof voiceMode!=='undefined'&&voiceMode)return;
     if(SFX.last&&now-SFX.last<FRAME_MS)return;
     const dt=SFX.last?Math.min(0.05,Math.max(0.008,(now-SFX.last)/1000)):0.016;
     SFX.last=now;

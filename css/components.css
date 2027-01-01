@@ -424,10 +424,11 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
   background:radial-gradient(circle at 50% 42%,rgba(36,48,78,.95),rgba(11,13,18,.98) 72%);
   backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
   color:#f5f7fb;
-  opacity:0;pointer-events:none;transform:translateY(14px) scale(.985);
-  transition:opacity .26s ease,transform .28s cubic-bezier(.2,.8,.2,1);
+  opacity:0;visibility:hidden;pointer-events:none;transform:translateY(14px) scale(.985);
+  transition:opacity .26s ease,transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear .28s;
 }
-#voiceOverlay.on{opacity:1;pointer-events:auto;transform:none}
+#voiceOverlay.on{opacity:1;visibility:visible;pointer-events:auto;transform:none;transition-delay:0s,0s,0s}
+#voiceOverlay:not(.on) .vo-cf,#voiceOverlay:not(.on) .vo-cloud-fallback{animation-play-state:paused}
 
 .vo-center{
   flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;

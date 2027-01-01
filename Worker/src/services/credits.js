@@ -239,11 +239,16 @@ export async function grantUserCredits(env, userId, amount, type, metaObj) {
   // баланс и запись в журнал — одной транзакцией
   await env.DB.batch([
     env.DB.prepare(`
-      INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at)
-      VALUES (?, ?, 0, ?, 0, 0, ?)
+      INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at)
+      VALUES (?, ?, 0, ?, 0, 0, 'basic', ?)
       ON CONFLICT(telegram_user_id) DO UPDATE SET
         balance = balance + excluded.balance,
         total_granted = total_granted + excluded.total_granted,
+        tier = CASE
+          WHEN COALESCE(user_balances.unlimited, 0) = 1 OR user_balances.tier = 'infinity' THEN user_balances.tier
+          WHEN COALESCE(NULLIF(user_balances.tier, ''), 'free') = 'free' THEN 'basic'
+          ELSE user_balances.tier
+        END,
         updated_at = excluded.updated_at
     `).bind(userId, add, add, now),
     env.DB.prepare(
@@ -344,13 +349,17 @@ export async function adjustUserCredits(env, userId, delta, type, metaObj) {
   const keepUnlimited = row && Number(row.unlimited) === 1 ? 1 : 0;
 
   if (!row) {
+    const initTier = newBal > 0 ? "basic" : "free";
     await env.DB.prepare(
-      "INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at) VALUES (?, ?, 0, ?, 0, 0, ?)"
-    ).bind(userId, newBal, actualDelta > 0 ? actualDelta : 0, now).run();
+      "INSERT INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at) VALUES (?, ?, 0, ?, 0, 0, ?, ?)"
+    ).bind(userId, newBal, actualDelta > 0 ? actualDelta : 0, initTier, now).run();
   } else {
+    const upToBasic = !keepUnlimited && actualDelta > 0 && newBal > 0 ? 1 : 0;
     await env.DB.prepare(
-      "UPDATE user_balances SET balance = ?, total_granted = MAX(0, total_granted + ?), unlimited = ?, updated_at = ? WHERE telegram_user_id = ?"
-    ).bind(newBal, actualDelta, keepUnlimited, now, userId).run();
+      "UPDATE user_balances SET balance = ?, total_granted = MAX(0, total_granted + ?), unlimited = ?, " +
+      "tier = CASE WHEN ? = 1 OR tier = 'infinity' THEN tier WHEN ? <= 0 THEN 'free' WHEN ? = 1 AND COALESCE(NULLIF(tier, ''), 'free') = 'free' THEN 'basic' ELSE tier END, " +
+      "updated_at = ? WHERE telegram_user_id = ?"
+    ).bind(newBal, actualDelta, keepUnlimited, keepUnlimited, newBal, upToBasic, now, userId).run();
   }
 
   const txType = type || (actualDelta >= 0 ? "admin_grant" : "admin_debit");
@@ -759,8 +768,8 @@ export async function settleUsage(env, { userId, hold, unlimited, freeMode, tier
       balAfter = fq.available;
     } else {
       await env.DB.prepare(
-        "UPDATE user_balances SET balance = MAX(0, balance - ?), reserved = MAX(0, reserved - ?), total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
-      ).bind(credits, Math.max(0, hold || 0), credits, now, userId).run();
+        "UPDATE user_balances SET balance = MAX(0, balance - ?), reserved = MAX(0, reserved - ?), total_spent = total_spent + ?, tier = CASE WHEN MAX(0, balance - ?) <= 0 AND COALESCE(unlimited, 0) = 0 AND tier != 'infinity' THEN 'free' ELSE tier END, updated_at = ? WHERE telegram_user_id = ?"
+      ).bind(credits, Math.max(0, hold || 0), credits, credits, now, userId).run();
 
       const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
       balAfter = row ? Math.max(0, Number(row.balance) || 0) : 0;
@@ -837,8 +846,8 @@ export async function chargeDecisionsCredits(env, userId, managedData, amount, m
       balAfter = computeFreeQuota(row, now, limits).available;
     } else {
       await env.DB.prepare(
-        "UPDATE user_balances SET balance = MAX(0, balance - ?), total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
-      ).bind(cost, cost, now, userId).run();
+        "UPDATE user_balances SET balance = MAX(0, balance - ?), total_spent = total_spent + ?, tier = CASE WHEN MAX(0, balance - ?) <= 0 AND COALESCE(unlimited, 0) = 0 AND tier != 'infinity' THEN 'free' ELSE tier END, updated_at = ? WHERE telegram_user_id = ?"
+      ).bind(cost, cost, cost, now, userId).run();
       const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
       balAfter = row ? Math.max(0, Number(row.balance) || 0) : 0;
     }
@@ -895,8 +904,8 @@ export async function chargeFixedCredits(env, userId, managedData, amount, metaO
     return { ok: false, insufficient: true, balance: cr.balance, available: cr.available, needed: cost };
   }
   const upd = await env.DB.prepare(
-    "UPDATE user_balances SET balance = balance - ?, total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ? AND (balance - reserved) >= ?"
-  ).bind(cost, cost, now, userId, cost).run();
+    "UPDATE user_balances SET balance = balance - ?, total_spent = total_spent + ?, tier = CASE WHEN (balance - ?) <= 0 AND COALESCE(unlimited, 0) = 0 AND tier != 'infinity' THEN 'free' ELSE tier END, updated_at = ? WHERE telegram_user_id = ? AND (balance - reserved) >= ?"
+  ).bind(cost, cost, cost, now, userId, cost).run();
   if (!upd.meta || !upd.meta.changes) {
     return { ok: false, insufficient: true, balance: cr.balance, available: cr.available, needed: cost };
   }

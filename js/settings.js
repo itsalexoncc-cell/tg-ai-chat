@@ -82,7 +82,7 @@ async function submitCodeRequest(comment){
 }
 async function submitWelcomeBonusRequest(){
   try{
-    const r=await cloudJson('POST','/feedback',{type:'code',text:'Заявка на приветственный бонус 200 000 токенов',welcome_bonus:true,anonymous:false});
+    const r=await cloudJson('POST','/feedback',{type:'code',text:'Заявка на приветственный бонус 50 000 токенов',welcome_bonus:true,anonymous:false});
     if(isAdmin&&!(r&&r.already_sent)){unreadFeedback++;syncFbBadges()}
     hap('medium');
     return {ok:true,already_sent:!!(r&&r.already_sent)};
@@ -1259,8 +1259,8 @@ function renderWallet(){
        (isAvail('managed')
          ?'<p class="hint" style="margin:0">Активно системное подключение ('+esc(provName('managed'))+').</p>'+
           '<div class="btns" style="margin-top:10px"><button class="btn dan" data-w="resetmanaged" style="width:100%;text-align:center">Сбросить системное подключение</button></div>'
-         :'<button class="btn" data-w="claimbonus" style="width:100%;text-align:center">Получить API-ключ</button>'+
-          '<p class="hint" style="margin:8px 0 0">Отправляет заявку администратору на приветственный бонус и подключение доступа.</p>')+
+         :'<button class="btn" data-w="claimbonus" style="width:100%;text-align:center">Получить доступ</button>'+
+          '<p class="hint" style="margin:8px 0 0">Отправляет заявку администратору на приветственный бонус 50 000 токенов (тариф Basic) и подключение доступа.</p>')+
      '</div>'
     :'';
 
@@ -1444,7 +1444,7 @@ $('#walBody').addEventListener('click',async e=>{
           :'Заявка на приветственный бонус отправлена администратору. Как только доступ будет готов, бот пришлёт кнопку подключения прямо в чат Telegram.'
       });
     }else{
-      b.disabled=false;b.textContent='Получить API-ключ';
+      b.disabled=false;b.textContent='Получить доступ';
     }
   }
   else if(a==='resetmanaged'){await resetManagedConn(b)}

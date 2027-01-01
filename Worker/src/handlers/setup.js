@@ -228,7 +228,7 @@ export async function handleSetup(request, env, url, ctx) {
       }
       const comment = typeof body.message === "string" ? body.message.trim().slice(0, 500) : "";
       const webAppUrl = getAppUrl(env) + "?startapp=" + encodeURIComponent(code);
-      const lines = ["🔑 <b>Доступ к VEYRA AI готов!</b>"];
+      const lines = ["🔑 <b>Доступ к RuvChat готов!</b>"];
       if (comment) lines.push("", escHtml(comment));
       lines.push("", "Нажмите кнопку «Вставить API» ниже, для автоматического применения настройки.");
       const payload = {

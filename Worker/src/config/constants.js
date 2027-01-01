@@ -46,8 +46,8 @@ export const MAX_ENTITIES = 100;
 export const BROADCAST_DRAFT_KEY = "broadcast_draft";
 
 /* ---------- приветственный бонус и промокоды ---------- */
-export const WELCOME_BONUS_CREDITS = 200000;
-export const WELCOME_BONUS_TEXT = "Заявка на приветственный бонус 200 000 токенов";
+export const WELCOME_BONUS_CREDITS = 50000;
+export const WELCOME_BONUS_TEXT = "Заявка на приветственный бонус 50 000 токенов";
 export const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 /* ---------- AI Gateway и баланс VEYRA Credits ---------- */

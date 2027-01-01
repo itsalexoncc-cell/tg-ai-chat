@@ -988,3 +988,122 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
     -webkit-backdrop-filter:none;backdrop-filter:none;
   }
 }
+
+/* =====================================================================
+   ОПТИМИЗАЦИЯ ПРОИЗВОДИТЕЛЬНОСТИ ТОЛЬКО ДЛЯ ANDROID WEBVIEW
+   Все правила строго ограничены :root[data-android="1"] — на iOS ничего не меняется.
+   ===================================================================== */
+@keyframes wordSettleLite{
+  from{opacity:0;transform:translateY(3px)}
+  to{opacity:1;transform:none}
+}
+:root[data-android="1"] .word-in{
+  will-change:auto;
+  animation:wordSettleLite .2s cubic-bezier(.2,.7,.2,1) both;
+}
+:root[data-android="1"] #msgs{
+  contain:layout style;
+}
+/* Убираем тяжёлую связку backdrop-filter + mask-image поверх прокручиваемых списков */
+:root[data-android="1"] #top::before{
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+  -webkit-mask-image:none!important;
+  mask-image:none!important;
+  background:linear-gradient(to bottom,var(--bg) 52%,transparent)!important;
+}
+:root[data-android="1"] #bottom::before{
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+  -webkit-mask-image:none!important;
+  mask-image:none!important;
+  background:linear-gradient(to top,var(--bg) 72%,transparent)!important;
+}
+:root[data-android="1"] .sh::before,
+:root[data-android="1"] #fbPage .fb-sticky::before,
+:root[data-android="1"] #finPage .fin-sticky::before,
+:root[data-android="1"] #relPage .rel-sticky::before{
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+  -webkit-mask-image:none!important;
+  mask-image:none!important;
+  background:linear-gradient(to bottom,var(--bg) 76%,transparent)!important;
+}
+:root[data-android="1"] #upd .sh::before,
+:root[data-android="1"] #fbPage .fb-sticky::before,
+:root[data-android="1"] #finPage .fin-sticky::before,
+:root[data-android="1"] #relPage .rel-sticky::before,
+:root[data-android="1"] #voicePage .sh::before,
+:root[data-android="1"] #routingTextPage .sh::before,
+:root[data-android="1"] #imageCfgPage .sh::before,
+:root[data-android="1"] #voiceCfgPage .sh::before,
+:root[data-android="1"] #catalogPage .sh::before,
+:root[data-android="1"] #tracePage .sh::before,
+:root[data-android="1"] #userAdminPage .sh::before{
+  background:linear-gradient(to bottom,var(--base-bg) 76%,transparent)!important;
+}
+/* Отключаем дорогой backdrop-filter на оверлеях, шапках и кнопках */
+:root[data-android="1"] .sh > .ib,
+:root[data-android="1"] .sh h2,
+:root[data-android="1"] .sh .tsw,
+:root[data-android="1"] #scrim,
+:root[data-android="1"] .ce-panel,
+:root[data-android="1"] .aimg-edit-btn,
+:root[data-android="1"] .img-paint-lbl,
+:root[data-android="1"] .img-ed-bg,
+:root[data-android="1"] .img-ed-pill,
+:root[data-android="1"] .img-ed-close,
+:root[data-android="1"] .img-ed-cap,
+:root[data-android="1"] #dlg.context .dcard{
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+}
+:root[data-android="1"] #scrim{
+  background:rgba(0,0,0,.48);
+}
+:root[data-android="1"][data-theme="light"] #scrim{
+  background:rgba(15,23,42,.22);
+}
+/* В сезонных и Liquid Glass темах уплотняем поверхности вместо blur на Android */
+:root[data-android="1"][data-season]{
+  --glass-blur:none!important;
+  --flt-bg:linear-gradient(150deg,#2f3244,#23253a);
+  --flt-bg-hi:linear-gradient(150deg,#363a4e,#292c40);
+  --flt-btn:linear-gradient(150deg,#3d4158,#2f3248);
+}
+:root[data-android="1"][data-season][data-theme="light"]{
+  --glass-blur:none!important;
+  --flt-bg:linear-gradient(150deg,#fbfcff,#eef1fa);
+  --flt-bg-hi:linear-gradient(150deg,#fff,#f0f3fb);
+  --flt-btn:linear-gradient(150deg,#fff,#f3f5fc);
+}
+:root[data-android="1"][data-season]:not([data-admin-open="1"]) #dlg.context .dcard{
+  background:var(--flt-bg)!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+}
+/* Голосовой оверлей на Android без полноэкранного blur и без filter:blur(24px) */
+:root[data-android="1"] #voiceOverlay{
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+  background:radial-gradient(circle at 50% 42%,#24304e,#0b0d12 72%);
+}
+:root[data-android="1"][data-theme="light"] #voiceOverlay{
+  background:radial-gradient(circle at 50% 42%,#93c5fd,#dbeafe 68%,#ecf3fc 100%);
+}
+:root[data-android="1"] .vo-cloud-aura{
+  filter:none!important;
+  width:296px;
+  height:186px;
+}
+/* Убираем filter:brightness(...) на :active на Android */
+:root[data-android="1"] .circle:active,
+:root[data-android="1"] .pill:active,
+:root[data-android="1"] .btn:active:not(:disabled),
+:root[data-android="1"] .sc:active,
+:root[data-android="1"] .fb-chip:active,
+:root[data-android="1"] .fb-tab:active,
+:root[data-android="1"] .fin-tab:active{
+  filter:none!important;
+}
+

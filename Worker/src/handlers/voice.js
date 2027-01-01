@@ -200,8 +200,8 @@ async function chargeVoiceCredits(env, userId, credits, unlimited, freeMode, inf
       balAfter = computeFreeQuota(row, now, limits).available;
     } else {
       await env.DB.prepare(
-        "UPDATE user_balances SET balance = MAX(0, balance - ?), total_spent = total_spent + ?, updated_at = ? WHERE telegram_user_id = ?"
-      ).bind(credits, credits, now, userId).run();
+        "UPDATE user_balances SET balance = MAX(0, balance - ?), total_spent = total_spent + ?, tier = CASE WHEN MAX(0, balance - ?) <= 0 AND COALESCE(unlimited, 0) = 0 AND tier != 'infinity' THEN 'free' ELSE tier END, updated_at = ? WHERE telegram_user_id = ?"
+      ).bind(credits, credits, credits, now, userId).run();
       const row = await env.DB.prepare("SELECT balance FROM user_balances WHERE telegram_user_id = ?").bind(userId).first();
       balAfter = row ? Math.max(0, Number(row.balance) || 0) : 0;
     }
