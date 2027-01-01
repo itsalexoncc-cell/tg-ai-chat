@@ -1207,9 +1207,13 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .fmt-bar{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 8px}
 .fmt-bar .btn.sm{height:34px;min-width:40px;padding:0 12px;font-size:13.5px}
 
-/* Компактное окно выбора эмодзи */
-.ce-panel{margin:8px 0 2px;padding:8px;border-radius:18px;background:var(--deb-bg,rgba(255,255,255,.04));border:1px solid var(--border,rgba(255,255,255,.1));display:flex;flex-direction:column;gap:7px}
+/* Компактное плавающее окно выбора эмодзи (второй слой рядом с курсором) */
+.ce-panel{position:fixed;z-index:60;left:12px;top:120px;width:min(296px,calc(100vw - 24px));margin:0;padding:8px;border-radius:20px;background:var(--flt-bg,rgba(28,30,36,.94));-webkit-backdrop-filter:blur(22px) saturate(160%);backdrop-filter:blur(22px) saturate(160%);border:1px solid var(--rim,rgba(255,255,255,.14));box-shadow:0 14px 38px rgba(0,0,0,.46);display:flex;flex-direction:column;gap:7px}
+:root[data-theme="light"] .ce-panel{background:var(--flt-bg,rgba(255,255,255,.95));border-color:rgba(15,23,42,.12);box-shadow:0 12px 32px rgba(15,23,42,.18)}
 .ce-panel[hidden]{display:none}
+.ce-fake-caret{position:fixed;z-index:55;width:2px;border-radius:2px;background:var(--accent,#3b82f6);pointer-events:none;animation:ceBlink 1s steps(1) infinite}
+.ce-fake-caret[hidden]{display:none}
+@keyframes ceBlink{0%,49%{opacity:1}50%,100%{opacity:0}}
 .ce-bar{display:flex;align-items:center;gap:6px}
 .ce-bar .ce-search{flex:1;min-width:0;width:auto;height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--border,rgba(255,255,255,.12));background:var(--bg,rgba(0,0,0,.2));color:var(--text);font-size:13.5px}
 .ce-ref-btn{flex:none;width:34px;height:34px;border-radius:50%;border:0;display:grid;place-items:center;background:rgba(127,127,140,.16);color:var(--text);cursor:pointer;transition:transform .12s ease,background .15s ease,opacity .15s ease}
@@ -1260,6 +1264,7 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .ce-ed:empty::before{content:attr(data-placeholder);color:var(--muted);opacity:.65;pointer-events:none}
 .ce-ed-title:empty::before{white-space:nowrap}
 .ce-ed-body:empty::before{white-space:pre-wrap}
+.ce-ed.ce-pick-mode{box-shadow:var(--deb-sh),0 0 0 1.5px rgba(59,130,246,.38);touch-action:pan-y}
 .ce-ed-tok{display:inline-flex;align-items:center;vertical-align:middle;user-select:all;-webkit-user-select:all;margin:0 1px;line-height:1}
 .ce-ed-tok .tg-ce{margin:-0.1em 0 0}
 :root[data-theme="light"] .ce-ed{background:var(--deb-bg);border:0;color:var(--text)}

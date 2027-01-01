@@ -550,12 +550,96 @@ function ceRenderPanel(){
     }
   }
   ceRenderGrid();
+  if(CE.open){
+    ceUpdateCaretVisual();
+    cePositionPanel();
+  }
+}
+function ceSetEditMode(isOpen){
+  ['uTitle','uText'].forEach(id=>{
+    const el=$('#'+id);if(!el)return;
+    if(isOpen){
+      if(document.activeElement===el){try{el.blur()}catch(_){}}
+      el.setAttribute('contenteditable','false');
+      el.setAttribute('inputmode','none');
+      el.classList.add('ce-pick-mode');
+    }else{
+      el.setAttribute('contenteditable','true');
+      el.removeAttribute('inputmode');
+      el.classList.remove('ce-pick-mode');
+    }
+  });
+  const caret=$('#uCeCaret');
+  if(caret&&!isOpen)caret.hidden=true;
+}
+function ceClose(){
+  if(!CE.open)return;
+  CE.open=false;
+  ceSetEditMode(false);
+  ceRenderPanel();
 }
 function ceToggle(){
-  CE.open=!CE.open;
-  hap();
-  ceRenderPanel();
-  if(CE.open&&!CE.loaded&&!CE.loading)ceLoad(true);
+  if(!CE.open){
+    edSaveRange();
+    CE.open=true;
+    ceSetEditMode(true);
+    hap();
+    ceRenderPanel();
+    if(!CE.loaded&&!CE.loading)ceLoad(true);
+    requestAnimationFrame(()=>{ceUpdateCaretVisual();cePositionPanel()});
+  }else{
+    hap();
+    ceClose();
+  }
+}
+function ceUpdateCaretVisual(){
+  const caret=$('#uCeCaret');if(!caret)return;
+  if(!CE.open){caret.hidden=true;return}
+  const targetId=UP.sel&&UP.sel.field==='uTitle'?'uTitle':'uText';
+  const host=$('#'+targetId);
+  if(!host){caret.hidden=true;return}
+  const r=edRestoreRange(host);
+  const rect=edGetCaretRect(r,host);
+  const hostRect=host.getBoundingClientRect();
+  if(!rect||rect.top<hostRect.top-4||rect.bottom>hostRect.bottom+4||hostRect.height<=0){
+    caret.hidden=true;return;
+  }
+  caret.style.left=Math.round(rect.left)+'px';
+  caret.style.top=Math.round(rect.top)+'px';
+  caret.style.height=Math.max(18,Math.round(rect.height||22))+'px';
+  caret.hidden=false;
+}
+function cePositionPanel(){
+  const panel=$('#uCePanel');if(!panel||!CE.open)return;
+  const targetId=UP.sel&&UP.sel.field==='uTitle'?'uTitle':'uText';
+  const host=$('#'+targetId);
+  const r=host?edRestoreRange(host):null;
+  const anchor=(host&&edGetCaretRect(r,host))||($('#uCeBtn')&&$('#uCeBtn').getBoundingClientRect());
+  if(!anchor)return;
+
+  const vv=window.visualViewport;
+  const vw=(vv&&vv.width)||window.innerWidth||360;
+  const vh=(vv&&vv.height)||window.innerHeight||640;
+  const offTop=(vv&&vv.offsetTop)||0;
+  const offLeft=(vv&&vv.offsetLeft)||0;
+  const panelW=panel.offsetWidth||Math.min(296,vw-24);
+  const panelH=panel.offsetHeight||224;
+  const topSafe=offTop+Math.max(12,parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat'))||0);
+  const maxTop=Math.max(topSafe,offTop+vh-panelH-12);
+
+  let left=anchor.left-panelW/2;
+  left=Math.max(offLeft+12,Math.min(offLeft+vw-panelW-12,left));
+
+  let top=anchor.bottom+10;
+  if(top+panelH>offTop+vh-12){
+    const above=anchor.top-panelH-10;
+    if(above>=topSafe)top=above;
+    else top=maxTop;
+  }
+  top=Math.max(topSafe,Math.min(maxTop,top));
+
+  panel.style.left=Math.round(left)+'px';
+  panel.style.top=Math.round(top)+'px';
 }
 
 /* ---------- Визуальный inline-редактор Custom Emoji (#uTitle / #uText contenteditable) ---------- */
@@ -705,13 +789,249 @@ function edRestoreRange(el){
   }
   return r;
 }
+function edExactRangeFromPoint(el,clientX,clientY){
+  const fallbackEnd=()=>{
+    const r=document.createRange();
+    r.selectNodeContents(el);
+    r.collapse(false);
+    return r;
+  };
+  const fallbackStart=()=>{
+    const r=document.createRange();
+    r.selectNodeContents(el);
+    r.collapse(true);
+    return r;
+  };
+  if(!el||!el.childNodes||!el.childNodes.length)return fallbackStart();
+
+  // Прямое попадание в inline-эмодзи
+  try{
+    const hit=document.elementFromPoint(clientX,clientY);
+    const tok=hit&&hit.closest&&hit.closest('.ce-ed-tok');
+    if(tok&&el.contains(tok)){
+      const tr=tok.getBoundingClientRect();
+      const r=document.createRange();
+      if(clientX<tr.left+tr.width/2)r.setStartBefore(tok);
+      else r.setStartAfter(tok);
+      r.collapse(true);
+      return r;
+    }
+  }catch(_){}
+
+  // Собираем все визуальные сегменты строк (текстовые фрагменты, inline-эмодзи, <br>)
+  const segs=[];
+  const walk=node=>{
+    if(!node)return;
+    if(node.nodeType===3){
+      const val=node.nodeValue||'';
+      if(!val.length)return;
+      const tr=document.createRange();
+      tr.selectNodeContents(node);
+      const rects=tr.getClientRects();
+      for(let i=0;i<rects.length;i++){
+        const rc=rects[i];
+        if(rc.height>0||rc.width>0)segs.push({kind:'text',node:node,left:rc.left,right:rc.right,top:rc.top,bottom:rc.bottom});
+      }
+      return;
+    }
+    if(node.nodeType!==1)return;
+    if(node.classList&&node.classList.contains('ce-ed-tok')){
+      const rc=node.getBoundingClientRect();
+      if(rc.height>0||rc.width>0)segs.push({kind:'tok',node:node,left:rc.left,right:rc.right,top:rc.top,bottom:rc.bottom});
+      return;
+    }
+    if(node.tagName==='BR'){
+      const rc=node.getBoundingClientRect();
+      if(rc.height>0)segs.push({kind:'br',node:node,left:rc.left,right:rc.right,top:rc.top,bottom:rc.bottom});
+      return;
+    }
+    for(let c=node.firstChild;c;c=c.nextSibling)walk(c);
+  };
+  walk(el);
+
+  if(segs.length){
+    let maxBottom=-Infinity;
+    for(let i=0;i<segs.length;i++)if(segs[i].bottom>maxBottom)maxBottom=segs[i].bottom;
+    if(clientY>maxBottom+6)return fallbackEnd();
+
+    // Находим визуальную строку, ближайшую по Y к точке тапа
+    let targetMid=null,bestDist=Infinity;
+    for(let i=0;i<segs.length;i++){
+      const s=segs[i];
+      const d=(clientY>=s.top&&clientY<=s.bottom)?0:Math.min(Math.abs(clientY-s.top),Math.abs(clientY-s.bottom));
+      if(d<bestDist){bestDist=d;targetMid=(s.top+s.bottom)/2}
+    }
+    const line=segs.filter(s=>Math.abs((s.top+s.bottom)/2-targetMid)<=Math.max(8,(s.bottom-s.top)*0.55));
+    if(line.length){
+      line.sort((a,b)=>a.left-b.left);
+      const first=line[0],last=line[line.length-1];
+      const rangeAtSegStart=s=>{
+        const r=document.createRange();
+        if(s.kind==='text')r.setStart(s.node,0);
+        else r.setStartBefore(s.node);
+        r.collapse(true);
+        return r;
+      };
+      const rangeAtSegEnd=s=>{
+        const r=document.createRange();
+        if(s.kind==='text')r.setStart(s.node,s.node.nodeValue.length);
+        else if(s.kind==='br')r.setStartBefore(s.node);
+        else r.setStartAfter(s.node);
+        r.collapse(true);
+        return r;
+      };
+      if(clientX<=first.left+1)return rangeAtSegStart(first);
+      if(clientX>=last.right-1)return rangeAtSegEnd(last);
+
+      // Ищем сегмент, содержащий или ближайший по X
+      let picked=null,minX=Infinity;
+      for(let i=0;i<line.length;i++){
+        const s=line[i];
+        if(clientX>=s.left&&clientX<=s.right){picked=s;break}
+        const dx=Math.min(Math.abs(clientX-s.left),Math.abs(clientX-s.right));
+        if(dx<minX){minX=dx;picked=s}
+      }
+      if(picked){
+        if(picked.kind==='tok'){
+          const r=document.createRange();
+          if(clientX<picked.left+(picked.right-picked.left)/2)r.setStartBefore(picked.node);
+          else r.setStartAfter(picked.node);
+          r.collapse(true);
+          return r;
+        }
+        if(picked.kind==='br')return rangeAtSegStart(picked);
+        // Точный бинарный поиск символа внутри текстового узла (с учётом переносов строк)
+        const val=picked.node.nodeValue||'';
+        const lineTop=picked.top-2,lineBottom=picked.bottom+2;
+        const charRect=idx=>{
+          const cr=document.createRange();
+          cr.setStart(picked.node,idx);
+          cr.setEnd(picked.node,Math.min(val.length,idx+1));
+          const list=cr.getClientRects();
+          for(let k=0;k<list.length;k++){
+            if(list[k].height>0||list[k].width>0)return list[k];
+          }
+          return cr.getBoundingClientRect();
+        };
+        let lo=0,hi=val.length;
+        // Ограничиваем диапазон символами именно на этой визуальной строке
+        const chars=[];
+        for(let idx=0;idx<val.length;idx++){
+          const rc=charRect(idx);
+          if((rc.height>0||rc.width>0)&&rc.bottom>=lineTop&&rc.top<=lineBottom){
+            chars.push({idx:idx,left:rc.left,right:rc.right,mid:(rc.left+rc.right)/2});
+          }
+        }
+        if(chars.length){
+          let bestIdx=chars[0].idx;
+          if(clientX<=chars[0].mid){
+            bestIdx=chars[0].idx;
+          }else if(clientX>=chars[chars.length-1].mid){
+            bestIdx=chars[chars.length-1].idx+1;
+          }else{
+            lo=0;hi=chars.length-1;
+            while(lo<=hi){
+              const mid=(lo+hi)>>1;
+              if(clientX<chars[mid].mid){bestIdx=chars[mid].idx;hi=mid-1}
+              else{bestIdx=chars[mid].idx+1;lo=mid+1}
+            }
+          }
+          // Не разрываем суррогатные пары
+          if(bestIdx>0&&bestIdx<val.length){
+            const prev=val.charCodeAt(bestIdx-1),cur=val.charCodeAt(bestIdx);
+            if(prev>=0xD800&&prev<=0xDBFF&&cur>=0xDC00&&cur<=0xDFFF)bestIdx++;
+          }
+          const r=document.createRange();
+          r.setStart(picked.node,Math.max(0,Math.min(val.length,bestIdx)));
+          r.collapse(true);
+          return r;
+        }
+      }
+    }
+  }
+
+  // Fallback через браузерный caretPositionFromPoint / caretRangeFromPoint
+  try{
+    if(document.caretPositionFromPoint){
+      const cp=document.caretPositionFromPoint(clientX,clientY);
+      if(cp&&cp.offsetNode&&el.contains(cp.offsetNode)){
+        const r=document.createRange();
+        r.setStart(cp.offsetNode,cp.offset);
+        r.collapse(true);
+        return r;
+      }
+    }else if(document.caretRangeFromPoint){
+      const cr=document.caretRangeFromPoint(clientX,clientY);
+      if(cr&&el.contains(cr.startContainer)){cr.collapse(true);return cr}
+    }
+  }catch(_){}
+  return fallbackEnd();
+}
+function edGetCaretRect(range,hostEl){
+  if(!hostEl)return null;
+  if(range){
+    try{
+      const rects=range.getClientRects();
+      for(let i=0;i<rects.length;i++){
+        if(rects[i].height>0)return {left:rects[i].left,top:rects[i].top,bottom:rects[i].bottom,height:rects[i].height};
+      }
+    }catch(_){}
+    // Fallback для collapsed Range в Safari / WebKit
+    try{
+      const sc=range.startContainer,so=range.startOffset;
+      if(sc&&sc.nodeType===3&&sc.nodeValue&&sc.nodeValue.length>0){
+        if(so>0){
+          const r1=document.createRange();
+          r1.setStart(sc,so-1);r1.setEnd(sc,so);
+          const ls=r1.getClientRects();
+          const rc=ls.length?ls[ls.length-1]:r1.getBoundingClientRect();
+          if(rc.height>0)return {left:rc.right,top:rc.top,bottom:rc.bottom,height:rc.height};
+        }
+        if(so<sc.nodeValue.length){
+          const r2=document.createRange();
+          r2.setStart(sc,so);r2.setEnd(sc,so+1);
+          const ls=r2.getClientRects();
+          const rc=ls.length?ls[0]:r2.getBoundingClientRect();
+          if(rc.height>0)return {left:rc.left,top:rc.top,bottom:rc.bottom,height:rc.height};
+        }
+      }else if(sc&&sc.nodeType===1){
+        const prev=so>0?sc.childNodes[so-1]:null;
+        const next=sc.childNodes[so]||null;
+        if(prev&&prev.nodeType===1&&prev.tagName!=='BR'){
+          const rc=prev.getBoundingClientRect();
+          if(rc.height>0)return {left:rc.right,top:rc.top,bottom:rc.bottom,height:rc.height};
+        }
+        if(next&&next.nodeType===1&&next.tagName!=='BR'){
+          const rc=next.getBoundingClientRect();
+          if(rc.height>0)return {left:rc.left,top:rc.top,bottom:rc.bottom,height:rc.height};
+        }
+        if(prev&&prev.nodeType===1&&prev.tagName==='BR'){
+          const rc=prev.getBoundingClientRect();
+          const hr=hostEl.getBoundingClientRect();
+          if(rc.height>0)return {left:hr.left+16,top:rc.bottom,bottom:rc.bottom+rc.height,height:rc.height};
+        }
+        if(prev&&prev.nodeType===3&&prev.nodeValue&&prev.nodeValue.length>0){
+          const r1=document.createRange();
+          r1.setStart(prev,prev.nodeValue.length-1);r1.setEnd(prev,prev.nodeValue.length);
+          const ls=r1.getClientRects();
+          const rc=ls.length?ls[ls.length-1]:r1.getBoundingClientRect();
+          if(rc.height>0)return {left:rc.right,top:rc.top,bottom:rc.bottom,height:rc.height};
+        }
+      }
+    }catch(_){}
+  }
+  const hr=hostEl.getBoundingClientRect();
+  return {left:hr.left+16,top:hr.top+12,bottom:hr.top+34,height:22};
+}
 function edSetCaretAfter(node,el){
   try{
-    const sel=window.getSelection();
     const r=document.createRange();
     r.setStartAfter(node);
     r.collapse(true);
-    if(sel){sel.removeAllRanges();sel.addRange(r)}
+    if(!CE.open){
+      const sel=window.getSelection();
+      if(sel){sel.removeAllRanges();sel.addRange(r)}
+    }
     UP.range=r.cloneRange();
     if(el)UP.sel={field:el.id,start:0,end:0};
   }catch(_){}
@@ -739,7 +1059,7 @@ function edInsertMarkup(el,markup,caretBack){
         const nr=document.createRange();
         nr.setStart(lastNode,lastNode.nodeValue.length-caretBack);
         nr.collapse(true);
-        if(sel){sel.removeAllRanges();sel.addRange(nr)}
+        if(!CE.open&&sel){sel.removeAllRanges();sel.addRange(nr)}
         UP.range=nr.cloneRange();
       }catch(_){edSetCaretAfter(lastNode,el)}
     }else{
@@ -747,9 +1067,10 @@ function edInsertMarkup(el,markup,caretBack){
     }
   }
   UP.token=null;
-  el.focus();
+  if(!CE.open)el.focus();
   upPrev();
   upSaveDraftDebounced();
+  if(CE.open){ceUpdateCaretVisual();cePositionPanel()}
 }
 function ceInsertEmoji(id,emoji){
   const targetId=UP.sel&&UP.sel.field==='uTitle'?'uTitle':'uText';
@@ -769,6 +1090,9 @@ function ceInsertEmoji(id,emoji){
   hap();
   upPrev();
   upSaveDraftDebounced();
+  if(CE.open){
+    requestAnimationFrame(()=>{ceUpdateCaretVisual();cePositionPanel()});
+  }
 }
 function upTrackSel(el){
   if(!el||(el.id!=='uTitle'&&el.id!=='uText'))return;
@@ -3134,14 +3458,6 @@ function buildRelPage(){
         '<div id="uText" class="ce-ed ce-ed-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Текст" data-placeholder="Версия 1.5&#10;&#10;Что нового:&#10;• Добавлена новая функция&#10;• Улучшена скорость работы&#10;• Исправлены ошибки&#10;&#10;Спасибо, что пользуетесь нашим ботом! ❤️" spellcheck="true"></div>'+
         '<button type="button" class="ce-fab" id="uCeBtn" data-ce="toggle" aria-expanded="false" aria-controls="uCePanel" aria-label="Эмодзи"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M8.5 14.5a4.2 4.2 0 0 0 7 0"/><circle cx="9" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r="1" fill="currentColor" stroke="none"/></svg></button>'+
       '</div>'+
-      '<div id="uCePanel" class="ce-panel" hidden>'+
-        '<div class="ce-bar">'+
-          '<input type="search" id="uCeSearch" class="ce-search" placeholder="Поиск" autocomplete="off">'+
-          '<button type="button" class="ce-ref-btn" id="uCeRef" data-ce="import" aria-label="Обновить" title="Обновить">'+ic('refresh',16)+'</button>'+
-        '</div>'+
-        '<div class="ce-err" id="uCeErr" hidden></div>'+
-        '<div class="ce-grid" id="uCeGrid"></div>'+
-      '</div>'+
       '<div class="u-meta" id="uMeta"></div>'+
       '<p class="hint" style="margin:6px 0 0">Форматирование: **жирный**, *курсив*, `код`, [ссылка](https://…)</p></div>'+
       '<h3>Предпросмотр</h3><div id="uPrev"></div>'+
@@ -3149,6 +3465,24 @@ function buildRelPage(){
       '<div class="btns one"><button class="btn" data-u="test">Тест себе</button><button class="btn pri" data-u="send">Разослать всем</button></div>'+
       '<div id="uProg" style="margin-top:14px"></div>'+
       '<div class="uh-row"><h3>История рассылок</h3><button class="btn dan sm" id="uHistClear" data-u="bclear" hidden>Очистить</button></div><div id="uHist"></div>';
+  }
+  const relHost=$('#relPage');
+  if(relHost&&!$('#uCeCaret')){
+    const caret=document.createElement('div');
+    caret.id='uCeCaret';caret.className='ce-fake-caret';caret.hidden=true;
+    relHost.appendChild(caret);
+  }
+  if(relHost&&!$('#uCePanel')){
+    const panel=document.createElement('div');
+    panel.id='uCePanel';panel.className='ce-panel';panel.hidden=true;
+    panel.innerHTML=
+      '<div class="ce-bar">'+
+        '<input type="search" id="uCeSearch" class="ce-search" placeholder="Поиск" autocomplete="off">'+
+        '<button type="button" class="ce-ref-btn" id="uCeRef" data-ce="import" aria-label="Обновить" title="Обновить">'+ic('refresh',16)+'</button>'+
+      '</div>'+
+      '<div class="ce-err" id="uCeErr" hidden></div>'+
+      '<div class="ce-grid" id="uCeGrid"></div>';
+    relHost.appendChild(panel);
   }
   if(patch){
     patch.innerHTML=
@@ -3344,6 +3678,7 @@ function openRelPage(tab){
   if(REL.tab==='patch'&&(!PT.loaded||Date.now()-PT.ts>30000))loadPatches(true);
 }
 function closeRelPage(){
+  ceClose();
   if(!$('#relPage').classList.contains('open'))return;
   $('#relPage').classList.remove('open');popLayer(closeRelPage);
 }
@@ -3431,13 +3766,92 @@ function edHandleCopy(e,isCut){
     upSaveDraftDebounced();
   }
 }
+let _ceTap=null;
+function _edHostOf(target){
+  if(!target)return null;
+  if(target.id==='uTitle'||target.id==='uText')return target;
+  return target.closest?target.closest('#uTitle,#uText'):null;
+}
+function _edApplyTapRange(el,x,y,exact){
+  if(!el||!exact||CE.open)return;
+  try{
+    const sel=window.getSelection();
+    if(sel&&sel.rangeCount&&!sel.isCollapsed)return; // пользователь выделил текст — не мешаем
+    const cur=(sel&&sel.rangeCount&&el.contains(sel.getRangeAt(0).commonAncestorContainer))?sel.getRangeAt(0):null;
+    const curRect=cur?edGetCaretRect(cur,el):null;
+    const snapped=!cur||!curRect||Math.abs(curRect.left-x)>14||Math.abs(curRect.top-y)>22;
+    if(snapped){
+      if(sel){sel.removeAllRanges();sel.addRange(exact)}
+      UP.sel.field=el.id;
+      UP.range=exact.cloneRange();
+    }else{
+      UP.sel.field=el.id;
+      UP.range=cur.cloneRange();
+    }
+  }catch(_){}
+}
 document.addEventListener('selectionchange',()=>{
-  if(!$('#relPage').classList.contains('open'))return;
+  if(!$('#relPage').classList.contains('open')||CE.open)return;
   edSaveRange();
 });
-$('#relPage').addEventListener('focusin',e=>{upTrackSel(e.target)});
-$('#relPage').addEventListener('keyup',e=>{upTrackSel(e.target)});
-$('#relPage').addEventListener('mouseup',e=>{upTrackSel(e.target)});
+$('#relPage').addEventListener('pointerdown',e=>{
+  const el=_edHostOf(e.target);
+  if(!el)return;
+  _ceTap={x:e.clientX,y:e.clientY,t:Date.now(),el:el,pid:e.pointerId,moved:false};
+  if(CE.open){
+    const sr=$('#uCeSearch');
+    if(sr&&document.activeElement===sr){try{sr.blur()}catch(_){}}
+    UP.sel.field=el.id;
+    UP.range=edExactRangeFromPoint(el,e.clientX,e.clientY);
+    ceUpdateCaretVisual();
+    cePositionPanel();
+  }
+});
+$('#relPage').addEventListener('pointermove',e=>{
+  if(!_ceTap||e.pointerId!==_ceTap.pid)return;
+  const dist=Math.hypot(e.clientX-_ceTap.x,e.clientY-_ceTap.y);
+  if(dist>8)_ceTap.moved=true;
+  if(CE.open&&_ceTap.el){
+    if(e.pointerType==='mouse'&&e.buttons!==1)return;
+    UP.sel.field=_ceTap.el.id;
+    UP.range=edExactRangeFromPoint(_ceTap.el,e.clientX,e.clientY);
+    ceUpdateCaretVisual();
+    cePositionPanel();
+  }
+});
+$('#relPage').addEventListener('pointerup',e=>{
+  const tap=_ceTap;_ceTap=null;
+  if(!tap||!tap.el)return;
+  if(CE.open){
+    UP.sel.field=tap.el.id;
+    UP.range=edExactRangeFromPoint(tap.el,e.clientX,e.clientY);
+    ceUpdateCaretVisual();
+    cePositionPanel();
+    return;
+  }
+  const dt=Date.now()-tap.t;
+  const dist=Math.hypot(e.clientX-tap.x,e.clientY-tap.y);
+  if(dist<8&&dt<450){
+    const el=tap.el,x=e.clientX,y=e.clientY;
+    const exact=edExactRangeFromPoint(el,x,y);
+    requestAnimationFrame(()=>{
+      _edApplyTapRange(el,x,y,exact);
+      setTimeout(()=>_edApplyTapRange(el,x,y,exact),40);
+    });
+  }
+});
+$('#relPage').addEventListener('pointercancel',()=>{_ceTap=null});
+(function(){
+  const bd=$('#relPageBody');
+  const repos=()=>{if(CE.open){ceUpdateCaretVisual();cePositionPanel()}};
+  if(bd)bd.addEventListener('scroll',repos,{passive:true});
+  window.addEventListener('resize',repos,{passive:true});
+  if(window.visualViewport)window.visualViewport.addEventListener('resize',repos,{passive:true});
+  if(window.visualViewport)window.visualViewport.addEventListener('scroll',repos,{passive:true});
+})();
+$('#relPage').addEventListener('focusin',e=>{if(!CE.open)upTrackSel(e.target)});
+$('#relPage').addEventListener('keyup',e=>{if(!CE.open)upTrackSel(e.target)});
+$('#relPage').addEventListener('mouseup',e=>{if(!CE.open)upTrackSel(e.target)});
 $('#relPage').addEventListener('keydown',e=>{
   if(e.target&&e.target.id==='uTitle'&&e.key==='Enter'){
     e.preventDefault();
@@ -3473,6 +3887,9 @@ $('#relPage').addEventListener('paste',e=>{
   edInsertMarkup(el,plain.replace(/\r\n?/g,'\n'));
 });
 $('#relPage').addEventListener('click',async e=>{
+  if(CE.open&&!e.target.closest('#uCePanel,#uCeBtn,#uTitle,#uText')){
+    ceClose();
+  }
   const ceb=e.target.closest('[data-ce]');
   if(ceb){
     e.preventDefault();e.stopPropagation();
@@ -3520,6 +3937,7 @@ $('#relPage').addEventListener('click',async e=>{
   const tb=e.target.closest('[data-rel="tab"]');
   if(tb){
     REL.tab=tb.dataset.tab==='patch'?'patch':'cast';
+    if(REL.tab!=='cast')ceClose();
     renderRelTabs();hap();
     const bd=$('#relPageBody');if(bd)bd.scrollTop=0;
     if(REL.tab==='patch'&&(!PT.loaded||Date.now()-PT.ts>30000))loadPatches(true);
