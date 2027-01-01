@@ -2667,6 +2667,13 @@ function cfPickBtnHtml(slotId,field,mid,isAuto,warnObj,emptyLbl){
     :(m
       ?'<span class="cf-ptag'+(m.is_free?' free':'')+(m.status==='deprecated'?' dep':'')+'">'+(m.status==='deprecated'?'Устарела':esc(cfFormatPrice(m)))+'</span>'
       :(mid?'<span class="cf-ptag dep">Нет в API</span>':''));
+  if(m){
+    return '<button type="button" class="cf-pick has-model'+(isWarn?' warn':'')+'" data-cf="'+(field==='fallback'?'pickfb':'pick')+'" data-slot="'+esc(slotId)+'">'+
+      '<div class="cf-pick-l"><b>'+esc(title)+'</b><small>'+esc(sub)+'</small><div class="cf-pick-meta">'+priceTag+'</div></div>'+
+      '<div class="cf-pick-r">'+ic('chev',15)+'</div>'+
+    '</button>'+
+    (isWarn?'<div class="cf-warn-line">⚠ '+esc(warnObj.message)+': <code>'+esc(warnObj.model)+'</code></div>':'');
+  }
   return '<button type="button" class="cf-pick'+(isWarn?' warn':'')+'" data-cf="'+(field==='fallback'?'pickfb':'pick')+'" data-slot="'+esc(slotId)+'">'+
     '<div class="cf-pick-l"><b>'+esc(title)+'</b><small>'+esc(sub)+'</small></div>'+
     '<div class="cf-pick-r">'+priceTag+ic('chev',15)+'</div>'+
@@ -3051,14 +3058,16 @@ function renderCatalogPage(){
   const catLimit=VA.catShowAll?catList.length:40;
   const catRows=catList.slice(0,catLimit).map(m=>
     '<div class="cf-mrow'+(m.status==='deprecated'?' dep':'')+'">'+
-      '<div class="cf-mrow-l">'+
-        '<div class="cf-mrow-t"><b>'+esc(m.name||m.id)+'</b><span class="cf-type-pill">'+esc(CF_TYPE_LBL[m.type]||m.type)+'</span>'+(m.status==='deprecated'?'<span class="cf-type-pill dep">Устарела</span>':'')+'</div>'+
-        '<small>'+esc(m.provider)+' · '+esc(m.id)+(m.price_manual?' · ручн.':'')+'</small>'+
-        cfModalitiesHtml(m)+
-      '</div>'+
-      '<div class="cf-mrow-r">'+
-        '<span class="cf-ptag'+(m.is_free?' free':'')+'">'+esc(cfFormatPrice(m))+'</span>'+
+      '<div class="cf-mrow-head">'+
+        '<div class="cf-mrow-l">'+
+          '<div class="cf-mrow-t"><b>'+esc(m.name||m.id)+'</b><span class="cf-type-pill">'+esc(CF_TYPE_LBL[m.type]||m.type)+'</span>'+(m.status==='deprecated'?'<span class="cf-type-pill dep">Устарела</span>':'')+'</div>'+
+          '<small>'+esc(m.provider)+' · '+esc(m.id)+(m.price_manual?' · ручн.':'')+'</small>'+
+        '</div>'+
         '<button type="button" class="btn sm cf-edit-btn" data-cf="editmodel" data-mid="'+esc(m.id)+'" aria-label="Редактировать цену">'+ic('set',13)+'</button>'+
+      '</div>'+
+      '<div class="cf-mrow-foot">'+
+        cfModalitiesHtml(m)+
+        '<span class="cf-ptag'+(m.is_free?' free':'')+'">'+esc(cfFormatPrice(m))+'</span>'+
       '</div>'+
     '</div>'
   ).join('');
@@ -3152,17 +3161,20 @@ function openModelPickerModal(slotId,field){
       return a.id.localeCompare(b.id);
     });
     const topOpt=!isFb
-      ?'<button type="button" class="cf-mp-row'+(curVal==='auto'?' on':'')+'" data-mp="sel" data-id="auto">'+
+      ?'<button type="button" class="cf-mp-row cf-mp-opt'+(curVal==='auto'?' on':'')+'" data-mp="sel" data-id="auto">'+
          '<div class="cf-mp-l"><b>Режим «Авто»</b><small>Автовыбор по доступным ключам и стоимости</small></div>'+
          '<span class="cf-ptag auto">Авто</span>'+
        '</button>'
-      :'<button type="button" class="cf-mp-row'+(!curVal?' on':'')+'" data-mp="sel" data-id="">'+
+      :'<button type="button" class="cf-mp-row cf-mp-opt'+(!curVal?' on':'')+'" data-mp="sel" data-id="">'+
          '<div class="cf-mp-l"><b>Без резервной модели</b><small>Не использовать fallback</small></div>'+
        '</button>';
     const rows=list.slice(0,150).map(m=>
       '<button type="button" class="cf-mp-row'+(curVal===m.id?' on':'')+(m.status==='deprecated'?' dep':'')+'" data-mp="sel" data-id="'+esc(m.id)+'">'+
-        '<div class="cf-mp-l"><b>'+esc(m.name||m.id)+'</b><small>'+esc(m.provider)+' · '+esc(m.id)+(m.status==='deprecated'?' · устарела':'')+'</small>'+cfModalitiesHtml(m)+'</div>'+
-        '<span class="cf-ptag'+(m.is_free?' free':'')+(m.status==='deprecated'?' dep':'')+'">'+esc(cfFormatPrice(m))+'</span>'+
+        '<div class="cf-mp-l"><b>'+esc(m.name||m.id)+'</b><small>'+esc(m.provider)+' · '+esc(m.id)+(m.status==='deprecated'?' · устарела':'')+'</small></div>'+
+        '<div class="cf-mrow-foot">'+
+          cfModalitiesHtml(m)+
+          '<span class="cf-ptag'+(m.is_free?' free':'')+(m.status==='deprecated'?' dep':'')+'">'+esc(cfFormatPrice(m))+'</span>'+
+        '</div>'+
       '</button>'
     ).join('');
     host.innerHTML=topOpt+(rows||'<div class="hint" style="text-align:center;padding:14px 4px">Подходящих моделей не найдено.</div>')+
