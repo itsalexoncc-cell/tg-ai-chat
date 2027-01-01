@@ -33,6 +33,13 @@ import { createAdminTraceRecorder, extractRequestTraceId } from "../services/adm
 const STT_MAX_BODY = 10 * 1024 * 1024;
 const TTS_MAX_BODY = 65536;
 const IMG_DOWNLOAD_MAX_BYTES = 12 * 1024 * 1024;
+const IMG_TOTAL_BUDGET_MS = 85000;
+function getImgAttemptTimeoutMs(tStart, hasMoreCandidates) {
+  const remaining = IMG_TOTAL_BUDGET_MS - (Date.now() - tStart);
+  return hasMoreCandidates
+    ? Math.min(45000, Math.max(12000, remaining - 6000))
+    : Math.min(75000, Math.max(15000, remaining));
+}
 const MIME_MAP = { wav: "audio/wav", mp3: "audio/mpeg", webm: "audio/webm", ogg: "audio/ogg", m4a: "audio/mp4" };
 const BYOK_LLM_PROVS = ["openrouter", "openai", "gemini", "anthropic", "groq", "deepseek", "mistral", "xai"];
 const BYOK_DEFAULT_MODELS = {
@@ -93,8 +100,9 @@ function isSafeImageDownloadUrl(raw) {
   }
 }
 
-async function materializeGeneratedImages(images) {
+async function materializeGeneratedImages(images, downloadTimeoutMs = 15000) {
   const out = [];
+  const dlTimeout = Math.min(20000, Math.max(5000, downloadTimeoutMs));
   for (const im of (Array.isArray(images) ? images : [])) {
     if (!im) continue;
     const mime = normalizeImageMime(im.mime);
@@ -104,7 +112,7 @@ async function materializeGeneratedImages(images) {
     }
     if (im.url && isSafeImageDownloadUrl(im.url)) {
       try {
-        const res = await fetch(im.url, { method: "GET", signal: AbortSignal.timeout(20000) });
+        const res = await fetch(im.url, { method: "GET", signal: AbortSignal.timeout(dlTimeout) });
         if (res.ok) {
           const buf = await res.arrayBuffer();
           if (buf.byteLength > 0 && buf.byteLength <= IMG_DOWNLOAD_MAX_BYTES) {
@@ -1119,6 +1127,8 @@ export async function handleRouting(request, env, url, ctx) {
       let lastModel = candidates[0] ? candidates[0].model : "";
 
       for (let ci = 0; ci < candidates.length; ci++) {
+        if (ci > 0 && (IMG_TOTAL_BUDGET_MS - (Date.now() - tImgStart)) < 8000) break;
+        const hasMore = ci + 1 < candidates.length;
         const cand = candidates[ci];
         const prov = cand.provider;
         const mdl = cand.model;
@@ -1143,6 +1153,7 @@ export async function handleRouting(request, env, url, ctx) {
           const runOpenRouterAttempt = async (ep) => {
             const epPath = ep === "images" ? "/api/v1/images" : "/api/v1/chat/completions";
             const targetUrl = "https://openrouter.ai" + epPath;
+            const attemptMs = getImgAttemptTimeoutMs(tImgStart, hasMore);
             let orBody;
             if (ep === "images") {
               const useRef = Boolean(refImg && cand.supports_input_references !== false);
@@ -1177,7 +1188,7 @@ export async function handleRouting(request, env, url, ctx) {
                 provider: "openrouter",
                 model: mdl,
                 status: "ok",
-                meta: { endpoint: epPath }
+                meta: { endpoint: epPath, timeout_ms: attemptMs }
               });
             }
 
@@ -1186,14 +1197,18 @@ export async function handleRouting(request, env, url, ctx) {
               up = await fetch(targetUrl, {
                 method: "POST",
                 headers,
-                body: JSON.stringify(orBody)
+                body: JSON.stringify(orBody),
+                signal: AbortSignal.timeout(attemptMs)
               });
-            } catch {
-              const err = "Нет ответа от OpenRouter при генерации изображения";
+            } catch (fetchErr) {
+              const isTo = fetchErr && (fetchErr.name === "TimeoutError" || fetchErr.name === "AbortError");
+              const err = isTo
+                ? ("Превышено время ожидания ответа OpenRouter (" + Math.round(attemptMs / 1000) + "с)")
+                : "Нет ответа от OpenRouter при генерации изображения";
               if (trace) {
                 trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openrouter", model: mdl, status: "error", duration_ms: Date.now() - tCand, reason: err, meta: { endpoint: epPath } });
               }
-              return { ok: false, status: 502, err };
+              return { ok: false, status: isTo ? 504 : 502, err };
             }
             if (!up.ok) {
               const err = await readUpstreamError(up, "Ошибка генерации изображения (" + up.status + ")");
@@ -1206,7 +1221,7 @@ export async function handleRouting(request, env, url, ctx) {
             try { okJson = await up.json(); } catch { okJson = null; }
             if (okJson) {
               const rawEx = extractGeneratedImages("openrouter", okJson);
-              const images = await materializeGeneratedImages(rawEx.images);
+              const images = await materializeGeneratedImages(rawEx.images, IMG_TOTAL_BUDGET_MS - (Date.now() - tImgStart));
               if (images.length) {
                 return { ok: true, ex: { images, text: rawEx.text }, endpoint: epPath };
               }
@@ -1276,6 +1291,7 @@ export async function handleRouting(request, env, url, ctx) {
           continue;
         } else if (prov === "gemini" && gemKey) {
           const gModel = /^gemini/i.test(mdl) ? mdl : "gemini-2.5-flash-image";
+          const attemptMs = getImgAttemptTimeoutMs(tImgStart, hasMore);
           const parts = refImg
             ? [{ inline_data: { mime_type: refImg.mime, data: refImg.data } }, { text: multimodalPrompt }]
             : [{ text: prompt }];
@@ -1285,7 +1301,8 @@ export async function handleRouting(request, env, url, ctx) {
               operation: imgOp,
               provider: "gemini",
               model: gModel,
-              status: "ok"
+              status: "ok",
+              meta: { timeout_ms: attemptMs }
             });
           }
           let up;
@@ -1296,11 +1313,15 @@ export async function handleRouting(request, env, url, ctx) {
               body: JSON.stringify({
                 contents: [{ role: "user", parts }],
                 generationConfig: { responseModalities: ["IMAGE", "TEXT"] }
-              })
+              }),
+              signal: AbortSignal.timeout(attemptMs)
             });
-          } catch {
-            lastStatus = 502;
-            lastErr = "Нет ответа от Google Gemini при генерации изображения";
+          } catch (fetchErr) {
+            const isTo = fetchErr && (fetchErr.name === "TimeoutError" || fetchErr.name === "AbortError");
+            lastStatus = isTo ? 504 : 502;
+            lastErr = isTo
+              ? ("Превышено время ожидания ответа Google Gemini (" + Math.round(attemptMs / 1000) + "с)")
+              : "Нет ответа от Google Gemini при генерации изображения";
             if (trace) {
               trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "gemini", model: gModel, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
             }
@@ -1334,8 +1355,9 @@ export async function handleRouting(request, env, url, ctx) {
         } else if (prov === "openai" && oaiKey) {
           const oModel = /^gpt-image|dall-e/i.test(mdl) ? mdl : "gpt-image-1";
           const canEditApi = !!(refImg && !/^dall-e-3/i.test(oModel));
+          const attemptMs = getImgAttemptTimeoutMs(tImgStart, hasMore);
           if (trace) {
-            trace.addEvent({ stage: "provider_request", operation: imgOp, provider: "openai", model: oModel, status: "ok" });
+            trace.addEvent({ stage: "provider_request", operation: imgOp, provider: "openai", model: oModel, status: "ok", meta: { timeout_ms: attemptMs } });
           }
           let up;
           try {
@@ -1352,18 +1374,23 @@ export async function handleRouting(request, env, url, ctx) {
               up = await fetch("https://api.openai.com/v1/images/edits", {
                 method: "POST",
                 headers: { Authorization: "Bearer " + oaiKey },
-                body: fd
+                body: fd,
+                signal: AbortSignal.timeout(attemptMs)
               });
             } else {
               up = await fetch("https://api.openai.com/v1/images/generations", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", Authorization: "Bearer " + oaiKey },
-                body: JSON.stringify({ model: oModel, prompt, n: 1, size: "1024x1024" })
+                body: JSON.stringify({ model: oModel, prompt, n: 1, size: "1024x1024" }),
+                signal: AbortSignal.timeout(attemptMs)
               });
             }
-          } catch {
-            lastStatus = 502;
-            lastErr = "Нет ответа от OpenAI при генерации изображения";
+          } catch (fetchErr) {
+            const isTo = fetchErr && (fetchErr.name === "TimeoutError" || fetchErr.name === "AbortError");
+            lastStatus = isTo ? 504 : 502;
+            lastErr = isTo
+              ? ("Превышено время ожидания ответа OpenAI (" + Math.round(attemptMs / 1000) + "с)")
+              : "Нет ответа от OpenAI при генерации изображения";
             if (trace) {
               trace.addEvent({ stage: "provider_error", operation: imgOp, provider: "openai", model: oModel, status: "error", duration_ms: Date.now() - tCand, reason: lastErr });
             }
@@ -1380,7 +1407,7 @@ export async function handleRouting(request, env, url, ctx) {
           let j = null;
           try { j = await up.json(); } catch {}
           const rawEx = extractGeneratedImages("openai", j);
-          const images = await materializeGeneratedImages(rawEx.images);
+          const images = await materializeGeneratedImages(rawEx.images, IMG_TOTAL_BUDGET_MS - (Date.now() - tImgStart));
           if (images.length) {
             usedProv = "openai";
             usedModel = oModel;

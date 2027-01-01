@@ -2726,7 +2726,7 @@ async function generate(opts){
                 g.decisionModel?{decision_model:g.decisionModel}:{},
                 g.decisionEngine?{decision_engine:g.decisionEngine}:{}
               );
-              const j=await cloudJson('POST','/images/generate',reqBody,g.traceId);
+              const j=await cloudJson('POST','/images/generate',reqBody,g.traceId,{timeoutMs:120000,signal:signal});
               if(signal.aborted)return;
               if(j&&Array.isArray(j.images)&&j.images.some(x=>x&&(x.b64||x.url))){
                 const resolvedImgs=[];
@@ -4143,7 +4143,7 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
               (cand.provider&&cand.model)?{preferred_provider:cand.provider,preferred_model:cand.model}:{},
               refPayload?{reference_image:refPayload}:{}
             );
-            const j=await cloudJson('POST','/images/generate',reqBody,traceId);
+            const j=await cloudJson('POST','/images/generate',reqBody,traceId,{timeoutMs:120000,signal:ac.signal});
             if(ac.signal.aborted)return;
             const firstRaw=j&&Array.isArray(j.images)&&j.images.find(x=>x&&(x.b64||x.url));
             const first=firstRaw?await resolveClientImageItem(firstRaw,ac.signal):null;

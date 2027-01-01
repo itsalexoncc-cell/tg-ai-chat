@@ -487,22 +487,39 @@ async function fetchRetry(url,init,opts){
   const canRetry=opts.retry!=null?!!opts.retry:RETRY_METHODS.has(method);
   const maxTries=canRetry?(opts.tries||3):1;
   const timeoutMs=opts.timeoutMs||18000;
+  const extSig=opts.signal||init.signal||null;
+  if(extSig&&extSig.aborted){
+    throw Object.assign(new Error('Aborted'),{name:'AbortError'});
+  }
   let lastErr=null;
   for(let attempt=0;attempt<maxTries;attempt++){
     if(attempt>0)await new Promise(r=>setTimeout(r,attempt===1?600:1400));
+    if(extSig&&extSig.aborted){
+      throw Object.assign(new Error('Aborted'),{name:'AbortError'});
+    }
     const ctrl=typeof AbortController!=='undefined'?new AbortController():null;
-    const t=ctrl?setTimeout(()=>{try{ctrl.abort()}catch(e){}},timeoutMs):0;
+    let timedOut=false;
+    const onExtAbort=extSig&&ctrl?()=>{try{ctrl.abort()}catch(e){}}:null;
+    if(extSig&&onExtAbort){
+      try{extSig.addEventListener('abort',onExtAbort,{once:true})}catch(e){}
+    }
+    const t=ctrl?setTimeout(()=>{timedOut=true;try{ctrl.abort()}catch(e){}},timeoutMs):0;
+    const cleanup=()=>{
+      if(t)clearTimeout(t);
+      if(extSig&&onExtAbort){try{extSig.removeEventListener('abort',onExtAbort)}catch(e){}}
+    };
     try{
       const res=await fetch(url,ctrl?Object.assign({},init,{signal:ctrl.signal}):init);
-      if(t)clearTimeout(t);
+      cleanup();
       if(canRetry&&RETRY_STATUSES.has(res.status)&&attempt+1<maxTries){
         try{res.body&&res.body.cancel&&res.body.cancel()}catch(e){}
         continue;
       }
       return res;
     }catch(e){
-      if(t)clearTimeout(t);
-      const isTimeout=ctrl&&ctrl.signal.aborted;
+      cleanup();
+      if(extSig&&extSig.aborted)throw e;
+      const isTimeout=timedOut;
       const err=isTimeout?Object.assign(new Error('timeout'),{status:504,raw:'Превышено время ожидания сервера'}):e;
       lastErr=err;
       if(!canRetry||attempt+1>=maxTries)throw err;
@@ -1054,12 +1071,17 @@ function sendAdminTraceEvents(traceId,summary,events){
     body:JSON.stringify({trace_id:traceId,summary:summary||{},events:Array.isArray(events)?events:[]})
   }).catch(()=>{});
 }
-async function cloudJson(method,path,body,traceId){
+async function cloudJson(method,path,body,traceId,opts){
   if(!tg||!tg.initData)throw needTg();
   const h={'X-Telegram-Init-Data':tg.initData};
   if(body!==undefined)h['Content-Type']='application/json';
   if(isAdmin&&traceId)h['X-Trace-Id']=String(traceId);
-  const res=await fetchRetry(CLOUD_API+path,{method:method,headers:h,body:body!==undefined?JSON.stringify(body):undefined});
+  const reqOpts=Object.assign({},opts||{});
+  if(!reqOpts.timeoutMs){
+    if(path==='/images/generate')reqOpts.timeoutMs=120000;
+    else if(path==='/search/web'||path==='/byok/search')reqOpts.timeoutMs=45000;
+  }
+  const res=await fetchRetry(CLOUD_API+path,{method:method,headers:h,body:body!==undefined?JSON.stringify(body):undefined},reqOpts);
   let j={};try{j=await res.json()}catch(e){}
   if(!res.ok)throw cloudErr(res,j);
   return j;
