@@ -97,8 +97,13 @@ function addSource(g,url,title){
   list.push({url:url,title:lbl});
 }
 /* Структурированная карточка веб-поиска (погода / финансы / расписание / товар / место) */
+let _justRevealWidgetMsg=null;
 function hasWidget(m){return !!(m&&m.widget&&window.WidgetRenderer&&WidgetRenderer.isValidWidget(m.widget))}
-function widgetHtml(m){return WidgetRenderer.render(m.widget,{includeSources:false})}
+function widgetHtml(m,animate){
+  const anim=!!(animate||(m&&_justRevealWidgetMsg===m));
+  if(m&&_justRevealWidgetMsg===m)_justRevealWidgetMsg=null;
+  return WidgetRenderer.render(m.widget,{includeSources:false,animate:anim});
+}
 function sourcesHtml(m){
   if(!m||!m.sources||!m.sources.length)return '';
   return '<div class="srcs">'+m.sources.filter(s=>s&&/^https?:\/\//i.test(s.url)).map(s=>
@@ -406,7 +411,7 @@ function paint(){
 
     if(n&&hasWidget(m)){
       // карточка выводится сразу целиком, без посимвольной печати
-      n.innerHTML=widgetHtml(m);
+      n.innerHTML=widgetHtml(m,true);
       g.idx=m.content.length;g.tail=null;
       updateSendSpace();
     }else if(n){
@@ -665,6 +670,7 @@ function finishGen(g){
 
   if(G===g){G=null;busy=false;abortC=null}
   chat.updated=Date.now();save();
+  if(typeof renderDrawer==='function')renderDrawer();
   if(chat.messages.length&&typeof syncPushChat==='function')syncPushChat(chat);
   if(g.pid==='managed'){WAL.ts=0;FIN.ts.stats=0;FIN.ts.users=0;setTimeout(()=>{loadWallet(true).catch(()=>{})},450)}
 
@@ -1424,6 +1430,7 @@ async function send(){
   if(cur.messages.length===1)cur.title=(text||atts[0].name).replace(/\s+/g,' ').slice(0,42);
   if(S.chats.indexOf(cur)<0)S.chats.unshift(cur);
   cur.updated=Date.now();S.lastModel=cur.model;save();
+  if(typeof renderDrawer==='function')renderDrawer();
   if(typeof syncPushChat==='function')syncPushChat(cur);
   const chosenTool=activeTool;
   activeTool='';syncWebBtn();
@@ -3039,7 +3046,7 @@ async function generate(opts){
 
     if(g.synth&&!g.docGenMode&&!g.sysImgGen&&!g.byokImgDirect){
       msg.content=g.synth.payload.summary;
-      if(g.synth.widget)msg.widget=g.synth.widget;
+      if(g.synth.widget){msg.widget=g.synth.widget;_justRevealWidgetMsg=msg}
       if(g.synth.llm&&useProxy){
         msg.model=g.synth.llm;
         const sm=splitM(g.synth.llm);
@@ -3510,6 +3517,7 @@ function openConn(view){
 
 /* ---------- drawer ---------- */
 let dOpen=false;
+let _drawerListKey='',_drawerSelId='',_drawerWalKey='',_drawerResetTm=0;
 function walRingHtml(pct,valTxt,label,cls,compactLbl){
   const p=Math.max(0,Math.min(100,Number(pct)||0));
   const r=9,c=2*Math.PI*r,off=c*(1-p/100);
@@ -3525,39 +3533,57 @@ function walRingHtml(pct,valTxt,label,cls,compactLbl){
     '<span class="dr-ring-info"><b class="dr-ring-txt">'+txtHtml+'</b>'+(label?'<small class="dr-ring-lbl'+(compactLbl?' half':'')+'">'+esc(label)+'</small>':'')+'</span>'+
   '</span>';
 }
-function syncDrawerWal(){
-  if(typeof updateComposer==='function')updateComposer();
+function syncDrawerWal(force,skipComposer){
+  if(!skipComposer&&typeof updateComposer==='function')updateComposer();
   const b=$('#btnDrawerWal');if(!b)return;
   const c=S.providers.managed,cr=(typeof WAL==='object'&&WAL&&WAL.data)||c.credits,show=!isAdmin&&(isAvail('managed')||(cr&&cr.enabled));
-  b.hidden=!show;
-  if(!show)return;
+  const topEl=b.querySelector('.dr-topup');
+  const hasTopIc=!!(topEl&&topEl.firstChild);
+  if(!show){
+    const k='hidden';
+    if(!force&&_drawerWalKey===k)return;
+    _drawerWalKey=k;
+    b.hidden=true;
+    return;
+  }
   const isInf=!!(cr&&cr.unlimited);
   const activeTier=normTier(isInf?'infinity':((cr&&cr.tier)||(typeof getActiveTier==='function'?getActiveTier():'basic')));
   const bal=Math.max(0,Number(cr&&cr.balance)||0);
   const freeActive=!isInf&&(!!(cr&&cr.free_active)||activeTier==='free'||bal<=0);
+  let walKey='';
+  let dPct=0,wPct=0,pct=0;
+  if(isInf){
+    walKey='inf|'+hasTopIc;
+  }else if(freeActive){
+    const dLim=Math.max(1,Number(cr&&cr.free_daily_limit)||FREE_DAILY_LIMIT);
+    const wLim=Math.max(1,Number(cr&&cr.free_weekly_limit)||FREE_WEEKLY_LIMIT);
+    const dRem=cr&&cr.free_daily_remaining!=null?Math.max(0,Number(cr.free_daily_remaining)||0):dLim;
+    const wRem=cr&&cr.free_weekly_remaining!=null?Math.max(0,Number(cr.free_weekly_remaining)||0):wLim;
+    dPct=Math.round(Math.min(100,Math.max(0,dRem/dLim*100)));
+    wPct=Math.round(Math.min(100,Math.max(0,wRem/wLim*100)));
+    walKey='free|'+activeTier+'|'+dPct+'|'+wPct+'|'+hasTopIc;
+  }else{
+    const gr=Math.max(bal,Number(cr&&cr.total_granted)||0);
+    pct=gr>0?Math.round(Math.min(100,Math.max(0,bal/gr*100))):0;
+    walKey='paid|'+activeTier+'|'+pct+'|'+hasTopIc;
+  }
+  if(!force&&walKey===_drawerWalKey)return;
+  _drawerWalKey=walKey;
+  b.hidden=false;
   const balEl=$('#drWalBal');
   if(balEl){
     if(isInf){
       balEl.innerHTML=walRingHtml(100,'∞','tok.','inf');
     }else if(freeActive){
-      const dLim=Math.max(1,Number(cr&&cr.free_daily_limit)||FREE_DAILY_LIMIT);
-      const wLim=Math.max(1,Number(cr&&cr.free_weekly_limit)||FREE_WEEKLY_LIMIT);
-      const dRem=cr&&cr.free_daily_remaining!=null?Math.max(0,Number(cr.free_daily_remaining)||0):dLim;
-      const wRem=cr&&cr.free_weekly_remaining!=null?Math.max(0,Number(cr.free_weekly_remaining)||0):wLim;
-      const dPct=Math.round(Math.min(100,Math.max(0,dRem/dLim*100)));
-      const wPct=Math.round(Math.min(100,Math.max(0,wRem/wLim*100)));
       balEl.innerHTML='<span class="dr-ring-pair">'+
         walRingHtml(dPct,dPct+'%','D','',true)+
         walRingHtml(wPct,wPct+'%','W','',true)+
       '</span>';
     }else{
-      const gr=Math.max(bal,Number(cr&&cr.total_granted)||0);
-      const pct=gr>0?Math.round(Math.min(100,Math.max(0,bal/gr*100))):0;
       balEl.innerHTML=walRingHtml(pct,pct+'%','tok.');
     }
   }
-  const topEl=b.querySelector('.dr-topup');
-  if(topEl)topEl.innerHTML=ic('wallet',16);
+  if(topEl&&!hasTopIc)topEl.innerHTML=ic('wallet',16);
   const tierEl=$('#drWalTier');
   if(tierEl&&typeof tierBadgeHtml==='function'){
     tierEl.innerHTML=isInf?'':tierBadgeHtml(activeTier,'sz-sm');
@@ -3587,14 +3613,58 @@ function syncDrawerWal(){
   }
   b.setAttribute('aria-label',isInf?'Кошелёк · Безлимит':'Кошелёк · Пополнить');
 }
-function openDrawer(){if(dOpen)return;dOpen=true;$('#q').value='';renderDrawer();syncDrawerWal();$('#drawer').classList.add('open');$('#scrim').classList.add('on');pushLayer(closeDrawer);inp.blur();if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{})}
-function closeDrawer(){if(!dOpen)return;dOpen=false;$('#drawer').classList.remove('open');$('#scrim').classList.remove('on');popLayer(closeDrawer)}
+function syncDrawerSel(){
+  const id=cur?String(cur.id):'';
+  if(_drawerSelId===id)return;
+  const listEl=$('#chatList');if(!listEl)return;
+  const prev=listEl.querySelector('.ci.sel');
+  if(prev)prev.classList.remove('sel');
+  if(id){
+    const next=listEl.querySelector('.ci[data-id="'+id.replace(/"/g,'\\"')+'"]');
+    if(next)next.classList.add('sel');
+  }
+  _drawerSelId=id;
+}
+function openDrawer(){
+  if(dOpen)return;
+  dOpen=true;
+  if(_drawerResetTm){clearTimeout(_drawerResetTm);_drawerResetTm=0}
+  const qEl=$('#q');
+  if(qEl&&qEl.value){qEl.value='';renderDrawer()}
+  else renderDrawer();
+  syncDrawerWal(false,true);
+  $('#drawer').classList.add('open');
+  $('#scrim').classList.add('on');
+  pushLayer(closeDrawer);
+  if(document.activeElement===inp)inp.blur();
+  if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{});
+}
+function closeDrawer(){
+  if(!dOpen)return;
+  dOpen=false;
+  $('#drawer').classList.remove('open');
+  $('#scrim').classList.remove('on');
+  popLayer(closeDrawer);
+  const qEl=$('#q');
+  if(qEl&&qEl.value){
+    if(_drawerResetTm)clearTimeout(_drawerResetTm);
+    _drawerResetTm=setTimeout(()=>{
+      _drawerResetTm=0;
+      if(!dOpen){qEl.value='';renderDrawer()}
+    },300);
+  }
+}
 $('#btnMenu').addEventListener('click',openDrawer);
 $('#scrim').addEventListener('click',closeDrawer);
 const grp=t=>{const d=new Date();d.setHours(0,0,0,0);const day=864e5;
   if(t>=d.getTime())return 'Сегодня';if(t>=d.getTime()-day)return 'Вчера';if(t>=d.getTime()-7*day)return 'Последние 7 дней';return 'Ранее'};
-function renderDrawer(){
+function renderDrawer(force){
   const q=$('#q').value.trim().toLowerCase();
+  const dayKey=new Date().toDateString();
+  const listKey=dayKey+'\n'+q+'\n'+S.chats.map(c=>c.id+'\t'+c.updated+'\t'+c.title+(q?'\t'+c.messages.length:'')).join('\n');
+  if(!force&&listKey===_drawerListKey){syncDrawerSel();return}
+  _drawerListKey=listKey;
+  _drawerSelId=cur?String(cur.id):'';
   const list=S.chats.filter(c=>!q||c.title.toLowerCase().indexOf(q)>=0||c.messages.some(m=>m.content.toLowerCase().indexOf(q)>=0)).sort((a,b)=>b.updated-a.updated);
   if(!list.length){$('#chatList').innerHTML='<div class="noc">'+(q?'Ничего не найдено':'Пока нет чатов')+'</div>';return}
   let h='',g='';
@@ -3604,7 +3674,7 @@ function renderDrawer(){
   });
   $('#chatList').innerHTML=h;
 }
-$('#q').addEventListener('input',renderDrawer);
+$('#q').addEventListener('input',()=>renderDrawer());
 function startNew(){stopGen();closeDrawer();newChat();hap()}
 $('#btnNew2').addEventListener('click',startNew);
 $('#chatList').addEventListener('click',async e=>{
@@ -3618,7 +3688,7 @@ $('#chatList').addEventListener('click',async e=>{
     return;
   }
   stopGen();
-  keepSpaceChat=null;cur=chat;errMsg='';closeDrawer();renderAll();stick=true;
+  keepSpaceChat=null;cur=chat;errMsg='';syncDrawerSel();closeDrawer();renderAll();stick=true;
 });
 function menuSheet(chat,anchor){
   return new Promise(res=>{
@@ -3808,7 +3878,16 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
   }
   if(sendBtn)sendBtn.addEventListener('click',()=>submitImgEdit());
   if(closeBtn)closeBtn.addEventListener('click',()=>closeImgEditor());
-  if(bg)bg.addEventListener('click',()=>{if(!IMG_ED.busy)closeImgEditor()});
+  const isImgEdInteractive=t=>!!(t&&t.closest&&t.closest('#imgEdFrame,#imgEdCap,#imgEdClose,#imgEdBadge'));
+  let imgEdDownEmpty=false;
+  ov.addEventListener('pointerdown',e=>{
+    imgEdDownEmpty=IMG_ED.open&&!IMG_ED.busy&&!isImgEdInteractive(e.target);
+  });
+  ov.addEventListener('click',e=>{
+    if(!IMG_ED.open||IMG_ED.busy)return;
+    if(isImgEdInteractive(e.target)){imgEdDownEmpty=false;return}
+    if(imgEdDownEmpty||e.detail===0){imgEdDownEmpty=false;closeImgEditor()}
+  });
 
   window.closeImgEditor=function closeImgEditor(){
     if(!IMG_ED.open)return;

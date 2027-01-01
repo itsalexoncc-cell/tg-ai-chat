@@ -220,6 +220,7 @@
 .sh > .ib,.sh h2,.sh .tsw,#toast,.send,.webbtn.on{
   -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);
 }
+#drawer .search,#drawer .dr-wal,#drawer .btn{-webkit-backdrop-filter:none;backdrop-filter:none}
 #scrim{-webkit-backdrop-filter:blur(8px) saturate(140%);backdrop-filter:blur(8px) saturate(140%)}
 #dlg:not(.context),#dlg2{-webkit-backdrop-filter:blur(10px) saturate(150%);backdrop-filter:blur(10px) saturate(150%)}
 

@@ -968,7 +968,7 @@ async function pullCloudSync(isBoot){
         if(curDeleted&&!busy&&typeof newChat==='function')newChat();
         else if(curUpdated&&!busy&&typeof renderMsgs==='function')renderMsgs();
         if(uiChanged&&typeof renderTop==='function')renderTop();
-        if((chatsChanged||uiChanged)&&typeof dOpen!=='undefined'&&dOpen&&typeof renderDrawer==='function')renderDrawer();
+        if((chatsChanged||uiChanged)&&typeof renderDrawer==='function')renderDrawer();
         if(uiChanged&&typeof popOpen!=='undefined'&&popOpen&&typeof closePicker==='function'&&typeof openPicker==='function'){closePicker();openPicker()}
         if(uiChanged&&$('#settings')&&$('#settings').classList.contains('open')&&typeof renderSettings==='function')renderSettings();
         if(uiChanged&&$('#manual')&&$('#manual').classList.contains('open')&&typeof renderProvs==='function')renderProvs();
@@ -1206,6 +1206,7 @@ function newChat(){
   const a=avail();
   cur={id:uid(),title:'Новый чат',model:a.includes(S.lastModel)?S.lastModel:(a[0]||''),messages:[],updated:Date.now()};
   errMsg='';renderAll();
+  if(typeof syncDrawerSel==='function')syncDrawerSel();
 }
 
 /* ---------- helpers ---------- */

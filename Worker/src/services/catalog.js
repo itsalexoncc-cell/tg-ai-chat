@@ -81,62 +81,62 @@ export const DEFAULT_COEFF_CFG = {
    Обновляется и дополняется динамически при синхронизации с API провайдеров. */
 export const SEED_MODELS = [
   // ---- Text ----
-  { id: "openrouter/free", provider: "openrouter", type: "text", name: "OpenRouter Free Router", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1 },
-  { id: "meta-llama/llama-3.3-70b-instruct:free", provider: "openrouter", type: "text", name: "Llama 3.3 70B Instruct (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1 },
-  { id: "qwen/qwen3-coder:free", provider: "openrouter", type: "text", name: "Qwen3 Coder (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1 },
-  { id: "google/gemini-2.5-flash-lite", provider: "openrouter", type: "text", name: "Gemini 2.5 Flash-Lite", price_input: 0.1, price_output: 0.4, price_unit: "1m_tokens", is_free: 0 },
-  { id: "openai/gpt-4o-mini", provider: "openrouter", type: "text", name: "GPT-4o mini", price_input: 0.15, price_output: 0.6, price_unit: "1m_tokens", is_free: 0 },
-  { id: "google/gemini-2.5-flash", provider: "openrouter", type: "text", name: "Gemini 2.5 Flash", price_input: 0.3, price_output: 2.5, price_unit: "1m_tokens", is_free: 0 },
-  { id: "deepseek/deepseek-chat-v3-0324", provider: "openrouter", type: "text", name: "DeepSeek V3", price_input: 0.27, price_output: 1.1, price_unit: "1m_tokens", is_free: 0 },
-  { id: "openai/gpt-4.1-mini", provider: "openrouter", type: "text", name: "GPT-4.1 mini", price_input: 0.4, price_output: 1.6, price_unit: "1m_tokens", is_free: 0 },
-  { id: "deepseek/deepseek-r1", provider: "openrouter", type: "text", name: "DeepSeek R1", price_input: 0.55, price_output: 2.19, price_unit: "1m_tokens", is_free: 0 },
-  { id: "anthropic/claude-haiku-4.5", provider: "openrouter", type: "text", name: "Claude Haiku 4.5", price_input: 1.0, price_output: 5.0, price_unit: "1m_tokens", is_free: 0 },
-  { id: "google/gemini-2.5-pro", provider: "openrouter", type: "text", name: "Gemini 2.5 Pro", price_input: 1.25, price_output: 10.0, price_unit: "1m_tokens", is_free: 0 },
-  { id: "openai/gpt-4.1", provider: "openrouter", type: "text", name: "GPT-4.1", price_input: 2.0, price_output: 8.0, price_unit: "1m_tokens", is_free: 0 },
-  { id: "anthropic/claude-sonnet-4", provider: "openrouter", type: "text", name: "Claude Sonnet 4", price_input: 3.0, price_output: 15.0, price_unit: "1m_tokens", is_free: 0 },
-  { id: "gemini-2.5-flash", provider: "gemini", type: "text", name: "Gemini 2.5 Flash (Direct)", price_input: 0.3, price_output: 2.5, price_unit: "1m_tokens", is_free: 0 },
-  { id: "gemini-2.5-pro", provider: "gemini", type: "text", name: "Gemini 2.5 Pro (Direct)", price_input: 1.25, price_output: 10.0, price_unit: "1m_tokens", is_free: 0 },
-  { id: "llama-3.3-70b-versatile", provider: "groq", type: "text", name: "Llama 3.3 70B Versatile (Groq)", price_input: 0.59, price_output: 0.79, price_unit: "1m_tokens", is_free: 0 },
+  { id: "openrouter/free", provider: "openrouter", type: "text", name: "OpenRouter Free Router", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1, meta: { input_modalities: ["text"], output_modalities: ["text"] } },
+  { id: "meta-llama/llama-3.3-70b-instruct:free", provider: "openrouter", type: "text", name: "Llama 3.3 70B Instruct (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1, meta: { input_modalities: ["text"], output_modalities: ["text"] } },
+  { id: "qwen/qwen3-coder:free", provider: "openrouter", type: "text", name: "Qwen3 Coder (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1, meta: { input_modalities: ["text"], output_modalities: ["text"] } },
+  { id: "google/gemini-2.5-flash-lite", provider: "openrouter", type: "text", name: "Gemini 2.5 Flash-Lite", price_input: 0.1, price_output: 0.4, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "audio", "video", "file"], output_modalities: ["text"] } },
+  { id: "openai/gpt-4o-mini", provider: "openrouter", type: "text", name: "GPT-4o mini", price_input: 0.15, price_output: 0.6, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] } },
+  { id: "google/gemini-2.5-flash", provider: "openrouter", type: "text", name: "Gemini 2.5 Flash", price_input: 0.3, price_output: 2.5, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "audio", "video", "file"], output_modalities: ["text"] } },
+  { id: "deepseek/deepseek-chat-v3-0324", provider: "openrouter", type: "text", name: "DeepSeek V3", price_input: 0.27, price_output: 1.1, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["text"] } },
+  { id: "openai/gpt-4.1-mini", provider: "openrouter", type: "text", name: "GPT-4.1 mini", price_input: 0.4, price_output: 1.6, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] } },
+  { id: "deepseek/deepseek-r1", provider: "openrouter", type: "text", name: "DeepSeek R1", price_input: 0.55, price_output: 2.19, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["text"] } },
+  { id: "anthropic/claude-haiku-4.5", provider: "openrouter", type: "text", name: "Claude Haiku 4.5", price_input: 1.0, price_output: 5.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] } },
+  { id: "google/gemini-2.5-pro", provider: "openrouter", type: "text", name: "Gemini 2.5 Pro", price_input: 1.25, price_output: 10.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "audio", "video", "file"], output_modalities: ["text"] } },
+  { id: "openai/gpt-4.1", provider: "openrouter", type: "text", name: "GPT-4.1", price_input: 2.0, price_output: 8.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] } },
+  { id: "anthropic/claude-sonnet-4", provider: "openrouter", type: "text", name: "Claude Sonnet 4", price_input: 3.0, price_output: 15.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] } },
+  { id: "gemini-2.5-flash", provider: "gemini", type: "text", name: "Gemini 2.5 Flash (Direct)", price_input: 0.3, price_output: 2.5, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "audio", "video", "file"], output_modalities: ["text"] } },
+  { id: "gemini-2.5-pro", provider: "gemini", type: "text", name: "Gemini 2.5 Pro (Direct)", price_input: 1.25, price_output: 10.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text", "image", "audio", "video", "file"], output_modalities: ["text"] } },
+  { id: "llama-3.3-70b-versatile", provider: "groq", type: "text", name: "Llama 3.3 70B Versatile (Groq)", price_input: 0.59, price_output: 0.79, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["text"] } },
 
   // ---- Decisions (OpenRouter Decisions API /api/v1/decisions + роутер) ----
-  { id: "cloudflare/clef-flash", provider: "openrouter", type: "decision", name: "Cloudflare Clef Flash (Decisions)", price_input: 0.04, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { output_modalities: ["decisions"], note: "Быстрая маршрутизация Decisions API" } },
-  { id: "inception/mercury-decide", provider: "openrouter", type: "decision", name: "Inception Mercury Decide", price_input: 0.05, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { output_modalities: ["decisions"], note: "Классификация текста Decisions API" } },
-  { id: "liquid/d1.2", provider: "openrouter", type: "decision", name: "Liquid D1.2 (Decisions)", price_input: 0.06, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { output_modalities: ["decisions"], note: "Триаж и маршрутизация Decisions API" } },
-  { id: "typesafe/jev-1.14", provider: "openrouter", type: "decision", name: "TypeSafe Jev 1.14 (Decisions)", price_input: 0.08, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { output_modalities: ["decisions"], note: "Точная System One модель Decisions API" } },
-  { id: "antdigital/lingdt-decision-fast-1.0:free", provider: "openrouter", type: "decision", name: "LingDT Decision Fast 1.0 (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1, meta: { output_modalities: ["decisions"], note: "Бесплатная модель Decisions API" } },
+  { id: "cloudflare/clef-flash", provider: "openrouter", type: "decision", name: "Cloudflare Clef Flash (Decisions)", price_input: 0.04, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["decisions"], note: "Быстрая маршрутизация Decisions API" } },
+  { id: "inception/mercury-decide", provider: "openrouter", type: "decision", name: "Inception Mercury Decide", price_input: 0.05, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["decisions"], note: "Классификация текста Decisions API" } },
+  { id: "liquid/d1.2", provider: "openrouter", type: "decision", name: "Liquid D1.2 (Decisions)", price_input: 0.06, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["decisions"], note: "Триаж и маршрутизация Decisions API" } },
+  { id: "typesafe/jev-1.14", provider: "openrouter", type: "decision", name: "TypeSafe Jev 1.14 (Decisions)", price_input: 0.08, price_output: 0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["decisions"], note: "Точная System One модель Decisions API" } },
+  { id: "antdigital/lingdt-decision-fast-1.0:free", provider: "openrouter", type: "decision", name: "LingDT Decision Fast 1.0 (Free)", price_input: 0, price_output: 0, price_unit: "1m_tokens", is_free: 1, meta: { input_modalities: ["text"], output_modalities: ["decisions"], note: "Бесплатная модель Decisions API" } },
   { id: "openrouter/auto", provider: "openrouter", type: "decision", name: "OpenRouter Auto Router", price_input: -1, price_output: -1, price_unit: "1m_tokens", is_free: 0, meta: { dynamic_price: true, note: "Динамическая цена OpenRouter" } },
 
   // ---- STT (распознавание речи) ----
-  { id: "fish-audio/transcribe-2-pro:free", provider: "openrouter", type: "stt", name: "Transcribe 2 Pro (Free)", price_input: 0, price_output: 0, price_unit: "per_min", is_free: 1 },
-  { id: "whisper-large-v3-turbo", provider: "groq", type: "stt", name: "Groq Whisper Large v3 Turbo", price_input: 0.00067, price_output: 0, price_unit: "per_min", is_free: 0, meta: { note: "$0.04/час" } },
-  { id: "whisper-large-v3", provider: "groq", type: "stt", name: "Groq Whisper Large v3", price_input: 0.00185, price_output: 0, price_unit: "per_min", is_free: 0, meta: { note: "$0.111/час" } },
-  { id: "deepgram:nova-3", provider: "deepgram", type: "stt", name: "Deepgram Nova-3", price_input: 0.0043, price_output: 0, price_unit: "per_min", is_free: 0, meta: { note: "Низкая задержка, русский" } },
-  { id: "deepgram:flux-stt", provider: "deepgram", type: "stt", name: "Deepgram Flux STT", price_input: 0.0078, price_output: 0, price_unit: "per_min", is_free: 0, meta: { note: "Разговорный STT" } },
-  { id: "fish-audio/transcribe-2-pro", provider: "openrouter", type: "stt", name: "Transcribe 2 Pro", price_input: 0.003, price_output: 0, price_unit: "per_min", is_free: 0 },
-  { id: "openai/whisper-large-v3-turbo", provider: "openrouter", type: "stt", name: "Whisper Large v3 Turbo (OR)", price_input: 0.001, price_output: 0, price_unit: "per_min", is_free: 0 },
-  { id: "openai/whisper-1", provider: "openrouter", type: "stt", name: "Whisper-1 (OR)", price_input: 0.006, price_output: 0, price_unit: "per_min", is_free: 0 },
-  { id: "gpt-4o-mini-transcribe", provider: "openai", type: "stt", name: "GPT-4o mini Transcribe", price_input: 1.25, price_output: 5.0, price_unit: "1m_tokens", is_free: 0 },
+  { id: "fish-audio/transcribe-2-pro:free", provider: "openrouter", type: "stt", name: "Transcribe 2 Pro (Free)", price_input: 0, price_output: 0, price_unit: "per_min", is_free: 1, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
+  { id: "whisper-large-v3-turbo", provider: "groq", type: "stt", name: "Groq Whisper Large v3 Turbo", price_input: 0.00067, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "$0.04/час" } },
+  { id: "whisper-large-v3", provider: "groq", type: "stt", name: "Groq Whisper Large v3", price_input: 0.00185, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "$0.111/час" } },
+  { id: "deepgram:nova-3", provider: "deepgram", type: "stt", name: "Deepgram Nova-3", price_input: 0.0043, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "Низкая задержка, русский" } },
+  { id: "deepgram:flux-stt", provider: "deepgram", type: "stt", name: "Deepgram Flux STT", price_input: 0.0078, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "Разговорный STT" } },
+  { id: "fish-audio/transcribe-2-pro", provider: "openrouter", type: "stt", name: "Transcribe 2 Pro", price_input: 0.003, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
+  { id: "openai/whisper-large-v3-turbo", provider: "openrouter", type: "stt", name: "Whisper Large v3 Turbo (OR)", price_input: 0.001, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
+  { id: "openai/whisper-1", provider: "openrouter", type: "stt", name: "Whisper-1 (OR)", price_input: 0.006, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
+  { id: "gpt-4o-mini-transcribe", provider: "openai", type: "stt", name: "GPT-4o mini Transcribe", price_input: 1.25, price_output: 5.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
 
   // ---- TTS (озвучка речи) ----
-  { id: "fish-audio/s3-pro:free", provider: "openrouter", type: "tts", name: "Fish Audio S3 Pro (Free)", price_input: 0, price_output: 0, price_unit: "1k_chars", is_free: 1 },
-  { id: "fish-audio/s2.1-pro-free:free", provider: "openrouter", type: "tts", name: "Fish Audio S2.1 Pro (Free)", price_input: 0, price_output: 0, price_unit: "1k_chars", is_free: 1 },
-  { id: "fish-audio/s3-pro", provider: "openrouter", type: "tts", name: "Fish Audio S3 Pro", price_input: 0.015, price_output: 0, price_unit: "1k_chars", is_free: 0 },
-  { id: "fish-audio/s2.1-pro", provider: "openrouter", type: "tts", name: "Fish Audio S2.1 Pro", price_input: 0.012, price_output: 0, price_unit: "1k_chars", is_free: 0 },
-  { id: "deepgram:aura-2", provider: "deepgram", type: "tts", name: "Deepgram Aura-2", price_input: 0.03, price_output: 0, price_unit: "1k_chars", is_free: 0 },
-  { id: "deepgram:flux", provider: "deepgram", type: "tts", name: "Deepgram Flux TTS", price_input: 0.045, price_output: 0, price_unit: "1k_chars", is_free: 0 },
-  { id: "gemini-2.5-flash-preview-tts", provider: "gemini", type: "tts", name: "Gemini 2.5 Flash TTS", price_input: 0.5, price_output: 10.0, price_unit: "1m_tokens", is_free: 0 },
+  { id: "fish-audio/s3-pro:free", provider: "openrouter", type: "tts", name: "Fish Audio S3 Pro (Free)", price_input: 0, price_output: 0, price_unit: "1k_chars", is_free: 1, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
+  { id: "fish-audio/s2.1-pro-free:free", provider: "openrouter", type: "tts", name: "Fish Audio S2.1 Pro (Free)", price_input: 0, price_output: 0, price_unit: "1k_chars", is_free: 1, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
+  { id: "fish-audio/s3-pro", provider: "openrouter", type: "tts", name: "Fish Audio S3 Pro", price_input: 0.015, price_output: 0, price_unit: "1k_chars", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
+  { id: "fish-audio/s2.1-pro", provider: "openrouter", type: "tts", name: "Fish Audio S2.1 Pro", price_input: 0.012, price_output: 0, price_unit: "1k_chars", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
+  { id: "deepgram:aura-2", provider: "deepgram", type: "tts", name: "Deepgram Aura-2", price_input: 0.03, price_output: 0, price_unit: "1k_chars", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
+  { id: "deepgram:flux", provider: "deepgram", type: "tts", name: "Deepgram Flux TTS", price_input: 0.045, price_output: 0, price_unit: "1k_chars", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
+  { id: "gemini-2.5-flash-preview-tts", provider: "gemini", type: "tts", name: "Gemini 2.5 Flash TTS", price_input: 0.5, price_output: 10.0, price_unit: "1m_tokens", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["audio"] } },
 
   // ---- Image (генерация изображений) ----
-  { id: "google/gemini-2.5-flash-image", provider: "openrouter", type: "image", name: "Gemini 2.5 Flash Image (Nano Banana)", price_input: 0.039, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "google/gemini-3.1-flash-image", provider: "openrouter", type: "image", name: "Gemini 3.1 Flash Image (Nano Banana 2)", price_input: 0.067, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "google/gemini-3-pro-image", provider: "openrouter", type: "image", name: "Gemini 3 Pro Image", price_input: 0.139, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "black-forest-labs/flux.2-flex", provider: "openrouter", type: "image", name: "FLUX.2 Flex", price_input: 0.06, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "black-forest-labs/flux.2-max", provider: "openrouter", type: "image", name: "FLUX.2 Max", price_input: 0.07, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "openai/gpt-image-1", provider: "openrouter", type: "image", name: "GPT Image 1 (OpenRouter)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "openai/gpt-5-image", provider: "openrouter", type: "image", name: "GPT-5 Image", price_input: 0.2, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "gemini-2.5-flash-image", provider: "gemini", type: "image", name: "Gemini 2.5 Flash Image (Direct)", price_input: 0.039, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "gpt-image-1-mini", provider: "openai", type: "image", name: "GPT Image 1 Mini (Direct)", price_input: 0.015, price_output: 0, price_unit: "per_image", is_free: 0 },
-  { id: "gpt-image-1", provider: "openai", type: "image", name: "GPT Image 1 (Direct)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0 },
+  { id: "google/gemini-2.5-flash-image", provider: "openrouter", type: "image", name: "Gemini 2.5 Flash Image (Nano Banana)", price_input: 0.039, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
+  { id: "google/gemini-3.1-flash-image", provider: "openrouter", type: "image", name: "Gemini 3.1 Flash Image (Nano Banana 2)", price_input: 0.067, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
+  { id: "google/gemini-3-pro-image", provider: "openrouter", type: "image", name: "Gemini 3 Pro Image", price_input: 0.139, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
+  { id: "black-forest-labs/flux.2-flex", provider: "openrouter", type: "image", name: "FLUX.2 Flex", price_input: 0.06, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["image"] } },
+  { id: "black-forest-labs/flux.2-max", provider: "openrouter", type: "image", name: "FLUX.2 Max", price_input: 0.07, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text"], output_modalities: ["image"] } },
+  { id: "openai/gpt-image-1", provider: "openrouter", type: "image", name: "GPT Image 1 (OpenRouter)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
+  { id: "openai/gpt-5-image", provider: "openrouter", type: "image", name: "GPT-5 Image", price_input: 0.2, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
+  { id: "gemini-2.5-flash-image", provider: "gemini", type: "image", name: "Gemini 2.5 Flash Image (Direct)", price_input: 0.039, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
+  { id: "gpt-image-1-mini", provider: "openai", type: "image", name: "GPT Image 1 Mini (Direct)", price_input: 0.015, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
+  { id: "gpt-image-1", provider: "openai", type: "image", name: "GPT Image 1 (Direct)", price_input: 0.04, price_output: 0, price_unit: "per_image", is_free: 0, meta: { input_modalities: ["text", "image"], output_modalities: ["image", "text"] } },
 
   // ---- Search (единый поисковый шлюз: специализированные API + модели провайдеров) ----
   { id: "serper:google", provider: "serper", type: "search", name: "Serper (Google SERP)", price_input: 0.001, price_output: 0, price_unit: "per_req", is_free: 0 },
@@ -600,12 +600,35 @@ export function knownImagePriceFloor(modelId) {
   return 0;
 }
 
+function roundPrice(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  if (n >= 0.0001) return Number(n.toFixed(6));
+  return Number(n.toPrecision(4));
+}
+
 function parseOpenRouterEntry(m, forcedType) {
   const id = cleanModelId(m && m.id, 140);
   if (!id) return null;
   const name = String((m && m.name) || id).trim().slice(0, 120);
   const arch = (m && m.architecture) || {};
-  const outMod = Array.isArray(arch.output_modalities) ? arch.output_modalities.map(x => String(x).toLowerCase()) : [];
+  const parseModStr = (str, side) => {
+    const parts = String(str || "").split("->");
+    const raw = side === "in" ? parts[0] : (parts[1] || "");
+    return raw.split(/[+,/\s]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+  };
+  const inMod = Array.from(new Set(
+    (Array.isArray(arch.input_modalities) && arch.input_modalities.length
+      ? arch.input_modalities.map(x => String(x).trim().toLowerCase())
+      : parseModStr(arch.modality, "in")
+    ).filter(Boolean)
+  ));
+  const outMod = Array.from(new Set(
+    (Array.isArray(arch.output_modalities) && arch.output_modalities.length
+      ? arch.output_modalities.map(x => String(x).trim().toLowerCase())
+      : parseModStr(arch.modality, "out")
+    ).filter(Boolean)
+  ));
   let type = forcedType || "text";
   if (!forcedType) {
     if (outMod.includes("decisions")) type = "decision";
@@ -620,11 +643,12 @@ function parseOpenRouterEntry(m, forcedType) {
   const rawComp = Number(pr.completion);
   const rawReason = Number(pr.internal_reasoning);
   const rawImg = Number(pr.image);
-  const rawImgOut = Number(pr.image_output);
+  const rawImgOut = Number(pr.image_output ?? pr.output_image);
   const rawImgTok = Number(pr.image_token);
-  const rawAudio = Number(pr.audio);
-  const rawAudioOut = Number(pr.audio_output);
+  const rawAudio = Number(pr.audio ?? pr.input_audio);
+  const rawAudioOut = Number(pr.audio_output ?? pr.output_audio);
   const rawReq = Number(pr.request);
+  const rawWebSearch = Number(pr.web_search);
   const isDynamic = (Number.isFinite(rawPrompt) && rawPrompt < 0) ||
     (Number.isFinite(rawComp) && rawComp < 0) ||
     id === "openrouter/auto";
@@ -638,6 +662,7 @@ function parseOpenRouterEntry(m, forcedType) {
   const pAudio = Math.max(0, Number.isFinite(rawAudio) ? rawAudio : 0);
   const pAudioOut = Math.max(0, Number.isFinite(rawAudioOut) ? rawAudioOut : 0);
   const pReq = Math.max(0, Number.isFinite(rawReq) ? rawReq : 0);
+  const pWebSearch = Math.max(0, Number.isFinite(rawWebSearch) ? rawWebSearch : 0);
 
   let price_input = 0;
   let price_output = 0;
@@ -653,50 +678,62 @@ function parseOpenRouterEntry(m, forcedType) {
     const floor = knownImagePriceFloor(id);
     price_unit = "per_image";
     if (pImgOut > 0) {
-      price_input = Number(pImgOut.toFixed(6));
+      price_input = roundPrice(pImgOut);
     } else if (pImgTok > 0) {
       // ~1290 image output tokens за 1 изображение 1K
-      price_input = Number((pImgTok * 1290).toFixed(6));
+      price_input = roundPrice(pImgTok * 1290);
     } else if (pReq > 0) {
-      price_input = Number(pReq.toFixed(6));
+      price_input = roundPrice(pReq);
     } else if (pImg > 0 && !isMultimodalText) {
       // Для image-only моделей (FLUX/Seedream) pricing.image отражает цену генерации;
       // для multimodal (Gemini/GPT) pricing.image — это цена ВХОДНОГО фото, её нельзя принимать за генерацию.
-      price_input = Number(pImg.toFixed(6));
+      price_input = roundPrice(pImg);
     } else if (pComp >= 15 / 1e6) {
       // Completion >= $15/1M характерен для моделей, где image-output токены включены в completion
-      price_input = Number((pComp * 1290).toFixed(6));
+      price_input = roundPrice(pComp * 1290);
     } else if (floor > 0) {
       price_input = floor;
+    } else if (pImg > 0) {
+      price_input = roundPrice(pImg);
+    } else if (pPrompt > 0 || pComp > 0 || pReason > 0) {
+      price_input = roundPrice(pPrompt * 1e6);
+      price_output = roundPrice(Math.max(pComp, pReason) * 1e6);
+      price_unit = "1m_tokens";
     } else {
       price_input = 0;
       imagePriceUnknown = !/:free$/i.test(id);
     }
-    if (!/:free$/i.test(id) && floor > 0 && price_input < floor) {
+    if (price_unit === "per_image" && !/:free$/i.test(id) && floor > 0 && price_input < floor) {
       price_input = floor;
       imagePriceUnknown = false;
     }
   } else if (type === "stt") {
     if (pAudio > 0) {
-      price_input = Number((pAudio * 60).toFixed(6));
+      price_input = roundPrice(pAudio * 60);
       price_unit = "per_min";
-    } else if (pPrompt > 0 || pComp > 0) {
-      price_input = Number((pPrompt * 1e6).toFixed(4));
-      price_output = Number((pComp * 1e6).toFixed(4));
+    } else if (pReq > 0) {
+      price_input = roundPrice(pReq);
+      price_unit = "per_req";
+    } else if (pPrompt > 0 || pComp > 0 || pReason > 0) {
+      price_input = roundPrice(pPrompt * 1e6);
+      price_output = roundPrice(Math.max(pComp, pReason) * 1e6);
       price_unit = "1m_tokens";
     } else {
       price_unit = "per_min";
     }
   } else if (type === "tts") {
     if (pAudioOut > 0) {
-      price_input = Number(pAudioOut.toFixed(6));
+      price_input = roundPrice(pAudioOut);
       price_unit = "1k_chars";
     } else if (pAudio > 0) {
-      price_input = Number(pAudio.toFixed(6));
+      price_input = roundPrice(pAudio);
       price_unit = "1k_chars";
-    } else if (pPrompt > 0 || pComp > 0) {
-      price_input = Number((pPrompt * 1e6).toFixed(4));
-      price_output = Number((pComp * 1e6).toFixed(4));
+    } else if (pReq > 0) {
+      price_input = roundPrice(pReq);
+      price_unit = "per_req";
+    } else if (pPrompt > 0 || pComp > 0 || pReason > 0) {
+      price_input = roundPrice(pPrompt * 1e6);
+      price_output = roundPrice(Math.max(pComp, pReason) * 1e6);
       price_unit = "1m_tokens";
     } else {
       price_unit = "1k_chars";
@@ -704,9 +741,25 @@ function parseOpenRouterEntry(m, forcedType) {
   } else {
     // Для текстовых / reasoning-моделей учитываем max(completion, internal_reasoning),
     // чтобы thinking-токены не проскакивали мимо max_price
-    price_input = Number((pPrompt * 1e6).toFixed(4));
-    price_output = Number((Math.max(pComp, pReason) * 1e6).toFixed(4));
-    price_unit = "1m_tokens";
+    if (pPrompt > 0 || pComp > 0 || pReason > 0) {
+      price_input = roundPrice(pPrompt * 1e6);
+      price_output = roundPrice(Math.max(pComp, pReason) * 1e6);
+      price_unit = "1m_tokens";
+    } else if (pReq > 0) {
+      price_input = roundPrice(pReq);
+      price_unit = "per_req";
+    } else if (pWebSearch > 0) {
+      price_input = roundPrice(pWebSearch);
+      price_unit = "per_req";
+    } else if (pImg > 0) {
+      price_input = roundPrice(pImg);
+      price_unit = "per_image";
+    } else if (pAudio > 0) {
+      price_input = roundPrice(pAudio * 60);
+      price_unit = "per_min";
+    } else {
+      price_unit = "1m_tokens";
+    }
   }
 
   // Image-модель считается бесплатной ТОЛЬКО по явному суффиксу :free (у платных image-моделей prompt/completion часто = 0)
@@ -714,13 +767,15 @@ function parseOpenRouterEntry(m, forcedType) {
     ? 0
     : (type === "image"
       ? (/:free$/i.test(id) ? 1 : 0)
-      : ((/:free$/i.test(id) || (pPrompt === 0 && pComp === 0 && pReason === 0 && pImg === 0 && pImgOut === 0 && pAudio === 0 && pAudioOut === 0 && pReq === 0)) ? 1 : 0));
+      : ((/:free$/i.test(id) || (pPrompt === 0 && pComp === 0 && pReason === 0 && pImg === 0 && pImgOut === 0 && pImgTok === 0 && pAudio === 0 && pAudioOut === 0 && pReq === 0 && pWebSearch === 0)) ? 1 : 0));
   const price_sort = computePriceSort(price_input, price_output, price_unit, is_free);
   const meta = {};
   if (isDynamic) meta.dynamic_price = true;
   if (imagePriceUnknown) meta.image_price_unknown = true;
   if (m && m.context_length) meta.context_length = Number(m.context_length) || 0;
+  if (inMod.length) meta.input_modalities = inMod;
   if (outMod.length) meta.output_modalities = outMod;
+  if (typeof arch.modality === "string" && arch.modality.trim()) meta.modality = arch.modality.trim();
 
   return { id, provider: "openrouter", type, name, price_input, price_output, price_unit, price_sort, is_free, meta };
 }

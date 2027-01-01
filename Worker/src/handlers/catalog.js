@@ -47,9 +47,15 @@ export async function handleCatalog(request, env, url, ctx) {
           listCatalogModels(env),
           getCatalogSyncMeta(env)
         ]);
-        // Если автообновление ещё не выполнялось более суток — мягко запускаем фоново
-        if ((!sync || !sync.last_sync_at || Date.now() - Number(sync.last_sync_at) > 24 * 60 * 60 * 1000) && ctx && ctx.waitUntil) {
-          ctx.waitUntil(maybeSyncCatalogDaily(env));
+        // Если автообновление ещё не выполнялось более суток — мягко запускаем фоново;
+        // также обновляем старый каталог без input_modalities (не чаще раза в 10 минут)
+        const syncAge = Date.now() - Number((sync && sync.last_sync_at) || 0);
+        const missingInMod = Array.isArray(models) && models.some(x =>
+          x && x.provider === "openrouter" && x.source === "api" &&
+          (!x.meta || !Array.isArray(x.meta.input_modalities) || !x.meta.input_modalities.length)
+        );
+        if ((syncAge > 24 * 60 * 60 * 1000 || (missingInMod && syncAge > 10 * 60 * 1000)) && ctx && ctx.waitUntil) {
+          ctx.waitUntil(syncModelCatalog(env));
         }
         const warnings = evaluateSlotWarnings(cfg, models);
         return response({

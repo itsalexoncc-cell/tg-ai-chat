@@ -2518,12 +2518,17 @@ const VA_FISH_VOICES=[
   {id:'3e18ecf10d624b01a936dcc3308e8dfa',name:'Алексей',sub:'Мужской · живой'}
 ];
 
+const CF_MOD_LBL={text:'Текст',image:'Изобр.',audio:'Аудио',video:'Видео',file:'Файлы',speech:'Речь',transcription:'Транскр.',decisions:'Decisions',embeddings:'Эмбеддинги'};
 function cfFmtPriceNum(n){
-  const v=Number(n)||0;
-  if(v===0)return '0';
-  if(v>=1)return v.toFixed(v>=10?1:2).replace(/\.00$/,'');
-  if(v>=0.01)return v.toFixed(3).replace(/0+$/,'').replace(/\.$/,'');
-  return v.toFixed(5).replace(/0+$/,'').replace(/\.$/,'');
+  const v=Number(n);
+  if(!Number.isFinite(v)||v===0)return '0';
+  const abs=Math.abs(v);
+  let dec=6;
+  if(abs>=100)dec=2;
+  else if(abs>=1)dec=4;
+  else if(abs>=0.001)dec=6;
+  else dec=Math.min(10,Math.max(6,Math.ceil(-Math.log10(abs))+2));
+  return Number(v.toFixed(dec)).toFixed(dec).replace(/\.?0+$/,'')||'0';
 }
 function cfFormatPrice(m){
   if(!m)return '—';
@@ -2533,9 +2538,60 @@ function cfFormatPrice(m){
   if(pi===0&&po===0)return 'Цена не задана';
   const u=CF_UNIT_LBL[m.price_unit]||'';
   if(m.price_unit==='1m_tokens'){
-    return '$'+cfFmtPriceNum(pi)+(po>0?' / $'+cfFmtPriceNum(po):'')+' '+u;
+    if(pi>0&&po>0)return '$'+cfFmtPriceNum(pi)+' / $'+cfFmtPriceNum(po)+' '+u;
+    if(pi>0)return '$'+cfFmtPriceNum(pi)+' '+u;
+    return '$0 / $'+cfFmtPriceNum(po)+' '+u;
   }
-  return '$'+cfFmtPriceNum(pi)+' '+u;
+  const single=pi>0?pi:po;
+  return '$'+cfFmtPriceNum(single)+' '+u;
+}
+function cfParseModSide(str,side){
+  const parts=String(str||'').split('->');
+  const raw=side==='in'?parts[0]:(parts[1]||'');
+  return raw.split(/[+,/\s]+/).map(x=>x.trim().toLowerCase()).filter(Boolean);
+}
+function cfGetModalities(m){
+  const meta=(m&&m.meta&&typeof m.meta==='object')?m.meta:{};
+  const inp=Array.from(new Set(
+    (Array.isArray(meta.input_modalities)&&meta.input_modalities.length
+      ?meta.input_modalities.map(x=>String(x).trim().toLowerCase())
+      :cfParseModSide(meta.modality,'in')
+    ).filter(Boolean)
+  ));
+  const out=Array.from(new Set(
+    (Array.isArray(meta.output_modalities)&&meta.output_modalities.length
+      ?meta.output_modalities.map(x=>String(x).trim().toLowerCase())
+      :cfParseModSide(meta.modality,'out')
+    ).filter(Boolean)
+  ));
+  return {inp,out};
+}
+function cfModKey(k){
+  return String(k||'').replace(/[^a-z0-9_-]/g,'');
+}
+function cfModalitiesHtml(m){
+  const {inp,out}=cfGetModalities(m);
+  if(!inp.length&&!out.length)return '';
+  const pill=(k,isOut)=>{
+    const cls=cfModKey(k);
+    const lbl=CF_MOD_LBL[k]||k;
+    return '<span class="cf-mod-pill'+(isOut?' out':'')+(cls?' mod-'+cls:'')+'">'+esc(lbl)+'</span>';
+  };
+  let h='<div class="cf-mods">';
+  if(inp.length){
+    h+='<span class="cf-mod-dir">Вход:</span>'+inp.map(k=>pill(k,false)).join('');
+  }
+  if(out.length){
+    if(inp.length)h+='<span class="cf-mod-arrow" aria-hidden="true">→</span>';
+    h+=out.map(k=>pill(k,true)).join('');
+  }
+  return h+'</div>';
+}
+function cfModalitiesSearchText(m){
+  const {inp,out}=cfGetModalities(m);
+  const all=inp.concat(out);
+  if(!all.length)return '';
+  return all.map(k=>k+' '+(CF_MOD_LBL[k]||'')).join(' ').toLowerCase();
 }
 function cfModelMap(){
   const map=new Map();
@@ -2979,7 +3035,7 @@ function renderCatalogPage(){
   const cq=(VA.catQuery||'').trim().toLowerCase();
   const catList=(VA.models||[]).filter(m=>{
     if(VA.catType!=='all'&&m.type!==VA.catType)return false;
-    if(cq&&m.id.toLowerCase().indexOf(cq)<0&&String(m.name||'').toLowerCase().indexOf(cq)<0&&String(m.provider||'').toLowerCase().indexOf(cq)<0)return false;
+    if(cq&&m.id.toLowerCase().indexOf(cq)<0&&String(m.name||'').toLowerCase().indexOf(cq)<0&&String(m.provider||'').toLowerCase().indexOf(cq)<0&&cfModalitiesSearchText(m).indexOf(cq)<0)return false;
     return true;
   });
   const catLimit=VA.catShowAll?catList.length:40;
@@ -2988,6 +3044,7 @@ function renderCatalogPage(){
       '<div class="cf-mrow-l">'+
         '<div class="cf-mrow-t"><b>'+esc(m.name||m.id)+'</b><span class="cf-type-pill">'+esc(CF_TYPE_LBL[m.type]||m.type)+'</span>'+(m.status==='deprecated'?'<span class="cf-type-pill dep">Устарела</span>':'')+'</div>'+
         '<small>'+esc(m.provider)+' · '+esc(m.id)+(m.price_manual?' · ручн.':'')+'</small>'+
+        cfModalitiesHtml(m)+
       '</div>'+
       '<div class="cf-mrow-r">'+
         '<span class="cf-ptag'+(m.is_free?' free':'')+'">'+esc(cfFormatPrice(m))+'</span>'+
@@ -3074,7 +3131,7 @@ function openModelPickerModal(slotId,field){
     let list=baseList.filter(m=>{
       if(st.filter==='free'&&!m.is_free)return false;
       if(st.filter==='paid'&&m.is_free)return false;
-      if(q&&m.id.toLowerCase().indexOf(q)<0&&String(m.name||'').toLowerCase().indexOf(q)<0&&String(m.provider||'').toLowerCase().indexOf(q)<0)return false;
+      if(q&&m.id.toLowerCase().indexOf(q)<0&&String(m.name||'').toLowerCase().indexOf(q)<0&&String(m.provider||'').toLowerCase().indexOf(q)<0&&cfModalitiesSearchText(m).indexOf(q)<0)return false;
       return true;
     }).slice();
     list.sort((a,b)=>{
@@ -3094,7 +3151,7 @@ function openModelPickerModal(slotId,field){
        '</button>';
     const rows=list.slice(0,150).map(m=>
       '<button type="button" class="cf-mp-row'+(curVal===m.id?' on':'')+(m.status==='deprecated'?' dep':'')+'" data-mp="sel" data-id="'+esc(m.id)+'">'+
-        '<div class="cf-mp-l"><b>'+esc(m.name||m.id)+'</b><small>'+esc(m.provider)+' · '+esc(m.id)+(m.status==='deprecated'?' · устарела':'')+'</small></div>'+
+        '<div class="cf-mp-l"><b>'+esc(m.name||m.id)+'</b><small>'+esc(m.provider)+' · '+esc(m.id)+(m.status==='deprecated'?' · устарела':'')+'</small>'+cfModalitiesHtml(m)+'</div>'+
         '<span class="cf-ptag'+(m.is_free?' free':'')+(m.status==='deprecated'?' dep':'')+'">'+esc(cfFormatPrice(m))+'</span>'+
       '</button>'
     ).join('');
@@ -3172,7 +3229,7 @@ function openCatalogModelModal(modelObj,defType,onSaved){
     '<div class="dcard fb fin-dialog" role="dialog" aria-modal="true">'+
       '<div class="fb-h"><h4>'+(isEdit?'Цена и статус модели':'Новая модель в каталоге')+'</h4><button type="button" class="ib" data-cm="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
       (isEdit
-        ?'<p class="hint" style="margin:6px 2px 10px"><code>'+esc(m.id)+'</code> · '+esc(m.provider)+' · '+esc(CF_TYPE_LBL[m.type]||m.type)+'</p>'
+        ?'<p class="hint" style="margin:6px 2px 6px"><code>'+esc(m.id)+'</code> · '+esc(m.provider)+' · '+esc(CF_TYPE_LBL[m.type]||m.type)+'</p>'+cfModalitiesHtml(m)
         :'<label class="um-lbl">ID модели</label><input id="cmId" value="'+esc(m.id)+'" placeholder="Например: deepgram:nova-3 или fish-audio/s3-pro" autocomplete="off" autocapitalize="off" spellcheck="false">'+
          '<div class="um-grid2">'+
            '<div><label class="um-lbl">Провайдер</label><select id="cmProv">'+CF_PROV_OPTS.map(p=>'<option value="'+p+'"'+(p===m.provider?' selected':'')+'>'+p+'</option>').join('')+'</select></div>'+
@@ -3185,8 +3242,8 @@ function openCatalogModelModal(modelObj,defType,onSaved){
         '<label class="um-lbl">Единица стоимости</label>'+
         '<select id="cmUnit">'+Object.keys(CF_UNIT_LBL).map(u=>'<option value="'+u+'"'+(u===m.price_unit?' selected':'')+'>'+CF_UNIT_LBL[u]+'</option>').join('')+'</select>'+
         '<div class="um-grid2">'+
-          '<div><label class="um-lbl">Цена (вход / ед., $)</label><input id="cmPin" type="number" inputmode="decimal" min="0" step="0.0001" value="'+(Number(m.price_input)||0)+'"></div>'+
-          '<div><label class="um-lbl">Цена (выход, $)</label><input id="cmPout" type="number" inputmode="decimal" min="0" step="0.0001" value="'+(Number(m.price_output)||0)+'"></div>'+
+          '<div><label class="um-lbl">Цена (вход / ед., $)</label><input id="cmPin" type="number" inputmode="decimal" min="0" step="any" value="'+esc(cfFmtPriceNum(m.price_input))+'"></div>'+
+          '<div><label class="um-lbl">Цена (выход, $)</label><input id="cmPout" type="number" inputmode="decimal" min="0" step="any" value="'+esc(cfFmtPriceNum(m.price_output))+'"></div>'+
         '</div>'+
       '</div>'+
       (isEdit
