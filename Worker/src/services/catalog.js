@@ -598,6 +598,37 @@ export function knownImagePriceFloor(modelId) {
   if (/flux\.2-max/.test(s)) return 0.07;
   if (/flux\.2-flex/.test(s)) return 0.06;
   if (/flux\.2-pro/.test(s)) return 0.05;
+  if (/gpt-5\.4-image/.test(s)) return 0.1;
+  if (/gpt-image-2/.test(s)) return 0.04;
+  if (/gemini-nano-banana-3/.test(s)) return 0.0504;
+  if (/gemini-nano-banana-2/.test(s)) return 0.045;
+  if (/hy-image/.test(s)) return 0.032;
+  if (/muse-image/.test(s)) return 0.01;
+  if (/flux-3(?:\.\d+|-\d+)?-image/.test(s)) return 0.0225;
+  if (/flux\.2-klein/.test(s)) return 0.014;
+  if (/seedream/.test(s)) return 0.04;
+  if (/riverflow/.test(s)) return 0.06;
+  if (/minimax-[a-z0-9-]*image/.test(s)) return 0.03;
+  if (/recraft/.test(s)) return 0.04;
+  if (/krea/.test(s)) return 0.03;
+  if (/grok-imagine/.test(s)) return 0.02;
+  if (/qwen-image/.test(s)) return 0.02;
+  if (/mai-image/.test(s)) return 0.02;
+  return 0;
+}
+
+export function estimatePerImageFromTokenRate(modelId, priceInput1M, priceOutput1M, isImageOutputToken) {
+  const floor = knownImagePriceFloor(modelId);
+  const pi = Math.max(0, Number(priceInput1M) || 0);
+  const po = Math.max(0, Number(priceOutput1M) || 0);
+  if (isImageOutputToken && po > 0) {
+    const outTokens = po < 20 ? 4175 : 1680;
+    return roundPrice(Math.max((pi * 500 + po * outTokens) / 1e6, floor));
+  }
+  if (po >= 15) {
+    return roundPrice(Math.max((pi * 500 + po * 1290) / 1e6, floor));
+  }
+  if (floor > 0) return floor;
   return 0;
 }
 
@@ -699,6 +730,9 @@ function parseOpenRouterEntry(m, forcedType) {
   let price_output = 0;
   let price_unit = "1m_tokens";
   let imagePriceUnknown = false;
+  let imageOutputPerToken = false;
+  let estPerImage = 0;
+  const PER_TOKEN_THRESHOLD = 0.001;
 
   if (isDynamic) {
     price_input = -1;
@@ -708,28 +742,44 @@ function parseOpenRouterEntry(m, forcedType) {
     const isMultimodalText = outMod.includes("text");
     const floor = knownImagePriceFloor(id);
     price_unit = "per_image";
-    if (pImgOut > 0) {
+    if (pImgOut > 0 && pImgOut < PER_TOKEN_THRESHOLD) {
+      // OpenRouter передаёт pricing.image_output в USD за 1 токен изображения (например 0.0000016 = $1.60/1M)
+      price_unit = "1m_tokens";
+      const inTokUsd = pPrompt > 0 ? pPrompt : (pImg > 0 && pImg < PER_TOKEN_THRESHOLD ? pImg : 0);
+      price_input = roundPrice(inTokUsd * 1e6);
+      price_output = roundPrice(pImgOut * 1e6);
+      imageOutputPerToken = true;
+      estPerImage = estimatePerImageFromTokenRate(id, price_input, price_output, true);
+    } else if (pImgOut >= PER_TOKEN_THRESHOLD) {
       price_input = roundPrice(pImgOut);
     } else if (pImgTok > 0) {
-      // ~1290 image output tokens за 1 изображение 1K
-      price_input = roundPrice(pImgTok * 1290);
+      price_unit = "1m_tokens";
+      price_input = roundPrice(pPrompt * 1e6);
+      price_output = roundPrice(pImgTok * 1e6);
+      imageOutputPerToken = true;
+      estPerImage = estimatePerImageFromTokenRate(id, price_input, price_output, true);
     } else if (pReq > 0) {
       price_input = roundPrice(pReq);
-    } else if (pImg > 0 && !isMultimodalText) {
-      // Для image-only моделей (FLUX/Seedream) pricing.image отражает цену генерации;
+    } else if (pImg >= PER_TOKEN_THRESHOLD && !isMultimodalText) {
+      // Для image-only моделей (FLUX/Seedream) pricing.image >= $0.001 отражает цену генерации;
       // для multimodal (Gemini/GPT) pricing.image — это цена ВХОДНОГО фото, её нельзя принимать за генерацию.
       price_input = roundPrice(pImg);
     } else if (pComp >= 15 / 1e6) {
       // Completion >= $15/1M характерен для моделей, где image-output токены включены в completion
-      price_input = roundPrice(pComp * 1290);
+      price_unit = "1m_tokens";
+      price_input = roundPrice(pPrompt * 1e6);
+      price_output = roundPrice(pComp * 1e6);
+      estPerImage = estimatePerImageFromTokenRate(id, price_input, price_output, false);
     } else if (floor > 0) {
       price_input = floor;
-    } else if (pImg > 0) {
+    } else if (pImg >= PER_TOKEN_THRESHOLD) {
       price_input = roundPrice(pImg);
-    } else if (pPrompt > 0 || pComp > 0 || pReason > 0) {
-      price_input = roundPrice(pPrompt * 1e6);
-      price_output = roundPrice(Math.max(pComp, pReason) * 1e6);
+    } else if (pPrompt > 0 || pComp > 0 || pReason > 0 || (pImg > 0 && pImg < PER_TOKEN_THRESHOLD)) {
       price_unit = "1m_tokens";
+      const inTokUsd = pPrompt > 0 ? pPrompt : (pImg > 0 && pImg < PER_TOKEN_THRESHOLD ? pImg : 0);
+      price_input = roundPrice(inTokUsd * 1e6);
+      price_output = roundPrice(Math.max(pComp, pReason) * 1e6);
+      imagePriceUnknown = !/:free$/i.test(id) && price_output < 15;
     } else {
       price_input = 0;
       imagePriceUnknown = !/:free$/i.test(id);
@@ -799,10 +849,14 @@ function parseOpenRouterEntry(m, forcedType) {
     : (type === "image"
       ? (/:free$/i.test(id) ? 1 : 0)
       : ((/:free$/i.test(id) || (pPrompt === 0 && pComp === 0 && pReason === 0 && pImg === 0 && pImgOut === 0 && pImgTok === 0 && pAudio === 0 && pAudioOut === 0 && pReq === 0 && pWebSearch === 0)) ? 1 : 0));
-  const price_sort = computePriceSort(price_input, price_output, price_unit, is_free);
+  const price_sort = (type === "image" && estPerImage > 0)
+    ? computePriceSort(estPerImage, 0, "per_image", is_free)
+    : computePriceSort(price_input, price_output, price_unit, is_free);
   const meta = {};
   if (isDynamic) meta.dynamic_price = true;
   if (imagePriceUnknown) meta.image_price_unknown = true;
+  if (imageOutputPerToken) meta.image_output_per_token = true;
+  if (estPerImage > 0) meta.est_per_image = estPerImage;
   if (m && m.context_length) meta.context_length = Number(m.context_length) || 0;
   if (inMod.length) meta.input_modalities = inMod;
   if (outMod.length) meta.output_modalities = outMod;
@@ -971,11 +1025,11 @@ export async function syncModelCatalog(env) {
     const allOr = Array.from(seen.values());
     if (allOr.length > 0) {
       await batchUpsertApiModels(env, allOr, now, false);
-      // Помечаем пропавшие из API OpenRouter модели как deprecated (если основной список успешно загрузился)
+      // Удаляем пропавшие из API OpenRouter не-ручные модели (если основной список успешно загрузился)
       if (rText.ok && nText > 20) {
         await env.DB.prepare(
-          "UPDATE system_models SET status = 'deprecated', updated_at = ? WHERE provider = 'openrouter' AND source != 'manual' AND type != 'search' AND last_seen_at < ?"
-        ).bind(now, now).run();
+          "DELETE FROM system_models WHERE provider = 'openrouter' AND source != 'manual' AND type != 'search' AND last_seen_at < ?"
+        ).bind(now).run();
       }
       providersReport.openrouter = { ok: true, count: allOr.length, text: nText, image: nImg, images_api: imagesApiIds.size, tts: nTts, stt: nStt, decision: nDec };
     } else {
@@ -1018,8 +1072,8 @@ export async function syncModelCatalog(env) {
         if (list.length > 0) {
           await batchUpsertApiModels(env, list, now, true);
           await env.DB.prepare(
-            "UPDATE system_models SET status = 'deprecated', updated_at = ? WHERE provider = 'gemini' AND source = 'api' AND last_seen_at < ?"
-          ).bind(now, now).run();
+            "DELETE FROM system_models WHERE provider = 'gemini' AND source = 'api' AND last_seen_at < ?"
+          ).bind(now).run();
         }
         providersReport.gemini = { ok: true, count: list.length };
       } else {
@@ -1061,8 +1115,8 @@ export async function syncModelCatalog(env) {
         if (list.length > 0) {
           await batchUpsertApiModels(env, list, now, true);
           await env.DB.prepare(
-            "UPDATE system_models SET status = 'deprecated', updated_at = ? WHERE provider = 'groq' AND source = 'api' AND last_seen_at < ?"
-          ).bind(now, now).run();
+            "DELETE FROM system_models WHERE provider = 'groq' AND source = 'api' AND last_seen_at < ?"
+          ).bind(now).run();
         }
         providersReport.groq = { ok: true, count: list.length };
       } else {
@@ -1106,8 +1160,8 @@ export async function syncModelCatalog(env) {
         if (list.length > 0) {
           await batchUpsertApiModels(env, list, now, true);
           await env.DB.prepare(
-            "UPDATE system_models SET status = 'deprecated', updated_at = ? WHERE provider = 'openai' AND source = 'api' AND last_seen_at < ?"
-          ).bind(now, now).run();
+            "DELETE FROM system_models WHERE provider = 'openai' AND source = 'api' AND last_seen_at < ?"
+          ).bind(now).run();
         }
         providersReport.openai = { ok: true, count: list.length };
       } else {
@@ -1118,6 +1172,11 @@ export async function syncModelCatalog(env) {
       providersReport.openai = { ok: false, error: "error" };
     }
   }
+
+  // Удаляем ранее накопленные не-ручные устаревшие модели (manual-записи админа не трогаем)
+  await env.DB.prepare(
+    "DELETE FROM system_models WHERE status = 'deprecated' AND source != 'manual'"
+  ).run();
 
   // Подсчитываем итоги по каталогу
   const { results: cntRows } = await env.DB.prepare(

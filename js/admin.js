@@ -2536,11 +2536,20 @@ function cfFormatPrice(m){
   if(pi<0||po<0||(m.meta&&m.meta.dynamic_price))return 'Динамическая';
   if(m.is_free)return 'Бесплатно';
   if(pi===0&&po===0)return 'Цена не задана';
+  if(m.type==='image'&&m.price_unit==='per_image'&&!m.price_manual&&pi>0&&pi<0.001){
+    return '$'+cfFmtPriceNum(pi*1e6)+' / 1M ток.';
+  }
   const u=CF_UNIT_LBL[m.price_unit]||'';
   if(m.price_unit==='1m_tokens'){
-    if(pi>0&&po>0)return '$'+cfFmtPriceNum(pi)+' / $'+cfFmtPriceNum(po)+' '+u;
-    if(pi>0)return '$'+cfFmtPriceNum(pi)+' '+u;
-    return '$0 / $'+cfFmtPriceNum(po)+' '+u;
+    let base='';
+    if(pi>0&&po>0)base='$'+cfFmtPriceNum(pi)+' / $'+cfFmtPriceNum(po)+' '+u;
+    else if(pi>0)base='$'+cfFmtPriceNum(pi)+' '+u;
+    else if(m.type==='image')base='$'+cfFmtPriceNum(po)+' '+u;
+    else base='$0 / $'+cfFmtPriceNum(po)+' '+u;
+    if(m.type==='image'&&m.meta&&Number(m.meta.est_per_image)>0){
+      base+=' (~$'+cfFmtPriceNum(m.meta.est_per_image)+' / изобр.)';
+    }
+    return base;
   }
   const single=pi>0?pi:po;
   return '$'+cfFmtPriceNum(single)+' '+u;
@@ -3029,11 +3038,12 @@ function renderCatalogPage(){
   const mainKeys=[['openrouter','OpenRouter'],['gemini','Gemini'],['groq','Groq'],['deepgram','Deepgram'],['openai','OpenAI']];
   const extraSearchKeys=[['tavily','Tavily'],['brave','Brave'],['exa','Exa'],['serper','Serper'],['perplexity','Perplexity']].filter(x=>k[x[0]]);
   const actCnt=(VA.models||[]).filter(m=>m.status!=='deprecated').length;
-  const depCnt=(VA.models||[]).filter(m=>m.status==='deprecated').length;
+  const depCnt=(VA.models||[]).filter(m=>m.status==='deprecated'&&m.source==='manual').length;
   const lastSyncTxt=(VA.sync&&VA.sync.last_sync_at)?fbDate(VA.sync.last_sync_at):'базовый каталог';
 
   const cq=(VA.catQuery||'').trim().toLowerCase();
   const catList=(VA.models||[]).filter(m=>{
+    if(m.status==='deprecated'&&m.source!=='manual')return false;
     if(VA.catType!=='all'&&m.type!==VA.catType)return false;
     if(cq&&m.id.toLowerCase().indexOf(cq)<0&&String(m.name||'').toLowerCase().indexOf(cq)<0&&String(m.provider||'').toLowerCase().indexOf(cq)<0&&cfModalitiesSearchText(m).indexOf(cq)<0)return false;
     return true;
@@ -3103,7 +3113,7 @@ function openModelPickerModal(slotId,field){
     :(isFb?((VA.cfg.slots[slotId]&&VA.cfg.slots[slotId].fallback)||''):((VA.cfg.slots[slotId]&&VA.cfg.slots[slotId].mode==='manual')?VA.cfg.slots[slotId].model:'auto'));
 
   const st={q:'',filter:'all',sortAsc:true};
-  const baseList=(VA.models||[]).filter(m=>def.types.indexOf(m.type)>=0);
+  const baseList=(VA.models||[]).filter(m=>m.status!=='deprecated'&&def.types.indexOf(m.type)>=0);
 
   d.classList.remove('context');
   d.innerHTML=

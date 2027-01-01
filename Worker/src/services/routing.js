@@ -1,6 +1,6 @@
 import { getProviderSecret, hasProviderSecret } from "../config/secrets.js";
 import { logErr } from "../core/http.js";
-import { getCoefficientsConfig, knownImagePriceFloor, listCatalogModels } from "./catalog.js";
+import { estimatePerImageFromTokenRate, getCoefficientsConfig, knownImagePriceFloor, listCatalogModels } from "./catalog.js";
 import { estimateTextTokens, formatRouterInput, sanitizeRouterContext } from "./context.js";
 import { getUserCredits, normTierId } from "./credits.js";
 import { runPreflightGuardrails } from "./guardrails.js";
@@ -136,15 +136,18 @@ export function effectiveImagePrice(m) {
   const floor = m.price_manual ? 0 : knownImagePriceFloor(m.id);
   let est = 0;
   if (m.price_unit === "per_image") {
-    est = pi;
-  } else if (m.price_unit === "1m_tokens") {
-    if (po >= 15) {
-      est = (pi * 500 + po * 1290) / 1e6;
-    } else if (floor > 0) {
-      est = floor;
+    if (!m.price_manual && pi > 0 && pi < 0.001) {
+      est = estimatePerImageFromTokenRate(m.id, 0, pi * 1e6, true);
     } else {
-      return Infinity;
+      est = pi;
     }
+  } else if (m.price_unit === "1m_tokens") {
+    if (!m.price_manual && m.meta && Number(m.meta.est_per_image) > 0) {
+      est = Number(m.meta.est_per_image);
+    } else {
+      est = estimatePerImageFromTokenRate(m.id, pi, po, !!(m.meta && m.meta.image_output_per_token));
+    }
+    if (est <= 0) return Infinity;
   } else {
     est = pi;
   }
@@ -723,7 +726,7 @@ export function pickModelForSlot(env, cfg, models, slotId, tier) {
       "llama-3.3-70b-versatile",
       "openrouter/free"
     ],
-    image:          ["openai/gpt-image-2", "black-forest-labs/flux.2-klein-4b", "google/gemini-2.5-flash-image", "google/gemini-2.5-flash-image-preview", "google/gemini-3.1-flash-image-preview", "black-forest-labs/flux.2-flex", "openai/gpt-5-image-mini", "openai/gpt-image-1", "gemini-2.5-flash-image", "gpt-image-1-mini"]
+    image:          ["meta/muse-image-2", "black-forest-labs/flux-3-1-image", "openai/gpt-image-2", "black-forest-labs/flux.2-klein-4b", "google/gemini-2.5-flash-image", "google/gemini-2.5-flash-image-preview", "google/gemini-3.1-flash-image-preview", "black-forest-labs/flux.2-flex", "openai/gpt-5-image-mini", "openai/gpt-image-1", "gemini-2.5-flash-image", "gpt-image-1-mini"]
   };
   const prefs = prefBySlot[slotId] || [];
   // Для слота decisions: если каталог уже синхронизирован с OpenRouter, живые (source !== 'seed') модели Decisions API приоритетнее статических seed

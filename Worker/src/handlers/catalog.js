@@ -48,12 +48,18 @@ export async function handleCatalog(request, env, url, ctx) {
           getCatalogSyncMeta(env)
         ]);
         // Если автообновление ещё не выполнялось более суток — мягко запускаем фоново;
-        // также обновляем старый каталог без input_modalities или image_endpoint (не чаще раза в 10 минут)
+        // также обновляем старый каталог без input_modalities, image_endpoint, с устаревшей ценой per_image < $0.001 или оставшимися не-ручными deprecated (не чаще раза в 10 минут)
         const syncAge = Date.now() - Number((sync && sync.last_sync_at) || 0);
         const missingInMod = Array.isArray(models) && models.some(x =>
-          x && x.provider === "openrouter" && x.source === "api" && (
-            !x.meta || !Array.isArray(x.meta.input_modalities) || !x.meta.input_modalities.length ||
-            (x.type === "image" && !x.meta.image_endpoint)
+          x && (
+            (x.status === "deprecated" && x.source !== "manual") ||
+            (x.provider === "openrouter" && x.source === "api" && (
+              !x.meta || !Array.isArray(x.meta.input_modalities) || !x.meta.input_modalities.length ||
+              (x.type === "image" && (
+                !x.meta.image_endpoint ||
+                (x.price_unit === "per_image" && Number(x.price_input) > 0 && Number(x.price_input) < 0.001)
+              ))
+            ))
           )
         );
         if ((syncAge > 24 * 60 * 60 * 1000 || (missingInMod && syncAge > 10 * 60 * 1000)) && ctx && ctx.waitUntil) {
