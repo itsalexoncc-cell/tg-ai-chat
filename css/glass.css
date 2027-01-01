@@ -871,7 +871,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #upd .gb textarea,
 #fbPage .gb textarea,#fbPage .rc-codebar,#fbPage .mbox,
 #finPage .fin-stat,#finPage .gb textarea,
-#relPage .gb textarea,#relPage .pt-st,#relPage .pt-f,#relPage .tgp,
+#relPage .gb textarea,#relPage .pt-st,#relPage .pt-f,#relPage .tgp,#relPage .ce-panel,
 #userAdminPage .mbox,
 :root[data-admin-open="1"] .fb-ta,
 :root[data-admin-open="1"] .dcard .mbox,

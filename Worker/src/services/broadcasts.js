@@ -2,17 +2,27 @@ import {
   BATCH_DEFAULT,
   CAPTION_MAX,
   CHUNK,
+  MAX_ENTITIES,
   MAX_MEDIA,
   MSG_PER_SEC,
   TEXT_MAX
 } from "../config/constants.js";
 import { response, sleep } from "../core/http.js";
-import { composeHtml } from "../core/html.js";
+import {
+  composeHtml,
+  composeTelegramMessage,
+  sanitizeEntities,
+  stripCustomEmojiTokens
+} from "../core/html.js";
 import { sendToChat } from "./telegram.js";
 
 export function parseContent(body) {
-  const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 600) : "";
   const text = typeof body.text === "string" ? body.text.trim() : "";
+  const hasRaw = !!(title || text);
+  const rawPlain = typeof body.plain_text === "string" ? body.plain_text : "";
+  const rawEntities = Array.isArray(body.entities) ? body.entities : null;
+
   let media = Array.isArray(body.media) ? body.media : [];
   if (media.length > MAX_MEDIA) return { error: "Не больше " + MAX_MEDIA + " вложений" };
   media = media.map(m => ({
@@ -20,20 +30,75 @@ export function parseContent(body) {
     type: m && m.type === "video" ? "video" : "photo"
   }));
   if (media.some(m => !/^[\w-]{10,250}$/.test(m.id))) return { error: "Некорректное вложение" };
-  if (!title && !text && !media.length) return { error: "Сообщение пустое" };
+
+  if (!hasRaw && !rawPlain.trim() && !media.length) return { error: "Сообщение пустое" };
+
+  let plainText = "";
+  let entities = [];
+  let titlePlain = "";
+  let customEmojiCount = 0;
+
+  if (hasRaw) {
+    const msg = composeTelegramMessage(title, text);
+    if (msg.titlePlain.length > 200) {
+      return { error: "Заголовок слишком длинный (максимум 200 символов в готовом тексте)" };
+    }
+    plainText = msg.text;
+    entities = msg.entities;
+    titlePlain = msg.titlePlain;
+    customEmojiCount = msg.customEmojiCount;
+  } else if (rawPlain.trim()) {
+    plainText = rawPlain.trim();
+    entities = sanitizeEntities(rawEntities || [], plainText.length);
+    customEmojiCount = entities.filter(e => e.type === "custom_emoji").length;
+  }
+
+  if (plainText.length > TEXT_MAX) {
+    return { error: "Текст слишком длинный (максимум " + TEXT_MAX + " символов UTF-16)" };
+  }
+  if (entities.length > MAX_ENTITIES) {
+    return { error: "Слишком много элементов форматирования/эмодзи (максимум " + MAX_ENTITIES + ")" };
+  }
+
   const html = composeHtml(title, text);
-  if (html.length > TEXT_MAX) return { error: "Текст слишком длинный (максимум около " + TEXT_MAX + " символов)" };
-  return { title, text, media, html };
+  return {
+    title,
+    text,
+    media,
+    plainText,
+    entities,
+    titlePlain,
+    html,
+    customEmojiCount
+  };
 }
 
 export function pub(b) {
-  let mc = 0;
-  try { mc = JSON.parse(b.media || "[]").length; } catch {}
+  let mediaItems = [];
+  try {
+    const parsed = JSON.parse(b.media || "[]");
+    if (Array.isArray(parsed)) mediaItems = parsed;
+  } catch {}
+  let entities = [];
+  try {
+    const parsedE = JSON.parse(b.entities || "[]");
+    if (Array.isArray(parsedE)) entities = parsedE;
+  } catch {}
+  const customEmojiCount = entities.filter(e => e && e.type === "custom_emoji").length;
+  const cleanTitle = stripCustomEmojiTokens(b.title || "");
+  const cleanPreview = stripCustomEmojiTokens(b.text || b.plain_text || "").slice(0, 120);
+
   return {
     id: b.id,
-    title: b.title,
-    preview: String(b.text || "").slice(0, 120),
-    media: mc,
+    title: cleanTitle,
+    raw_title: b.title || "",
+    text: b.text || "",
+    plain_text: b.plain_text || "",
+    entities,
+    custom_emoji_count: customEmojiCount,
+    preview: cleanPreview,
+    media: mediaItems.length,
+    media_items: mediaItems,
     status: b.status,
     total: b.total,
     sent: b.sent,
@@ -47,7 +112,7 @@ export function pub(b) {
 
 export async function getBroadcast(env, id) {
   const b = await env.DB.prepare(
-    "SELECT id, title, text, media, status, total, sent, failed, blocked, last_error, created_at, finished_at FROM broadcasts WHERE id = ?"
+    "SELECT id, title, text, plain_text, entities, media, status, total, sent, failed, blocked, last_error, created_at, finished_at FROM broadcasts WHERE id = ?"
   ).bind(id).first();
   return b ? pub(b) : null;
 }
@@ -77,10 +142,23 @@ export async function runBatch(env, id) {
     "SELECT user_id FROM broadcast_recipients WHERE broadcast_id = ? AND status = 'pending' LIMIT ?"
   ).bind(id, limit).all();
 
-  const html = composeHtml(b.title, b.text);
+  let plainText = b.plain_text || "";
+  let entities = [];
+  if (plainText) {
+    try {
+      const parsedE = JSON.parse(b.entities || "[]");
+      entities = sanitizeEntities(parsedE, plainText.length);
+    } catch {}
+  } else {
+    // Фоллбэк для старых записей рассылок, созданных до schema_v29
+    const compiled = composeTelegramMessage(b.title, b.text);
+    plainText = compiled.text;
+    entities = compiled.entities;
+  }
+
   const media = JSON.parse(b.media || "[]");
   const perUser = (media.length > 1 ? media.length : 1) +
-    (media.length && html && html.length > CAPTION_MAX ? 1 : 0);
+    (media.length && plainText && plainText.length > CAPTION_MAX ? 1 : 0);
 
   let sent = 0, failed = 0, blocked = 0, retryAfter = 0, lastError = null;
   const stmts = [];
@@ -91,7 +169,7 @@ export async function runBatch(env, id) {
   for (let i = 0; i < rows.length && !retryAfter; i += CHUNK) {
     const t0 = Date.now();
     const chunk = rows.slice(i, i + CHUNK);
-    const res = await Promise.all(chunk.map(r => sendToChat(env, r.user_id, html, media)));
+    const res = await Promise.all(chunk.map(r => sendToChat(env, r.user_id, { text: plainText, entities }, media)));
 
     res.forEach((r, k) => {
       const uid = chunk[k].user_id;
@@ -153,8 +231,8 @@ export async function createBroadcast(env, body) {
   const id = crypto.randomUUID();
   try {
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO broadcasts (id, client_token, title, text, media, status, total, created_at) VALUES (?, ?, ?, ?, ?, 'sending', 0, ?)")
-        .bind(id, token, c.title, c.text, JSON.stringify(c.media), Date.now()),
+      env.DB.prepare("INSERT INTO broadcasts (id, client_token, title, text, plain_text, entities, media, status, total, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'sending', 0, ?)")
+        .bind(id, token, c.title, c.text, c.plainText, JSON.stringify(c.entities), JSON.stringify(c.media), Date.now()),
       env.DB.prepare("INSERT INTO broadcast_recipients (broadcast_id, user_id) SELECT ?, telegram_user_id FROM users WHERE blocked = 0").bind(id),
       env.DB.prepare("UPDATE broadcasts SET total = (SELECT COUNT(*) FROM broadcast_recipients WHERE broadcast_id = ?) WHERE id = ?").bind(id, id)
     ]);

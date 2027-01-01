@@ -1206,6 +1206,67 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 /* Панель форматирования текста рассылки */
 .fmt-bar{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 8px}
 .fmt-bar .btn.sm{height:34px;min-width:40px;padding:0 12px;font-size:13.5px}
+.ce-btn{display:inline-flex;align-items:center;gap:5px}
+.ce-btn.on{background:var(--accent,#3b82f6)!important;color:#fff!important}
+
+/* Панель фирменных Telegram Custom Emoji (ruvchat) */
+.ce-panel{margin:0 0 10px;padding:12px;border-radius:18px;background:var(--deb-bg,rgba(255,255,255,.04));border:1px solid var(--border,rgba(255,255,255,.1));display:flex;flex-direction:column;gap:9px}
+.ce-panel[hidden]{display:none}
+.ce-hd{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ce-st{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+.ce-st b{display:block;font-size:13px;font-weight:700;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ce-st small{display:block;font-size:11.5px;color:var(--muted);line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ce-dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--muted);opacity:.6}
+.ce-dot.ok{background:#4ade80;opacity:1;box-shadow:0 0 8px rgba(74,222,128,.6)}
+.ce-dot.err{background:#f87171;opacity:1;box-shadow:0 0 8px rgba(248,113,113,.6)}
+.ce-dot.load{background:#f59e0b;opacity:1;animation:cePulse 1s ease-in-out infinite}
+@keyframes cePulse{0%,100%{opacity:.45}50%{opacity:1}}
+.ce-err{padding:9px 11px;border-radius:13px;background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.3);color:#fca5a5;font-size:12px;line-height:1.38}
+.ce-err[hidden]{display:none}
+.ce-err b{display:block;color:#fecaca;margin-bottom:3px}
+.ce-err p{margin:3px 0 0}
+.ce-err .ce-alt{color:var(--text);opacity:.85}
+:root[data-theme="light"] .ce-err{background:#fef2f2;border-color:#fecaca;color:#991b1b}
+:root[data-theme="light"] .ce-err b{color:#7f1d1d}
+.ce-hint{margin:0;font-size:11.5px;color:var(--muted);line-height:1.35}
+.ce-hint[hidden]{display:none}
+.ce-search{width:100%;height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--border,rgba(255,255,255,.12));background:var(--bg,rgba(0,0,0,.2));color:var(--text);font-size:13.5px}
+.ce-filters{display:flex;gap:6px;flex-wrap:wrap}
+.ce-filters[hidden]{display:none}
+.ce-chip{padding:4px 10px;border-radius:999px;font-size:12px;font-weight:500;color:var(--muted);background:rgba(127,127,140,.14);border:0;cursor:pointer;transition:background .15s,color .15s}
+.ce-chip.on{background:var(--text);color:var(--bg)}
+.ce-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;max-height:220px;overflow-y:auto;padding:2px;overscroll-behavior:contain}
+.ce-empty{grid-column:1/-1;padding:18px 10px;text-align:center;font-size:12.5px;color:var(--muted)}
+.ce-tile{position:relative;aspect-ratio:1/1;min-height:42px;border-radius:12px;border:1px solid transparent;background:rgba(127,127,140,.1);display:grid;place-items:center;padding:4px;cursor:pointer;transition:transform .12s ease,background .15s ease,border-color .15s ease}
+.ce-tile:active{transform:scale(.92);background:rgba(127,127,140,.22)}
+.ce-badge{position:absolute;right:2px;bottom:2px;min-width:13px;height:13px;padding:0 3px;border-radius:999px;background:rgba(0,0,0,.62);color:#fff;font-size:8.5px;font-weight:700;line-height:13px;text-align:center;pointer-events:none}
+:root[data-theme="light"] .ce-badge{background:rgba(15,23,42,.65)}
+
+/* Рендер Custom Emoji в сетке и в предпросмотре Telegram */
+.ce-media,.tg-ce{position:relative;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;line-height:1}
+.ce-media{width:30px;height:30px}
+.tg-ce{width:1.3em;height:1.3em;margin:-0.12em 0.04em 0}
+.ce-media img,.ce-media video,.tg-ce img,.tg-ce video{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
+.ce-media .ce-lottie,.tg-ce .ce-lottie{position:absolute;inset:0;display:none;pointer-events:none}
+.ce-media .ce-lottie svg,.tg-ce .ce-lottie svg{width:100%!important;height:100%!important;display:block}
+.ce-media.lottie-ready .ce-lottie,.tg-ce.lottie-ready .ce-lottie{display:block}
+.ce-media.lottie-ready .ce-thumb,.tg-ce.lottie-ready .ce-thumb,.ce-media.lottie-ready .ce-fb-txt,.tg-ce.lottie-ready .ce-fb-txt{display:none}
+.ce-media.is-img .ce-fb-txt,.ce-media.is-vid .ce-fb-txt,.tg-ce.is-img .ce-fb-txt,.tg-ce.is-vid .ce-fb-txt{display:none}
+.ce-media.is-tgs:has(.ce-thumb) .ce-fb-txt,.tg-ce.is-tgs:has(.ce-thumb) .ce-fb-txt{display:none}
+.ce-media.img-err img,.ce-media.img-err video,.tg-ce.img-err img,.tg-ce.img-err video{display:none}
+.ce-media.img-err .ce-fb-txt,.tg-ce.img-err .ce-fb-txt{display:inline}
+.ce-fb-txt{font-size:22px;line-height:1}
+.tg-ce .ce-fb-txt{font-size:1em;line-height:1}
+.ce-repaint img,.ce-repaint .ce-lottie{filter:brightness(0) invert(1)}
+:root[data-theme="light"] .ce-repaint img,:root[data-theme="light"] .ce-repaint .ce-lottie{filter:brightness(0)}
+
+/* Мета-строка под редактором публикации */
+.u-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;min-height:20px;font-size:11.5px;color:var(--muted)}
+.u-meta-txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.u-meta-txt.over{color:#f87171;font-weight:600}
+.u-meta-clr{flex:none;background:none;border:0;padding:2px 6px;color:var(--muted);font-size:11.5px;font-weight:600;cursor:pointer;text-decoration:underline}
+.u-meta-clr:active{color:var(--text)}
+
 
 /* Тариф Free, индикатор секрета Worker и блок лимитов Free */
 .tier-free{font-weight:700;letter-spacing:.01em;color:#4ade80}

@@ -15,6 +15,7 @@ import { maybeSyncCatalogDaily } from "./services/catalog.js";
 import { handleAdmin } from "./handlers/broadcasts.js";
 import { handleCatalog } from "./handlers/catalog.js";
 import { handleConfig } from "./handlers/config.js";
+import { handleCustomEmojis } from "./handlers/customEmojis.js";
 import { handleFeedback } from "./handlers/feedback.js";
 import { handleFiles } from "./handlers/files.js";
 import { handleFinance } from "./handlers/finance.js";
@@ -96,6 +97,10 @@ export default {
 
     if (url.pathname === "/feedback" || url.pathname === "/admin/feedback" || url.pathname.startsWith("/admin/feedback/")) {
       return handleFeedback(request, env, url);
+    }
+
+    if (url.pathname.startsWith("/custom-emojis/asset/") || url.pathname === "/admin/custom-emojis" || url.pathname.startsWith("/admin/custom-emojis/")) {
+      return handleCustomEmojis(request, env, url, ctx);
     }
 
     if (url.pathname === "/admin/media" || url.pathname.startsWith("/admin/broadcasts")) {

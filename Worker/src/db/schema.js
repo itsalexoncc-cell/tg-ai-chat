@@ -3,7 +3,7 @@ import { logErr } from "../core/http.js";
 /* ---------- схема БД (создаётся автоматически при первом обращении) ---------- */
 let schemaReady = false;
 let schemaPromise = null;
-const SCHEMA_MARKER_KEY = "schema_v28";
+const SCHEMA_MARKER_KEY = "schema_v29";
 
 async function initSchema(env) {
   // Быстрый путь: если миграции уже выполнены в этой БД — один лёгкий SELECT вместо 40+ запросов на каждом холодном старте
@@ -18,7 +18,7 @@ async function initSchema(env) {
   await env.DB.batch([
     env.DB.prepare("CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS users (telegram_user_id TEXT PRIMARY KEY, first_name TEXT, username TEXT, language_code TEXT, blocked INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP, last_seen TEXT DEFAULT CURRENT_TIMESTAMP)"),
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS broadcasts (id TEXT PRIMARY KEY, client_token TEXT UNIQUE, title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', media TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'sending', total INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, lock_until INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at INTEGER NOT NULL, finished_at INTEGER)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS broadcasts (id TEXT PRIMARY KEY, client_token TEXT UNIQUE, title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', plain_text TEXT NOT NULL DEFAULT '', entities TEXT NOT NULL DEFAULT '[]', media TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'sending', total INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, lock_until INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at INTEGER NOT NULL, finished_at INTEGER)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS broadcast_recipients (broadcast_id TEXT NOT NULL, user_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', PRIMARY KEY (broadcast_id, user_id))"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_recipients_status ON broadcast_recipients (broadcast_id, status)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS setup_codes (code TEXT PRIMARY KEY, payload TEXT NOT NULL, iv TEXT NOT NULL, provider TEXT, note TEXT, max_uses INTEGER NOT NULL DEFAULT 1, uses INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)"),
@@ -54,7 +54,10 @@ async function initSchema(env) {
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_traces_time ON admin_traces (created_at DESC)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_traces_status ON admin_traces (status, created_at DESC)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS admin_trace_events (id TEXT PRIMARY KEY, trace_id TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL, operation TEXT NOT NULL DEFAULT '', source_mode TEXT NOT NULL DEFAULT 'managed', provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'ok', duration_ms INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL)"),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_trace_events_trace ON admin_trace_events (trace_id, created_at ASC, seq ASC)")
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_trace_events_trace ON admin_trace_events (trace_id, created_at ASC, seq ASC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS custom_emoji_sets (name TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', sticker_type TEXT NOT NULL DEFAULT 'custom_emoji', emoji_count INTEGER NOT NULL DEFAULT 0, animated_count INTEGER NOT NULL DEFAULT 0, video_count INTEGER NOT NULL DEFAULT 0, static_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'idle', last_error TEXT NOT NULL DEFAULT '', last_error_code INTEGER NOT NULL DEFAULT 0, bot_can_use_hint TEXT NOT NULL DEFAULT '', synced_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS custom_emojis (custom_emoji_id TEXT PRIMARY KEY, set_name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, file_id TEXT NOT NULL, file_unique_id TEXT NOT NULL DEFAULT '', thumbnail_file_id TEXT NOT NULL DEFAULT '', emoji TEXT NOT NULL DEFAULT '', width INTEGER NOT NULL DEFAULT 100, height INTEGER NOT NULL DEFAULT 100, is_animated INTEGER NOT NULL DEFAULT 0, is_video INTEGER NOT NULL DEFAULT 0, needs_repainting INTEGER NOT NULL DEFAULT 0, keywords TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_custom_emojis_set_pos ON custom_emojis (set_name, position ASC)")
   ]);
   // однократный перенос уже существующих пользователей (у кого сохранены ключи)
   try {
@@ -62,7 +65,7 @@ async function initSchema(env) {
       "INSERT OR IGNORE INTO users (telegram_user_id) SELECT DISTINCT telegram_user_id FROM user_keys"
     ).run();
   } catch {}
-  // миграции для уже существующей таблицы setup_codes / user_balances / payments
+  // миграции для уже существующей таблицы setup_codes / user_balances / payments / broadcasts
   const alters = [
     "ALTER TABLE setup_codes ADD COLUMN target_user_id TEXT",
     "ALTER TABLE setup_codes ADD COLUMN request_id TEXT",
@@ -73,7 +76,9 @@ async function initSchema(env) {
     "ALTER TABLE user_balances ADD COLUMN free_day_spent INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE user_balances ADD COLUMN free_week_key TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE user_balances ADD COLUMN free_week_spent INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE payments ADD COLUMN tier TEXT"
+    "ALTER TABLE payments ADD COLUMN tier TEXT",
+    "ALTER TABLE broadcasts ADD COLUMN plain_text TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE broadcasts ADD COLUMN entities TEXT NOT NULL DEFAULT '[]'"
   ];
   await Promise.all(alters.map(sql => env.DB.prepare(sql).run().catch(() => {})));
   // однократная очистка старых записей балансов @itsalexon и @tvoipupsik8 и синхронизация total_granted
