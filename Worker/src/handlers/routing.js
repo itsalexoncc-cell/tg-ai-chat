@@ -881,9 +881,10 @@ export async function handleRouting(request, env, url, ctx) {
       try { bytes = b64ToUint8(audioData); } catch {
         return response({ error: "Некорректные аудиоданные", code: "bad_request" }, 400);
       }
-      const dgModel = (parsed && typeof parsed.model === "string" && /^[a-z0-9._-]{2,48}$/i.test(parsed.model.trim()))
+      let dgModel = (parsed && typeof parsed.model === "string" && /^[a-z0-9._-]{2,48}$/i.test(parsed.model.trim()))
         ? parsed.model.trim()
         : "nova-3";
+      if (/^flux/i.test(dgModel)) dgModel = "nova-3";
       let up;
       try {
         up = await fetch("https://api.deepgram.com/v1/listen?model=" + encodeURIComponent(dgModel) + "&language=ru&smart_format=true", {

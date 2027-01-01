@@ -1106,4 +1106,143 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root[data-android="1"] .fin-tab:active{
   filter:none!important;
 }
+/* Полностью скрываем canvas сезонных частиц на Android */
+:root[data-android="1"] #seasonFx{
+  display:none!important;
+}
+/* Упрощаем фоновые градиенты и многослойные размытые тени на Android */
+:root[data-android="1"]{
+  --amb:none;
+  --base-amb:none;
+  --flt-sh:var(--rim);
+  --flt-sh-sm:var(--rim);
+  --flt-sh-lg:inset 0 0 0 1px rgba(255,255,255,.12);
+  --pri-sh:inset 0 1px 0 rgba(255,255,255,.2);
+  --sel-sh:inset 0 0 0 1px rgba(59,130,246,.5);
+  --dan-sh:inset 0 0 0 1px rgba(248,113,113,.35);
+  --deb-sh:inset 0 0 0 1px rgba(255,255,255,.1);
+  --base-flt-sh:var(--base-rim);
+  --base-flt-sh-sm:var(--base-rim);
+  --base-flt-sh-lg:inset 0 0 0 1px rgba(255,255,255,.12);
+  --base-pri-sh:inset 0 1px 0 rgba(255,255,255,.2);
+  --base-sel-sh:inset 0 0 0 1px rgba(59,130,246,.5);
+  --base-dan-sh:inset 0 0 0 1px rgba(248,113,113,.35);
+  --base-deb-sh:inset 0 0 0 1px rgba(255,255,255,.1);
+}
+:root[data-android="1"][data-theme="light"]{
+  --amb:none;
+  --base-amb:none;
+  --flt-sh:inset 0 0 0 1px var(--border);
+  --flt-sh-sm:inset 0 0 0 1px var(--border);
+  --flt-sh-lg:inset 0 0 0 1px #cbd5e1;
+  --pri-sh:inset 0 1px 0 rgba(255,255,255,.18);
+  --sel-sh:inset 0 0 0 1px #93c5fd;
+  --dan-sh:inset 0 0 0 1px #fecaca;
+  --deb-sh:inset 0 0 0 1px #cbd5e1;
+  --base-flt-sh:inset 0 0 0 1px var(--base-border);
+  --base-flt-sh-sm:inset 0 0 0 1px var(--base-border);
+  --base-flt-sh-lg:inset 0 0 0 1px #cbd5e1;
+  --base-pri-sh:inset 0 1px 0 rgba(255,255,255,.18);
+  --base-sel-sh:inset 0 0 0 1px #93c5fd;
+  --base-dan-sh:inset 0 0 0 1px #fecaca;
+  --base-deb-sh:inset 0 0 0 1px #cbd5e1;
+}
+:root[data-android="1"][data-season]{
+  --sn-sh:none;
+  --sk-sh:none;
+  --au-sh:none;
+  --ea-sh:none;
+  --so-sh:none;
+}
+:root[data-android="1"] .m.u .b{
+  box-shadow:none!important;
+}
+:root[data-android="1"] .dr-wal.has-tier::after{
+  -webkit-mask-image:none!important;
+  mask-image:none!important;
+}
+/* Отключаем бесконечные анимации, glow и text-shadow у бейджей тарифов и иконок */
+:root[data-android="1"] .tier-bh .bh-shape-glow{
+  display:none!important;
+  animation:none!important;
+}
+:root[data-android="1"] .tier-bh .bh-core{
+  animation:none!important;
+  filter:none!important;
+  will-change:auto!important;
+}
+:root[data-android="1"] .tier-ultra .tw-sp{
+  display:none!important;
+  animation:none!important;
+}
+:root[data-android="1"] .tier-ultra .tw-glow{
+  display:none!important;
+}
+:root[data-android="1"] .tier-pro .tw-extrude,
+:root[data-android="1"] .tier-ultra .tw-extrude{
+  text-shadow:none!important;
+}
+:root[data-android="1"] .tg-star,
+:root[data-android="1"] .th-dot.swatch svg{
+  filter:none!important;
+}
+/* В голосовом оверлее оставляем один статичный слой облака (пульсация через scale остаётся) */
+:root[data-android="1"] .vo-cf{
+  animation:none!important;
+}
+:root[data-android="1"] .vo-cf-0{
+  opacity:1!important;
+}
+:root[data-android="1"] .vo-cf:not(.vo-cf-0){
+  display:none!important;
+}
+:root[data-android="1"] .vo-cloud-fallback{
+  animation:none!important;
+}
+/* Отключаем дорогие анимации появления, скелетон-блик и grid-transition на Android */
+:root[data-android="1"] .pvw,
+:root[data-android="1"] .general-panel,
+:root[data-android="1"] .sr-panel{
+  transition:none!important;
+}
+:root[data-android="1"] .sk::after{
+  display:none!important;
+  animation:none!important;
+}
+:root[data-android="1"] .m.a,
+:root[data-android="1"] .fade-in,
+:root[data-android="1"] .chat-tools.enter .ct-btn,
+:root[data-android="1"] #dlg.on:not(.context),
+:root[data-android="1"] #dlg.on:not(.context) .dcard,
+:root[data-android="1"] #dlg2.on,
+:root[data-android="1"] #dlg2.on .dcard,
+:root[data-android="1"] #dlg2.on .dcard.nt,
+:root[data-android="1"] #dlg.finance-dialog .dcard.fin-dialog,
+:root[data-android="1"] #dlg.context .dcard,
+:root[data-android="1"] #pop.on .pcard-main{
+  animation:none!important;
+  will-change:auto!important;
+}
+/* Ускоряем переходы выдвижных панелей и страниц на Android */
+:root[data-android="1"] #drawer,
+:root[data-android="1"] #scrim,
+:root[data-android="1"] #settings,
+:root[data-android="1"] #manual,
+:root[data-android="1"] #upd,
+:root[data-android="1"] #fbPage,
+:root[data-android="1"] #wallet,
+:root[data-android="1"] #finPage,
+:root[data-android="1"] #relPage,
+:root[data-android="1"] #voicePage,
+:root[data-android="1"] #voiceCfgPage,
+:root[data-android="1"] #routingTextPage,
+:root[data-android="1"] #imageCfgPage,
+:root[data-android="1"] #catalogPage,
+:root[data-android="1"] #tracePage,
+:root[data-android="1"] #userAdminPage,
+:root[data-android="1"] #memoryPage,
+:root[data-android="1"] #docViewer{
+  transition-duration:.16s!important;
+}
+
 

@@ -219,7 +219,7 @@ function md(src){
 }
 /* ---------- rendering ---------- */
 const box=$('#msgs');let stick=true;
-box.addEventListener('scroll',()=>{stick=box.scrollHeight-box.scrollTop-box.clientHeight<90});
+box.addEventListener('scroll',()=>{stick=box.scrollHeight-box.scrollTop-box.clientHeight<90},{passive:true});
 const scrollDown=f=>{if(f||stick)box.scrollTop=box.scrollHeight};
 /* Пока идёт ответ, отправленное сообщение закреплено у верхнего края. Закрепление держится, пока пользователь сам не прокрутил чат,
    и переустанавливается при любом изменении размеров (закрылась клавиатура, изменилась высота поля ввода и т.п.) */
@@ -402,12 +402,14 @@ function paint(){
   const g=G;
   if(!g||g.painting)return;
   g.painting=true;
+  const fastAndroid=typeof IS_ANDROID!=='undefined'&&IS_ANDROID;
 
   function step(){
     if(G!==g){g.painting=false;return}
     const m=g.msg;
     const i=g.chat.messages.indexOf(m);
     const n=(cur===g.chat&&i>=0)?box.querySelector('.m.a[data-i="'+i+'"] .b'):null;
+    const now=(window.performance&&performance.now)?performance.now():Date.now();
 
     if(n&&hasWidget(m)){
       // карточка выводится сразу целиком, без посимвольной печати
@@ -416,15 +418,17 @@ function paint(){
       updateSendSpace();
     }else if(n){
       let p=g.idx,len=m.content.length;
-      while(p<len&&/\s/.test(m.content[p]))p++;
-      while(p<len&&!/\s/.test(m.content[p]))p++;
-      while(p<len&&/\s/.test(m.content[p]))p++;
+      const steps=fastAndroid?6:1;
+      for(let s=0;s<steps&&p<len;s++){
+        while(p<len&&/\s/.test(m.content[p]))p++;
+        while(p<len&&!/\s/.test(m.content[p]))p++;
+        while(p<len&&/\s/.test(m.content[p]))p++;
+      }
       g.idx=p;
 
       if(!m.content){
         n.innerHTML=statusHtml(g);
       }else{
-        const now=(window.performance&&performance.now)?performance.now():Date.now();
         const slice=m.content.slice(0,g.idx);
         if(!g.tail||g.tail.parentNode!==n){
           n.innerHTML='';
@@ -436,7 +440,7 @@ function paint(){
         if(safe>g.lockedPos){
           const tmp=document.createElement('div');
           tmp.innerHTML=md(slice.slice(g.lockedPos,safe));
-          g.lockedWords=animWords(tmp,g.lockedWords,g,now);
+          if(!fastAndroid)g.lockedWords=animWords(tmp,g.lockedWords,g,now);
           const frag=document.createDocumentFragment();
           while(tmp.firstChild)frag.appendChild(tmp.firstChild);
           n.insertBefore(frag,g.tail);
@@ -444,15 +448,18 @@ function paint(){
         }
         const tailText=slice.slice(g.lockedPos);
         g.tail.innerHTML=tailText?md(tailText):'';
-        g.words=tailText?animWords(g.tail,g.lockedWords,g,now):g.lockedWords;
+        if(!fastAndroid)g.words=tailText?animWords(g.tail,g.lockedWords,g,now):g.lockedWords;
       }
-      updateSendSpace();
+      if(!fastAndroid||g.idx>=m.content.length||!g._lastSpTs||now-g._lastSpTs>=150){
+        g._lastSpTs=now;
+        updateSendSpace();
+      }
     }else{
       g.idx=m.content.length;   // чат не на экране — печатать нечего
     }
 
     if(g.idx<m.content.length){
-      g.paintT=setTimeout(()=>requestAnimationFrame(step),30);
+      g.paintT=setTimeout(()=>requestAnimationFrame(step),fastAndroid?48:30);
     }else{
       g.painting=false;
       if(g.streamDone)finishGen(g);
