@@ -20,7 +20,7 @@ export async function touchUser(env, user) {
        OR COALESCE(users.language_code, '') != COALESCE(excluded.language_code, '')
   `).bind(
     String(user.id),
-    user.first_name || null,
+    [user.first_name, user.last_name].filter(Boolean).join(" ").slice(0, 120) || null,
     user.username || null,
     user.language_code || null
   ).run();

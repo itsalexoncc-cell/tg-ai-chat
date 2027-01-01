@@ -17,8 +17,8 @@ async function redeemCode(raw){
   const code=(m?m[1]:String(raw||'')).trim();
   const info=await cloudJson('POST','/setup/check',{code:code});
   if(info.existing){
-    const addTxt=info.initial_credits>0?' На баланс будет дополнительно начислено '+fmtCr(info.initial_credits)+' VEYRA Credits.':'';
-    const ok=await dialog({title:'Применить новый промокод?',text:'Системное подключение обновится данными из нового промокода.'+addTxt,ok:'Применить'});
+    const addTxt=info.initial_credits>0?' На баланс будет дополнительно начислено '+fmtCr(info.initial_credits)+' токенов.':'';
+    const ok=await dialog({title:'Обновить системное подключение?',text:'Системное подключение обновится новыми настройками.'+addTxt,ok:'Применить'});
     if(!ok)return false;
   }
   const d=await cloudJson('POST','/setup/redeem',{code:code});
@@ -101,22 +101,44 @@ if(window.visualViewport)window.visualViewport.addEventListener('resize',fit);
 inp.addEventListener('focus',()=>{setTimeout(fit,60);setTimeout(fit,320)});
 /* окна поверх чата поднимаются вместе с клавиатурой (одно обновление за кадр, без лишних записей) */
 let kbRaf=0,kbLast='';
-function kbFix(){
+function kbApply(){
+  const d=$('#dlg');
+  if(!d)return;
+  if(!d.classList.contains('on')||d.classList.contains('context')){
+    if(d.style.paddingBottom)d.style.paddingBottom='';
+    if(d.style.paddingTop)d.style.paddingTop='';
+    if(d.style.alignItems)d.style.alignItems='';
+    kbLast='';return;
+  }
+  if(window.scrollY)window.scrollTo(0,0);
+  const v=window.visualViewport,appEl=$('#app'),appH=appEl?appEl.getBoundingClientRect().height:window.innerHeight;
+  const vh=v?v.height:appH,vTop=v?Math.max(0,Math.round(v.offsetTop)):0;
+  const kb=Math.max(0,Math.round(appH-vh-vTop));
+  const sat=typeof getTopSafePx==='function'?getTopSafePx():0;
+  const sab=typeof getBotSafePx==='function'?getBotSafePx():0;
+  const ae=document.activeElement;
+  const focusedInput=!!(ae&&d.contains(ae)&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
+  const isMobile=!!(tg&&(tg.platform==='ios'||tg.platform==='android'))||/iPhone|iPad|Android/i.test(navigator.userAgent);
+  const kbOpen=kb>20||(isMobile&&focusedInput&&window.screen&&appH<window.screen.height*0.78);
+  const topPad=vTop+Math.max(20,sat+10);
+  const botPad=kb>20?(kb+12):(kbOpen?12:Math.max(20,sab));
+  const availH=Math.max(180,Math.round(appH-topPad-botPad));
+  const card=d.querySelector('.dcard');
+  const cap=card&&card.classList.contains('fin-user-dialog')&&!kbOpen?Math.min(availH,650):availH;
+  const tpad=topPad+'px',pad=botPad+'px',mh=Math.max(180,Math.round(cap))+'px',al=kbOpen?'flex-start':'';
+  const key=tpad+'|'+pad+'|'+mh+'|'+al;
+  if(kbLast===key&&card&&card.style.maxHeight===mh)return;
+  kbLast=key;
+  d.style.paddingTop=tpad;
+  d.style.paddingBottom=pad;
+  d.style.alignItems=al;
+  if(card)card.style.maxHeight=mh;
+  requestAnimationFrame(kbScroll);
+}
+function kbFix(sync){
+  if(sync){kbApply();return}
   if(kbRaf)return;
-  kbRaf=requestAnimationFrame(()=>{
-    kbRaf=0;
-    const d=$('#dlg');
-    if(!d.classList.contains('on')||d.classList.contains('context')){if(d.style.paddingBottom)d.style.paddingBottom='';kbLast='';return}
-    const v=window.visualViewport,appH=$('#app').getBoundingClientRect().height;
-    const vh=v?v.height:appH,kb=Math.max(0,Math.round(appH-vh-(v?v.offsetTop:0)));
-    const pad=(24+kb)+'px',mh=Math.max(200,Math.round(Math.min(appH,vh)-48))+'px';
-    const card=d.querySelector('.dcard');
-    if(kbLast===pad+'|'+mh&&card&&card.style.maxHeight===mh)return;
-    kbLast=pad+'|'+mh;
-    d.style.paddingBottom=pad;
-    if(card)card.style.maxHeight=mh;
-    requestAnimationFrame(kbScroll);
-  });
+  kbRaf=requestAnimationFrame(()=>{kbRaf=0;kbApply()});
 }
 function kbScroll(){
   const d=$('#dlg'),a=document.activeElement,card=d.querySelector('.dcard');
@@ -128,14 +150,23 @@ function kbScroll(){
 }
 $('#dlg').addEventListener('focusin',()=>{kbFix();setTimeout(kbFix,250);setTimeout(()=>{kbFix();kbScroll()},420);setTimeout(kbScroll,750)});
 $('#dlg').addEventListener('focusout',()=>{setTimeout(kbFix,120);setTimeout(kbFix,420)});
-if(window.visualViewport)window.visualViewport.addEventListener('resize',kbFix);
-try{tg&&tg.onEvent&&tg.onEvent('viewportChanged',kbFix)}catch(e){}
+if(window.visualViewport){
+  window.visualViewport.addEventListener('resize',()=>kbFix());
+  window.visualViewport.addEventListener('scroll',()=>kbFix());
+}
+if(window.MutationObserver){
+  new MutationObserver(()=>{kbFix(true)}).observe($('#dlg'),{attributes:true,attributeFilter:['class']});
+}
+try{tg&&tg.onEvent&&tg.onEvent('viewportChanged',()=>kbFix())}catch(e){}
 (async()=>{
   let failed=0;
   try{
-    const res=await Promise.all([loadCloudKeys(),Promise.race([configP,new Promise(r=>setTimeout(r,1500))])]);
+    const res=await Promise.all([loadCloudKeys(),Promise.race([configP,new Promise(r=>setTimeout(r,6000))])]);
     failed=res[0]||0;
   }catch(e){failed=1}
+  if(!configLoaded){
+    try{await Promise.race([loadConfig(),new Promise(r=>setTimeout(r,3000))])}catch(e){}
+  }
   if(!failed)startBgPreload();   // сеть — самое долгое: стартуем фоновую подгрузку сразу после синхронизации ключей, пока идёт анимация экрана загрузки
   newChat();
   if(failed){bootHide(true);return}   // не удалось связаться с облаком — не считаем пользователя новым
@@ -173,7 +204,7 @@ try{tg&&tg.onEvent&&tg.onEvent('viewportChanged',kbFix)}catch(e){}
       return;
     }
   }
-  if(hasSetup()){
+  if(hasSetup()||isAdmin){
     await bootUnlock('Ключи синхронизированы',modelsReadyText());
     startBgPreload();
   }else{
@@ -182,4 +213,5 @@ try{tg&&tg.onEvent&&tg.onEvent('viewportChanged',kbFix)}catch(e){}
     startBgPreload();
   }
 })();
-gcFiles();
+if(typeof migrateLegacyDocs==='function')migrateLegacyDocs().finally(()=>{gcFiles()});
+else gcFiles();

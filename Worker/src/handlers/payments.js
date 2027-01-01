@@ -3,7 +3,7 @@ import { authUser } from "../core/auth.js";
 import { escHtml } from "../core/html.js";
 import { logErr, response } from "../core/http.js";
 import { ensureSchema } from "../db/schema.js";
-import { getPackages, getStarUsdRate } from "../services/billingConfig.js";
+import { getPackages, getStarUsdRate, getTierPricing } from "../services/billingConfig.js";
 import { getUserCredits } from "../services/credits.js";
 import { loadManaged } from "../services/managed.js";
 import { tgCall } from "../services/telegram.js";
@@ -81,7 +81,7 @@ export async function handleSuccessfulPayment(env, msg) {
 
   await tgCall(env, "sendMessage", {
     chat_id: targetUid,
-    text: "✅ <b>Оплата прошла успешно!</b>\n\nНачислено: <b>+" + Number(row.credits).toLocaleString("ru-RU") + " VEYRA Credits</b>" + tierLine + "\nТекущий баланс: <b>" + balLabel + " VEYRA Credits</b>",
+    text: "✅ <b>Оплата прошла успешно!</b>\n\nНачислено: <b>+" + Number(row.credits).toLocaleString("ru-RU") + " токенов</b>" + tierLine + "\nТекущий баланс: <b>" + balLabel + " токенов</b>",
     parse_mode: "HTML",
     reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: getAppUrl(env) } }]] }
   });
@@ -91,7 +91,7 @@ export async function handleSuccessfulPayment(env, msg) {
     const who = [msg.from.first_name, msg.from.username ? "@" + msg.from.username : "", "ID <code>" + escHtml(targetUid) + "</code>"].filter(Boolean).join(" · ");
     await tgCall(env, "sendMessage", {
       chat_id: adminId,
-      text: "⭐ <b>Новая оплата Telegram Stars!</b>\n👤 " + who + (tierMeta ? ("\nТариф: <b>" + tierMeta.title + "</b>") : "") + "\nСумма: <b>" + row.stars + " ⭐</b> → +" + Number(row.credits).toLocaleString("ru-RU") + " VEYRA Credits",
+      text: "⭐ <b>Новая оплата Telegram Stars!</b>\n👤 " + who + (tierMeta ? ("\nТариф: <b>" + tierMeta.title + "</b>") : "") + "\nСумма: <b>" + row.stars + " ⭐</b> → +" + Number(row.credits).toLocaleString("ru-RU") + " токенов",
       parse_mode: "HTML"
     });
   }
@@ -108,11 +108,12 @@ export async function handlePayments(request, env, url) {
       let body = {};
       try { body = await request.json(); } catch { return response({ error: "Некорректный формат запроса" }, 400); }
 
-      let pkgId = "", tierId = null, credits = 0, stars = 0, title = "", description = "", priceLabel = "VEYRA Credits";
+      let pkgId = "", tierId = null, credits = 0, stars = 0, title = "", description = "", priceLabel = "Токены";
 
-      // Новый интерактивный расчёт по тарифу и количеству токенов: сумма в Stars всегда пересчитывается на сервере!
+      // Интерактивный расчёт по тарифу и количеству токенов: сумма в Stars всегда пересчитывается на сервере по актуальным тарифам!
       if (body.tier != null || body.tokens != null) {
-        const calc = calcTierPrice(body.tier, body.tokens);
+        const tierPricing = await getTierPricing(env);
+        const calc = calcTierPrice(body.tier, body.tokens, tierPricing);
         if (!calc) {
           return response({ error: "Некорректный тариф или количество токенов" }, 400);
         }
@@ -122,7 +123,7 @@ export async function handlePayments(request, env, url) {
         pkgId = "tier:" + calc.tier + ":" + calc.tokens;
         title = calc.title + " · " + credits.toLocaleString("ru-RU") + " токенов";
         description = "Пополнение баланса VEYRA AI (тариф " + calc.title + ") на " + credits.toLocaleString("ru-RU") + " токенов";
-        priceLabel = "VEYRA Credits · " + calc.title;
+        priceLabel = "tok. · " + calc.title;
       } else {
         // Обратная совместимость со старыми фиксированными пакетами
         const rawPkgId = String(body.package_id || "").trim();
@@ -132,8 +133,8 @@ export async function handlePayments(request, env, url) {
         pkgId = pkg.id;
         credits = pkg.credits;
         stars = pkg.stars;
-        title = (pkg.title ? pkg.title + " · " : "") + Number(pkg.credits).toLocaleString("ru-RU") + " Credits";
-        description = "Пополнение баланса VEYRA AI на " + Number(pkg.credits).toLocaleString("ru-RU") + " VEYRA Credits";
+        title = (pkg.title ? pkg.title + " · " : "") + Number(pkg.credits).toLocaleString("ru-RU") + " токенов";
+        description = "Пополнение баланса VEYRA AI на " + Number(pkg.credits).toLocaleString("ru-RU") + " токенов";
       }
 
       const rate = await getStarUsdRate(env);
@@ -168,7 +169,7 @@ export async function handlePayments(request, env, url) {
       ).bind(pid, a.userId).first();
       if (!row) return response({ error: "Платёж не найден" }, 404);
       const d = await loadManaged(env, a.userId);
-      const credits = await getUserCredits(env, a.userId, d);
+      const credits = await getUserCredits(env, a.userId, d, a.isAdmin);
       return response({ status: row.status, added: row.credits, stars: row.stars, tier: row.tier || null, paid_at: row.paid_at, credits });
     }
 

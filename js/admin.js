@@ -76,7 +76,7 @@ function upHist(){
     const name=(s.title||s.preview||(s.media?'Медиа-сообщение':'Без заголовка')).replace(/\s+/g,' ').slice(0,60);
     const d=new Date(s.created_at).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
     const act=(s.status==='sending'&&!UP.running)?'<div class="btns"><button class="btn pri sm" data-u="resume" data-id="'+esc(s.id)+'">Продолжить</button><button class="btn dan sm" data-u="cancel" data-id="'+esc(s.id)+'">Отменить</button></div>':'';
-    const del=s.status!=='sending'?'<button class="btn dan sm" data-u="bdel" data-id="'+esc(s.id)+'" aria-label="Удалить из истории" style="flex:none;padding:0;width:32px;height:32px;display:grid;place-items:center">'+ic('trash',16)+'</button>':'';
+    const del=s.status!=='sending'?'<button class="btn dan sm" data-u="bdel" data-id="'+esc(s.id)+'" aria-label="Удалить из истории" style="flex:none;padding:0;width:32px;height:32px;display:grid;place-items:center">'+ic('minus',16)+'</button>':'';
     return '<div class="uc"><div class="uh"><b>'+esc(name)+'</b>'+del+'</div><div class="ul sub">'+d+' · '+(lbl[s.status]||s.status)+(s.media?' · вложений: '+s.media:'')+'</div><div class="ul">'+statLine(s)+'</div>'+act+'</div>';
   }).join('');
 }
@@ -192,11 +192,11 @@ function buildQSection(){
     '<div id="qTarget"></div>'+
     '<label>Провайдер</label><select id="qProv">'+VISIBLE.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('')+'</select>'+
     '<label>API ключ</label><input id="qKey" autocomplete="off" autocapitalize="off" spellcheck="false">'+
-    '<label>Начальный баланс (VEYRA Credits)</label><input id="qLimit" inputmode="numeric" maxlength="10" placeholder="200000 (0 — безлимит)">'+
+    '<label>Начальный баланс (токены)</label><input id="qLimit" inputmode="numeric" maxlength="10" placeholder="200000 (0 — безлимит)">'+
     '<label>Base URL (обязательно для своего endpoint)</label><input id="qBase" autocapitalize="off" spellcheck="false" placeholder="https://…/v1">'+
     '<div id="qModels"></div>'+
     '<label>Заметка (для кого)</label><input id="qNote" maxlength="60" autocomplete="off">'+
-    '<p class="hint" style="margin:8px 2px 0;font-size:12px;line-height:1.35">Одноразовый код на 7 дней · можно отозвать до активации.</p>'+
+    '<p class="hint" style="margin:8px 2px 0;font-size:12px;line-height:1.35">Одноразовая ссылка подключения на 7 дней · можно отозвать до активации.</p>'+
     '<div class="btns one"><button class="btn pri" data-u="qgen">Сформировать</button></div>'+
     '<div id="qRes"></div></div>';
   qModelsRender();qTargetRender();
@@ -214,7 +214,7 @@ async function qLoadRun(silent){
     Q_CODES.items=Array.isArray(j.items)?j.items:[];
     Q_CODES.loaded=true;Q_CODES.ts=Date.now();
   }catch(e){
-    if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить выданные коды'});
+    if(!silent)showError(e,{where:'cloud',title:'Не удалось загрузить выданные ссылки'});
   }
   Q_CODES.loading=false;
   fbRender();
@@ -230,8 +230,8 @@ async function qGen(){
   const link=APP_LINK+'?startapp='+j.code;
   if(tgt)Q_CODE_TARGET[j.code]=tgt;
   const sendLbl=tgt?'Отправить в бот ('+userLabel(tgt)+')':'Отправить пользователю в бот';
-  $('#qRes').innerHTML='<div class="qcode">'+j.code+'</div>'+
-    '<div class="btns one"><button class="btn" data-u="qcopy" data-t="'+esc(j.code)+'">Копировать код</button><button class="btn" data-u="qcopy" data-t="'+esc(link)+'">Копировать ссылку</button></div>'+
+  $('#qRes').innerHTML='<div class="qlink">'+esc(link)+'</div>'+
+    '<div class="btns one"><button class="btn" data-u="qcopy" data-t="'+esc(link)+'">Копировать ссылку</button></div>'+
     '<div class="btns" style="margin-top:8px"><button class="btn pri" data-u="qsend" data-code="'+esc(j.code)+'" style="width:100%;display:flex;align-items:center;justify-content:center;gap:8px">'+ic('send',16)+'<span>'+esc(sendLbl)+'</span></button></div>';
   ['qKey','qLimit','qBase','qNote'].forEach(id=>{const e=$('#'+id);if(e)e.value=''});
   QM.all=[];QM.on=new Set();qModelsRender();
@@ -267,23 +267,11 @@ async function openSendCodeDialog(code,preHint){
     const m=FB.items.find(x=>x.type==='code'&&String(x.user_id)===selId);
     if(m)selReqId=String(m.id);
   }
-  let sendMode='both';
-  const modeHints={
-    both:'В бот придёт код и кнопка «Вставить API» (запуск в 1 тап).',
-    button:'В бот придёт только кнопка «Вставить API» — без кода и ссылок.',
-    code:'В бот придёт только текстовый код для ручного ввода.'
-  };
   d.classList.remove('context');
   d.innerHTML=
     '<div class="dcard fb" role="dialog" aria-modal="true">'+
       '<div class="fb-h"><h4>Отправить доступ в бот</h4><button class="ib" data-qs="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
-      '<div style="text-align:center"><span class="qs-code">'+esc(code)+'</span></div>'+
-      '<div class="fb-types" style="margin:0 0 6px">'+
-        '<button class="fb-type on" data-qsm="both">Кнопка + код</button>'+
-        '<button class="fb-type" data-qsm="button">Кнопка</button>'+
-        '<button class="fb-type" data-qsm="code">Только код</button>'+
-      '</div>'+
-      '<p class="hint" id="qsModeHint" style="margin:0 4px 10px;text-align:center">'+esc(modeHints.both)+'</p>'+
+      '<p class="hint" style="margin:6px 4px 10px;text-align:center">В бот пользователю придёт кнопка «Вставить API» для подключения в 1 тап.</p>'+
       '<input id="qsUid" value="'+esc(selId)+'" placeholder="Telegram ID или поиск по имени / @username" autocomplete="off" autocapitalize="off" spellcheck="false" style="margin-bottom:6px">'+
       '<div class="qs-list" id="qsUsers"><div class="qs-empty">Загрузка пользователей…</div></div>'+
       '<input id="qsMsg" maxlength="500" placeholder="Комментарий к сообщению (необязательно)" autocomplete="off" style="margin-bottom:12px">'+
@@ -327,13 +315,6 @@ async function openSendCodeDialog(code,preHint){
   upApi('GET','/admin/users').then(j=>{Q_USERS=Array.isArray(j.items)?j.items:[];if(listEl.isConnected)renderUsers()}).catch(()=>{if(listEl.isConnected)renderUsers()});
   d.onclick=async e=>{
     if(e.target===d){close();return}
-    const mb=e.target.closest('[data-qsm]');
-    if(mb){
-      sendMode=mb.dataset.qsm||'both';
-      d.querySelectorAll('[data-qsm]').forEach(x=>x.classList.toggle('on',x===mb));
-      const mh=$('#qsModeHint');if(mh)mh.textContent=modeHints[sendMode]||modeHints.both;
-      hap();return;
-    }
     const ub=e.target.closest('[data-qsu]');
     if(ub){
       selId=ub.dataset.qsu;selReqId=ub.dataset.qsreq||'';
@@ -349,7 +330,7 @@ async function openSendCodeDialog(code,preHint){
       b.disabled=true;
       const sp=b.querySelector('span');if(sp)sp.textContent='Отправка…';
       try{
-        await upApi('POST','/admin/setup-codes/'+encodeURIComponent(code)+'/send',{user_id:v,mode:sendMode,message:msg,request_id:selReqId});
+        await upApi('POST','/admin/setup-codes/'+encodeURIComponent(code)+'/send',{user_id:v,mode:'button',message:msg,request_id:selReqId});
         const co=Q_CODES.items.find(x=>x.code===code);
         if(co){co.target_user_id=v;if(selReqId)co.request_id=selReqId}
         FB.items.forEach(x=>{
@@ -359,10 +340,10 @@ async function openSendCodeDialog(code,preHint){
         delete Q_CODE_TARGET[code];
         const qr=$('#qRes');if(qr&&qr.textContent.indexOf(code)>=0)qr.innerHTML='';
         fbRender();
-        close();hap('medium');toast('Код отправлен пользователю в бот');
+        close();hap('medium');toast('Доступ отправлен пользователю в бот');
       }catch(err){
         b.disabled=false;if(sp)sp.textContent='Отправить в бот';
-        showError(err,{where:'cloud',title:'Не удалось отправить код',noNav:true});
+        showError(err,{where:'cloud',title:'Не удалось отправить доступ',noNav:true});
       }
     }
   };
@@ -390,12 +371,19 @@ function qModelAdd(){
 }
 async function qLoadModels(){
   const pid=$('#qProv').value,p=PROV[pid],key=$('#qKey').value.trim();
+  const useAdminSec=!key&&isAdminServerProv(pid);
   const base=($('#qBase').value.trim()||p.base).replace(/\/+$/,'');
-  if(!base){infoBox('Сначала укажите адрес','Заполните поле Base URL, а затем загрузите список моделей.');return}
-  if(!key&&!p.custom){infoBox('Сначала введите ключ','Вставьте API-ключ, а затем загрузите список моделей.');return}
+  if(!useAdminSec&&!base){infoBox('Сначала укажите адрес','Заполните поле Base URL, а затем загрузите список моделей.');return}
+  if(!useAdminSec&&!key&&!p.custom){infoBox('Сначала введите ключ','Вставьте API-ключ, а затем загрузите список моделей.');return}
   try{
     let list=[];
-    if(p.type==='oai'){
+    if(useAdminSec){
+      const r=await managedFetch('models','',undefined,undefined,'',pid);
+      if(!r.ok)throw await apiErr(r);const j=await r.json();
+      list=p.type==='gemini'
+        ?(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).indexOf('generateContent')>=0).map(m=>m.name.replace(/^models\//,''))
+        :(j.data||[]).map(m=>m.id);
+    }else if(p.type==='oai'){
       const r=await fetch(base+'/models',{headers:key?{Authorization:'Bearer '+key}:{}});
       if(!r.ok)throw await apiErr(r);const j=await r.json();list=(j.data||[]).map(m=>m.id);
     }else if(p.type==='anthropic'){
@@ -415,7 +403,7 @@ async function qLoadModels(){
 }
 /* ---------- отдельная страница «Пользователи» (3 вкладки: Балансы, Заявки и Отзывы) ---------- */
 const FB={items:[],tab:'users',arch:false,loading:false,loaded:false,notReady:false};
-const FB_LBL={review:'Отзыв',idea:'Предложение',bug:'Ошибка',code:'Заявка на код'};
+const FB_LBL={review:'Отзыв',idea:'Предложение',bug:'Ошибка',code:'Заявка на доступ'};
 function syncFbBadges(){
   const n=unreadFeedback>0?String(unreadFeedback):'';
   ['#adminFbBadge','#fbBadge','#fbPageBadge'].forEach(sel=>{
@@ -436,13 +424,31 @@ function fbDate(ts){
 }
 const DEF_REQ_TEXT='Заявка на получение кода быстрой настройки';
 const isCodeDead=(x,now)=>!!(x.revoked||x.uses>=x.max_uses||x.expires_at<now);
-const codeStatusLbl=(x,now)=>x.revoked?'отозван':x.uses>=x.max_uses?'использован':x.expires_at<now?'истёк':'активен';
+const codeStatusLbl=(x,now)=>x.revoked?'отозвана':x.uses>=x.max_uses?'использована':x.expires_at<now?'истекла':'активна';
 function fbShortDate(ts){
   return ts?new Date(ts).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
 }
-/* Объединяет заявки пользователей и выданные им коды в единые компактные карточки */
+/* Объединяет заявки пользователей и выданные им ссылки доступа в единые компактные карточки */
 function buildUnifiedEntries(reqs,codes,now){
   const list=[],byUid=new Map(),byReq=new Map();
+  const knownUsers=new Map();
+  const finList=(typeof FIN==='object'&&FIN&&Array.isArray(FIN.users))?FIN.users:[];
+  finList.concat(Array.isArray(Q_USERS)?Q_USERS:[]).forEach(u=>{
+    if(!u||!u.user_id)return;
+    const id=String(u.user_id);
+    const prev=knownUsers.get(id)||{first_name:'',username:''};
+    knownUsers.set(id,{
+      first_name:prev.first_name||String(u.first_name||'').trim(),
+      username:prev.username||String(u.username||'').trim()
+    });
+  });
+  const hydrateUser=e=>{
+    if(!e||!e.user_id)return;
+    const ku=knownUsers.get(String(e.user_id));
+    if(!ku)return;
+    if(!e.first_name&&ku.first_name)e.first_name=ku.first_name;
+    if(!e.username&&ku.username)e.username=ku.username;
+  };
   reqs.forEach(r=>{
     const uid=r.user_id?String(r.user_id):'';
     let e=uid?byUid.get(uid):null;
@@ -455,6 +461,7 @@ function buildUnifiedEntries(reqs,codes,now){
     byReq.set(String(r.id),e);
     if(!e.first_name&&r.first_name)e.first_name=r.first_name;
     if(!e.username&&r.username)e.username=r.username;
+    hydrateUser(e);
     if(r.status!=='read')e.unread=true;
     if((Number(r.created_at)||0)>e.ts)e.ts=Number(r.created_at)||0;
   });
@@ -479,20 +486,24 @@ function buildUnifiedEntries(reqs,codes,now){
     if(!e&&tuid&&byUid.has(String(tuid)))e=byUid.get(String(tuid));
     if(!e&&c.note)e=list.find(x=>x.reqs.length&&matchNote(c.note,x))||null;
     if(!e&&tuid){
-      const ku=Q_USERS.find(u=>String(u.user_id)===String(tuid))||qt||{};
-      e={user_id:String(tuid),first_name:ku.first_name||'',username:ku.username||'',reqs:[],codes:[],unread:false,ts:Number(c.created_at)||0};
+      const ku=knownUsers.get(String(tuid))||qt||{};
+      e={user_id:String(tuid),first_name:c.target_first_name||ku.first_name||'',username:c.target_username||ku.username||'',reqs:[],codes:[],unread:false,ts:Number(c.created_at)||0};
       list.push(e);
       byUid.set(String(tuid),e);
     }
     if(!e){
-      e={user_id:'',first_name:'',username:'',reqs:[],codes:[],unread:false,ts:Number(c.created_at)||0};
+      e={user_id:'',first_name:c.target_first_name||'',username:c.target_username||'',reqs:[],codes:[],unread:false,ts:Number(c.created_at)||0};
       list.push(e);
     }
+    if(!e.first_name&&c.target_first_name)e.first_name=c.target_first_name;
+    if(!e.username&&c.target_username)e.username=c.target_username;
+    hydrateUser(e);
     e.codes.push(c);
     const cts=Number(c.created_at)||0;
     if(cts>e.ts)e.ts=cts;
   });
   list.forEach(e=>{
+    hydrateUser(e);
     e.codes.sort((a,b)=>{
       const da=isCodeDead(a,now)?1:0,db=isCodeDead(b,now)?1:0;
       if(da!==db)return da-db;
@@ -512,44 +523,45 @@ function fbEntryCard(e,now){
   const primary=e.codes[0]||null;
   const extras=e.codes.slice(1);
   const live=!!(primary&&!isCodeDead(primary,now));
-  const hasName=!!((e.first_name||'').trim()||(e.username||'').trim());
-  const title=hasName?userLabel(e):((primary&&primary.note)||(e.user_id?'ID '+e.user_id:'Код настройки'));
+  const firstName=(e.first_name||'').trim();
+  const un=e.username?'@'+String(e.username).replace(/^@/,''):'';
+  const title=firstName||un||(primary&&primary.note)||(e.user_id?'ID '+e.user_id:'Ссылка доступа');
   const subParts=[];
+  if(un&&title!==un)subParts.push(un);
   if(e.user_id&&title!=='ID '+e.user_id)subParts.push('ID '+e.user_id);
   const dStr=fbShortDate(e.ts||(e.reqs[0]&&e.reqs[0].created_at)||(primary&&primary.created_at));
   if(dStr)subParts.push(dStr);
   const customReq=e.reqs.find(r=>r.text&&r.text.trim()&&r.text.trim()!==DEF_REQ_TEXT);
   let tagCls='muted',tagTxt='Обработана';
   if(e.unread&&!live){tagCls='code';tagTxt='Заявка'}
-  else if(live){tagCls='active';tagTxt='Активен'}
+  else if(live){tagCls='active';tagTxt='Активна'}
   else if(primary){tagCls=primary.revoked?'bug':'muted';tagTxt=codeStatusLbl(primary,now);tagTxt=tagTxt[0].toUpperCase()+tagTxt.slice(1)}
   const reqIds=e.reqs.map(r=>String(r.id)).join(',');
   const codeIds=e.codes.map(c=>c.code).join(',');
   const firstReqId=e.reqs[0]?String(e.reqs[0].id):'';
-  const delBtn='<button class="btn dan sm rc-del" data-fba="delentry" data-reqids="'+esc(reqIds)+'" data-codes="'+esc(codeIds)+'" aria-label="Удалить">'+ic('trash',15)+'</button>';
+  const delBtn='<button class="btn dan sm rc-del" data-fba="delentry" data-reqids="'+esc(reqIds)+'" data-codes="'+esc(codeIds)+'" aria-label="Удалить">'+ic('minus',15)+'</button>';
   const hasActs=live||!!e.user_id||e.unread;
   let actsHtml='';
   if(live){
     actsHtml='<div class="rc-acts">'+
       '<button class="btn pri sm" data-u="qsend" data-code="'+esc(primary.code)+'" data-uid="'+esc(e.user_id)+'" data-reqid="'+esc(firstReqId)+'">В бот</button>'+
-      '<button class="btn sm" data-u="qcopy" data-t="'+esc(primary.code)+'">Код</button>'+
       '<button class="btn sm" data-u="qcopy" data-t="'+esc(APP_LINK+'?startapp='+primary.code)+'">Ссылка</button>'+
       '<button class="btn dan sm" data-u="qrev" data-id="'+esc(primary.code)+'">Отозвать</button>'+
       delBtn+'</div>';
   }else if(hasActs){
     actsHtml='<div class="rc-acts">'+
-      (e.user_id?'<button class="btn pri sm" data-fba="mkcode" data-uid="'+esc(e.user_id)+'" data-fn="'+esc(e.first_name||'')+'" data-un="'+esc(e.username||'')+'" data-reqid="'+esc(firstReqId)+'">'+(primary?'Новый код':'Выдать код')+'</button>':'')+
+      (e.user_id?'<button class="btn pri sm" data-fba="mkcode" data-uid="'+esc(e.user_id)+'" data-fn="'+esc(e.first_name||'')+'" data-un="'+esc(e.username||'')+'" data-reqid="'+esc(firstReqId)+'">'+(primary?'Новая ссылка':'Выдать доступ')+'</button>':'')+
       (e.unread?'<button class="btn sm" data-fba="readentry" data-reqids="'+esc(reqIds)+'">Прочитано</button>':'')+
       delBtn+'</div>';
   }
   const pCr=primary?Math.max(0,Number(primary.initial_credits)||0):0;
   const codeBar=primary
-    ?'<div class="rc-codebar"><b>'+esc(primary.code)+'</b><small>'+esc(primary.provider)+(pCr?' · '+fmt(pCr)+' Cr':'')+' · '+primary.uses+'/'+primary.max_uses+'</small>'+
-      (!hasActs?'<button class="btn dan sm rc-tr" data-fba="delentry" data-reqids="'+esc(reqIds)+'" data-codes="'+esc(codeIds)+'" aria-label="Удалить">'+ic('trash',14)+'</button>':'')+'</div>'
+    ?'<div class="rc-codebar"><b>Ссылка доступа</b><small>'+esc(primary.provider)+(pCr?' · '+fmt(pCr)+' tok.':'')+' · '+primary.uses+'/'+primary.max_uses+'</small>'+
+      (!hasActs?'<button class="btn dan sm rc-tr" data-fba="delentry" data-reqids="'+esc(reqIds)+'" data-codes="'+esc(codeIds)+'" aria-label="Удалить">'+ic('minus',14)+'</button>':'')+'</div>'
     :'';
   const extrasHtml=extras.map(c=>
-    '<div class="rc-old"><span><b>'+esc(c.code)+'</b> · '+esc(c.provider)+' · '+codeStatusLbl(c,now)+'</span>'+
-    '<button class="rc-ox" data-u="qdel" data-id="'+esc(c.code)+'" aria-label="Удалить код">'+ic('x',13)+'</button></div>'
+    '<div class="rc-old"><span><b>Ссылка</b> · '+esc(c.provider)+' · '+codeStatusLbl(c,now)+'</span>'+
+    '<button class="rc-ox" data-u="qdel" data-id="'+esc(c.code)+'" aria-label="Удалить ссылку">'+ic('x',13)+'</button></div>'
   ).join('');
   return '<div class="uc fb-card req-card'+(e.unread?' unread':'')+'">'+
     '<div class="rc-top"><div class="rc-who">'+esc(title)+'</div><span class="fb-tag '+tagCls+'">'+(e.unread?'<span class="fb-dot"></span>':'')+esc(tagTxt)+'</span></div>'+
@@ -588,7 +600,7 @@ function fbRender(){
   if(revAllBtn)revAllBtn.hidden=!revUnread;
   if(typeof renderFinUsers==='function')renderFinUsers(paneChanged&&FB.tab==='users');
 
-  // Вкладка «Заявки»: активные заявки и коды отдельно, использованные/неактивные коды — в «Архив»
+  // Вкладка «Заявки»: активные заявки и ссылки отдельно, использованные/неактивные — в «Архив»
   const now=Date.now();
   const entries=buildUnifiedEntries(reqs,Q_CODES.items,now);
   const activeEntries=[],archEntries=[];
@@ -601,9 +613,9 @@ function fbRender(){
   });
   const archCnt=archEntries.reduce((s,e)=>s+e.codes.length,0);
   const reqTitle=$('#fbReqTitle'),archBtn=$('#fbArchBtn'),qSec=$('#qSection');
-  if(reqTitle)reqTitle.textContent=FB.arch?'Архив кодов':'Заявки и коды';
+  if(reqTitle)reqTitle.textContent=FB.arch?'Архив ссылок':'Заявки и ссылки';
   if(archBtn){
-    archBtn.textContent=FB.arch?'Заявки и коды':(archCnt?'Архив ('+archCnt+')':'Архив');
+    archBtn.textContent=FB.arch?'Заявки и ссылки':(archCnt?'Архив ('+archCnt+')':'Архив');
     archBtn.classList.toggle('on',FB.arch);
   }
   if(qSec)qSec.hidden=FB.arch;
@@ -612,9 +624,9 @@ function fbRender(){
   if((FB.loading||Q_CODES.loading)&&!FB.loaded&&!Q_CODES.loaded){
     setSkel(reqList,[112,112]);
   }else if(FB.arch){
-    setHtml(reqList,archEntries.length?archEntries.map(e=>fbEntryCard(e,now)).join(''):'<div class="fb-empty" style="padding:26px 16px">Использованных кодов в архиве пока нет.</div>',fadeMode);
+    setHtml(reqList,archEntries.length?archEntries.map(e=>fbEntryCard(e,now)).join(''):'<div class="fb-empty" style="padding:26px 16px">Использованных ссылок в архиве пока нет.</div>',fadeMode);
   }else{
-    setHtml(reqList,activeEntries.length?activeEntries.map(e=>fbEntryCard(e,now)).join(''):'<div class="fb-empty" style="padding:22px 16px">Активных заявок и кодов пока нет.</div>',fadeMode);
+    setHtml(reqList,activeEntries.length?activeEntries.map(e=>fbEntryCard(e,now)).join(''):'<div class="fb-empty" style="padding:22px 16px">Активных заявок и ссылок пока нет.</div>',fadeMode);
   }
 
   // Вкладка «Отзывы»: единый список без подвкладок, тип (Отзыв / Предложение / Ошибка) указан в каждой карточке
@@ -635,7 +647,7 @@ function fbRender(){
         '<div class="btns">'+
           (isNew?'<button class="btn sm" data-fba="read" data-id="'+esc(x.id)+'">Прочитано</button>':'')+
           '<button class="btn sm" data-fba="copy" data-id="'+esc(x.id)+'">Копировать</button>'+
-          '<button class="btn dan sm" data-fba="del" data-id="'+esc(x.id)+'" aria-label="Удалить обращение" style="margin-left:auto;padding:0;width:32px;height:32px;display:grid;place-items:center">'+ic('trash',16)+'</button>'+
+          '<button class="btn dan sm" data-fba="del" data-id="'+esc(x.id)+'" aria-label="Удалить обращение" style="margin-left:auto;padding:0;width:32px;height:32px;display:grid;place-items:center">'+ic('minus',16)+'</button>'+
         '</div></div>';
     }).join(''),fadeMode);
   }
@@ -706,8 +718,10 @@ $('#fbPageBody').addEventListener('change',e=>{if(e.target.id==='qProv'){QM.all=
 $('#fbPage').addEventListener('click',async e=>{
   const fbFin=e.target.closest('[data-fin]');
   if(fbFin){
+    if(typeof finSwipeJustDragged==='function'&&finSwipeJustDragged())return;
     const fa=fbFin.dataset.fin;
-    if(fa==='adj')openAdjustDialog(fbFin.dataset.uid,fbFin.dataset.nm,+fbFin.dataset.dir,fbFin.dataset.inf==='1');
+    if(fa==='usettings'&&typeof openUserAdminPage==='function')openUserAdminPage(fbFin.dataset.uid,fbFin.dataset.nm);
+    else if(fa==='adj')openAdjustDialog(fbFin.dataset.uid,fbFin.dataset.nm,+fbFin.dataset.dir,fbFin.dataset.inf==='1');
     else if(fa==='adjbyid')openAdjustDialog('','Пользователь по ID',1,false);
     else if(fa==='utx')openUserTxModal(fbFin.dataset.uid,fbFin.dataset.nm);
     else if(fa==='umodels')openUserModelsModal(fbFin.dataset.uid,fbFin.dataset.nm);
@@ -729,11 +743,11 @@ $('#fbPage').addEventListener('click',async e=>{
     }
     else if(ua==='qclearTarget'){Q_TARGET=null;qTargetRender();hap()}
     else if(ua==='qdel'){
-      const ok=await dialog({title:'Удалить запись о коде?',text:'Запись о коде '+ub.dataset.id+' будет удалена из списка. Системное подключение и баланс пользователя не затронутся.',ok:'Удалить',danger:true});
+      const ok=await dialog({title:'Удалить запись о ссылке?',text:'Запись о ссылке доступа будет удалена из списка. Системное подключение и баланс пользователя не затронутся.',ok:'Удалить',danger:true});
       if(!ok)return;
-      try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id+'?purge=1');qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось удалить код'})}
+      try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id+'?purge=1');qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось удалить ссылку'})}
     }
-    else if(ua==='qrev'){try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id);qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось отозвать код'})}}
+    else if(ua==='qrev'){try{await upApi('DELETE','/admin/setup-codes/'+ub.dataset.id);qLoad(true)}catch(err){showError(err,{where:'cloud',title:'Не удалось отозвать ссылку'})}}
     else if(ua==='ntftog'){
       const k=ub.dataset.k;if(k!=='req'&&k!=='rev')return;
       const prev=Object.assign({},adminNotify);
@@ -824,9 +838,9 @@ $('#fbPage').addEventListener('click',async e=>{
   else if(a==='delentry'){
     const rids=(b.dataset.reqids||'').split(',').filter(Boolean);
     const cids=(b.dataset.codes||'').split(',').filter(Boolean);
-    const title=rids.length&&cids.length?'Удалить заявку и код?':cids.length?'Удалить код?':'Удалить заявку?';
+    const title=rids.length&&cids.length?'Удалить заявку и ссылку?':cids.length?'Удалить ссылку?':'Удалить заявку?';
     const text=cids.length
-      ?(rids.length?'Заявка и запись о коде ('+cids.join(', ')+') будут удалены. Системное подключение и баланс пользователя не затронутся.':'Запись о коде '+cids.join(', ')+' будет удалена из списка. Системное подключение и баланс пользователя не затронутся.')
+      ?(rids.length?'Заявка и запись о ссылке доступа будут удалены. Системное подключение и баланс пользователя не затронутся.':'Запись о ссылке доступа будет удалена из списка. Системное подключение и баланс пользователя не затронутся.')
       :'Заявка будет удалена из панели управления без возможности восстановления.';
     const ok=await dialog({title:title,text:text,ok:'Удалить',danger:true});
     if(!ok)return;
@@ -1098,22 +1112,51 @@ function toggleThemesAcc(){
   hap();
 }
 
-const VA={loaded:false,loading:false,cfg:null,keys:{deepgram:false,groq:false,openrouter:false},lastStt:'',lastTts:''};
+/* ---------- Раздел «Коэффициенты» и динамический каталог системных моделей ---------- */
+const VA={
+  loaded:false,loading:false,syncing:false,
+  cfg:null,
+  keys:{},
+  models:[],
+  warnings:{bySlot:{},issues:[]},
+  sync:{last_sync_at:0,counts:{},providers:{}},
+  lastSlot:{},
+  dirty:false,
+  saving:false,
+  catOpen:false,
+  catType:'all',
+  catQuery:'',
+  catShowAll:false
+};
+function markVaDirty(){VA.dirty=true}
 const VA_DEF_VOICE='6d23d3209d6849e0b24ddae6f734afe9';
 const VA_DEF_DG_VOICE='flux-olga-ru';
 const VA_MULTS=[0,0.5,1,1.5,2,3];
-const VA_STT_OPTS=[
-  {id:'deepgram:nova-3',name:'Deepgram Nova-3',sub:'Точный · русский'},
-  {id:'whisper-large-v3-turbo',name:'Groq Whisper',sub:'Очень быстрый'},
-  {id:'fish-audio/transcribe-2-pro:free',name:'Transcribe 2 Free',sub:'OpenRouter · бесплатно'},
-  {id:'fish-audio/transcribe-2-pro',name:'Transcribe 2 Paid',sub:'OpenRouter · без лимитов'}
+const CF_SLOTS=[
+  {id:'simple_chat',   label:'Простой чат',              types:['text'],             hint:'Повседневные вопросы и быстрые ответы'},
+  {id:'coding',        label:'Код и разработка',         types:['text'],             hint:'Программирование, рефакторинг, отладка'},
+  {id:'deep_reasoning',label:'Глубокое рассуждение',     types:['text'],             hint:'Сложная логика, анализ, математика'},
+  {id:'decisions',     label:'Decisions (маршрутизация)',types:['decision','text'],  hint:'Классификация и выбор слота в режиме «Авто»'},
+  {id:'image',         label:'Генерация изображений',    types:['image'],            hint:'Создание и редактирование картинок'},
+  {id:'stt',           label:'Распознавание речи (STT)', types:['stt'],              hint:'Расшифровка голоса в текст'},
+  {id:'tts',           label:'Озвучка речи (TTS)',       types:['tts'],              hint:'Синтез голоса из текста'}
 ];
-const VA_TTS_OPTS=[
-  {id:'deepgram:flux',name:'Deepgram Flux',sub:'~150 мс · русский'},
-  {id:'fish-audio/s3-pro:free',name:'S3 Pro Free',sub:'Fish Audio · бесплатно'},
-  {id:'fish-audio/s3-pro',name:'S3 Pro Paid',sub:'Fish Audio · без лимитов'},
-  {id:'fish-audio/s2.1-pro-free:free',name:'S2.1 Pro Free',sub:'Fish Audio · резерв'}
+const CF_TEXT_IDS=['simple_chat','coding','deep_reasoning'];
+const CF_TEXT_SLOTS=CF_SLOTS.filter(s=>CF_TEXT_IDS.indexOf(s.id)>=0);
+const CF_MAIN_SLOTS=CF_SLOTS.filter(s=>s.id!=='stt'&&s.id!=='tts');
+const CF_VOICE_SLOTS=CF_SLOTS.filter(s=>s.id==='stt'||s.id==='tts');
+const CF_TYPES=[
+  {id:'all',     label:'Все'},
+  {id:'text',    label:'Текст'},
+  {id:'stt',     label:'STT'},
+  {id:'tts',     label:'TTS'},
+  {id:'image',   label:'Изобр.'},
+  {id:'decision',label:'Decisions'},
+  {id:'search',  label:'Поиск'}
 ];
+const CF_TYPE_LBL={text:'Текст',stt:'STT',tts:'TTS',image:'Изобр.',decision:'Decisions',search:'Поиск'};
+const CF_UNIT_LBL={'1m_tokens':'/ 1M ток.','1k_chars':'/ 1k симв.','per_min':'/ мин.','per_image':'/ изобр.','per_req':'/ запр.'};
+const CF_PROV_OPTS=['openrouter','gemini','groq','deepgram','openai','anthropic','deepseek','xai','mistral','tavily','brave','exa','serper','perplexity'];
 const VA_DG_VOICES=[
   {id:'flux-olga-ru',name:'Ольга',sub:'Женский · тёплый'},
   {id:'flux-natalia-ru',name:'Наталья',sub:'Женский · мягкий'},
@@ -1131,14 +1174,188 @@ const VA_FISH_VOICES=[
   {id:'3e18ecf10d624b01a936dcc3308e8dfa',name:'Алексей',sub:'Мужской · живой'}
 ];
 
+function cfFmtPriceNum(n){
+  const v=Number(n)||0;
+  if(v===0)return '0';
+  if(v>=1)return v.toFixed(v>=10?1:2).replace(/\.00$/,'');
+  if(v>=0.01)return v.toFixed(3).replace(/0+$/,'').replace(/\.$/,'');
+  return v.toFixed(5).replace(/0+$/,'').replace(/\.$/,'');
+}
+function cfFormatPrice(m){
+  if(!m)return '—';
+  const pi=Number(m.price_input)||0,po=Number(m.price_output)||0;
+  if(pi<0||po<0||(m.meta&&m.meta.dynamic_price))return 'Динамическая';
+  if(m.is_free)return 'Бесплатно';
+  if(pi===0&&po===0)return 'Цена не задана';
+  const u=CF_UNIT_LBL[m.price_unit]||'';
+  if(m.price_unit==='1m_tokens'){
+    return '$'+cfFmtPriceNum(pi)+(po>0?' / $'+cfFmtPriceNum(po):'')+' '+u;
+  }
+  return '$'+cfFmtPriceNum(pi)+' '+u;
+}
+function cfModelMap(){
+  const map=new Map();
+  (VA.models||[]).forEach(m=>map.set(m.id,m));
+  return map;
+}
+function cfComputeWarnings(){
+  const map=cfModelMap(),c=VA.cfg;
+  const bySlot={},issues=[];
+  if(!c)return {bySlot,issues};
+  const chk=(slotId,slotLabel,field,mid)=>{
+    if(!mid||mid==='auto')return null;
+    const hit=map.get(mid);
+    if(!hit){
+      const w={slot:slotId,label:slotLabel,field:field,code:'missing',model:mid,message:'Модель отсутствует в каталоге API'};
+      issues.push(w);return w;
+    }
+    if(hit.status==='deprecated'){
+      const w={slot:slotId,label:slotLabel,field:field,code:'deprecated',model:mid,message:'Модель устарела или пропала из API'};
+      issues.push(w);return w;
+    }
+    return null;
+  };
+  CF_SLOTS.forEach(def=>{
+    const sl=(c.slots&&c.slots[def.id])||{mode:'auto',model:'auto',fallback:''};
+    const mw=sl.mode==='manual'?chk(def.id,def.label,'model',sl.model):null;
+    const fw=chk(def.id,def.label,'fallback',sl.fallback);
+    if(mw||fw)bySlot[def.id]={model:mw,fallback:fw};
+  });
+  if(c.search&&c.search.enabled){
+    const sw=c.search.provider!=='auto'?chk('search','Поиск','model',c.search.provider):null;
+    const sfw=chk('search','Поиск','fallback',c.search.fallback);
+    if(sw||sfw)bySlot.search={model:sw,fallback:sfw};
+  }
+  VA.warnings={bySlot,issues};
+  return VA.warnings;
+}
 function syncVoiceUpdBadge(){
   const curEl=$('#vaUpdCur');
   if(!curEl)return;
-  if(!VA.cfg){curEl.textContent='';return}
-  curEl.textContent=!VA.cfg.enabled?'Выкл':('×'+VA.cfg.multiplier);
+  if(!VA.cfg){curEl.textContent='';curEl.classList.remove('warn');return}
+  const iss=(VA.warnings&&VA.warnings.issues)||[];
+  if(iss.length){
+    curEl.textContent='⚠ '+iss.length;
+    curEl.classList.add('warn');
+  }else{
+    curEl.classList.remove('warn');
+    curEl.textContent='';
+  }
+}
+
+function cfPickBtnHtml(slotId,field,mid,isAuto,warnObj,emptyLbl){
+  const map=cfModelMap();
+  const m=(!isAuto&&mid&&mid!=='auto')?map.get(mid):null;
+  const isWarn=!!warnObj;
+  const title=isAuto?'Режим «Авто»':(m?m.name:(mid||emptyLbl||'Не выбрана'));
+  const sub=isAuto
+    ?'Автовыбор по доступным ключам и цене'
+    :(m
+      ?(m.provider+' · '+m.id)
+      :(mid?'Нет в каталоге API':'Нажмите, чтобы выбрать из каталога'));
+  const priceTag=isAuto
+    ?'<span class="cf-ptag auto">Авто</span>'
+    :(m
+      ?'<span class="cf-ptag'+(m.is_free?' free':'')+(m.status==='deprecated'?' dep':'')+'">'+(m.status==='deprecated'?'Устарела':esc(cfFormatPrice(m)))+'</span>'
+      :(mid?'<span class="cf-ptag dep">Нет в API</span>':''));
+  return '<button type="button" class="cf-pick'+(isWarn?' warn':'')+'" data-cf="'+(field==='fallback'?'pickfb':'pick')+'" data-slot="'+esc(slotId)+'">'+
+    '<div class="cf-pick-l"><b>'+esc(title)+'</b><small>'+esc(sub)+'</small></div>'+
+    '<div class="cf-pick-r">'+priceTag+ic('chev',15)+'</div>'+
+  '</button>'+
+  (isWarn?'<div class="cf-warn-line">⚠ '+esc(warnObj.message)+': <code>'+esc(warnObj.model)+'</code></div>':'');
+}
+
+function cfSlotInnerHtml(def){
+  const c=VA.cfg,sl=(c&&c.slots)||{},ib=(c&&c.image_billing)||{},db=(c&&c.decisions_billing)||{base_credits:10,multiplier:1},v=(c&&c.voice)||{},k=VA.keys||{};
+  const s=sl[def.id]||{mode:'auto',model:'auto',fallback:''};
+  const isAuto=s.mode==='auto'||s.model==='auto';
+  const sw=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot[def.id])||{};
+  const addVoiceBtn=(def.id==='stt'||def.id==='tts')
+    ?'<button type="button" class="btn sm cf-add-mini" data-cf="addmodel" data-type="'+def.id+'">+ '+def.id.toUpperCase()+'</button>'
+    :'';
+  const imgFin=ib.multiplier&&ib.base_credits?Math.max(1,Math.round(ib.base_credits*ib.multiplier)):0;
+  const imgFields=def.id==='image'
+    ?'<div class="cf-inline-bar cols-2" style="margin-top:8px">'+
+       '<div class="cf-inline-pair"><span>База (ток.)</span><input type="number" inputmode="numeric" min="0" max="1000000" step="10" id="cfImgBase" class="cf-num-in md" value="'+(ib.base_credits!=null?ib.base_credits:500)+'"></div>'+
+       '<div class="cf-inline-pair"><span>Коэфф.</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfImgMult" class="cf-num-in sm" value="'+(ib.multiplier!=null?ib.multiplier:1)+'"></div></div>'+
+     '</div>'+
+     '<div class="cf-inline-note" id="cfImgPrev">Списание за 1 изображение: <b>'+fmtCr(imgFin)+' ток.</b></div>'
+    :'';
+  const decBase=db.base_credits!=null?db.base_credits:10;
+  const decMult=db.multiplier!=null?db.multiplier:1;
+  const decFin=decMult&&decBase?Math.max(1,Math.round(decBase*decMult)):0;
+  const decFields=def.id==='decisions'
+    ?'<div class="cf-inline-bar cols-2" style="margin-top:8px">'+
+       '<div class="cf-inline-pair"><span>База (ток.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="cfDecBase" class="cf-num-in md" value="'+decBase+'"></div>'+
+       '<div class="cf-inline-pair"><span>Коэфф.</span><div class="cf-num-wrap"><em>×</em><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfDecMult" class="cf-num-in sm" value="'+decMult+'"></div></div>'+
+     '</div>'+
+     '<div class="cf-inline-note" id="cfDecPrev">Списание за 1 запрос Decisions: <b>'+fmtCr(decFin)+' ток.</b></div>'
+    :'';
+  const vid=typeof v.voice_id==='string'?v.voice_id:VA_DEF_VOICE;
+  const dgV=v.dg_voice||VA_DEF_DG_VOICE;
+  const ttsSlot=sl.tts||{mode:'auto',model:'auto',fallback:''};
+  const ttsIsDg=(ttsSlot.mode==='manual'&&String(ttsSlot.model||'').indexOf('deepgram:')===0)||(ttsSlot.mode==='auto'&&k.deepgram);
+  const ttsVoicesHtml=def.id==='tts'
+    ?(ttsIsDg
+      ?'<div class="va-lbl">Русский голос Deepgram Flux</div>'+
+       '<div class="va-opts">'+
+         VA_DG_VOICES.map(gv=>'<button type="button" class="va-opt'+(dgV===gv.id?' on':'')+'" data-va="dgv" data-v="'+esc(gv.id)+'"><b>'+gv.name+'</b><small>'+gv.sub+'</small></button>').join('')+
+       '</div>'
+      :'<div class="va-lbl">Русский голос Fish Audio</div>'+
+       '<div class="va-opts">'+
+         VA_FISH_VOICES.map(gv=>'<button type="button" class="va-opt'+(vid===gv.id?' on':'')+'" data-va="fishv" data-v="'+esc(gv.id)+'"><b>'+gv.name+'</b><small>'+gv.sub+'</small></button>').join('')+
+       '</div>'+
+       '<div class="va-lbl">Свой ID голоса с fish.audio <span style="opacity:.65;font-weight:400">(необязательно)</span></div>'+
+       '<div class="va-inrow">'+
+         '<input type="text" id="vaVoiceId" value="'+esc(vid)+'" placeholder="ID голоса с fish.audio" autocomplete="off" autocapitalize="off" spellcheck="false">'+
+         '<button type="button" class="btn sm" data-va="defvoice">Сброс</button>'+
+       '</div>')
+    :'';
+  const hasMaxPrice=def.id==='simple_chat'||def.id==='coding'||def.id==='deep_reasoning'||def.id==='decisions'||def.id==='image';
+  const mpVal=(s.max_price!=null&&Number(s.max_price)>0)?String(s.max_price):'';
+  const mpUnit=def.id==='image'?'$ / 1 изобр.':'$ / 1M ток.';
+  const maxPriceHtml=hasMaxPrice
+    ?'<div class="cf-maxp-row">'+
+       '<div class="cf-maxp-lbl"><b>Макс. цена в «Авто»</b><small>'+mpUnit+' · пусто = без лимита</small></div>'+
+       '<input type="number" inputmode="decimal" min="0" max="1000" step="0.01" class="cf-maxp-in" data-cfmaxp="'+def.id+'" value="'+esc(mpVal)+'" placeholder="∞">'+
+     '</div>'
+    :'';
+  return '<div class="cf-slot-top">'+
+      '<div class="cf-slot-title"><b>'+esc(def.label)+'</b><small>'+esc(def.hint)+'</small></div>'+
+      '<button type="button" class="va-auto" data-cf="slotauto" data-slot="'+def.id+'" role="switch" aria-checked="'+isAuto+'"><span>Авто</span><span class="ntf-sw'+(isAuto?' on':'')+'"><i></i></span></button>'+
+    '</div>'+
+    '<div class="cf-field-lbl"><span>Основная модель</span>'+addVoiceBtn+'</div>'+
+    cfPickBtnHtml(def.id,'model',s.model,isAuto,sw.model,'Выбрать модель')+
+    '<div class="cf-field-lbl"><span>Резервная модель (fallback)</span></div>'+
+    cfPickBtnHtml(def.id,'fallback',s.fallback,false,sw.fallback,'Не задана')+
+    maxPriceHtml+
+    imgFields+
+    decFields+
+    ttsVoicesHtml;
+}
+function cfSlotCardHtml(def){
+  const sw=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot[def.id])||{};
+  const hasWarn=!!(sw.model||sw.fallback);
+  return '<div class="gb va-card cf-slot'+(hasWarn?' warn':'')+'">'+cfSlotInnerHtml(def)+'</div>';
+}
+function bindMaxPriceInputs(scope){
+  if(!scope)return;
+  scope.querySelectorAll('[data-cfmaxp]').forEach(inp=>{
+    inp.addEventListener('input',()=>{
+      if(!VA.cfg||!VA.cfg.slots)return;
+      const sid=inp.dataset.cfmaxp;
+      const slObj=VA.cfg.slots[sid]||(VA.cfg.slots[sid]={mode:'auto',model:'auto',fallback:'',max_price:null});
+      const raw=inp.value.trim();
+      if(!raw){slObj.max_price=null;markVaDirty();return}
+      const n=Number(raw);
+      slObj.max_price=(Number.isFinite(n)&&n>0)?Math.min(1000,n):null;
+      markVaDirty();
+    });
+  });
 }
 
 function renderVoiceAdmin(){
+  cfComputeWarnings();
   syncVoiceUpdBadge();
   const box=$('#voicePageBody');
   if(!box)return;
@@ -1146,231 +1363,839 @@ function renderVoiceAdmin(){
     box.innerHTML='<div class="gb"><p class="hint" style="margin:6px 2px">'+(VA.loading?'Загрузка настроек…':'Не удалось загрузить настройки. Нажмите «Обновить» сверху.')+'</p></div>';
     return;
   }
-  const c=VA.cfg,k=VA.keys||{};
-  const sttFin=c.multiplier&&c.stt_base?Math.max(1,Math.round(c.stt_base*c.multiplier)):0;
-  const ttsFin=c.multiplier&&c.tts_per_100?Math.max(1,Math.round(c.tts_per_100*c.multiplier)):0;
-  const vid=typeof c.voice_id==='string'?c.voice_id:VA_DEF_VOICE;
-  const dgV=c.dg_voice||VA_DEF_DG_VOICE;
-  const sttAuto=c.stt_model==='auto';
-  const ttsAuto=c.tts_model==='auto';
-  const sttNow=k.deepgram?'Deepgram Nova-3':(k.groq?'Groq Whisper':(k.openrouter?'Transcribe 2 Free':'нет активного ключа'));
-  const ttsNow=k.deepgram?'Deepgram Flux':(k.openrouter?'Fish Audio S3 Pro':'нет активного ключа');
-  const showDgVoice=c.tts_model==='deepgram:flux'||(ttsAuto&&k.deepgram);
-  const showFishVoice=!showDgVoice;
+  const c=VA.cfg,v=c.voice||{},tm=c.tier_multipliers||{},sr=c.search||{},k=VA.keys||{};
+  const actCnt=(VA.models||[]).filter(m=>m.status!=='deprecated').length;
+  const depCnt=(VA.models||[]).filter(m=>m.status==='deprecated').length;
+  const mainIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot!=='stt'&&it.slot!=='tts');
+  const voiceIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot==='stt'||it.slot==='tts');
+  const textIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>CF_TEXT_IDS.indexOf(it.slot)>=0);
+  const voiceBadge=voiceIssues.length
+    ?('⚠ '+voiceIssues.length)
+    :(v.enabled===false?'Выкл':('Вкл · ×'+(v.multiplier!=null?v.multiplier:1)));
+  const textBadge=textIssues.length?('⚠ '+textIssues.length):'3 слота';
+  const catBadge=depCnt?(actCnt+' · ⚠ '+depCnt):(actCnt+' акт.');
+
+  const warnBanner=mainIssues.length
+    ?'<div class="cf-alert">'+
+       '<b>⚠ Требуется проверка моделей ('+mainIssues.length+')</b>'+
+       '<ul>'+mainIssues.map(it=>'<li><b>'+esc(it.label)+'</b> ('+(it.field==='fallback'?'резерв':'основная')+'): <code>'+esc(it.model)+'</code></li>').join('')+'</ul>'+
+     '</div>'
+    :'';
+
+  const imgDef=CF_SLOTS.find(s=>s.id==='image');
+  const decDef=CF_SLOTS.find(s=>s.id==='decisions');
+  const decWarn=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot.decisions)||{};
+  const searchWarn=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot.search)||{};
+  const rt=c.routing||{classifier_mode:'hybrid'};
+  const gr=c.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
 
   box.innerHTML=
-    '<h3>Серверный шлюз</h3>'+
+    warnBanner+
+    '<h3>Коэффициенты за текст</h3>'+
+    '<div class="gb va-card cf-tier-card">'+
+      '<div class="cf-inline-bar cols-5">'+
+        ALL_TIERS.map(t=>{
+          const val=tm[t.id]!=null?tm[t.id]:(t.id==='infinity'?0:1);
+          return '<div class="cf-inline-cell">'+
+            '<div class="cf-inline-lbl">'+(typeof tierBadgeHtml==='function'?tierBadgeHtml(t.id,'sz-sm'):esc(t.title))+'</div>'+
+            '<input type="number" inputmode="decimal" min="0" max="100" step="0.1" class="cf-num-in sm" data-cftier="'+t.id+'" value="'+val+'">'+
+          '</div>';
+        }).join('')+
+      '</div>'+
+      '<p class="hint" style="margin:4px 2px 0">1.0 = базовый расчёт (1:1 по токенам). ×1.5 увеличивает списание на 50%.</p>'+
+    '</div>'+
+
+    '<h3>Разделы</h3>'+
+    '<div class="cf-nav-list">'+
+      '<button type="button" class="manbtn cf-nav-btn" data-cf="openroutingtext">'+
+        '<span>Настройка текста</span>'+
+        '<span class="mright"><span class="th-acc-cur'+(textIssues.length?' warn':'')+'">'+esc(textBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
+      '</button>'+
+      '<button type="button" class="manbtn cf-nav-btn" data-cf="openvoicecfg">'+
+        '<span>Голосовой чат</span>'+
+        '<span class="mright"><span class="th-acc-cur'+(voiceIssues.length?' warn':'')+'">'+esc(voiceBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
+      '</button>'+
+      '<button type="button" class="manbtn cf-nav-btn" data-cf="opencatalog">'+
+        '<span>Каталог моделей</span>'+
+        '<span class="mright"><span class="th-acc-cur'+(depCnt?' warn':'')+'">'+esc(catBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
+      '</button>'+
+    '</div>'+
+
+    '<h3>Генерация изображений</h3>'+
+    (imgDef?cfSlotCardHtml(imgDef):'')+
+
+    '<h3>Веб-поиск</h3>'+
+    '<div class="gb va-card cf-slot'+(searchWarn.model||searchWarn.fallback?' warn':'')+'">'+
+      '<div class="ntf-row va-tog">'+
+        '<div class="ntf-lbl"><b>Единый поисковый шлюз</b><small>Exa, Tavily, Brave, Serper · каскад при сбое/429</small></div>'+
+        '<button type="button" class="ntf-sw'+(sr.enabled?' on':'')+'" data-cf="searchtog" role="switch" aria-checked="'+!!sr.enabled+'"><i></i></button>'+
+      '</div>'+
+      '<div class="va-keys" style="margin-top:4px">'+
+        [['serper','Serper'],['tavily','Tavily'],['brave','Brave'],['exa','Exa'],['openrouter','OpenRouter'],['gemini','Gemini'],['openai','OpenAI'],['perplexity','Perplexity']].map(x=>'<span class="va-kchip'+(k[x[0]]?' on':'')+'"><i></i>'+x[1]+': '+(k[x[0]]?'активен':'нет ключа')+'</span>').join('')+
+      '</div>'+
+      '<div class="cf-field-lbl"><span>Основной провайдер</span></div>'+
+      cfPickBtnHtml('search','model',sr.provider||'auto',!sr.provider||sr.provider==='auto',searchWarn.model,'Авто')+
+      '<div class="cf-field-lbl"><span>Резервный провайдер</span></div>'+
+      cfPickBtnHtml('search','fallback',sr.fallback||'',false,searchWarn.fallback,'Не задан')+
+      '<div class="cf-inline-bar cols-4" style="margin-top:8px">'+
+        '<div class="cf-inline-cell"><span>База (ток.)</span><input type="number" inputmode="numeric" min="0" max="100000" step="10" id="cfSrBase" class="cf-num-in" value="'+(sr.base_credits!=null?sr.base_credits:400)+'"></div>'+
+        '<div class="cf-inline-cell"><span>Коэфф.</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="cfSrMult" class="cf-num-in" value="'+(sr.multiplier!=null?sr.multiplier:1)+'"></div>'+
+        '<div class="cf-inline-cell"><span>Рез.</span><input type="number" inputmode="numeric" min="1" max="15" step="1" id="cfSrMax" class="cf-num-in" value="'+(sr.max_results!=null?sr.max_results:6)+'"></div>'+
+        '<div class="cf-inline-cell"><span>Токены</span><input type="number" inputmode="numeric" min="400" max="12000" step="200" id="cfSrMaxTok" class="cf-num-in" value="'+(sr.max_tokens!=null?sr.max_tokens:2400)+'"></div>'+
+      '</div>'+
+    '</div>'+
+
+    '<h3>Decisions и защита</h3>'+
+    '<div class="gb va-card cf-slot'+(decWarn.model||decWarn.fallback?' warn':'')+'">'+
+      (decDef?cfSlotInnerHtml(decDef):'')+
+      '<div class="cf-sec-sep"></div>'+
+      '<div class="cf-field-lbl"><span>Классификатор Decisions</span></div>'+
+      '<div class="va-opts">'+
+        '<button type="button" class="va-opt'+(rt.classifier_mode!=='local'?' on':'')+'" data-cf="classmode" data-v="hybrid"><b>Облачная Decisions</b><small>Лёгкая модель + локальный резерв</small></button>'+
+        '<button type="button" class="va-opt'+(rt.classifier_mode==='local'?' on':'')+'" data-cf="classmode" data-v="local"><b>Локальный (0 ток.)</b><small>Мгновенно без вызова API</small></button>'+
+      '</div>'+
+      '<div class="ntf-row va-tog" style="border-top:1px solid var(--line);padding-top:10px">'+
+        '<div class="ntf-lbl"><b>Бесплатный fallback (openrouter/free)</b><small>Если платные модели дороже «Макс. цены»</small></div>'+
+        '<button type="button" class="ntf-sw'+(rt.allow_free_fallback!==false?' on':'')+'" data-cf="freefbtog" role="switch" aria-checked="'+(rt.allow_free_fallback!==false)+'"><i></i></button>'+
+      '</div>'+
+      '<div class="ntf-row va-tog" style="border-top:1px solid var(--line);padding-top:10px">'+
+        '<div class="ntf-lbl"><b>Pre-flight Guardrails</b><small>Защита мастер-ключей от спама и абьюза</small></div>'+
+        '<button type="button" class="ntf-sw'+(gr.enabled?' on':'')+'" data-cf="guardtog" role="switch" aria-checked="'+!!gr.enabled+'"><i></i></button>'+
+      '</div>'+
+      (gr.enabled
+        ?'<div class="cf-compact-list" style="margin-top:4px">'+
+           '<div class="cf-compact-row"><span>Макс. символов</span><input type="number" inputmode="numeric" min="2000" max="200000" step="1000" id="cfGuardMax" class="cf-num-in lg" value="'+(gr.max_chars||32000)+'"></div>'+
+           '<div class="cf-compact-row"><span>Стоп-фразы</span><input type="text" id="cfGuardPat" class="cf-txt-in" value="'+esc(gr.blocked_patterns||'')+'" placeholder="через запятую" autocomplete="off"></div>'+
+         '</div>'
+        :'')+
+    '</div>';
+
+  box.querySelectorAll('[data-cftier]').forEach(inp=>{
+    inp.addEventListener('input',()=>{
+      if(!VA.cfg)return;
+      VA.cfg.tier_multipliers[inp.dataset.cftier]=Math.max(0,Number(inp.value)||0);
+      markVaDirty();
+    });
+  });
+  bindMaxPriceInputs(box);
+  const syncImgFields=()=>{
+    if(!VA.cfg)return;
+    const b=Math.max(0,Math.round(Number($('#cfImgBase').value)||0));
+    const m=Math.max(0,Number($('#cfImgMult').value)||0);
+    VA.cfg.image_billing.base_credits=b;VA.cfg.image_billing.multiplier=m;
+    markVaDirty();
+    const p=$('#cfImgPrev');
+    if(p)p.innerHTML='Списание за 1 изображение: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' ток.</b>';
+  };
+  ['#cfImgBase','#cfImgMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncImgFields)});
+  const syncDecFields=()=>{
+    if(!VA.cfg)return;
+    VA.cfg.decisions_billing=VA.cfg.decisions_billing||{base_credits:10,multiplier:1};
+    const b=Math.max(0,Math.round(Number($('#cfDecBase').value)||0));
+    const m=Math.max(0,Number($('#cfDecMult').value)||0);
+    VA.cfg.decisions_billing.base_credits=b;VA.cfg.decisions_billing.multiplier=m;
+    markVaDirty();
+    const p=$('#cfDecPrev');
+    if(p)p.innerHTML='Списание за 1 запрос Decisions: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' ток.</b>';
+  };
+  ['#cfDecBase','#cfDecMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncDecFields)});
+  ['#cfSrBase','#cfSrMult','#cfSrMax','#cfSrMaxTok'].forEach(sel=>{
+    const el=$(sel);if(!el)return;
+    el.addEventListener('input',()=>{
+      if(!VA.cfg)return;
+      if(sel==='#cfSrBase')VA.cfg.search.base_credits=Math.max(0,Math.round(Number(el.value)||0));
+      else if(sel==='#cfSrMult')VA.cfg.search.multiplier=Math.max(0,Number(el.value)||0);
+      else if(sel==='#cfSrMaxTok')VA.cfg.search.max_tokens=Math.max(400,Math.min(12000,Math.round(Number(el.value)||2400)));
+      else VA.cfg.search.max_results=Math.max(1,Math.min(15,Math.round(Number(el.value)||6)));
+      markVaDirty();
+    });
+  });
+  ['#cfGuardMax','#cfGuardPat'].forEach(sel=>{
+    const el=$(sel);if(!el)return;
+    el.addEventListener('input',()=>{
+      if(!VA.cfg)return;
+      VA.cfg.guardrails=VA.cfg.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
+      if(sel==='#cfGuardMax')VA.cfg.guardrails.max_chars=Math.max(2000,Math.min(200000,Math.round(Number(el.value)||32000)));
+      else VA.cfg.guardrails.blocked_patterns=el.value.trim();
+      markVaDirty();
+    });
+  });
+}
+
+function renderRoutingTextPage(){
+  cfComputeWarnings();
+  const box=$('#routingTextBody');
+  if(!box)return;
+  if(!VA.cfg){
+    box.innerHTML='<div class="gb"><p class="hint" style="margin:6px 2px">'+(VA.loading?'Загрузка настроек…':'Не удалось загрузить настройки. Нажмите «Обновить» сверху.')+'</p></div>';
+    return;
+  }
+  const textIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>CF_TEXT_IDS.indexOf(it.slot)>=0);
+  const warnBanner=textIssues.length
+    ?'<div class="cf-alert">'+
+       '<b>⚠ Проблема с текстовыми слотами ('+textIssues.length+')</b>'+
+       '<ul>'+textIssues.map(it=>'<li><b>'+esc(it.label)+'</b> ('+(it.field==='fallback'?'резерв':'основная')+'): <code>'+esc(it.model)+'</code></li>').join('')+'</ul>'+
+     '</div>'
+    :'';
+  box.innerHTML=warnBanner+'<h3>Текстовые слоты</h3>'+CF_TEXT_SLOTS.map(cfSlotCardHtml).join('');
+  bindMaxPriceInputs(box);
+}
+
+function renderVoiceCfgPage(){
+  cfComputeWarnings();
+  const box=$('#voiceCfgBody');
+  if(!box)return;
+  if(!VA.cfg){
+    box.innerHTML='<div class="gb"><p class="hint" style="margin:6px 2px">'+(VA.loading?'Загрузка настроек голоса…':'Не удалось загрузить настройки. Нажмите «Обновить» сверху.')+'</p></div>';
+    return;
+  }
+  const c=VA.cfg,v=c.voice||{},k=VA.keys||{};
+  const sttFin=v.multiplier&&v.stt_base?Math.max(1,Math.round(v.stt_base*v.multiplier)):0;
+  const ttsFin=v.multiplier&&v.tts_per_100?Math.max(1,Math.round(v.tts_per_100*v.multiplier)):0;
+  const curSpd=v.tts_speed!=null?Number(v.tts_speed):1.15;
+  const spdOpts=[1,1.15,1.25,1.35,1.5];
+  const voiceKeys=[['deepgram','Deepgram'],['groq','Groq'],['openrouter','OpenRouter'],['gemini','Gemini'],['openai','OpenAI']];
+  const voiceIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot==='stt'||it.slot==='tts');
+  const warnBanner=voiceIssues.length
+    ?'<div class="cf-alert">'+
+       '<b>⚠ Проблема с голосовыми моделями ('+voiceIssues.length+')</b>'+
+       '<ul>'+voiceIssues.map(it=>'<li><b>'+esc(it.label)+'</b> ('+(it.field==='fallback'?'резерв':'основная')+'): <code>'+esc(it.model)+'</code></li>').join('')+'</ul>'+
+     '</div>'
+    :'';
+
+  box.innerHTML=
+    warnBanner+
+    '<h3>Серверные ключи</h3>'+
     '<div class="gb va-card">'+
       '<div class="va-keys">'+
-        '<span class="va-kchip'+(k.deepgram?' on':'')+'"><i></i>Deepgram: '+(k.deepgram?'активен':'нет ключа')+'</span>'+
-        '<span class="va-kchip'+(k.groq?' on':'')+'"><i></i>Groq: '+(k.groq?'активен':'нет ключа')+'</span>'+
-        '<span class="va-kchip'+(k.openrouter?' on':'')+'"><i></i>OpenRouter: '+(k.openrouter?'активен':'нет ключа')+'</span>'+
+        voiceKeys.map(x=>'<span class="va-kchip'+(k[x[0]]?' on':'')+'"><i></i>'+x[1]+': '+(k[x[0]]?'активен':'нет ключа')+'</span>').join('')+
       '</div>'+
+    '</div>'+
+
+    '<h3>Биллинг голоса</h3>'+
+    '<div class="gb va-card">'+
       '<div class="ntf-row va-tog">'+
         '<div class="ntf-lbl"><b>Серверный голос</b><small>Для пользователей без своих API-ключей</small></div>'+
-        '<button class="ntf-sw'+(c.enabled?' on':'')+'" id="vaEnabled" data-va="tog" role="switch" aria-checked="'+c.enabled+'"><i></i></button>'+
+        '<button type="button" class="ntf-sw'+(v.enabled?' on':'')+'" id="vaEnabled" data-va="tog" role="switch" aria-checked="'+!!v.enabled+'"><i></i></button>'+
       '</div>'+
-    '</div>'+
-
-    '<h3>Коэффициент списаний</h3>'+
-    '<div class="gb va-card">'+
       '<div class="va-chips">'+
-        VA_MULTS.map(m=>'<button type="button" class="va-chip'+(Number(c.multiplier)===m?' on':'')+'" data-va="mult" data-v="'+m+'">×'+m+'</button>').join('')+
+        VA_MULTS.map(m=>'<button type="button" class="va-chip'+(Number(v.multiplier)===m?' on':'')+'" data-va="mult" data-v="'+m+'">×'+m+'</button>').join('')+
       '</div>'+
-      '<div class="va-grid">'+
-        '<div class="va-field"><span>STT / фраза</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaSttBase" value="'+c.stt_base+'"></div>'+
-        '<div class="va-field"><span>TTS / 100 симв.</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaTtsBase" value="'+c.tts_per_100+'"></div>'+
-        '<div class="va-field"><span>Коэффициент</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="vaMult" value="'+c.multiplier+'"></div>'+
+      '<div class="cf-inline-bar cols-3">'+
+        '<div class="cf-inline-cell"><span>STT / фраза</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaSttBase" class="cf-num-in" value="'+(v.stt_base!=null?v.stt_base:50)+'"></div>'+
+        '<div class="cf-inline-cell"><span>TTS / 100</span><input type="number" inputmode="numeric" min="0" max="100000" step="1" id="vaTtsBase" class="cf-num-in" value="'+(v.tts_per_100!=null?v.tts_per_100:50)+'"></div>'+
+        '<div class="cf-inline-cell"><span>Коэфф.</span><input type="number" inputmode="decimal" min="0" max="100" step="0.1" id="vaMult" class="cf-num-in" value="'+(v.multiplier!=null?v.multiplier:1)+'"></div>'+
       '</div>'+
       '<div class="va-summary" id="vaPreview">'+
-        '<div><small>Распознавание (1 фраза)</small><b>'+sttFin+' кр.</b></div>'+
-        '<div><small>Озвучка (100 симв.)</small><b>'+ttsFin+' кр.</b></div>'+
+        '<div><small>Распознавание (1 фраза)</small><b>'+sttFin+' ток.</b></div>'+
+        '<div><small>Озвучка (100 симв.)</small><b>'+ttsFin+' ток.</b></div>'+
+      '</div>'+
+      '<div class="va-lbl" style="margin-top:8px">Скорость озвучки (тембр сохраняется)</div>'+
+      '<div class="va-chips">'+
+        spdOpts.map(sp=>'<button type="button" class="va-chip'+(Math.abs(curSpd-sp)<0.02?' on':'')+'" data-va="speed" data-v="'+sp+'">'+sp+'×</button>').join('')+
       '</div>'+
     '</div>'+
 
-    '<div class="va-head">'+
-      '<h3>Распознавание речи (STT)</h3>'+
-      '<button type="button" class="va-auto" data-va="sttauto" role="switch" aria-checked="'+sttAuto+'"><span>Авто</span><span class="ntf-sw'+(sttAuto?' on':'')+'"><i></i></span></button>'+
-    '</div>'+
-    '<div class="gb va-card">'+
-      (sttAuto
-        ?'<div class="va-auto-note"><b>Сейчас: '+sttNow+'</b><small>Автовыбор по ключам: Deepgram → Groq → OpenRouter</small></div>'
-        :'<div class="va-opts">'+
-           VA_STT_OPTS.map(o=>'<button type="button" class="va-opt'+(c.stt_model===o.id?' on':'')+'" data-va="stt" data-v="'+esc(o.id)+'"><b>'+o.name+'</b><small>'+o.sub+'</small></button>').join('')+
-         '</div>')+
-    '</div>'+
+    '<h3>Модели STT и TTS</h3>'+
+    CF_VOICE_SLOTS.map(cfSlotCardHtml).join('');
 
-    '<div class="va-head">'+
-      '<h3>Озвучка (TTS)</h3>'+
-      '<button type="button" class="va-auto" data-va="ttsauto" role="switch" aria-checked="'+ttsAuto+'"><span>Авто</span><span class="ntf-sw'+(ttsAuto?' on':'')+'"><i></i></span></button>'+
-    '</div>'+
-    '<div class="gb va-card">'+
-      (ttsAuto
-        ?'<div class="va-auto-note"><b>Сейчас: '+ttsNow+'</b><small>Автовыбор по ключам: Deepgram Flux → Fish Audio S3 Pro</small></div>'
-        :'<div class="va-opts">'+
-           VA_TTS_OPTS.map(o=>'<button type="button" class="va-opt'+(c.tts_model===o.id?' on':'')+'" data-va="tts" data-v="'+esc(o.id)+'"><b>'+o.name+'</b><small>'+o.sub+'</small></button>').join('')+
-         '</div>')+
-      (showDgVoice
-        ?'<div class="va-lbl">Русский голос Deepgram Flux</div>'+
-         '<div class="va-opts">'+
-           VA_DG_VOICES.map(v=>'<button type="button" class="va-opt'+(dgV===v.id?' on':'')+'" data-va="dgv" data-v="'+esc(v.id)+'"><b>'+v.name+'</b><small>'+v.sub+'</small></button>').join('')+
-         '</div>'
-        :'')+
-      (showFishVoice
-        ?'<div class="va-lbl">Русский голос Fish Audio</div>'+
-         '<div class="va-opts">'+
-           VA_FISH_VOICES.map(v=>'<button type="button" class="va-opt'+(vid===v.id?' on':'')+'" data-va="fishv" data-v="'+esc(v.id)+'"><b>'+v.name+'</b><small>'+v.sub+'</small></button>').join('')+
-         '</div>'+
-         '<div class="va-lbl">Свой ID с fish.audio <span style="opacity:.65;font-weight:400">(необязательно)</span></div>'+
-         '<div class="va-inrow">'+
-           '<input type="text" id="vaVoiceId" value="'+esc(vid)+'" placeholder="ID голоса с fish.audio" autocomplete="off" autocapitalize="off" spellcheck="false">'+
-           '<button type="button" class="btn sm" data-va="defvoice">Сброс</button>'+
-         '</div>'
-        :'')+
-    '</div>'+
-
-    '<button type="button" class="btn pri va-save" id="vaSaveBtn" data-va="save">Сохранить настройки</button>';
-
-  const syncFields=()=>{
+  const syncVoiceFields=()=>{
     if(!VA.cfg)return;
     const sb=Math.max(0,Math.round(Number($('#vaSttBase').value)||0));
     const tb=Math.max(0,Math.round(Number($('#vaTtsBase').value)||0));
     const m=Math.max(0,Number($('#vaMult').value)||0);
-    VA.cfg.stt_base=sb;VA.cfg.tts_per_100=tb;VA.cfg.multiplier=m;
+    VA.cfg.voice.stt_base=sb;VA.cfg.voice.tts_per_100=tb;VA.cfg.voice.multiplier=m;
     const sF=m&&sb?Math.max(1,Math.round(sb*m)):0;
     const tF=m&&tb?Math.max(1,Math.round(tb*m)):0;
     const p=$('#vaPreview');
-    if(p)p.innerHTML='<div><small>Распознавание (1 фраза)</small><b>'+sF+' кр.</b></div><div><small>Озвучка (100 симв.)</small><b>'+tF+' кр.</b></div>';
+    if(p)p.innerHTML='<div><small>Распознавание (1 фраза)</small><b>'+sF+' ток.</b></div><div><small>Озвучка (100 симв.)</small><b>'+tF+' ток.</b></div>';
     box.querySelectorAll('.va-chip').forEach(ch=>ch.classList.toggle('on',Number(ch.dataset.v)===m));
     syncVoiceUpdBadge();
   };
-  ['#vaSttBase','#vaTtsBase','#vaMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncFields)});
+  ['#vaSttBase','#vaTtsBase','#vaMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncVoiceFields)});
   const vEl=$('#vaVoiceId');
   if(vEl)vEl.addEventListener('input',()=>{
     if(!VA.cfg)return;
-    const v=vEl.value.trim();
-    VA.cfg.voice_id=v;
-    box.querySelectorAll('[data-va="fishv"]').forEach(el=>el.classList.toggle('on',el.dataset.v===v));
+    const val=vEl.value.trim();
+    VA.cfg.voice.voice_id=val;
+    box.querySelectorAll('[data-va="fishv"]').forEach(el=>el.classList.toggle('on',el.dataset.v===val));
   });
 }
 
-async function loadVoiceAdmin(silent){
-  if(!isAdmin||VA.loading)return;
-  VA.loading=true;
-  const rf=$('#voiceRefresh');if(rf)rf.classList.add('spin');
-  if(!VA.cfg)renderVoiceAdmin();
+function renderCatalogPage(){
+  const box=$('#catBody');
+  if(!box)return;
+  const k=VA.keys||{};
+  const mainKeys=[['openrouter','OpenRouter'],['gemini','Gemini'],['groq','Groq'],['deepgram','Deepgram'],['openai','OpenAI']];
+  const extraSearchKeys=[['tavily','Tavily'],['brave','Brave'],['exa','Exa'],['serper','Serper'],['perplexity','Perplexity']].filter(x=>k[x[0]]);
+  const actCnt=(VA.models||[]).filter(m=>m.status!=='deprecated').length;
+  const depCnt=(VA.models||[]).filter(m=>m.status==='deprecated').length;
+  const lastSyncTxt=(VA.sync&&VA.sync.last_sync_at)?fbDate(VA.sync.last_sync_at):'базовый каталог';
+
+  const cq=(VA.catQuery||'').trim().toLowerCase();
+  const catList=(VA.models||[]).filter(m=>{
+    if(VA.catType!=='all'&&m.type!==VA.catType)return false;
+    if(cq&&m.id.toLowerCase().indexOf(cq)<0&&String(m.name||'').toLowerCase().indexOf(cq)<0&&String(m.provider||'').toLowerCase().indexOf(cq)<0)return false;
+    return true;
+  });
+  const catLimit=VA.catShowAll?catList.length:40;
+  const catRows=catList.slice(0,catLimit).map(m=>
+    '<div class="cf-mrow'+(m.status==='deprecated'?' dep':'')+'">'+
+      '<div class="cf-mrow-l">'+
+        '<div class="cf-mrow-t"><b>'+esc(m.name||m.id)+'</b><span class="cf-type-pill">'+esc(CF_TYPE_LBL[m.type]||m.type)+'</span>'+(m.status==='deprecated'?'<span class="cf-type-pill dep">Устарела</span>':'')+'</div>'+
+        '<small>'+esc(m.provider)+' · '+esc(m.id)+(m.price_manual?' · ручн.':'')+'</small>'+
+      '</div>'+
+      '<div class="cf-mrow-r">'+
+        '<span class="cf-ptag'+(m.is_free?' free':'')+'">'+esc(cfFormatPrice(m))+'</span>'+
+        '<button type="button" class="btn sm cf-edit-btn" data-cf="editmodel" data-mid="'+esc(m.id)+'" aria-label="Редактировать цену">'+ic('set',13)+'</button>'+
+      '</div>'+
+    '</div>'
+  ).join('');
+
+  box.innerHTML=
+    '<h3>Состояние и ключи</h3>'+
+    '<div class="gb va-card">'+
+      '<div class="va-keys">'+
+        mainKeys.concat(extraSearchKeys).map(x=>'<span class="va-kchip'+(k[x[0]]?' on':'')+'"><i></i>'+x[1]+': '+(k[x[0]]?'активен':'нет ключа')+'</span>').join('')+
+      '</div>'+
+      '<div class="cf-sync-row">'+
+        '<div class="cf-sync-info"><b>В БД: '+actCnt+' акт.'+(depCnt?' · '+depCnt+' устар.':'')+'</b><small>Обновлён: '+esc(lastSyncTxt)+' · авто раз в сутки</small></div>'+
+        '<button type="button" class="btn sm pri cf-sync-btn" data-cf="sync"'+(VA.syncing?' disabled':'')+'>'+ic('refresh',14)+'<span>'+(VA.syncing?'Синк…':'Обновить')+'</span></button>'+
+      '</div>'+
+    '</div>'+
+    '<h3>Модели ('+catList.length+')</h3>'+
+    '<div class="gb va-card">'+
+      '<div class="cf-cat-bar">'+
+        '<div class="cf-type-tabs">'+
+          CF_TYPES.map(t=>'<button type="button" class="fb-chip'+(VA.catType===t.id?' on':'')+'" data-cf="cattype" data-t="'+t.id+'">'+t.label+'</button>').join('')+
+        '</div>'+
+        '<label class="search cf-search"><span>'+ic('search',15)+'</span><input id="cfCatSearch" value="'+esc(VA.catQuery)+'" placeholder="Поиск модели или провайдера…" autocomplete="off"></label>'+
+      '</div>'+
+      '<div class="cf-mlist" id="cfCatList">'+(catRows||'<div class="hint" style="text-align:center">Модели не найдены.</div>')+'</div>'+
+      (catList.length>catLimit?'<button type="button" class="btn sm" data-cf="catmore">Показать все ('+catList.length+')</button>':'')+
+    '</div>';
+
+  const cs=$('#cfCatSearch');
+  if(cs)cs.addEventListener('input',()=>{
+    VA.catQuery=cs.value;
+    VA.catShowAll=false;
+    renderCatalogPage();
+    const s=$('#cfCatSearch');if(s){s.focus();s.setSelectionRange(s.value.length,s.value.length)}
+  });
+}
+
+function renderCfAll(){
+  renderVoiceAdmin();
+  if($('#routingTextPage')&&$('#routingTextPage').classList.contains('open'))renderRoutingTextPage();
+  if($('#voiceCfgPage')&&$('#voiceCfgPage').classList.contains('open'))renderVoiceCfgPage();
+  if($('#catalogPage')&&$('#catalogPage').classList.contains('open'))renderCatalogPage();
+}
+
+function openModelPickerModal(slotId,field){
+  const d=$('#dlg');if(!d||d.classList.contains('on')||!VA.cfg)return;
+  const isSearch=slotId==='search';
+  const def=isSearch?{id:'search',label:'Поиск',types:['search']}:CF_SLOTS.find(x=>x.id===slotId);
+  if(!def)return;
+  const isFb=field==='fallback';
+  const curVal=isSearch
+    ?(isFb?(VA.cfg.search.fallback||''):(VA.cfg.search.provider||'auto'))
+    :(isFb?((VA.cfg.slots[slotId]&&VA.cfg.slots[slotId].fallback)||''):((VA.cfg.slots[slotId]&&VA.cfg.slots[slotId].mode==='manual')?VA.cfg.slots[slotId].model:'auto'));
+
+  const st={q:'',filter:'all',sortAsc:true};
+  const baseList=(VA.models||[]).filter(m=>def.types.indexOf(m.type)>=0);
+
+  d.classList.remove('context');
+  d.innerHTML=
+    '<div class="dcard fb fin-user-dialog fin-dialog cf-picker-dlg" role="dialog" aria-modal="true">'+
+      '<div class="fb-h"><h4>'+esc(def.label)+(isFb?' · Резерв':'')+'</h4><button type="button" class="ib" data-mp="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
+      '<div class="cf-mp-tools">'+
+        '<label class="search"><span>'+ic('search',15)+'</span><input id="mpSearch" placeholder="Поиск модели или провайдера…" autocomplete="off"></label>'+
+        '<div class="cf-mp-chips">'+
+          '<button type="button" class="fb-chip on" data-mp="flt" data-v="all">Все</button>'+
+          '<button type="button" class="fb-chip" data-mp="flt" data-v="free">Бесплатные</button>'+
+          '<button type="button" class="fb-chip" data-mp="flt" data-v="paid">Платные</button>'+
+          '<button type="button" class="fb-chip" data-mp="sort" id="mpSortBtn">Цена ↑</button>'+
+        '</div>'+
+      '</div>'+
+      '<div id="mpList" class="fin-dialog-content cf-mp-list"></div>'+
+    '</div>';
+  d.classList.add('finance-dialog','on');
+  if(typeof kbFix==='function')kbFix(true);
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.oninput=null;d.style.paddingBottom='';d.style.paddingTop='';d.style.alignItems='';popLayer(close)};
+  pushLayer(close);
+
+  const renderList=()=>{
+    const host=$('#mpList');if(!host)return;
+    const q=st.q.trim().toLowerCase();
+    let list=baseList.filter(m=>{
+      if(st.filter==='free'&&!m.is_free)return false;
+      if(st.filter==='paid'&&m.is_free)return false;
+      if(q&&m.id.toLowerCase().indexOf(q)<0&&String(m.name||'').toLowerCase().indexOf(q)<0&&String(m.provider||'').toLowerCase().indexOf(q)<0)return false;
+      return true;
+    }).slice();
+    list.sort((a,b)=>{
+      const depA=a.status==='deprecated'?1:0,depB=b.status==='deprecated'?1:0;
+      if(depA!==depB)return depA-depB;
+      const diff=(Number(a.price_sort)||0)-(Number(b.price_sort)||0);
+      if(diff!==0)return st.sortAsc?diff:-diff;
+      return a.id.localeCompare(b.id);
+    });
+    const topOpt=!isFb
+      ?'<button type="button" class="cf-mp-row'+(curVal==='auto'?' on':'')+'" data-mp="sel" data-id="auto">'+
+         '<div class="cf-mp-l"><b>Режим «Авто»</b><small>Автовыбор по доступным ключам и стоимости</small></div>'+
+         '<span class="cf-ptag auto">Авто</span>'+
+       '</button>'
+      :'<button type="button" class="cf-mp-row'+(!curVal?' on':'')+'" data-mp="sel" data-id="">'+
+         '<div class="cf-mp-l"><b>Без резервной модели</b><small>Не использовать fallback</small></div>'+
+       '</button>';
+    const rows=list.slice(0,150).map(m=>
+      '<button type="button" class="cf-mp-row'+(curVal===m.id?' on':'')+(m.status==='deprecated'?' dep':'')+'" data-mp="sel" data-id="'+esc(m.id)+'">'+
+        '<div class="cf-mp-l"><b>'+esc(m.name||m.id)+'</b><small>'+esc(m.provider)+' · '+esc(m.id)+(m.status==='deprecated'?' · устарела':'')+'</small></div>'+
+        '<span class="cf-ptag'+(m.is_free?' free':'')+(m.status==='deprecated'?' dep':'')+'">'+esc(cfFormatPrice(m))+'</span>'+
+      '</button>'
+    ).join('');
+    host.innerHTML=topOpt+(rows||'<div class="hint" style="text-align:center;padding:14px 4px">Подходящих моделей не найдено.</div>')+
+      '<button type="button" class="btn sm" style="width:100%;margin-top:8px" data-mp="add">+ Добавить модель вручную ('+esc(def.types[0].toUpperCase())+')</button>';
+  };
+
+  renderList();
+  d.oninput=e=>{if(e.target.id==='mpSearch'){st.q=e.target.value;renderList()}};
+  d.onclick=e=>{
+    if(e.target===d){close();return}
+    const b=e.target.closest('[data-mp]');if(!b)return;
+    const a=b.dataset.mp;
+    if(a==='close'){close();return}
+    if(a==='flt'){
+      st.filter=b.dataset.v||'all';
+      d.querySelectorAll('[data-mp="flt"]').forEach(x=>x.classList.toggle('on',x===b));
+      renderList();hap();return;
+    }
+    if(a==='sort'){
+      st.sortAsc=!st.sortAsc;
+      b.textContent=st.sortAsc?'Цена ↑':'Цена ↓';
+      renderList();hap();return;
+    }
+    if(a==='add'){
+      close();
+      openCatalogModelModal(null,def.types[0],created=>{
+        if(!created||!VA.cfg)return;
+        if(isSearch){
+          if(isFb)VA.cfg.search.fallback=created.id;else VA.cfg.search.provider=created.id;
+        }else{
+          const slObj=VA.cfg.slots[slotId]||(VA.cfg.slots[slotId]={mode:'auto',model:'auto',fallback:''});
+          if(isFb)slObj.fallback=created.id;
+          else{slObj.mode='manual';slObj.model=created.id;VA.lastSlot[slotId]=created.id}
+        }
+        renderCfAll();
+      });
+      return;
+    }
+    if(a==='sel'){
+      const id=b.dataset.id||'';
+      if(isSearch){
+        if(isFb)VA.cfg.search.fallback=id;
+        else{
+          VA.cfg.search.provider=id||'auto';
+          VA.cfg.search.mode=(!id||id==='auto')?'auto':'manual';
+        }
+      }else{
+        const slObj=VA.cfg.slots[slotId]||(VA.cfg.slots[slotId]={mode:'auto',model:'auto',fallback:'',max_price:null});
+        if(isFb){
+          slObj.fallback=id;
+        }else if(!id||id==='auto'){
+          slObj.mode='auto';slObj.model='auto';
+        }else{
+          slObj.mode='manual';slObj.model=id;VA.lastSlot[slotId]=id;
+        }
+      }
+      markVaDirty();
+      close();hap();renderCfAll();
+    }
+  };
+}
+
+function openCatalogModelModal(modelObj,defType,onSaved){
+  const d=$('#dlg');if(!d||d.classList.contains('on'))return;
+  const isEdit=!!modelObj;
+  const m=isEdit?Object.assign({},modelObj):{
+    id:'',provider:defType==='stt'?'deepgram':(defType==='tts'?'openrouter':'openrouter'),
+    type:defType||'stt',name:'',price_input:0,price_output:0,
+    price_unit:defType==='image'?'per_image':(defType==='stt'?'per_min':(defType==='tts'?'1k_chars':(defType==='search'?'per_req':'1m_tokens'))),
+    is_free:false,status:'active',source:'manual'
+  };
+  d.classList.remove('context');
+  d.innerHTML=
+    '<div class="dcard fb fin-dialog" role="dialog" aria-modal="true">'+
+      '<div class="fb-h"><h4>'+(isEdit?'Цена и статус модели':'Новая модель в каталоге')+'</h4><button type="button" class="ib" data-cm="close" aria-label="Закрыть">'+ic('x',20)+'</button></div>'+
+      (isEdit
+        ?'<p class="hint" style="margin:6px 2px 10px"><code>'+esc(m.id)+'</code> · '+esc(m.provider)+' · '+esc(CF_TYPE_LBL[m.type]||m.type)+'</p>'
+        :'<label class="um-lbl">ID модели</label><input id="cmId" value="'+esc(m.id)+'" placeholder="Например: deepgram:nova-3 или fish-audio/s3-pro" autocomplete="off" autocapitalize="off" spellcheck="false">'+
+         '<div class="um-grid2">'+
+           '<div><label class="um-lbl">Провайдер</label><select id="cmProv">'+CF_PROV_OPTS.map(p=>'<option value="'+p+'"'+(p===m.provider?' selected':'')+'>'+p+'</option>').join('')+'</select></div>'+
+           '<div><label class="um-lbl">Тип</label><select id="cmType">'+Object.keys(CF_TYPE_LBL).map(t=>'<option value="'+t+'"'+(t===m.type?' selected':'')+'>'+CF_TYPE_LBL[t]+'</option>').join('')+'</select></div>'+
+         '</div>')+
+      '<label class="um-lbl">Название</label>'+
+      '<input id="cmName" value="'+esc(m.name)+'" placeholder="Понятное название модели" maxlength="120" autocomplete="off">'+
+      '<label class="fb-anon" style="margin:4px 2px 10px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="cmFree"'+(m.is_free?' checked':'')+'><span>Бесплатная модель</span></label>'+
+      '<div id="cmPriceWrap"'+(m.is_free?' hidden':'')+'>'+
+        '<label class="um-lbl">Единица стоимости</label>'+
+        '<select id="cmUnit">'+Object.keys(CF_UNIT_LBL).map(u=>'<option value="'+u+'"'+(u===m.price_unit?' selected':'')+'>'+CF_UNIT_LBL[u]+'</option>').join('')+'</select>'+
+        '<div class="um-grid2">'+
+          '<div><label class="um-lbl">Цена (вход / ед., $)</label><input id="cmPin" type="number" inputmode="decimal" min="0" step="0.0001" value="'+(Number(m.price_input)||0)+'"></div>'+
+          '<div><label class="um-lbl">Цена (выход, $)</label><input id="cmPout" type="number" inputmode="decimal" min="0" step="0.0001" value="'+(Number(m.price_output)||0)+'"></div>'+
+        '</div>'+
+      '</div>'+
+      (isEdit
+        ?'<label class="um-lbl">Статус</label><select id="cmStatus"><option value="active"'+(m.status!=='deprecated'?' selected':'')+'>Активна</option><option value="deprecated"'+(m.status==='deprecated'?' selected':'')+'>Устарела (deprecated)</option></select>'
+        :'')+
+      '<div class="ua-bal-acts" style="margin-top:12px">'+
+        '<button type="button" class="btn pri" data-cm="save" style="'+(isEdit&&m.source==='manual'?'':'grid-column:1 / -1')+'">Сохранить</button>'+
+        (isEdit&&m.source==='manual'?'<button type="button" class="btn dan" data-cm="del">Удалить</button>':'')+
+      '</div>'+
+    '</div>';
+  d.classList.add('finance-dialog','on');
+  if(typeof kbFix==='function')kbFix(true);
+  const close=()=>{d.classList.remove('finance-dialog','on');d.innerHTML='';d.onclick=null;d.onchange=null;d.style.paddingBottom='';d.style.paddingTop='';d.style.alignItems='';popLayer(close)};
+  pushLayer(close);
+  d.onchange=e=>{
+    if(e.target.id==='cmFree'){const w=$('#cmPriceWrap');if(w)w.hidden=!!e.target.checked}
+    if(e.target.id==='cmType'){
+      const t=e.target.value,u=$('#cmUnit');
+      if(u)u.value=t==='image'?'per_image':(t==='stt'?'per_min':(t==='tts'?'1k_chars':(t==='search'?'per_req':'1m_tokens')));
+    }
+  };
+  d.onclick=async e=>{
+    if(e.target===d){close();return}
+    const b=e.target.closest('[data-cm]');if(!b)return;
+    const a=b.dataset.cm;
+    if(a==='close'){close();return}
+    if(a==='del'&&isEdit){
+      const ok=await dialog({title:'Удалить модель из каталога?',text:'Модель «'+m.id+'» будет удалена из БД.',ok:'Удалить',danger:true});
+      if(!ok)return;
+      b.disabled=true;
+      try{
+        const j=await upApi('DELETE','/admin/catalog/models?id='+encodeURIComponent(m.id));
+        if(Array.isArray(j.models))VA.models=j.models;
+        close();hap('medium');toast('Модель удалена');renderCfAll();
+      }catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось удалить модель',noNav:true})}
+      return;
+    }
+    if(a==='save'){
+      const isFree=!!($('#cmFree')&&$('#cmFree').checked);
+      const payload={
+        name:($('#cmName')&&$('#cmName').value.trim())||'',
+        is_free:isFree,
+        price_unit:($('#cmUnit')&&$('#cmUnit').value)||m.price_unit,
+        price_input:isFree?0:Math.max(0,parseFloat(String(($('#cmPin')&&$('#cmPin').value)||'0').replace(',','.'))||0),
+        price_output:isFree?0:Math.max(0,parseFloat(String(($('#cmPout')&&$('#cmPout').value)||'0').replace(',','.'))||0)
+      };
+      if(isEdit){
+        payload.id=m.id;
+        payload.status=($('#cmStatus')&&$('#cmStatus').value)||m.status;
+      }else{
+        payload.id=($('#cmId')&&$('#cmId').value.trim())||'';
+        payload.provider=($('#cmProv')&&$('#cmProv').value)||'openrouter';
+        payload.type=($('#cmType')&&$('#cmType').value)||'stt';
+        if(!payload.id){infoBox('Укажите ID модели','Введите идентификатор модели, например whisper-large-v3-turbo или deepgram:nova-3.');return}
+      }
+      b.disabled=true;b.textContent='Сохранение…';
+      try{
+        const j=isEdit
+          ?await upApi('PUT','/admin/catalog/models?id='+encodeURIComponent(m.id),payload)
+          :await upApi('POST','/admin/catalog/models',payload);
+        if(Array.isArray(j.models))VA.models=j.models;
+        close();hap('medium');toast(isEdit?'Модель обновлена':'Модель добавлена в каталог');
+        if(typeof onSaved==='function')onSaved(j.item);
+        else renderCfAll();
+      }catch(err){b.disabled=false;b.textContent='Сохранить';showError(err,{where:'cloud',title:'Не удалось сохранить модель',noNav:true})}
+    }
+  };
+}
+
+async function syncCatalogAdmin(btn){
+  if(!isAdmin||VA.syncing)return;
+  VA.syncing=true;
+  const syncIc=$('#catSyncBtn');
+  if(syncIc)syncIc.classList.add('spin');
+  if(btn){btn.disabled=true;btn.classList.add('spin')}
+  renderCfAll();
   try{
-    const j=await upApi('GET','/admin/voice-config');
-    VA.cfg=j.config||null;
-    VA.keys=j.keys||{deepgram:false,groq:false,openrouter:false};
-    if(VA.cfg){
-      if(VA.cfg.stt_model&&VA.cfg.stt_model!=='auto')VA.lastStt=VA.cfg.stt_model;
-      if(VA.cfg.tts_model&&VA.cfg.tts_model!=='auto')VA.lastTts=VA.cfg.tts_model;
+    const j=await upApi('POST','/admin/catalog/sync',{});
+    if(Array.isArray(j.models))VA.models=j.models;
+    if(j.sync)VA.sync=j.sync;
+    if(j.keys)VA.keys=j.keys;
+    hap('medium');
+    const c=(j.sync&&j.sync.counts)||{};
+    toast('Каталог обновлён: '+(c.active||VA.models.length)+' активных');
+  }catch(e){
+    showError(e,{where:'cloud',title:'Не удалось обновить каталог моделей',noNav:true});
+  }finally{
+    VA.syncing=false;
+    if(syncIc)syncIc.classList.remove('spin');
+    renderCfAll();
+  }
+}
+
+async function loadVoiceAdmin(silent,force){
+  if(!isAdmin||VA.loading||VA.saving)return;
+  if(VA.dirty&&!force)return;
+  VA.loading=true;
+  const rf=$('#voiceRefresh'),rf2=$('#voiceCfgRefresh'),rf3=$('#routingTextRefresh');
+  if(rf)rf.classList.add('spin');
+  if(rf2)rf2.classList.add('spin');
+  if(rf3)rf3.classList.add('spin');
+  if(!VA.cfg)renderCfAll();
+  try{
+    const j=await upApi('GET','/admin/coefficients');
+    // Не перезаписываем локальные несохранённые правки пользователя, если они появились пока шёл запрос
+    if(!VA.dirty||force){
+      VA.cfg=j.config||null;
+      VA.dirty=false;
+    }
+    VA.keys=j.keys||{};
+    VA.models=Array.isArray(j.models)?j.models:[];
+    VA.sync=j.sync||{last_sync_at:0,counts:{},providers:{}};
+    if(VA.cfg&&VA.cfg.slots){
+      Object.keys(VA.cfg.slots).forEach(k=>{
+        const sl=VA.cfg.slots[k];
+        if(sl&&sl.mode==='manual'&&sl.model&&sl.model!=='auto')VA.lastSlot[k]=sl.model;
+      });
     }
     VA.loaded=true;
   }catch(e){
-    if(!silent)toast('Не удалось загрузить настройки голоса');
+    if(!silent)toast('Не удалось загрузить коэффициенты');
   }finally{
     VA.loading=false;
     if(rf)rf.classList.remove('spin');
-    renderVoiceAdmin();
+    if(rf2)rf2.classList.remove('spin');
+    if(rf3)rf3.classList.remove('spin');
+    renderCfAll();
   }
 }
 
 async function saveVoiceAdmin(btn){
-  if(!VA.cfg)return;
-  const payload={
-    enabled:VA.cfg.enabled!==false,
-    stt_base:Math.max(0,Math.round(Number(($('#vaSttBase')&&$('#vaSttBase').value)||VA.cfg.stt_base)||0)),
-    tts_per_100:Math.max(0,Math.round(Number(($('#vaTtsBase')&&$('#vaTtsBase').value)||VA.cfg.tts_per_100)||0)),
-    multiplier:Math.max(0,Number(($('#vaMult')&&$('#vaMult').value)||VA.cfg.multiplier)||0),
-    stt_model:VA.cfg.stt_model||'auto',
-    tts_model:VA.cfg.tts_model||'auto',
-    voice_id:($('#vaVoiceId')?$('#vaVoiceId').value:(VA.cfg.voice_id||'')).trim(),
-    dg_voice:VA.cfg.dg_voice||VA_DEF_DG_VOICE
-  };
-  if(btn){btn.disabled=true;btn.textContent='Сохранение…'}
+  if(!VA.cfg||VA.saving)return;
+  VA.saving=true;
+  const payload=JSON.parse(JSON.stringify(VA.cfg));
+  payload.tier_multipliers=payload.tier_multipliers||{};
+  document.querySelectorAll('#voicePageBody [data-cftier]').forEach(inp=>{
+    const v=Number(inp.value);
+    if(Number.isFinite(v)&&v>=0)payload.tier_multipliers[inp.dataset.cftier]=v;
+  });
+  payload.slots=payload.slots||{};
+  document.querySelectorAll('#voicePageBody [data-cfmaxp],#routingTextBody [data-cfmaxp]').forEach(inp=>{
+    const sid=inp.dataset.cfmaxp;
+    const slObj=payload.slots[sid]||(payload.slots[sid]={mode:'auto',model:'auto',fallback:'',max_price:null});
+    const raw=inp.value.trim();
+    if(!raw){slObj.max_price=null}
+    else{const n=Number(raw);slObj.max_price=(Number.isFinite(n)&&n>0)?Math.min(1000,n):null}
+  });
+  if($('#vaSttBase'))payload.voice.stt_base=Math.max(0,Math.round(Number($('#vaSttBase').value)||0));
+  if($('#vaTtsBase'))payload.voice.tts_per_100=Math.max(0,Math.round(Number($('#vaTtsBase').value)||0));
+  if($('#vaMult'))payload.voice.multiplier=Math.max(0,Number($('#vaMult').value)||0);
+  if($('#vaVoiceId'))payload.voice.voice_id=$('#vaVoiceId').value.trim();
+  if($('#cfImgBase'))payload.image_billing.base_credits=Math.max(0,Math.round(Number($('#cfImgBase').value)||0));
+  if($('#cfImgMult'))payload.image_billing.multiplier=Math.max(0,Number($('#cfImgMult').value)||0);
+  payload.decisions_billing=payload.decisions_billing||{base_credits:10,multiplier:1};
+  if($('#cfDecBase'))payload.decisions_billing.base_credits=Math.max(0,Math.round(Number($('#cfDecBase').value)||0));
+  if($('#cfDecMult'))payload.decisions_billing.multiplier=Math.max(0,Number($('#cfDecMult').value)||0);
+  payload.search=payload.search||{};
+  payload.search.mode=(!payload.search.provider||payload.search.provider==='auto')?'auto':'manual';
+  if($('#cfSrBase'))payload.search.base_credits=Math.max(0,Math.round(Number($('#cfSrBase').value)||0));
+  if($('#cfSrMult'))payload.search.multiplier=Math.max(0,Number($('#cfSrMult').value)||0);
+  if($('#cfSrMax'))payload.search.max_results=Math.max(1,Math.min(15,Math.round(Number($('#cfSrMax').value)||6)));
+  if($('#cfSrMaxTok'))payload.search.max_tokens=Math.max(400,Math.min(12000,Math.round(Number($('#cfSrMaxTok').value)||2400)));
+  payload.guardrails=payload.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
+  if($('#cfGuardMax'))payload.guardrails.max_chars=Math.max(2000,Math.min(200000,Math.round(Number($('#cfGuardMax').value)||32000)));
+  if($('#cfGuardPat'))payload.guardrails.blocked_patterns=$('#cfGuardPat').value.trim();
+  const btns=[$('#voiceSave'),$('#voiceCfgSave'),$('#routingTextSave')].filter(Boolean);
+  if(btn&&btns.indexOf(btn)<0)btns.push(btn);
+  btns.forEach(b=>{b.disabled=true;b.textContent='Сохранение…'});
   try{
-    const j=await upApi('PUT','/admin/voice-config',payload);
+    const j=await upApi('PUT','/admin/coefficients',payload);
     VA.cfg=j.config||payload;
     VA.keys=j.keys||VA.keys;
-    if(typeof serverVoice==='object'&&serverVoice){
-      serverVoice.enabled=VA.cfg.enabled;
-      serverVoice.stt=VA.cfg.enabled&&(VA.keys.deepgram||VA.keys.groq||VA.keys.openrouter);
-      serverVoice.tts=VA.cfg.enabled&&(VA.keys.deepgram||VA.keys.openrouter);
-      serverVoice.stt_credits=VA.cfg.multiplier&&VA.cfg.stt_base?Math.max(1,Math.round(VA.cfg.stt_base*VA.cfg.multiplier)):0;
-      serverVoice.tts_per_100_credits=VA.cfg.multiplier&&VA.cfg.tts_per_100?Math.max(1,Math.round(VA.cfg.tts_per_100*VA.cfg.multiplier)):0;
+    VA.dirty=false;
+    VA.loaded=true;
+    if(typeof serverVoice==='object'&&serverVoice&&VA.cfg.voice){
+      const vc=VA.cfg.voice;
+      serverVoice.enabled=vc.enabled;
+      serverVoice.stt=vc.enabled&&(VA.keys.deepgram||VA.keys.groq||VA.keys.openrouter);
+      serverVoice.tts=vc.enabled&&(VA.keys.deepgram||VA.keys.openrouter);
+      serverVoice.tts_speed=vc.tts_speed!=null?vc.tts_speed:1.15;
+      serverVoice.stt_credits=vc.multiplier&&vc.stt_base?Math.max(1,Math.round(vc.stt_base*vc.multiplier)):0;
+      serverVoice.tts_per_100_credits=vc.multiplier&&vc.tts_per_100?Math.max(1,Math.round(vc.tts_per_100*vc.multiplier)):0;
     }
-    toast('Настройки голоса сохранены');
-    renderVoiceAdmin();
+    hap('medium');
+    toast('Сохранено');
+    renderCfAll();
   }catch(e){
     toast('Ошибка сохранения: '+(e&&e.message?e.message:'сбой'));
-    if(btn){btn.disabled=false;btn.textContent='Сохранить настройки'}
+  }finally{
+    VA.saving=false;
+    btns.forEach(b=>{b.disabled=false;b.textContent='Сохранить'});
   }
 }
 
 function openVoicePage(){
   if(!isAdmin)return;
   const pg=$('#voicePage');if(!pg)return;
-  renderVoiceAdmin();
   if(!pg.classList.contains('open')){
     pg.classList.add('open');
     pushLayer(closeVoicePage);
   }
-  loadVoiceAdmin(false);
+  try{renderVoiceAdmin()}catch(e){console.error(e)}
+  if(!VA.loaded)loadVoiceAdmin(false,false);
 }
 function closeVoicePage(){
   const pg=$('#voicePage');if(!pg||!pg.classList.contains('open'))return;
   pg.classList.remove('open');
   popLayer(closeVoicePage);
 }
+function openRoutingTextPage(){
+  if(!isAdmin)return;
+  const pg=$('#routingTextPage');if(!pg)return;
+  if(!pg.classList.contains('open')){
+    pg.classList.add('open');
+    pushLayer(closeRoutingTextPage);
+  }
+  try{renderRoutingTextPage()}catch(e){console.error(e)}
+  if(!VA.loaded)loadVoiceAdmin(false,false);
+}
+function closeRoutingTextPage(){
+  const pg=$('#routingTextPage');if(!pg||!pg.classList.contains('open'))return;
+  pg.classList.remove('open');
+  popLayer(closeRoutingTextPage);
+}
+function openVoiceCfgPage(){
+  if(!isAdmin)return;
+  const pg=$('#voiceCfgPage');if(!pg)return;
+  if(!pg.classList.contains('open')){
+    pg.classList.add('open');
+    pushLayer(closeVoiceCfgPage);
+  }
+  try{renderVoiceCfgPage()}catch(e){console.error(e)}
+  if(!VA.loaded)loadVoiceAdmin(false,false);
+}
+function closeVoiceCfgPage(){
+  const pg=$('#voiceCfgPage');if(!pg||!pg.classList.contains('open'))return;
+  pg.classList.remove('open');
+  popLayer(closeVoiceCfgPage);
+}
+function openCatalogPage(){
+  if(!isAdmin)return;
+  const pg=$('#catalogPage');if(!pg)return;
+  if(!pg.classList.contains('open')){
+    pg.classList.add('open');
+    pushLayer(closeCatalogPage);
+  }
+  try{renderCatalogPage()}catch(e){console.error(e)}
+  if(!VA.loaded)loadVoiceAdmin(false,false);
+}
+function closeCatalogPage(){
+  const pg=$('#catalogPage');if(!pg||!pg.classList.contains('open'))return;
+  pg.classList.remove('open');
+  popLayer(closeCatalogPage);
+}
+
 const _vBack=$('#voiceBack');
 if(_vBack){_vBack.innerHTML=ic('back',24);_vBack.addEventListener('click',closeVoicePage)}
 const _vRef=$('#voiceRefresh');
-if(_vRef){_vRef.innerHTML=ic('refresh',20);_vRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false)})}
-const _vBody=$('#voicePageBody');
-if(_vBody){
-  _vBody.addEventListener('click',e=>{
-    const b=e.target.closest('[data-va]');if(!b)return;
-    const a=b.dataset.va;
-    if(a==='tog'){if(VA.cfg){VA.cfg.enabled=!VA.cfg.enabled;hap();renderVoiceAdmin()}}
-    else if(a==='mult'){if(VA.cfg){VA.cfg.multiplier=Number(b.dataset.v)||0;hap();renderVoiceAdmin()}}
-    else if(a==='sttauto'){
-      if(!VA.cfg)return;
-      if(VA.cfg.stt_model==='auto'){
-        const def=VA.keys.deepgram?'deepgram:nova-3':(VA.keys.groq?'whisper-large-v3-turbo':'fish-audio/transcribe-2-pro:free');
-        VA.cfg.stt_model=VA_STT_OPTS.some(o=>o.id===VA.lastStt)?VA.lastStt:def;
-      }else{
-        VA.lastStt=VA.cfg.stt_model;
-        VA.cfg.stt_model='auto';
-      }
-      hap();renderVoiceAdmin();
+if(_vRef){_vRef.innerHTML=ic('refresh',20);_vRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false,true)})}
+const _vSave=$('#voiceSave');
+if(_vSave){_vSave.addEventListener('click',()=>{hap();saveVoiceAdmin(_vSave)})}
+
+const _rtBack=$('#routingTextBack');
+if(_rtBack){_rtBack.innerHTML=ic('back',24);_rtBack.addEventListener('click',closeRoutingTextPage)}
+const _rtRef=$('#routingTextRefresh');
+if(_rtRef){_rtRef.innerHTML=ic('refresh',20);_rtRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false,true)})}
+const _rtSave=$('#routingTextSave');
+if(_rtSave){_rtSave.addEventListener('click',()=>{hap();saveVoiceAdmin(_rtSave)})}
+
+const _vcBack=$('#voiceCfgBack');
+if(_vcBack){_vcBack.innerHTML=ic('back',24);_vcBack.addEventListener('click',closeVoiceCfgPage)}
+const _vcRef=$('#voiceCfgRefresh');
+if(_vcRef){_vcRef.innerHTML=ic('refresh',20);_vcRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false,true)})}
+const _vcSave=$('#voiceCfgSave');
+if(_vcSave){_vcSave.addEventListener('click',()=>{hap();saveVoiceAdmin(_vcSave)})}
+
+const _cBack=$('#catBack');
+if(_cBack){_cBack.innerHTML=ic('back',24);_cBack.addEventListener('click',closeCatalogPage)}
+const _cSync=$('#catSyncBtn');
+if(_cSync){_cSync.innerHTML=ic('refresh',20);_cSync.addEventListener('click',()=>{hap();syncCatalogAdmin(_cSync)})}
+const _cAdd=$('#catAddBtn');
+if(_cAdd){_cAdd.addEventListener('click',()=>{hap();openCatalogModelModal(null,VA.catType!=='all'?VA.catType:'text')})}
+
+function handleCfClick(e){
+  const cf=e.target.closest('[data-cf]');
+  if(cf&&VA.cfg){
+    const act=cf.dataset.cf;
+    if(act==='openroutingtext'){hap();openRoutingTextPage();return}
+    if(act==='openvoicecfg'){hap();openVoiceCfgPage();return}
+    if(act==='opencatalog'){hap();openCatalogPage();return}
+    if(act==='sync'){hap();syncCatalogAdmin(cf);return}
+    if(act==='classmode'){
+      VA.cfg.routing=VA.cfg.routing||{};
+      VA.cfg.routing.classifier_mode=cf.dataset.v==='local'?'local':'hybrid';
+      markVaDirty();hap();renderCfAll();return;
     }
-    else if(a==='ttsauto'){
-      if(!VA.cfg)return;
-      if(VA.cfg.tts_model==='auto'){
-        const def=VA.keys.deepgram?'deepgram:flux':'fish-audio/s3-pro:free';
-        VA.cfg.tts_model=VA_TTS_OPTS.some(o=>o.id===VA.lastTts)?VA.lastTts:def;
-      }else{
-        VA.lastTts=VA.cfg.tts_model;
-        VA.cfg.tts_model='auto';
-      }
-      hap();renderVoiceAdmin();
+    if(act==='freefbtog'){
+      VA.cfg.routing=VA.cfg.routing||{};
+      VA.cfg.routing.allow_free_fallback=VA.cfg.routing.allow_free_fallback===false;
+      markVaDirty();hap();renderCfAll();return;
     }
-    else if(a==='stt'){if(VA.cfg){VA.cfg.stt_model=b.dataset.v||'auto';if(VA.cfg.stt_model!=='auto')VA.lastStt=VA.cfg.stt_model;hap();renderVoiceAdmin()}}
-    else if(a==='tts'){if(VA.cfg){VA.cfg.tts_model=b.dataset.v||'auto';if(VA.cfg.tts_model!=='auto')VA.lastTts=VA.cfg.tts_model;hap();renderVoiceAdmin()}}
-    else if(a==='dgv'){if(VA.cfg){VA.cfg.dg_voice=b.dataset.v||VA_DEF_DG_VOICE;hap();renderVoiceAdmin()}}
-    else if(a==='fishv'){if(VA.cfg){VA.cfg.voice_id=b.dataset.v||VA_DEF_VOICE;hap();renderVoiceAdmin()}}
-    else if(a==='defvoice'){if(VA.cfg){VA.cfg.voice_id=VA_DEF_VOICE;hap();renderVoiceAdmin()}}
-    else if(a==='save'){hap();saveVoiceAdmin(b)}
-  });
+    if(act==='guardtog'){
+      VA.cfg.guardrails=VA.cfg.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
+      VA.cfg.guardrails.enabled=!VA.cfg.guardrails.enabled;
+      markVaDirty();hap();renderCfAll();return;
+    }
+    if(act==='slotauto'){
+      const sid=cf.dataset.slot;
+      const slObj=VA.cfg.slots[sid]||(VA.cfg.slots[sid]={mode:'auto',model:'auto',fallback:'',max_price:null});
+      if(slObj.mode==='auto'||slObj.model==='auto'){
+        const def=CF_SLOTS.find(x=>x.id===sid);
+        const pick=VA.lastSlot[sid]||slObj.fallback||((VA.models||[]).find(m=>def&&def.types.indexOf(m.type)>=0&&m.status!=='deprecated')||{}).id||'';
+        if(pick){slObj.mode='manual';slObj.model=pick;VA.lastSlot[sid]=pick;markVaDirty();hap();renderCfAll()}
+        else{openModelPickerModal(sid,'model')}
+      }else{
+        VA.lastSlot[sid]=slObj.model;
+        slObj.mode='auto';slObj.model='auto';
+        markVaDirty();hap();renderCfAll();
+      }
+      return;
+    }
+    if(act==='pick'){hap();openModelPickerModal(cf.dataset.slot,'model');return}
+    if(act==='pickfb'){hap();openModelPickerModal(cf.dataset.slot,'fallback');return}
+    if(act==='searchtog'){VA.cfg.search.enabled=!VA.cfg.search.enabled;markVaDirty();hap();renderCfAll();return}
+    if(act==='cattype'){VA.catType=cf.dataset.t||'all';VA.catShowAll=false;hap();renderCatalogPage();return}
+    if(act==='catmore'){VA.catShowAll=true;hap();renderCatalogPage();return}
+    if(act==='addmodel'){hap();openCatalogModelModal(null,cf.dataset.type||'stt');return}
+    if(act==='editmodel'){
+      const m=(VA.models||[]).find(x=>x.id===cf.dataset.mid);
+      if(m){hap();openCatalogModelModal(m)}
+      return;
+    }
+  }
+  const b=e.target.closest('[data-va]');if(!b)return;
+  const a=b.dataset.va;
+  if(a==='tog'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.enabled=!VA.cfg.voice.enabled;markVaDirty();hap();renderCfAll()}}
+  else if(a==='mult'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.multiplier=Number(b.dataset.v)||0;markVaDirty();hap();renderCfAll()}}
+  else if(a==='speed'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.tts_speed=Number(b.dataset.v)||1.15;markVaDirty();hap();renderCfAll()}}
+  else if(a==='dgv'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.dg_voice=b.dataset.v||VA_DEF_DG_VOICE;markVaDirty();hap();renderCfAll()}}
+  else if(a==='fishv'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.voice_id=b.dataset.v||VA_DEF_VOICE;markVaDirty();hap();renderCfAll()}}
+  else if(a==='defvoice'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.voice_id=VA_DEF_VOICE;markVaDirty();hap();renderCfAll()}}
+  else if(a==='save'){hap();saveVoiceAdmin(b)}
 }
+['#voicePageBody','#routingTextBody','#voiceCfgBody','#catBody'].forEach(sel=>{
+  const el=$(sel);
+  if(el)el.addEventListener('click',handleCfClick);
+});
 
 function buildUpd(){
   if(UP.built)return;UP.built=true;
   $('#updBody').innerHTML=
    '<h3>Монетизация</h3><button class="manbtn" data-u="openfinpage"><span>Финансы</span><span class="chev" id="finUpdChev"></span></button>'+
-   '<h3>Голосовой ассистент</h3><button class="manbtn" data-u="openvoicepage"><span>Коэффициент списаний</span><span class="mright"><span class="th-acc-cur" id="vaUpdCur"></span><span class="chev" id="vaUpdChev"></span></span></button>'+
+   '<h3>Коэффициенты</h3><button class="manbtn" data-u="openvoicepage"><span>Коэффициенты и модели</span><span class="mright"><span class="th-acc-cur" id="vaUpdCur"></span><span class="chev" id="vaUpdChev"></span></span></button>'+
    '<h3>Пользователи</h3><button class="manbtn" data-u="openfbpage"><span>Пользователи</span><span class="mright"><span class="fb-badge" id="fbBadge" hidden></span><span class="chev" id="fbUpdChev"></span></span></button>'+
    '<h3>Обновления</h3><button class="manbtn" data-u="openrelpage"><span>Обновления</span><span class="chev" id="relUpdChev"></span></button>'+
    '<h3>Оформление</h3>'+
@@ -1384,7 +2209,8 @@ function buildUpd(){
        '<div class="th-acc-bar"><span class="th-acc-cnt" id="thAccCnt">Загрузка…</span><button class="btn sm" id="uThRefresh" data-u="thref" style="display:inline-flex;align-items:center;gap:6px">'+ic('refresh',14)+'<span>Обновить</span></button></div>'+
        '<div id="uThemes"></div>'+
      '</div></div>'+
-   '</div>';
+   '</div>'+
+   '<button type="button" class="upd-logs-link" data-u="opentracepage">Логи</button>';
   const fc=$('#fbUpdChev');if(fc)fc.innerHTML=ic('next',18);
   const fnc=$('#finUpdChev');if(fnc)fnc.innerHTML=ic('next',18);
   const vac=$('#vaUpdChev');if(vac)vac.innerHTML=ic('next',18);
@@ -1411,6 +2237,7 @@ $('#updBody').addEventListener('click',async e=>{
   if(a==='openfbpage')openFbPage();
   else if(a==='openfinpage')openFinPage();
   else if(a==='openvoicepage')openVoicePage();
+  else if(a==='opentracepage')openTracePage();
   else if(a==='openrelpage')openRelPage('cast');
   else if(a==='thtog')toggleThemesAcc();
   else if(a==='thref'){hap();loadThemesAdmin(true,false)}
@@ -1821,3 +2648,572 @@ $('#relPage').addEventListener('click',async e=>{
     };
   }
 })();
+
+/* ---------- История маршрутизации AI-запросов (СТРОГО ТОЛЬКО АДМИН, #tracePage) ---------- */
+const TR={
+  loaded:false,
+  loading:false,
+  loggingEnabled:true,
+  togglingLog:false,
+  items:[],
+  facets:{providers:[],models:[]},
+  stats:{total:0,managed:0,byok:0,errors:0,fallbacks:0},
+  eventsCache:{},
+  eventsLoading:{},
+  q:'',
+  sourceMode:'all',
+  routingType:'all',
+  status:'all',
+  provider:'all',
+  model:'all',
+  searchT:0
+};
+
+const TR_ROUTING_LABELS={
+  system_auto:'Системный Авто',
+  byok_auto:'BYOK Smart Auto',
+  manual:'Ручной выбор',
+  explicit_tool:'Явный инструмент',
+  voice:'Голосовой Live'
+};
+const TR_ENGINE_LABELS={
+  cloud_decisions:'Cloud Decisions API',
+  cloud:'Cloud LLM Decisions',
+  'byok-dispatcher':'BYOK Диспетчер',
+  local:'Локальный fallback',
+  local_intents:'Локальные интенты',
+  precomputed:'Из /route/decide',
+  explicit:'Явный инструмент',
+  skipped:'Не запускался',
+  none:'Не запускался'
+};
+const TR_STAGE_LABELS={
+  request_received:'Получение запроса',
+  route_decide_received:'Вызов /route/decide',
+  classification_start:'Запуск классификатора',
+  classification_done:'Результат классификации',
+  classification_error:'Ошибка классификации',
+  classification_skipped:'Классификатор пропущен',
+  search_route:'Маршрут веб-поиска',
+  guardrails_blocked:'Блокировка Guardrails',
+  model_selected:'Выбор провайдера и модели',
+  provider_request:'Отправка запроса провайдеру',
+  provider_response:'Ответ провайдера',
+  provider_error:'Ошибка провайдера',
+  retry:'Повторная попытка (Retry)',
+  fallback:'Fallback маршрута',
+  model_switch:'Переключение модели',
+  context_built:'Сборка контекста',
+  bg_summarize:'Фоновое сжатие истории',
+  completed:'Завершение запроса'
+};
+const TR_STATUS_LABELS={
+  ok:'Успешно',
+  error:'Ошибка',
+  fallback:'Fallback',
+  retry:'Повтор',
+  skipped:'Пропущен',
+  cancelled:'Отменён',
+  in_progress:'В работе'
+};
+
+function fmtTraceMs(ms){
+  const n=Number(ms)||0;
+  if(n<=0)return '0 мс';
+  if(n<1000)return Math.round(n)+' мс';
+  return (n/1000).toFixed(2).replace('.',',')+' с';
+}
+function fmtTraceTime(ts){
+  if(!ts)return '—';
+  try{
+    return new Date(Number(ts)).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  }catch(e){return '—'}
+}
+function trPluralSteps(n){
+  const v=Math.abs(Number(n)||0);
+  const m10=v%10,m100=v%100;
+  if(m10===1&&m100!==11)return v+' этап';
+  if(m10>=2&&m10<=4&&(m100<12||m100>14))return v+' этапа';
+  return v+' этапов';
+}
+
+function openTracePage(){
+  if(!isAdmin)return;
+  const pg=$('#tracePage');if(!pg)return;
+  if(typeof adminTracesEnabled==='boolean')TR.loggingEnabled=adminTracesEnabled;
+  if(!pg.classList.contains('open')){
+    pg.classList.add('open');
+    pushLayer(closeTracePage);
+  }
+  renderTracePage();
+  loadAdminTraces(false);
+}
+function closeTracePage(){
+  const pg=$('#tracePage');if(!pg||!pg.classList.contains('open'))return;
+  pg.classList.remove('open');
+  popLayer(closeTracePage);
+}
+
+const _trBack=$('#traceBack');
+if(_trBack){_trBack.innerHTML=ic('back',24);_trBack.addEventListener('click',closeTracePage)}
+const _trRef=$('#traceRefresh');
+if(_trRef){_trRef.innerHTML=ic('refresh',20);_trRef.addEventListener('click',()=>{hap();TR.eventsCache={};loadAdminTraces(true)})}
+const _trClr=$('#traceClearBtn');
+if(_trClr){
+  _trClr.addEventListener('click',async()=>{
+    if(!isAdmin||!TR.stats.total)return;
+    hap();
+    const ok=await dialog({
+      title:'Очистить историю маршрутов?',
+      text:'Все сохранённые трассировки ваших запросов ('+TR.stats.total+' шт.) будут удалены из базы данных.',
+      ok:'Очистить',
+      danger:true
+    });
+    if(!ok)return;
+    try{
+      await upApi('DELETE','/admin/traces');
+      TR.items=[];TR.eventsCache={};TR.stats={total:0,managed:0,byok:0,errors:0,fallbacks:0};
+      renderTracePage();
+      toast('История маршрутизации очищена');
+    }catch(e){showError(e,{where:'cloud',title:'Не удалось очистить трассировки'})}
+  });
+}
+
+async function loadAdminTraces(showSpin){
+  if(!isAdmin)return;
+  TR.loading=true;
+  if(showSpin&&_trRef)_trRef.classList.add('spin');
+  if(!TR.loaded)renderTracePage();
+  try{
+    const qs=new URLSearchParams();
+    if(TR.q.trim())qs.set('q',TR.q.trim());
+    if(TR.sourceMode!=='all')qs.set('source_mode',TR.sourceMode);
+    if(TR.routingType!=='all')qs.set('routing_type',TR.routingType);
+    if(TR.status!=='all')qs.set('status',TR.status);
+    if(TR.provider!=='all')qs.set('provider',TR.provider);
+    if(TR.model!=='all')qs.set('model',TR.model);
+    qs.set('limit','80');
+    const j=await upApi('GET','/admin/traces?'+qs.toString());
+    TR.items=Array.isArray(j.items)?j.items:[];
+    TR.facets=j.facets||{providers:[],models:[]};
+    TR.stats=j.stats||{total:0,managed:0,byok:0,errors:0,fallbacks:0};
+    if(typeof j.logging_enabled==='boolean'){
+      TR.loggingEnabled=j.logging_enabled;
+      adminTracesEnabled=j.logging_enabled;
+    }
+    TR.loaded=true;
+    const badge=$('#trUpdCur');
+    if(badge)badge.textContent=TR.stats.total?('Записей: '+TR.stats.total):'Только админ';
+  }catch(e){
+    showError(e,{where:'cloud',title:'Не удалось загрузить историю маршрутизации'});
+  }finally{
+    TR.loading=false;
+    if(_trRef)_trRef.classList.remove('spin');
+    if($('#tracePage')&&$('#tracePage').classList.contains('open'))renderTraceListOnly();
+  }
+}
+
+function renderTraceDropdownBody(it,detail){
+  const qText=String((detail&&detail.trace&&detail.trace.query_preview)||it.query_preview||'').trim();
+  const qBubbleHtml=qText
+    ?'<div class="tr-q-chat"><div class="tr-q-bubble">'+esc(qText)+'</div></div>'
+    :'';
+  const idRowHtml=
+    '<div class="tr-id-row">'+
+      '<code>'+esc(it.trace_id)+'</code>'+
+      '<button type="button" class="tr-copy-btn" data-tr="copy-id" data-id="'+esc(it.trace_id)+'" aria-label="Копировать ID">'+ic('copy',13)+'<span>Копировать</span></button>'+
+    '</div>';
+  if(!detail){
+    return qBubbleHtml+idRowHtml+'<div class="sk" style="height:54px;margin-top:8px;border-radius:12px"></div>';
+  }
+  if(detail.error){
+    return qBubbleHtml+idRowHtml+'<div class="hint" style="margin-top:8px;color:var(--danger)">Не удалось загрузить последовательность событий.</div>';
+  }
+  const evs=Array.isArray(detail.events)?detail.events:[];
+  const stepsHtml=evs.length?evs.map((ev,idx)=>{
+    const evSt=ev.status||'ok';
+    const evCls=evSt==='error'?'err':((evSt==='fallback'||evSt==='retry')?'warn':(evSt==='skipped'?'skip':'ok'));
+    const stageTitle=TR_STAGE_LABELS[ev.stage]||ev.stage||'Этап';
+    const pm=[ev.provider,ev.model].filter(Boolean).join(' · ');
+    const tStr=ev.created_at?new Date(ev.created_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'';
+    return '<div class="tr-cstep '+evCls+'">'+
+      '<span class="tr-cstep-dot">'+(idx+1)+'</span>'+
+      '<div class="tr-cstep-body">'+
+        '<div class="tr-cstep-h">'+
+          '<b>'+esc(stageTitle)+'</b>'+
+          '<span class="tr-cstep-r">'+(ev.duration_ms?esc(fmtTraceMs(ev.duration_ms)):'')+(tStr?' · '+esc(tStr):'')+'</span>'+
+        '</div>'+
+        ((ev.operation||pm)?'<div class="tr-cstep-sub">'+(ev.operation?'<code>'+esc(ev.operation)+'</code>':'')+(pm?'<span>'+esc(pm)+'</span>':'')+'</div>':'')+
+        (ev.reason?'<div class="tr-cstep-reason">'+esc(ev.reason)+'</div>':'')+
+      '</div>'+
+    '</div>';
+  }).join(''):'<div class="hint" style="margin-top:6px">События не найдены.</div>';
+
+  return qBubbleHtml+idRowHtml+
+    '<div class="tr-tl-cap">Последовательность событий ('+evs.length+')</div>'+
+    '<div class="tr-tl-compact">'+stepsHtml+'</div>';
+}
+
+function renderTraceCard(it){
+  const isByok=it.source_mode==='byok';
+  const st=it.status||'in_progress';
+  const stCls=st==='error'?'err':(st==='ok'?(it.has_fallback?'warn':'ok'):'info');
+  const stTxt=st==='ok'&&it.has_fallback?'Успешно · Fallback':(TR_STATUS_LABELS[st]||st);
+  const stepsCnt=Number(it.event_count)||0;
+  const rtLbl=TR_ROUTING_LABELS[it.routing_type]||it.routing_type||'—';
+  const engLbl=TR_ENGINE_LABELS[it.classifier_engine]||it.classifier_engine||'—';
+  const slotOp=String(it.slot_operation||'').trim();
+  const isAuxFinal=it.final_model==='open-meteo'||it.final_provider==='open-meteo';
+  const primProv=it.slot_provider||it.initial_provider||(!isAuxFinal?it.final_provider:'')||it.final_provider||'—';
+  const primModel=it.slot_model||it.initial_model||(!isAuxFinal?it.final_model:'')||it.final_model||'—';
+  const finProv=isAuxFinal?primProv:(it.final_provider||primProv);
+  const finModel=isAuxFinal?primModel:(it.final_model||primModel);
+  const provMdl=[primProv,primModel].filter(Boolean).join(' · ');
+  const finMdl=[finProv,finModel].filter(Boolean).join(' · ');
+  const cmpInit=it.slot_model||it.initial_model||'';
+  const switched=(cmpInit&&it.final_model&&!isAuxFinal&&cmpInit!==it.final_model)
+    ?('Переключено: '+cmpInit+' → '+it.final_model)
+    :'';
+
+  // slot:xxx перенесён в доп. операции и отображается серыми бейджами сразу под MANAGED + статус + этапы
+  const rawAux=String(it.aux_ops||'').split(',').map(s=>s.trim()).filter(Boolean);
+  const auxBadges=[];
+  if(slotOp)auxBadges.push(slotOp);
+  rawAux.forEach(op=>{if(auxBadges.indexOf(op)<0)auxBadges.push(op)});
+  const auxRowHtml=auxBadges.length
+    ?'<div class="tr-aux-row">'+auxBadges.map(op=>'<span class="tr-op-chip">'+esc(op)+'</span>').join('')+'</div>'
+    :'';
+
+  const routeArrow=(slotOp?(slotOp+' → '):'')+(finMdl||provMdl);
+  const subMetaText=rtLbl+' · '+engLbl+(routeArrow?(' · '+routeArrow):'');
+  const cachedDetail=TR.eventsCache[it.trace_id]||null;
+
+  return '<div class="tr-swipe" data-tr-id="'+esc(it.trace_id)+'">'+
+    '<div class="tr-back">'+
+      '<button type="button" class="tr-delact" data-tr="del" data-id="'+esc(it.trace_id)+'" aria-label="Удалить запись">'+ic('minus',18)+'</button>'+
+    '</div>'+
+    '<div class="tr-card">'+
+      '<div class="tr-top">'+
+        '<div class="tr-badges">'+
+          '<span class="tr-mode '+(isByok?'byok':'mg')+'">'+(isByok?'BYOK':'Managed')+'</span>'+
+          '<span class="tr-st '+stCls+'">'+esc(stTxt)+'</span>'+
+          '<span class="tr-steps-badge">'+esc(trPluralSteps(stepsCnt))+'</span>'+
+        '</div>'+
+      '</div>'+
+      auxRowHtml+
+      '<div class="tr-mdl">'+esc(provMdl)+'</div>'+
+      '<div class="tr-sub-meta">'+esc(subMetaText)+'</div>'+
+      (switched?'<div class="tr-note warn">'+esc(switched)+'</div>':'')+
+      (it.classifier_skip_reason&&it.classifier_engine==='skipped'?'<div class="tr-note">'+esc(it.classifier_skip_reason)+'</div>':'')+
+      (it.error_reason?'<div class="tr-note err">'+esc(it.error_reason)+'</div>':'')+
+      '<details class="tr-ops-drop" data-tr-det="'+esc(it.trace_id)+'">'+
+        '<summary class="tr-drop-sum"><span class="tr-drop-lbl">Детали запроса</span><span class="tr-time">'+esc(fmtTraceTime(it.created_at))+' · '+esc(fmtTraceMs(it.total_ms))+'</span></summary>'+
+        '<div class="tr-det-body" data-tr-body="'+esc(it.trace_id)+'">'+renderTraceDropdownBody(it,cachedDetail)+'</div>'+
+      '</details>'+
+    '</div>'+
+  '</div>';
+}
+
+function renderTraceListHtml(){
+  if(TR.loading&&!TR.loaded){
+    return '<div class="sk" style="height:96px;margin-bottom:10px"></div><div class="sk" style="height:96px"></div>';
+  }
+  if(!TR.items.length){
+    const hasFlt=TR.q.trim()||TR.sourceMode!=='all'||TR.routingType!=='all'||TR.status!=='all'||TR.provider!=='all'||TR.model!=='all';
+    return '<div class="gb"><p class="hint" style="margin:8px 0;text-align:center">'+
+      (hasFlt?'По выбранным фильтрам трассировок не найдено.':(TR.loggingEnabled?'Трассировок пока нет. Отправьте любой AI-запрос из своего аккаунта администратора — здесь появится его реальный маршрут.':'Запись логов отключена. Включите переключатель выше, чтобы снова сохранять маршруты запросов.'))+
+      '</p></div>';
+  }
+  if(TR.sourceMode==='all'){
+    const mgList=TR.items.filter(x=>x.source_mode!=='byok');
+    const byokList=TR.items.filter(x=>x.source_mode==='byok');
+    let html='';
+    if(mgList.length){
+      html+='<h3>Managed · Системные ключи ('+mgList.length+')</h3><div class="tr-list">'+mgList.map(renderTraceCard).join('')+'</div>';
+    }
+    if(byokList.length){
+      html+='<h3>BYOK · Личные ключи ('+byokList.length+')</h3><div class="tr-list">'+byokList.map(renderTraceCard).join('')+'</div>';
+    }
+    return html;
+  }
+  return '<div class="tr-list">'+TR.items.map(renderTraceCard).join('')+'</div>';
+}
+
+function syncTraceLogSwitch(){
+  const sw=$('#trLogSw');
+  if(sw){
+    sw.setAttribute('aria-checked',TR.loggingEnabled?'true':'false');
+    sw.disabled=!!TR.togglingLog;
+  }
+  const sub=$('#trLogSub');
+  if(sub){
+    sub.textContent=TR.loggingEnabled
+      ?'Включена — сохраняются маршруты ваших запросов'
+      :'Отключена — новые запросы не записываются в базу';
+  }
+}
+
+function renderTraceListOnly(){
+  if(_trClr)_trClr.hidden=!TR.stats.total;
+  syncTraceLogSwitch();
+  const stEl=$('#trStatsLine');
+  if(stEl){
+    stEl.textContent='Записываются только ваши запросы (ADMIN_ID). Всего: '+TR.stats.total+' · Managed: '+TR.stats.managed+' · BYOK: '+TR.stats.byok+' · Fallback: '+TR.stats.fallbacks+' · Ошибки: '+TR.stats.errors;
+  }
+  const pSel=$('#trFltProv');
+  if(pSel){
+    const provs=TR.facets.providers||[];
+    pSel.innerHTML='<option value="all">Провайдер: все</option>'+provs.map(p=>'<option value="'+esc(p)+'"'+(TR.provider===p?' selected':'')+'>'+esc(p)+'</option>').join('');
+  }
+  const mSel=$('#trFltModel');
+  if(mSel){
+    const mdls=TR.facets.models||[];
+    mSel.innerHTML='<option value="all">Модель: все</option>'+mdls.map(m=>'<option value="'+esc(m)+'"'+(TR.model===m?' selected':'')+'>'+esc(m)+'</option>').join('');
+  }
+  const host=$('#trListHost');
+  if(host)host.innerHTML=renderTraceListHtml();
+}
+
+function renderTracePage(){
+  const box=$('#traceBody');if(!box)return;
+  if(_trClr)_trClr.hidden=!TR.stats.total;
+  const provs=TR.facets.providers||[];
+  const mdls=TR.facets.models||[];
+  box.innerHTML=
+    '<div class="gb ntf-box tr-log-box">'+
+      '<div class="ntf-row">'+
+        '<div class="ntf-lbl"><b>Запись логов</b><small id="trLogSub">'+(TR.loggingEnabled?'Включена — сохраняются маршруты ваших запросов':'Отключена — новые запросы не записываются в базу')+'</small></div>'+
+        '<button type="button" class="ntf-sw" id="trLogSw" data-tr="logtog" role="switch" aria-checked="'+(TR.loggingEnabled?'true':'false')+'" aria-label="Запись логов"><i></i></button>'+
+      '</div>'+
+    '</div>'+
+    '<div class="gb tr-flt-box">'+
+      '<p class="hint" id="trStatsLine" style="margin:6px 2px 10px">Записываются только ваши запросы (ADMIN_ID). Всего: '+TR.stats.total+' · Managed: '+TR.stats.managed+' · BYOK: '+TR.stats.byok+' · Fallback: '+TR.stats.fallbacks+' · Ошибки: '+TR.stats.errors+'</p>'+
+      '<label class="search" style="width:100%;box-sizing:border-box"><span>'+ic('search',15)+'</span><input id="trSearchInp" placeholder="Поиск по trace_id, модели или тексту…" value="'+esc(TR.q)+'" autocomplete="off"></label>'+
+      '<div class="cf-mp-chips tr-mode-tabs" style="margin-top:10px">'+
+        '<button type="button" class="fb-chip'+(TR.sourceMode==='all'?' on':'')+'" data-tr="src" data-v="all">Все</button>'+
+        '<button type="button" class="fb-chip'+(TR.sourceMode==='managed'?' on':'')+'" data-tr="src" data-v="managed">Managed</button>'+
+        '<button type="button" class="fb-chip'+(TR.sourceMode==='byok'?' on':'')+'" data-tr="src" data-v="byok">BYOK</button>'+
+      '</div>'+
+      '<div class="tr-selects">'+
+        '<select id="trFltStatus">'+
+          '<option value="all"'+(TR.status==='all'?' selected':'')+'>Статус: все</option>'+
+          '<option value="ok"'+(TR.status==='ok'?' selected':'')+'>Успешно</option>'+
+          '<option value="fallback"'+(TR.status==='fallback'?' selected':'')+'>С fallback / повтором</option>'+
+          '<option value="error"'+(TR.status==='error'?' selected':'')+'>С ошибкой</option>'+
+          '<option value="cancelled"'+(TR.status==='cancelled'?' selected':'')+'>Отменённые</option>'+
+          '<option value="in_progress"'+(TR.status==='in_progress'?' selected':'')+'>В работе</option>'+
+        '</select>'+
+        '<select id="trFltRoute">'+
+          '<option value="all"'+(TR.routingType==='all'?' selected':'')+'>Маршрут: все типы</option>'+
+          '<option value="system_auto"'+(TR.routingType==='system_auto'?' selected':'')+'>Системный Авто</option>'+
+          '<option value="byok_auto"'+(TR.routingType==='byok_auto'?' selected':'')+'>BYOK Smart Auto</option>'+
+          '<option value="manual"'+(TR.routingType==='manual'?' selected':'')+'>Ручной выбор</option>'+
+          '<option value="explicit_tool"'+(TR.routingType==='explicit_tool'?' selected':'')+'>Явный инструмент</option>'+
+          '<option value="voice"'+(TR.routingType==='voice'?' selected':'')+'>Голосовой Live</option>'+
+        '</select>'+
+        '<select id="trFltProv">'+
+          '<option value="all">Провайдер: все</option>'+
+          provs.map(p=>'<option value="'+esc(p)+'"'+(TR.provider===p?' selected':'')+'>'+esc(p)+'</option>').join('')+
+        '</select>'+
+        '<select id="trFltModel">'+
+          '<option value="all">Модель: все</option>'+
+          mdls.map(m=>'<option value="'+esc(m)+'"'+(TR.model===m?' selected':'')+'>'+esc(m)+'</option>').join('')+
+        '</select>'+
+      '</div>'+
+    '</div>'+
+    '<div id="trListHost" style="margin-top:12px">'+renderTraceListHtml()+'</div>';
+}
+
+async function ensureTraceDetailsLoaded(traceId){
+  if(!traceId||TR.eventsCache[traceId]||TR.eventsLoading[traceId])return;
+  TR.eventsLoading[traceId]=true;
+  try{
+    const j=await upApi('GET','/admin/traces/'+encodeURIComponent(traceId));
+    TR.eventsCache[traceId]={trace:j.trace||{},events:Array.isArray(j.events)?j.events:[]};
+  }catch(e){
+    TR.eventsCache[traceId]={error:true};
+  }finally{
+    delete TR.eventsLoading[traceId];
+    const it=TR.items.find(x=>x.trace_id===traceId);
+    const bodyEl=_trBody&&_trBody.querySelector('[data-tr-body="'+traceId.replace(/"/g,'')+'"]');
+    if(bodyEl&&it)bodyEl.innerHTML=renderTraceDropdownBody(it,TR.eventsCache[traceId]);
+  }
+}
+
+const _trBody=$('#traceBody');
+if(_trBody){
+  let _trJustSwiped=0;
+  _trBody.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-tr]');
+    if(!b){
+      if(Date.now()-_trJustSwiped<280)return;
+      if(e.target.closest('summary,.tr-det-body,.tr-delact'))return;
+      const card=e.target.closest('.tr-card');
+      if(card){
+        const sw=card.closest('.tr-swipe');
+        if(sw&&sw.classList.contains('sw-open'))return;
+        const det=card.querySelector('details.tr-ops-drop');
+        if(det){det.open=!det.open;hap('light')}
+      }
+      return;
+    }
+    const act=b.dataset.tr;
+    if(act==='src'){
+      TR.sourceMode=b.dataset.v||'all';
+      _trBody.querySelectorAll('[data-tr="src"]').forEach(x=>x.classList.toggle('on',x===b));
+      hap();loadAdminTraces(true);return;
+    }
+    if(act==='logtog'){
+      if(TR.togglingLog)return;
+      const prev=TR.loggingEnabled;
+      const next=!prev;
+      TR.loggingEnabled=next;
+      adminTracesEnabled=next;
+      TR.togglingLog=true;
+      syncTraceLogSwitch();
+      hap();
+      try{
+        const res=await upApi('PUT','/admin/traces/config',{enabled:next});
+        if(res&&typeof res.logging_enabled==='boolean'){
+          TR.loggingEnabled=res.logging_enabled;
+          adminTracesEnabled=res.logging_enabled;
+        }
+        toast(TR.loggingEnabled?'Запись логов включена':'Запись логов отключена');
+      }catch(err){
+        TR.loggingEnabled=prev;
+        adminTracesEnabled=prev;
+        showError(err,{where:'cloud',title:'Не удалось изменить настройку логов'});
+      }finally{
+        TR.togglingLog=false;
+        syncTraceLogSwitch();
+      }
+      return;
+    }
+    if(act==='copy-id'){
+      e.stopPropagation();
+      hap();
+      copyText(b.dataset.id||'');
+      return;
+    }
+    if(act==='del'){
+      e.stopPropagation();
+      const traceId=b.dataset.id||'';
+      if(!traceId)return;
+      b.disabled=true;
+      hap();
+      try{
+        await upApi('DELETE','/admin/traces/'+encodeURIComponent(traceId));
+        const rem=TR.items.find(x=>x.trace_id===traceId);
+        TR.items=TR.items.filter(x=>x.trace_id!==traceId);
+        delete TR.eventsCache[traceId];
+        if(TR.stats.total>0)TR.stats.total-=1;
+        if(rem){
+          if(rem.source_mode==='byok'&&TR.stats.byok>0)TR.stats.byok-=1;
+          else if(rem.source_mode!=='byok'&&TR.stats.managed>0)TR.stats.managed-=1;
+          if(rem.status==='error'&&TR.stats.errors>0)TR.stats.errors-=1;
+          if(rem.has_fallback&&TR.stats.fallbacks>0)TR.stats.fallbacks-=1;
+        }
+        const badge=$('#trUpdCur');
+        if(badge)badge.textContent=TR.stats.total?('Записей: '+TR.stats.total):'Только админ';
+        renderTraceListOnly();
+        toast('Запись удалена');
+      }catch(err){
+        b.disabled=false;
+        showError(err,{where:'cloud',title:'Не удалось удалить трассировку'});
+      }
+    }
+  });
+
+  // Ленивая подгрузка цепочки событий при раскрытии выпадающего списка в карточке
+  _trBody.addEventListener('toggle',e=>{
+    const det=e.target;
+    if(!det||!det.matches||!det.matches('details.tr-ops-drop[data-tr-det]'))return;
+    if(det.open){
+      const id=det.dataset.trDet||'';
+      if(id)ensureTraceDetailsLoaded(id);
+    }
+  },true);
+
+  _trBody.addEventListener('input',e=>{
+    if(e.target.id==='trSearchInp'){
+      TR.q=e.target.value;
+      clearTimeout(TR.searchT);
+      TR.searchT=setTimeout(()=>loadAdminTraces(false),280);
+    }
+  });
+  _trBody.addEventListener('change',e=>{
+    const id=e.target.id;
+    if(id==='trFltStatus'){TR.status=e.target.value;loadAdminTraces(true)}
+    else if(id==='trFltRoute'){TR.routingType=e.target.value;loadAdminTraces(true)}
+    else if(id==='trFltProv'){TR.provider=e.target.value;loadAdminTraces(true)}
+    else if(id==='trFltModel'){TR.model=e.target.value;loadAdminTraces(true)}
+  });
+
+  // Свайп влево по карточке лога открывает круглую кнопку удаления с минусом под карточкой
+  const TR_SW={el:null,fg:null,w:56,pid:null,sx:0,sy:0,base:0,tx:0,drag:false,locked:false};
+  const trCloseAll=except=>{
+    _trBody.querySelectorAll('.tr-swipe.sw-open').forEach(el=>{
+      if(el===except)return;
+      el.classList.remove('sw-open');
+      const f=el.querySelector(':scope > .tr-card');
+      if(f)f.style.transform='';
+    });
+  };
+  const trReset=()=>{
+    if(TR_SW.el)TR_SW.el.classList.remove('sw-drag');
+    TR_SW.el=null;TR_SW.fg=null;TR_SW.pid=null;TR_SW.drag=false;TR_SW.locked=false;
+  };
+  _trBody.addEventListener('pointerdown',e=>{
+    if(e.pointerType==='mouse'&&e.button!==0)return;
+    if(e.target.closest('.tr-delact')||e.target.closest('[data-tr="copy-id"]'))return;
+    const sw=e.target.closest('.tr-swipe');
+    if(!sw){trCloseAll();return}
+    const fg=sw.querySelector(':scope > .tr-card');if(!fg)return;
+    TR_SW.el=sw;TR_SW.fg=fg;TR_SW.w=56;
+    TR_SW.pid=e.pointerId;TR_SW.sx=e.clientX;TR_SW.sy=e.clientY;
+    TR_SW.base=sw.classList.contains('sw-open')?-TR_SW.w:0;
+    TR_SW.tx=TR_SW.base;TR_SW.drag=false;TR_SW.locked=false;
+  });
+  _trBody.addEventListener('pointermove',e=>{
+    if(!TR_SW.el||e.pointerId!==TR_SW.pid)return;
+    const dx=e.clientX-TR_SW.sx,dy=e.clientY-TR_SW.sy;
+    if(!TR_SW.locked){
+      if(Math.abs(dx)<8&&Math.abs(dy)<8)return;
+      if(Math.abs(dx)>Math.abs(dy)*1.15){
+        TR_SW.locked=true;TR_SW.drag=true;
+        trCloseAll(TR_SW.el);
+        TR_SW.el.classList.add('sw-drag');
+        try{_trBody.setPointerCapture(e.pointerId)}catch(_){}
+      }else{
+        trReset();return;
+      }
+    }
+    if(!TR_SW.drag)return;
+    let nx=TR_SW.base+dx;
+    if(nx>0)nx=0;
+    if(nx<-TR_SW.w)nx=-TR_SW.w+(nx+TR_SW.w)*0.25;
+    TR_SW.tx=nx;
+    TR_SW.fg.style.transform='translate3d('+nx.toFixed(1)+'px,0,0)';
+  });
+  const trFinish=e=>{
+    if(!TR_SW.el||e.pointerId!==TR_SW.pid)return;
+    const sw=TR_SW.el,fg=TR_SW.fg,wasDrag=TR_SW.drag,tx=TR_SW.tx,w=TR_SW.w;
+    try{if(_trBody.hasPointerCapture&&_trBody.hasPointerCapture(e.pointerId))_trBody.releasePointerCapture(e.pointerId)}catch(_){}
+    sw.classList.remove('sw-drag');
+    fg.style.transform='';
+    if(wasDrag){
+      _trJustSwiped=Date.now();
+      const open=tx<-w*0.4;
+      sw.classList.toggle('sw-open',open);
+      if(open)hap();
+    }else if(sw.classList.contains('sw-open')&&!e.target.closest('.tr-delact')){
+      _trJustSwiped=Date.now();
+      sw.classList.remove('sw-open');
+    }
+    trReset();
+  };
+  _trBody.addEventListener('pointerup',trFinish);
+  _trBody.addEventListener('pointercancel',trFinish);
+}
+
+

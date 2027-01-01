@@ -43,13 +43,45 @@ const BIN_EXT=new Set(['png','jpg','jpeg','gif','webp','bmp','ico','heic','avif'
 const fext=n=>{const m=/\.([a-z0-9]+)$/i.exec(n||'');return m?m[1].toLowerCase():''};
 const isPdf=t=>t==='application/pdf';
 const txtKey=id=>id+':txt';
-const estTokens=chars=>Math.max(1,Math.ceil((chars||0)/3.5));
+const docKey=id=>'doc:'+id;
+function estTokens(input){
+  if(typeof input==='string'){
+    if(window.ContextEngine&&typeof window.ContextEngine.estimateTextTokens==='function'){
+      return Math.max(1,window.ContextEngine.estimateTextTokens(input));
+    }
+    let tok=0;
+    for(let i=0;i<input.length;i++){
+      const c=input.charCodeAt(i);
+      if(c>=0x0400&&c<=0x052f)tok+=1/2.2;
+      else if(c>0x2e7f)tok+=0.85;
+      else if((c>=0x41&&c<=0x5a)||(c>=0x61&&c<=0x7a)||(c>=0x30&&c<=0x39))tok+=0.25;
+      else if(c===0x20||c===0x09||c===0x0a||c===0x0d)tok+=0.22;
+      else tok+=0.35;
+    }
+    return Math.max(1,Math.ceil(tok));
+  }
+  return Math.max(1,Math.ceil((input||0)/3));
+}
 
-/* вид вложения: image | pdf | text (у старых сообщений поля kind нет — определяем по типу) */
+const isBinaryDoc=a=>{
+  if(!a)return false;
+  const t=String(a.type||'').toLowerCase().split(';')[0].trim();
+  const ext=fext(a.name||'');
+  return t==='application/vnd.openxmlformats-officedocument.wordprocessingml.document'||
+    t==='application/vnd.apple.pages'||
+    ext==='docx'||ext==='pages';
+};
+/* вид вложения: image | pdf | doc | text (у старых сообщений поля kind нет — определяем по типу) */
 function kindOf(a){
-  if(a&&a.kind)return a.kind;
+  if(a&&a.kind){
+    if(a.kind==='text'&&isBinaryDoc(a)&&!a.from)return 'doc';
+    return a.kind;
+  }
   const t=(a&&a.type)||'';
-  return /^image\//.test(t)?'image':isPdf(t)?'pdf':'text';
+  if(/^image\//.test(t))return 'image';
+  if(isPdf(t))return 'pdf';
+  if(isBinaryDoc(a)&&!(a&&a.from))return 'doc';
+  return 'text';
 }
 class Rej extends Error{constructor(why,x){super(why);this.why=why;if(x)Object.assign(this,x)}}
 
@@ -103,14 +135,106 @@ async function fileGetTextBlob(a){
   if(!a||!a.id)return null;
   const cached=await fileGet(txtKey(a.id));
   if(cached)return cached;
-  if(kindOf(a)==='text')return fileGet(a.id);
+  if(kindOf(a)==='text'&&!isBinaryDoc(a))return fileGet(a.id);
   return null;
+}
+/* Хранилище сгенерированных документов по ID (паттерн «Ссылки вместо контента») */
+const _docMemCache=new Map();
+async function docSave(docId,docObj,readableText){
+  if(!docId||!docObj)return false;
+  const key=docKey(docId);
+  _docMemCache.set(docId,docObj);
+  try{
+    const jsonBlob=new Blob([JSON.stringify(docObj)],{type:'application/json;charset=utf-8'});
+    const ok1=await fileSave(key,jsonBlob);
+    if(typeof readableText==='string'&&readableText.trim()){
+      await fileSaveText(key,readableText);
+    }
+    return ok1;
+  }catch(e){return false}
+}
+async function docGet(docId){
+  if(!docId)return null;
+  if(_docMemCache.has(docId))return _docMemCache.get(docId);
+  try{
+    const b=await fileGet(docKey(docId));
+    if(!b)return null;
+    const obj=JSON.parse(await blobText(b));
+    if(obj&&typeof obj==='object'){
+      _docMemCache.set(docId,obj);
+      return obj;
+    }
+  }catch(e){}
+  return null;
+}
+async function docGetText(docId){
+  if(!docId)return '';
+  try{
+    const tb=await fileGet(txtKey(docKey(docId)));
+    if(tb)return await blobText(tb);
+    const obj=await docGet(docId);
+    if(obj&&window.DocGen&&typeof DocGen.buildReadableText==='function'){
+      return DocGen.buildReadableText(obj)||'';
+    }
+  }catch(e){}
+  return '';
+}
+async function docDel(docId){
+  if(!docId)return;
+  _docMemCache.delete(docId);
+  return fileDel([docKey(docId)]);
+}
+async function loadMsgDocData(m){
+  if(!m||typeof m!=='object')return null;
+  if(m.docRef&&m.docRef.id){
+    const loaded=await docGet(m.docRef.id);
+    if(loaded)return loaded;
+  }
+  if(m.docData&&typeof m.docData==='object'){
+    // Бесшовная ленивая миграция legacy docData -> IndexedDB + компактный docRef
+    const docId=(m.docRef&&m.docRef.id)||m.docData.id||uid();
+    const docObj=m.docData;
+    const cleanTxt=(window.DocGen&&typeof DocGen.buildReadableText==='function')?DocGen.buildReadableText(docObj):'';
+    const ok=await docSave(docId,docObj,cleanTxt);
+    if(ok){
+      const docFile=(m.files||[]).find(f=>kindOf(f)!=='image');
+      m.docRef={
+        id:docId,
+        title:String(docObj.title||'Документ'),
+        subtitle:String(docObj.subtitle||''),
+        ext:String(docObj.format||(docFile&&docFile.name&&docFile.name.split('.').pop())||'docx'),
+        summary:String(docObj.summary||m.content||'').slice(0,320),
+        fileId:docFile?String(docFile.id||''):'',
+        size:docFile?(Number(docFile.size)||0):0
+      };
+      delete m.docData;
+      if(typeof saveLocalOnly==='function')saveLocalOnly();
+    }
+    return docObj;
+  }
+  return null;
+}
+async function migrateLegacyDocs(){
+  try{
+    let changed=false;
+    const chats=Array.isArray(S&&S.chats)?S.chats:[];
+    for(const ch of chats){
+      const msgs=Array.isArray(ch&&ch.messages)?ch.messages:[];
+      for(const m of msgs){
+        if(!m||!m.docData||typeof m.docData!=='object')continue;
+        await loadMsgDocData(m);
+        if(!m.docData)changed=true;
+      }
+    }
+    if(changed&&typeof saveLocalOnly==='function')saveLocalOnly();
+  }catch(e){}
 }
 async function fileDel(ids){
   ids=(ids||[]).filter(Boolean);if(!ids.length)return;
   const all=[];
   ids.forEach(id=>{
     all.push(id);
+    if(String(id).indexOf('doc:')===0)_docMemCache.delete(String(id).slice(4));
     if(!String(id).endsWith(':txt'))all.push(txtKey(id));
   });
   all.forEach(id=>{
@@ -123,20 +247,29 @@ async function fileDel(ids){
     await new Promise(res=>{const t=db.transaction('files','readwrite');const st=t.objectStore('files');all.forEach(id=>st.delete(id));t.oncomplete=res;t.onerror=res;t.onabort=res});
   }catch(e){}
 }
-const msgFileIds=m=>[].concat((m.attachments||[]).map(a=>a.id),(m.files||[]).map(a=>a.id));
+const msgFileIds=m=>{
+  const ids=[].concat((m.attachments||[]).map(a=>a.id),(m.files||[]).map(a=>a.id));
+  if(m.docRef&&m.docRef.id)ids.push(docKey(m.docRef.id));
+  if(m.docRef&&m.docRef.fileId)ids.push(m.docRef.fileId);
+  return ids.filter(Boolean);
+};
 async function gcFiles(){   // удаляет файлы, не привязанные ни к одному сообщению (например, не отправленные)
   try{
     const used=new Set();
-    S.chats.forEach(c=>c.messages.forEach(m=>msgFileIds(m).forEach(id=>{used.add(id);used.add(txtKey(id))})));
+    S.chats.forEach(c=>(c.messages||[]).forEach(m=>msgFileIds(m).forEach(id=>{used.add(id);used.add(txtKey(id))})));
     const db=await idb();
     const keys=await new Promise((res,rej)=>{const q=db.transaction('files').objectStore('files').getAllKeys();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>rej(q.error)});
     await fileDel(keys.filter(k=>!used.has(k)));
   }catch(e){}
 }
-const chatFileIds=c=>{const r=[];c.messages.forEach(m=>msgFileIds(m).forEach(id=>r.push(id)));return r};
+const chatFileIds=c=>{const r=[];(c.messages||[]).forEach(m=>msgFileIds(m).forEach(id=>r.push(id)));return r};
 function getUrl(id,blob){let u=urlCache.get(id);if(!u){u=URL.createObjectURL(blob);urlCache.set(id,u)}return u}
 function findAtt(id){
   const scan=c=>{for(const m of c.messages){for(const a of msgFiles(m))if(a.id===id)return a}return null};
+  return (cur&&scan(cur))||S.chats.reduce((r,c)=>r||scan(c),null);
+}
+function findAttMsg(id){
+  const scan=c=>{for(const m of c.messages){for(const a of msgFiles(m))if(a.id===id)return m}return null};
   return (cur&&scan(cur))||S.chats.reduce((r,c)=>r||scan(c),null);
 }
 const msgFiles=m=>[].concat(m.attachments||[],m.files||[]);

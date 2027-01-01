@@ -9,10 +9,84 @@ import { decryptKey, encryptKey } from "../core/crypto.js";
 import { logErr, response } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
+import { sanitizeStoredWidget } from "../services/widgets.js";
 
 /* =====================================================================
    ОБЛАЧНАЯ СИНХРОНИЗАЦИЯ НАСТРОЕК, МОДЕЛЕЙ И ТЕКСТОВОЙ ИСТОРИИ ЧАТОВ
    ===================================================================== */
+function stripBase64FromText(raw) {
+  let s = typeof raw === "string" ? raw : "";
+  if (s.length > 500 && /base64,/i.test(s)) {
+    s = s.replace(/data:[a-z0-9.+\/-]{3,40};base64,[A-Za-z0-9+\/=\r\n]{120,}/gi, "[изображение]");
+  }
+  return s;
+}
+
+function sanitizeDocRef(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = String(raw.id || "").trim().slice(0, 80);
+  const title = String(raw.title || "Документ").trim().slice(0, 140);
+  if (!id && !title) return null;
+  const out = { id, title };
+  if (raw.subtitle) out.subtitle = String(raw.subtitle).trim().slice(0, 180);
+  if (raw.ext) out.ext = String(raw.ext).trim().slice(0, 12);
+  if (raw.summary) out.summary = String(raw.summary).trim().slice(0, 320);
+  if (raw.fileId) out.fileId = String(raw.fileId).trim().slice(0, 80);
+  if (Number.isFinite(Number(raw.size)) && Number(raw.size) >= 0) out.size = Math.round(Number(raw.size));
+  return out;
+}
+
+function sanitizeImgMeta(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const out = {};
+  if (typeof raw.prompt === "string" && raw.prompt.trim()) {
+    out.prompt = stripBase64FromText(raw.prompt.trim()).slice(0, 400);
+  }
+  if (Array.isArray(raw.history) && raw.history.length) {
+    out.history = raw.history.slice(-8)
+      .filter(x => typeof x === "string" && x.trim())
+      .map(x => stripBase64FromText(x.trim()).slice(0, 200));
+    if (!out.history.length) delete out.history;
+  }
+  if (raw.provider) out.provider = String(raw.provider).slice(0, 40);
+  if (raw.model) out.model = String(raw.model).slice(0, 120);
+  if (typeof raw.fromSystem === "boolean") out.fromSystem = raw.fromSystem;
+  if (raw.attId) out.attId = String(raw.attId).slice(0, 80);
+  if (typeof raw.url === "string" && /^https?:\/\//i.test(raw.url)) out.url = raw.url.slice(0, 400);
+  return Object.keys(out).length ? out : null;
+}
+
+function sanitizeMsgUsage(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const pt = Math.max(0, Math.round(Number(raw.prompt_tokens) || 0));
+  const ct = Math.max(0, Math.round(Number(raw.completion_tokens) || 0));
+  const tot = Math.max(pt + ct, Math.round(Number(raw.total_tokens) || 0));
+  const cached = Math.max(0, Math.round(Number(raw.cached_tokens) || 0));
+  const est = Math.max(0, Math.round(Number(raw.estimated_prompt_tokens) || 0));
+  const saved = Math.max(0, Math.round(Number(raw.saved_tokens) || 0));
+  if (!pt && !ct && !tot && !cached && !est && !saved) return null;
+  return {
+    prompt_tokens: pt,
+    completion_tokens: ct,
+    total_tokens: tot,
+    cached_tokens: cached,
+    estimated_prompt_tokens: est,
+    saved_tokens: saved,
+    source: raw.source === "api" ? "api" : "estimated"
+  };
+}
+
+function sanitizeTokenStats(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const prompt = Math.max(0, Math.round(Number(raw.prompt) || 0));
+  const completion = Math.max(0, Math.round(Number(raw.completion) || 0));
+  const cached = Math.max(0, Math.round(Number(raw.cached) || 0));
+  const saved_est = Math.max(0, Math.round(Number(raw.saved_est) || 0));
+  const turns = Math.max(0, Math.round(Number(raw.turns) || 0));
+  if (!prompt && !completion && !cached && !saved_est && !turns) return null;
+  return { prompt, completion, cached, saved_est, turns };
+}
+
 export function sanitizeSyncChat(raw) {
   if (!raw || typeof raw !== "object") return null;
   const id = String(raw.id || "").trim();
@@ -27,7 +101,7 @@ export function sanitizeSyncChat(raw) {
     if (!m || typeof m !== "object") continue;
     const msg = {
       role: m.role === "assistant" ? "assistant" : "user",
-      content: typeof m.content === "string" ? m.content : ""
+      content: stripBase64FromText(typeof m.content === "string" ? m.content : "")
     };
     if (typeof m.model === "string" && m.model) msg.model = m.model.slice(0, 160);
     if (Number.isFinite(Number(m.timestamp)) && Number(m.timestamp) > 0) msg.timestamp = Math.round(Number(m.timestamp));
@@ -62,9 +136,34 @@ export function sanitizeSyncChat(raw) {
         }));
       if (!msg.files.length) delete msg.files;
     }
+    if (m.widget && typeof m.widget === "object") {
+      const cleanWidget = sanitizeStoredWidget(m.widget);
+      if (cleanWidget) msg.widget = cleanWidget;
+    }
+    // Паттерн «Ссылки вместо контента»: docData никогда не синхронизируем, только компактный docRef
+    const cleanDocRef = sanitizeDocRef(m.docRef || (m.docData && typeof m.docData === "object" ? {
+      id: m.docData.id || "",
+      title: m.docData.title || "Документ",
+      subtitle: m.docData.subtitle || "",
+      ext: m.docData.format || "docx",
+      summary: m.docData.summary || ""
+    } : null));
+    if (cleanDocRef) msg.docRef = cleanDocRef;
+    const cleanImgMeta = sanitizeImgMeta(m.imgMeta);
+    if (cleanImgMeta) msg.imgMeta = cleanImgMeta;
+    const cleanUsage = sanitizeMsgUsage(m.usage);
+    if (cleanUsage) msg.usage = cleanUsage;
     messages.push(msg);
   }
   const chat = { id, title, model, updated, messages };
+  if (typeof raw.summary === "string" && raw.summary.trim()) {
+    chat.summary = stripBase64FromText(raw.summary.trim()).slice(0, 1200);
+  }
+  if (Number.isFinite(Number(raw.summaryCovered)) && Number(raw.summaryCovered) > 0) {
+    chat.summaryCovered = Math.round(Number(raw.summaryCovered));
+  }
+  const cleanStats = sanitizeTokenStats(raw.tokenStats);
+  if (cleanStats) chat.tokenStats = cleanStats;
   let serialized = JSON.stringify(chat);
   // Если переписка слишком длинная для одной строки D1 — аккуратно обрезаем самые старые сообщения в облачной копии
   while (serialized.length > SYNC_CHAT_MAX && chat.messages.length > 2) {
@@ -206,9 +305,12 @@ export async function handleSync(request, env, url) {
     // DELETE /sync/chats — пометить все чаты пользователя удалёнными (синхронная очистка на всех устройствах)
     if (p === "/sync/chats" && m === "DELETE") {
       const now = Date.now();
-      await env.DB.prepare(
-        "UPDATE user_chats SET deleted = 1, payload = '', iv = '', updated_at = ? WHERE telegram_user_id = ? AND deleted = 0"
-      ).bind(now, uid).run();
+      await env.DB.batch([
+        env.DB.prepare(
+          "UPDATE user_chats SET deleted = 1, payload = '', iv = '', updated_at = ? WHERE telegram_user_id = ? AND deleted = 0"
+        ).bind(now, uid),
+        env.DB.prepare("DELETE FROM chat_summaries WHERE user_id = ?").bind(uid)
+      ]);
       return response({ ok: true, updated_at: now });
     }
 
@@ -217,15 +319,18 @@ export async function handleSync(request, env, url) {
     if (mdc && m === "DELETE") {
       const chatId = mdc[1];
       const now = Date.now();
-      await env.DB.prepare(`
-        INSERT INTO user_chats (telegram_user_id, chat_id, payload, iv, updated_at, deleted)
-        VALUES (?, ?, '', '', ?, 1)
-        ON CONFLICT(telegram_user_id, chat_id) DO UPDATE SET
-          payload = '',
-          iv = '',
-          updated_at = excluded.updated_at,
-          deleted = 1
-      `).bind(uid, chatId, now).run();
+      await env.DB.batch([
+        env.DB.prepare(`
+          INSERT INTO user_chats (telegram_user_id, chat_id, payload, iv, updated_at, deleted)
+          VALUES (?, ?, '', '', ?, 1)
+          ON CONFLICT(telegram_user_id, chat_id) DO UPDATE SET
+            payload = '',
+            iv = '',
+            updated_at = excluded.updated_at,
+            deleted = 1
+        `).bind(uid, chatId, now),
+        env.DB.prepare("DELETE FROM chat_summaries WHERE user_id = ? AND chat_id = ?").bind(uid, chatId)
+      ]);
       return response({ ok: true, updated_at: now });
     }
 

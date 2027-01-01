@@ -69,73 +69,23 @@ function clearWebCaps(pid){
   }
   syncWebBtn();
 }
-function webSpec(pid,model){
-  if(!pid||!model)return null;
-  const p=provOf(pid),c=S.providers[pid]||{},mg=pid==='managed',id=String(model).toLowerCase(),base=String(c.base||'').toLowerCase();
-  if(p.type==='gemini'){
-    if(/gemma|embedding|aqa|imagen|image|tts|audio|veo|learnlm|gemini-1\./i.test(id))return null;
-    return {mode:'gemini',tier:'opt'};
-  }
-  if(p.id==='groq'){
-    if(/compound/i.test(id))return {mode:'native',tier:'native'};
-    if(/gpt-oss-(20b|120b|safeguard-20b)/i.test(id))return {mode:'groq-browser',tier:'opt'};
-    return null;
-  }
-  if(p.id==='openrouter'||/openrouter\.ai/.test(base)){
-    if(/embedding|moderation/i.test(id))return null;
-    if(/:online$/i.test(id)||/^perplexity\/sonar/i.test(id))return {mode:'native',tier:'native'};
-    return {mode:'openrouter',tier:'opt'};
-  }
-  if(/perplexity\.ai/.test(base)||/(^|\/)sonar/i.test(id))return {mode:'native',tier:'native'};
-  if(p.type==='anthropic'){
-    if(/claude-(2|instant)/i.test(id))return null;
-    return {mode:'anthropic',tier:'opt'};
-  }
-  if(p.id==='xai'){
-    if(/image|imagine|video/i.test(id))return null;
-    return {mode:'responses',tier:'opt'};
-  }
-  if(p.id==='openai'){
-    if(/search/i.test(id))return {mode:'oai-search',tier:'opt'};
-    if((mg||!base||/api\.openai\.com/.test(base))&&!/^(dall-e|whisper|tts|text-embedding|moderation|gpt-image|sora)/i.test(id))return {mode:'responses',tier:'opt'};
-    return null;
-  }
-  if(p.id==='deepseek'){
-    if(/embedding|coder/i.test(id))return null;
-    return {mode:'deepseek',tier:'opt'};
-  }
-  if(p.id==='mistral'){
-    if(/embed|moderation|ocr|voxtral|codestral-mamba/i.test(id))return null;
-    return {mode:'mistral-conv',tier:'opt'};
-  }
-  if(p.custom){
-    if(/embedding|whisper|tts|dall-e|moderation|imagen|veo/i.test(id))return null;
-    if(/api\.deepseek\.com/.test(base))return {mode:'deepseek',tier:'opt'};
-    if(/api\.x\.ai/.test(base))return {mode:'responses',tier:'opt'};
-    if(/api\.mistral\.ai/.test(base))return {mode:'mistral-conv',tier:'opt'};
-    if(/api\.groq\.com/.test(base))return /compound/i.test(id)?{mode:'native',tier:'native'}:{mode:'groq-browser',tier:'opt'};
-    if(/api\.openai\.com/.test(base))return /search/i.test(id)?{mode:'oai-search',tier:'opt'}:{mode:'responses',tier:'opt'};
-    return {mode:'oai-search',tier:'opt'};
-  }
-  return null;
-}
-function isWebOn(pid,model){
-  const ws=webSpec(pid,model);
-  if(!ws)return false;
-  if(ws.tier==='native')return true;
-  return !!(S.webOn&&S.webOn[capKey(pid,model)]);
-}
-function setWebOn(pid,model,on){
-  if(!S.webOn||typeof S.webOn!=='object')S.webOn={};
-  const k=capKey(pid,model);
-  if(on)S.webOn[k]=true;
-  else delete S.webOn[k];
-  save();
-}
+/* Встроенные платные search-инструменты отдельных AI-провайдеров отключены:
+   весь веб-поиск работает через единый поисковый шлюз Worker (Exa / Tavily / Brave / Serper). */
+let activeTool='';   // '' | 'doc' | 'img' | 'web'
+function webSpec(){return null}
+function isWebOn(){return activeTool==='web'}
+function setWebOn(){}
 function syncWebBtn(){
   const el=$('#inp');if(!el)return;
-  const pm=cur&&cur.model?splitM(cur.model):['',''];
-  el.placeholder=isWebOn(pm[0],pm[1])?'Спроси — найду в интернете…':'Спроси что угодно…';
+  if(activeTool==='doc')el.placeholder='Опишите документ (заявление, договор, .docx / .pdf)…';
+  else if(activeTool==='img')el.placeholder='Опишите изображение для генерации…';
+  else if(activeTool==='web')el.placeholder='Спроси — найду в интернете…';
+  else el.placeholder='Спроси что угодно…';
+  document.querySelectorAll('#chatTools .ct-btn').forEach(b=>{
+    const on=b.dataset.tool===activeTool;
+    b.classList.toggle('on',on);
+    b.setAttribute('aria-pressed',String(on));
+  });
 }
 function addSource(g,url,title){
   if(!url||typeof url!=='string'||!/^https?:\/\//i.test(url))return;
@@ -146,6 +96,9 @@ function addSource(g,url,title){
   if(lbl.length>30)lbl=lbl.slice(0,29)+'…';
   list.push({url:url,title:lbl});
 }
+/* Структурированная карточка веб-поиска (погода / финансы / расписание / товар / место) */
+function hasWidget(m){return !!(m&&m.widget&&window.WidgetRenderer&&WidgetRenderer.isValidWidget(m.widget))}
+function widgetHtml(m){return WidgetRenderer.render(m.widget,{includeSources:false})}
 function sourcesHtml(m){
   if(!m||!m.sources||!m.sources.length)return '';
   return '<div class="srcs">'+m.sources.filter(s=>s&&/^https?:\/\//i.test(s.url)).map(s=>
@@ -339,8 +292,8 @@ function renderMsgs(){
     const last=i===c.messages.length-1;
     const act=(busy&&last)?'':actHtml(m,last);
 
-    const waitHtml=(busy&&last&&G&&G.msg===m)?statusHtml(G):'<span class="dots"><i></i><i></i><i></i></span>';
-    return '<div class="m a" data-i="'+i+'"><div class="b">'+(m.content?md(m.content):((m.files&&m.files.length)?'':waitHtml))+'</div>'+filesHtml(m)+(busy&&last?'':sourcesHtml(m))+act+'</div>';
+    const waitHtml=(busy&&last&&G&&G.msg===m)?statusHtml(G):'<div class="gstat"><span>Думаю</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
+    return '<div class="m a" data-i="'+i+'"><div class="b">'+(hasWidget(m)?widgetHtml(m):(m.content?md(m.content):((m.files&&m.files.length)?'':waitHtml)))+'</div>'+filesHtml(m)+(busy&&last?'':sourcesHtml(m))+act+'</div>';
   }).join('')+((busy||keepSpaceChat===c)?'<div class="send-space"></div>':'');
 
   hydrateAtts();
@@ -355,16 +308,25 @@ function renderMsgs(){
    всё это время кнопка работает как «Стоп», а нажатие полностью прекращает и запрос, и печать. */
 let G=null;   // текущая генерация
 
+let _justRevealImgId='';
 function statusHtml(g){
   if(g&&g.status==='converting')return '<div class="gstat"><span class="gstat-ic no-spin">'+ic('file',16)+'</span><span>Конвертирую файл в текст</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
+  if(g&&g.status==='docgen')return '<div class="gstat"><span class="gstat-ic no-spin">'+ic('file',16)+'</span><span>Создаю документ</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
+  if(g&&g.status==='imggen')return '<div class="img-paint-card" role="status" aria-live="polite">'+
+    '<div class="img-paint-glow"></div>'+
+    '<div class="img-paint-sweep"></div>'+
+    '<div class="img-paint-strokes"><span></span><span></span><span></span></div>'+
+    '<div class="img-paint-lbl">'+ic('img',16)+'<span>'+(g.imgEditMode?'Перерисовываю изображение':'Рисую изображение')+'</span><span class="dots sm"><i></i><i></i><i></i></span></div>'+
+  '</div>';
   if(g&&g.status==='retrying')return '<div class="gstat"><span>Переподключаюсь</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
   if(g&&g.status==='searching')return '<div class="gstat"><span class="gstat-ic">'+ic('lang',16)+'</span><span>Ищу в интернете</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
-  if(g&&g.status==='thinking')return '<div class="gstat"><span>Думает</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
-  return '<span class="dots"><i></i><i></i><i></i></span>';
+  if(g&&g.status==='thinking')return '<div class="gstat"><span>Размышляю</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
+  return '<div class="gstat"><span>Думаю</span><span class="dots sm"><i></i><i></i><i></i></span></div>';
 }
 function setGenStatus(g,st){
   if(G!==g||g.msg.content||g.status===st)return;
   g.status=st;
+  if(st==='imggen'&&!g.imgAnimStart)g.imgAnimStart=Date.now();
   if(cur!==g.chat)return;
   const i=g.chat.messages.indexOf(g.msg);
   const n=i>=0?box.querySelector('.m.a[data-i="'+i+'"] .b'):null;
@@ -442,7 +404,12 @@ function paint(){
     const i=g.chat.messages.indexOf(m);
     const n=(cur===g.chat&&i>=0)?box.querySelector('.m.a[data-i="'+i+'"] .b'):null;
 
-    if(n){
+    if(n&&hasWidget(m)){
+      // карточка выводится сразу целиком, без посимвольной печати
+      n.innerHTML=widgetHtml(m);
+      g.idx=m.content.length;g.tail=null;
+      updateSendSpace();
+    }else if(n){
       let p=g.idx,len=m.content.length;
       while(p<len&&/\s/.test(m.content[p]))p++;
       while(p<len&&!/\s/.test(m.content[p]))p++;
@@ -490,14 +457,204 @@ function paint(){
   requestAnimationFrame(step);
 }
 
+/* Фоновое извлечение устойчивых фактов и сжатие длинного диалога (не блокирует UI) */
+function scheduleMemoryExtract(chat,userText,assistantText,isByok){
+  if(!tg||!tg.initData||!chat||!userText)return;
+  if(typeof MEM==='object'&&MEM.loaded&&MEM.settings&&MEM.settings.auto_remember===false)return;
+  if(typeof clientMayContainFact==='function'&&!clientMayContainFact(userText))return;
+  setTimeout(()=>{
+    cloudJson('POST','/memory/extract',{
+      chat_id:String(chat.id||''),
+      user_text:String(userText||'').slice(0,2000),
+      assistant_text:String(assistantText||'').slice(0,700),
+      is_byok:!!isByok
+    }).then(r=>{
+      if(r&&Array.isArray(r.saved)&&r.saved.length&&typeof MEM==='object'){
+        const existing=Array.isArray(MEM.facts)?MEM.facts.slice():[];
+        r.saved.forEach(sf=>{
+          if(!sf||!sf.id)return;
+          const idx=existing.findIndex(x=>String(x.id)===String(sf.id));
+          if(idx>=0)existing[idx]=sf;
+          else existing.unshift(sf);
+        });
+        MEM.facts=existing;
+        MEM.count=existing.length;
+        MEM.ts=0;
+        if(typeof updMemBadge==='function')updMemBadge();
+      }
+    }).catch(()=>{});
+  },200);
+}
+const _sumInFlight=new Set();
+async function callByokSummarize(cand,sysMsg,userMsg){
+  if(!cand||!cand.pid||!cand.model)return '';
+  const pr=PROV[cand.pid],cfg=S.providers&&S.providers[cand.pid];
+  if(!pr||!cfg||!cfg.key||pr.audioOnly||pr.searchOnly)return '';
+  const bUrl=(cfg.base||pr.base||'').replace(/\/+$/,'');
+  if(!bUrl)return '';
+  const ctrl=new AbortController();
+  const tm=setTimeout(()=>{try{ctrl.abort()}catch(e){}},8000);
+  try{
+    if(pr.type==='oai'){
+      const r=await fetch(bUrl+'/chat/completions',{
+        method:'POST',signal:ctrl.signal,
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+cfg.key},
+        body:JSON.stringify({model:cand.model,temperature:0.1,max_tokens:320,messages:[{role:'system',content:sysMsg},{role:'user',content:userMsg}]})
+      });
+      if(!r.ok)return '';
+      const j=await r.json();
+      return String((j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'').trim();
+    }
+    if(pr.type==='gemini'){
+      const genCfg={temperature:0.1,maxOutputTokens:320};
+      if(/gemini-2\.5|gemini-3/i.test(cand.model))genCfg.thinkingConfig={thinkingBudget:0};
+      const r=await fetch(bUrl+'/models/'+encodeURIComponent(cand.model)+':generateContent?key='+encodeURIComponent(cfg.key),{
+        method:'POST',signal:ctrl.signal,
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({systemInstruction:{parts:[{text:sysMsg}]},contents:[{role:'user',parts:[{text:userMsg}]}],generationConfig:genCfg})
+      });
+      if(!r.ok)return '';
+      const j=await r.json();
+      const pts=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[];
+      return pts.filter(x=>x&&x.text&&!x.thought).map(x=>x.text).join(' ').trim();
+    }
+    if(pr.type==='anthropic'){
+      const r=await fetch(bUrl+'/v1/messages',{
+        method:'POST',signal:ctrl.signal,
+        headers:{'Content-Type':'application/json','x-api-key':cfg.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+        body:JSON.stringify({model:cand.model,max_tokens:320,system:sysMsg,messages:[{role:'user',content:userMsg}]})
+      });
+      if(!r.ok)return '';
+      const j=await r.json();
+      return String((j.content&&j.content[0]&&j.content[0].text)||'').trim();
+    }
+  }catch(e){}
+  finally{clearTimeout(tm)}
+  return '';
+}
+function scheduleChatSummarize(chat,isByok,activeModelSpec){
+  if(!chat||!Array.isArray(chat.messages))return;
+  const cid=String(chat.id||'');
+  if(!cid||_sumInFlight.has(cid))return;
+  const CE=window.ContextEngine;
+  const chk=CE?CE.shouldTriggerSummary(chat):{needed:false};
+  if(!chk.needed)return;
+  const msgs=chat.messages.filter(m=>m&&(m.content||(m.files&&m.files.length)||m.docRef||m.docData));
+  const sliceToSum=msgs.slice(chk.prevCovered,chk.targetCovered).map(m=>({
+    role:m.role==='assistant'?'assistant':'user',
+    content:(CE?CE.messageToHistoryText(m,{maxLen:900,compactJson:true}):String(m.content||'').slice(0,900))
+  })).filter(m=>m.content);
+  if(!sliceToSum.length)return;
+  const prevSum=String(chat.summary||'');
+  const targetCovered=chk.targetCovered;
+  const pick=CE?CE.pickBackgroundSummaryModel(activeModelSpec||chat.model||''):{byokCandidate:null,preferredCloudModels:[]};
+  _sumInFlight.add(cid);
+  setTimeout(async()=>{
+    try{
+      let newSum='',sumModel='local',sumEngine='local';
+      if(isByok){
+        if(pick.byokCandidate){
+          const sysMsg='Сожми историю диалога в очень краткое, фактическое резюме на русском языке (до 900 символов). Сохрани ключевые факты, цели пользователя, принятые решения, названия/ID документов и открытые вопросы. Без воды и вступлений.';
+          const transcript=(prevSum?('Предыдущее резюме:\n'+prevSum.slice(0,600)+'\n\nНовые сообщения:\n'):'')+
+            sliceToSum.map(m=>(m.role==='assistant'?'Ассистент: ':'Пользователь: ')+m.content).join('\n').slice(0,4500);
+          const byokSum=await callByokSummarize(pick.byokCandidate,sysMsg,transcript);
+          if(byokSum&&byokSum.length>=20){
+            newSum=byokSum.replace(/\s+/g,' ').trim().slice(0,1200);
+            sumModel=pick.byokCandidate.model;
+            sumEngine='byok';
+          }
+        }
+        if(!newSum&&typeof clientSummarizeLocal==='function'){
+          newSum=clientSummarizeLocal(sliceToSum,prevSum,1200);
+          sumModel='local';sumEngine='local';
+        }
+        if(newSum&&tg&&tg.initData){
+          cloudJson('PUT','/memory/summary/'+encodeURIComponent(cid),{summary:newSum,covered_count:targetCovered}).catch(()=>{});
+        }
+      }else if(tg&&tg.initData){
+        const r=await cloudJson('POST','/memory/summarize',{
+          chat_id:cid,
+          prev_summary:prevSum,
+          covered_count:targetCovered,
+          messages:sliceToSum,
+          exclude_model:String(activeModelSpec||''),
+          preferred_models:pick.preferredCloudModels||[],
+          is_byok:false
+        });
+        if(r&&r.ok&&r.summary){
+          newSum=r.summary;
+          sumModel=r.model||'cloud';
+          sumEngine=r.engine||'cloud';
+        }
+      }
+      if(newSum){
+        // Не перезаписываем, если пользователь откатил чат назад во время фоновой суммаризации
+        const curMsgsLen=chat.messages.filter(m=>m&&(m.content||(m.files&&m.files.length)||m.docRef||m.docData)).length;
+        if(curMsgsLen>=targetCovered){
+          chat.summary=newSum;
+          chat.summaryCovered=targetCovered;
+          saveLocalOnly();
+          if(CE)CE.logContextMetrics('background_summary',{
+            chat_id:cid,
+            reason:chk.reason,
+            active_tokens:chk.activeTokens,
+            active_msgs:chk.activeMsgs,
+            covered:targetCovered,
+            model:sumModel,
+            engine:sumEngine,
+            summary_chars:newSum.length
+          });
+        }
+      }
+    }catch(e){}
+    finally{_sumInFlight.delete(cid)}
+  },350);
+}
+
 /* Завершает генерацию (один раз): учёт токенов, сохранение, кнопки под ответом, окно с ошибкой */
 function finishGen(g){
   if(g.done)return;
   g.done=true;
-  const chat=g.chat,msg=g.msg,hasFiles=!!(msg.files&&msg.files.length);
+  const chat=g.chat,msg=g.msg,hasFiles=!!(msg.files&&msg.files.length||msg.docRef);
+  const CE=window.ContextEngine;
 
-  if(!g.got){g.uIn=est(g.hist);g.uOut=Math.ceil(msg.content.length/3.5)}
-  if((g.uIn||g.uOut)&&!(g.err&&!g.got&&!msg.content&&!hasFiles))addUsage(g.pid,g.model,g.uIn,g.uOut);   // запрос, который не дошёл, токены не тратит
+  if(!g.got){
+    g.uIn=(g.ctxStats&&g.ctxStats.builtEstTokens)||est(g.hist);
+    g.uOut=CE?CE.estimateTextTokens(msg.content||''):Math.ceil(msg.content.length/2.5);
+  }
+  const hasTurnData=!!(msg.content||hasFiles);
+  if((g.uIn||g.uOut)&&!(g.err&&!g.got&&!hasTurnData))addUsage(g.pid,g.model,g.uIn,g.uOut);   // запрос, который не дошёл, токены не тратит
+
+  if((g.uIn||g.uOut||g.uCacheRead)&&hasTurnData&&!(g.err&&!g.got)){
+    const estIn=(g.ctxStats&&g.ctxStats.builtEstTokens)||g.uIn||0;
+    const savedEst=(g.ctxStats&&g.ctxStats.savedEstTokens)||0;
+    const cachedTok=Math.max(0,Math.round(Number(g.uCacheRead)||0));
+    msg.usage={
+      prompt_tokens:Math.max(0,Math.round(Number(g.uIn)||0)),
+      completion_tokens:Math.max(0,Math.round(Number(g.uOut)||0)),
+      total_tokens:Math.max(0,Math.round((Number(g.uIn)||0)+(Number(g.uOut)||0))),
+      cached_tokens:cachedTok,
+      estimated_prompt_tokens:Math.max(0,Math.round(estIn)),
+      saved_tokens:Math.max(0,Math.round(savedEst)),
+      source:g.got?'api':'estimated'
+    };
+    const ts=chat.tokenStats||(chat.tokenStats={prompt:0,completion:0,cached:0,saved_est:0,turns:0});
+    ts.prompt+=msg.usage.prompt_tokens;
+    ts.completion+=msg.usage.completion_tokens;
+    ts.cached+=msg.usage.cached_tokens;
+    ts.saved_est+=msg.usage.saved_tokens;
+    ts.turns+=1;
+    if(CE)CE.logContextMetrics('post_response',{
+      model:g.model,
+      source:msg.usage.source,
+      prompt_tokens:msg.usage.prompt_tokens,
+      est_prompt_tokens:msg.usage.estimated_prompt_tokens,
+      completion_tokens:msg.usage.completion_tokens,
+      cached_tokens:msg.usage.cached_tokens,
+      saved_est_tokens:msg.usage.saved_tokens,
+      cache_bp:!!(g.ctxStats&&g.ctxStats.cacheControlEnabled)
+    });
+  }
 
   let removed=false;
   if(!msg.content&&!hasFiles){
@@ -511,10 +668,16 @@ function finishGen(g){
   if(chat.messages.length&&typeof syncPushChat==='function')syncPushChat(chat);
   if(g.pid==='managed'){WAL.ts=0;FIN.ts.stats=0;FIN.ts.users=0;setTimeout(()=>{loadWallet(true).catch(()=>{})},450)}
 
+  if(!failed&&!g.stopped&&!removed&&!(g.opts&&g.opts.voice)&&g.lastUserText){
+    const isByok=!(g.pid==='managed'||isAdminServerProv(g.pid));
+    scheduleMemoryExtract(chat,g.lastUserText,msg.content||'',isByok);
+    scheduleChatSummarize(chat,isByok,(g.proxyProv||g.pid)+'|'+g.model);
+  }
+
   if(cur!==chat)return;
   renderTop();
   updateComposer();
-  if(removed||hasFiles)renderMsgs();
+  if(removed||hasFiles||(g.opts&&g.opts.voice))renderMsgs();
   else{
     const last=box.querySelector('.m.a[data-i="'+(chat.messages.length-1)+'"]');
     if(last&&!last.querySelector('.act'))last.insertAdjacentHTML('beforeend',sourcesHtml(msg)+actHtml(msg,true));
@@ -541,6 +704,10 @@ function retryUserMessage(index){
   if(busy)return;
 
   cur.messages=cur.messages.slice(0,index+1);
+  if(Number(cur.summaryCovered)>index){
+    cur.summary='';
+    cur.summaryCovered=0;
+  }
   errMsg='';
   cur.updated=Date.now();
 
@@ -702,6 +869,56 @@ box.addEventListener('click',e=>{
   const fb=e.target.closest('[data-file]');
   if(fb){openFileSheet(fb.dataset.file,fb);return}
 
+  const ddl=e.target.closest('[data-docdl]');
+  if(ddl){
+    e.stopPropagation();
+    const row=ddl.closest('.m');
+    const mi=row?+row.dataset.i:-1;
+    const m=mi>=0&&cur&&cur.messages[mi];
+    if(m){
+      const docFile=(m.files||[]).find(f=>kindOf(f)!=='image');
+      if((m.docRef||m.docData)&&window.DocGen&&typeof loadMsgDocData==='function'){
+        loadMsgDocData(m).then(docObj=>{
+          if(docObj){
+            try{
+              const out=DocGen.generateDocFile(docObj,'docx');
+              if(out&&out.blob)saveFlow(out.blob,out.name,ddl);
+              hap();
+            }catch(err){toast('Не удалось скачать документ')}
+          }else if(docFile){
+            downloadAtt(docFile,ddl);
+            hap();
+          }else{
+            toast('Документ недоступен на этом устройстве');
+          }
+        }).catch(()=>{toast('Не удалось скачать документ')});
+      }else if(docFile){
+        downloadAtt(docFile,ddl);
+        hap();
+      }
+    }
+    return;
+  }
+
+  const dop=e.target.closest('[data-docopen]');
+  if(dop){
+    const row=dop.closest('.m');
+    const mi=row?+row.dataset.i:-1;
+    if(mi>=0&&typeof openDocViewer==='function')openDocViewer(mi);
+    return;
+  }
+
+  const ie=e.target.closest('[data-imgedit]');
+  if(ie){
+    e.stopPropagation();
+    const row=ie.closest('.m');
+    const mi=row?+row.dataset.i:-1;
+    const wrap=ie.closest('.aimg-wrap');
+    const imgEl=wrap?wrap.querySelector('img[data-att]'):null;
+    if(mi>=0&&ie.dataset.imgedit)openImgEditor(mi,ie.dataset.imgedit,imgEl);
+    return;
+  }
+
   const im=e.target.closest('img[data-att]');
   if(im){
     const row=im.closest('.m');
@@ -725,7 +942,7 @@ box.addEventListener('click',e=>{
 
   if(a==='copy'){
     const i=+b.closest('.m').dataset.i;
-    copyText(cur.messages[i].content);
+    const cm=cur.messages[i];copyText(hasWidget(cm)?WidgetRenderer.toCopyText(cm.widget,cm.content):cm.content);
   }
   else if(a==='dl'){
     answerDownload(+b.closest('.m').dataset.i,b);
@@ -735,40 +952,50 @@ box.addEventListener('click',e=>{
   }
 });
 
+function canShowChatTools(){
+  if(typeof isAdmin!=='undefined'&&isAdmin)return true;
+  const t=typeof getActiveTier==='function'?getActiveTier():'basic';
+  return t==='pro'||t==='ultra'||t==='infinity';
+}
+let _ctShown=false,_ctChatId=null;
 function updateComposer(){
   const has=$('#inp').value.trim().length>0||pending.length>0;
   const s=$('#btnSend');
   s.innerHTML=busy?ic('stop',22):ic('up',22);
   s.disabled=!has&&!busy;
-  $('#sugg').classList.toggle('hide',cur.messages.length>0||has||busy);
+  const bar=$('#chatTools');
+  if(bar){
+    const allowTools=canShowChatTools();
+    if(!allowTools&&activeTool){activeTool='';if(typeof syncWebBtn==='function')syncWebBtn();}
+    const showTools=allowTools&&cur.messages.length===0&&!busy;
+    const cid=cur&&cur.id;
+    const replay=showTools&&(!_ctShown||_ctChatId!==cid);
+    bar.classList.toggle('hide',!showTools);
+    if(replay){
+      bar.classList.remove('enter');
+      void bar.offsetWidth;
+      bar.classList.add('enter');
+    }else if(!showTools){
+      bar.classList.remove('enter');
+    }
+    _ctShown=showTools;
+    _ctChatId=cid;
+  }
 }
-function syncTopTier(){
-  const el=$('#topTier');if(!el)return;
-  const c=S.providers&&S.providers.managed,cr=c&&c.credits;
-  const isInf=!!(cr&&cr.unlimited);
-  const show=isInf||isAvail('managed')||!!(cr&&cr.enabled);
-  el.hidden=!show;
-  if(!show){el.innerHTML='';return}
-  const html=isInf
-    ?(typeof infinityBadgeHtml==='function'?infinityBadgeHtml():'')
-    :(typeof tierBadgeHtml==='function'?tierBadgeHtml(getActiveTier(),'sz-top'):'');
-  if(el.__h!==html){el.__h=html;el.innerHTML=html}
-}
+function syncTopTier(){}
 function renderTop(){
   $('#modelName').textContent=modelLabel(cur.model);
   syncWebBtn();
-  syncTopTier();
 }
 function renderAll(){renderTop();renderMsgs();updateComposer()}
 
 /* ---------- static icons ---------- */
 $('#btnMenu').innerHTML=ic('menu',22);
-$('#pchev').innerHTML=ic('chev',18);
+$('#pchev').innerHTML=ic('chev',15);
 $('#btnAttach').innerHTML=ic('plus',26);
 $('#btnMic').innerHTML=ic('mic',22);
 $('#sIc').innerHTML=ic('search',18);
 $('#btnNew2').innerHTML=ic('edit',20);
-$('#btnNew').innerHTML=ic('edit',20)+'<span>Новый чат</span>';
 $('#gIc').innerHTML=ic('set',22);
 $('#setBack').innerHTML=ic('back',24);
 $('#icSun').innerHTML=ic('sun',18);
@@ -783,14 +1010,20 @@ $('#themeSw').addEventListener('click',e=>{
   hap();
 });
 (function(){
-  const cards=[
-    ['book','Объясни тему','Просто о сложном','Объясни простыми словами: '],
-    ['code','Помоги с кодом','Написать или починить','Помоги с кодом: '],
-    ['lang','Переведи текст','На любой язык','Переведи на английский: '],
-    ['pen','Напиши текст','Письма, посты, идеи','Напиши текст: ']
-  ];
-  $('#sugg').innerHTML=cards.map((c,i)=>'<button class="sc" data-i="'+i+'"><span class="tile">'+ic(c[0],20)+'</span><span><b>'+c[1]+'</b><small>'+c[2]+'</small></span></button>').join('');
-  $('#sugg').addEventListener('click',e=>{const b=e.target.closest('.sc');if(!b)return;inp.value=cards[+b.dataset.i][3];autosize();inp.focus();updateComposer()});
+  const bar=$('#chatTools');if(!bar)return;
+  const defs={doc:['file','Создать документ'],img:['img','Сгенерировать изображение'],web:['lang','Найти в интернете']};
+  bar.querySelectorAll('.ct-btn').forEach(b=>{
+    const d=defs[b.dataset.tool];
+    if(d)b.innerHTML='<span class="ct-ic">'+ic(d[0],18)+'</span><span>'+d[1]+'</span>';
+  });
+  bar.addEventListener('click',e=>{
+    const b=e.target.closest('.ct-btn');if(!b||busy)return;
+    const t=b.dataset.tool||'';
+    activeTool=(activeTool===t)?'':t;
+    syncWebBtn();
+    hap('light');
+    if(activeTool)inp.focus();
+  });
 })();
 const user=tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user;
 $('#pname').textContent=user?([user.first_name,user.last_name].filter(Boolean).join(' ')||user.username||'Гость'):'Гость';
@@ -910,9 +1143,40 @@ function attHtml(m){
     ?'<img class="uimg" data-att="'+esc(a.id)+'" alt="'+esc(a.name)+'">':fileBtn(a)).join('')+'</div>';
 }
 function filesHtml(m){
-  if(!m.files||!m.files.length)return '';
-  return '<div class="afiles">'+m.files.map(a=>kindOf(a)==='image'
-    ?'<img class="aimg" data-att="'+esc(a.id)+'" alt="'+esc(a.name)+'">':fileBtn(a)).join('')+'</div>';
+  const docMeta=(m&&m.docRef&&typeof m.docRef==='object')?m.docRef:(m&&m.docData&&typeof m.docData==='object'?m.docData:null);
+  if((!m.files||!m.files.length)&&!docMeta)return '';
+  const hasGenDoc=!!docMeta;
+  let docSqHtml='';
+  if(hasGenDoc){
+    const docFile=(m.files||[]).find(f=>kindOf(f)!=='image');
+    const title=(docMeta.title||(docFile&&docFile.name)||'Документ').trim();
+    const docSize=Number(docMeta.size)||(docFile&&Number(docFile.size))||0;
+    const sub=docMeta.subtitle
+      ?String(docMeta.subtitle).trim()
+      :(docSize?fmtSize(docSize)+' · Открыть':'Нажмите, чтобы открыть');
+    const ext=(docMeta.ext||docMeta.format||(docFile&&docFile.name&&docFile.name.split('.').pop())||'docx').toUpperCase();
+    docSqHtml=
+      '<div class="doc-sq" role="button" tabindex="0" data-docopen aria-label="Открыть документ '+esc(title)+'">'+
+        '<div class="doc-sq-top">'+
+          '<span class="doc-sq-ic">'+ic('file',20)+'</span>'+
+          '<span class="doc-sq-ext">.'+esc(ext)+'</span>'+
+        '</div>'+
+        '<div class="doc-sq-body">'+
+          '<div class="doc-sq-title">'+esc(title)+'</div>'+
+          '<div class="doc-sq-sub">'+esc(sub)+'</div>'+
+        '</div>'+
+        '<button type="button" class="doc-sq-dl" data-docdl aria-label="Скачать документ">'+ic('download',16)+'</button>'+
+      '</div>';
+  }
+  const items=(m.files||[]).map(a=>{
+    if(kindOf(a)==='image'){
+      const rev=(_justRevealImgId&&a.id===_justRevealImgId)?' img-reveal':'';
+      return '<div class="aimg-wrap"><img class="aimg'+rev+'" data-att="'+esc(a.id)+'" alt="'+esc(a.name)+'"><button type="button" class="aimg-edit-btn" data-imgedit="'+esc(a.id)+'" aria-label="Редактировать изображение">'+ic('pen',16)+'</button></div>';
+    }
+    if(hasGenDoc)return '';
+    return fileBtn(a);
+  }).join('');
+  return '<div class="afiles">'+items+docSqHtml+'</div>';
 }
 function hydrateAtts(){
   box.querySelectorAll('img[data-att]').forEach(async im=>{
@@ -990,7 +1254,8 @@ async function downloadAtt(a,anchor,mode){
   return saveFlow(b,hasTxt?a.name:dlName(a),anchor,mode);
 }
 async function getAttReadableText(a){
-  if(kindOf(a)==='pdf'){
+  const k=kindOf(a);
+  if(k==='pdf'){
     const cached=await fileGet(txtKey(a.id));
     if(cached)return {text:await blobText(cached)};
     toast('Извлекаем текст из PDF…');
@@ -1001,6 +1266,21 @@ async function getAttReadableText(a){
       return {text:r.text||''};
     }catch(e){return {error:true}}
   }
+  if(k==='doc'){
+    const cached=await fileGet(txtKey(a.id));
+    if(cached)return {text:await blobText(cached)};
+    const pm=typeof findAttMsg==='function'?findAttMsg(a.id):null;
+    if(pm&&pm.docRef&&pm.docRef.id&&typeof docGetText==='function'){
+      const txt=await docGetText(pm.docRef.id);
+      if(txt)return {text:txt};
+    }
+    if(pm&&(pm.docRef||pm.docData)&&typeof loadMsgDocData==='function'&&window.DocGen&&typeof DocGen.buildReadableText==='function'){
+      const dObj=await loadMsgDocData(pm);
+      const txt=dObj?DocGen.buildReadableText(dObj):'';
+      if(txt)return {text:txt};
+    }
+    return {binary:true};
+  }
   const tb=await fileGetTextBlob(a);
   if(!tb)return {missing:true};
   return {text:await blobText(tb)};
@@ -1008,7 +1288,7 @@ async function getAttReadableText(a){
 function showFileTextModal(name,text){
   return new Promise(res=>{
     const d=$('#dlg'),prev=text.length>60000?(text.slice(0,60000)+'\n\n[…показаны первые 60 000 символов; при копировании скопируется весь текст]'):text;
-    const meta=text.length.toLocaleString('ru-RU')+' симв. · ~'+estTokens(text.length).toLocaleString('ru-RU')+' токенов';
+    const meta=text.length.toLocaleString('ru-RU')+' симв. · ~'+estTokens(text).toLocaleString('ru-RU')+' токенов';
     d.innerHTML='<div class="dcard"><h3>'+esc(name||'Текст файла')+'</h3><div class="ftxt-meta">'+esc(meta)+'</div><pre class="ftxt-pre">'+esc(prev)+'</pre><div class="da"><button class="btn" data-ft="close">Закрыть</button><button class="btn pri" data-ft="copy">Копировать</button></div></div>';
     d.classList.add('on');
     const close=()=>{d.classList.remove('on');d.innerHTML='';d.onclick=null;popLayer(close);res()};
@@ -1026,7 +1306,13 @@ async function openFileSheet(id,anchor){
   const k=kindOf(a);
   const items=[{id:'dl',icon:'download',label:'Скачать'}];
   if(tg&&tg.initData)items.push({id:'bot',icon:'send',label:'Прислать в чат с ботом'});
-  if(k==='text'||k==='pdf'){
+  let canViewText=(k==='text'||k==='pdf');
+  if(k==='doc'){
+    const cached=await fileGet(txtKey(a.id));
+    const pm=typeof findAttMsg==='function'?findAttMsg(a.id):null;
+    canViewText=!!(cached||(pm&&(pm.docRef||pm.docData)&&window.DocGen&&typeof DocGen.buildReadableText==='function'));
+  }
+  if(canViewText){
     items.push({id:'view',icon:'file',label:'Посмотреть текст'});
     items.push({id:'copy',icon:'copy',label:'Скопировать текст'});
   }
@@ -1037,7 +1323,7 @@ async function openFileSheet(id,anchor){
     const r=await getAttReadableText(a);
     if(r.missing){await infoBox('Файл недоступен','«'+a.name+'» больше не хранится на этом устройстве.');return}
     if(r.scan){await infoBox('В PDF нет текстового слоя','«'+a.name+'» состоит из отсканированных страниц — извлечь текст напрямую не получилось.');return}
-    if(r.error){await infoBox('Не удалось извлечь текст','Не удалось прочитать текст из «'+a.name+'».');return}
+    if(r.binary||r.error){await infoBox('Просмотр текста недоступен','Скачайте файл «'+a.name+'», чтобы открыть его в редакторе документов.');return}
     if(!r.text){toast('Текст не найден');return}
     if(v==='copy')copyText(r.text);
     else await showFileTextModal(a.name,r.text);
@@ -1070,17 +1356,41 @@ async function answerDownload(i,anchor){
   saveFlow(blob,base+'.'+v,anchor);
 }
 
-/* файлы, которые вернула модель (например, картинки от моделей с генерацией изображений) */
-const OUT_EXT={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif','application/pdf':'pdf','text/plain':'txt'};
+/* файлы, которые вернула модель (например, картинки или сгенерированные документы) */
+const OUT_EXT={
+  'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif',
+  'application/pdf':'pdf','text/plain':'txt','text/plain;charset=utf-8':'txt',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document':'docx',
+  'application/vnd.apple.pages':'pages'
+};
 function b64ToBlob(b64,mime){const bin=atob(b64),n=bin.length,u=new Uint8Array(n);for(let i=0;i<n;i++)u[i]=bin.charCodeAt(i);return new Blob([u],{type:mime})}
-function addOutFile(g,mime,b64){
+function addOutFile(g,mime,b64,customName){
   mime=String(mime||'application/octet-stream').toLowerCase();
-  if(!OUT_EXT[mime])return;                       // принимаем только безопасные типы: картинки, PDF, текст
+  const baseMime=mime.split(';')[0].trim();
+  const ext=OUT_EXT[mime]||OUT_EXT[baseMime];
+  if(!ext)return null;
   const blob=b64ToBlob(b64,mime),id=uid(),msg=g.msg;
-  const n=(msg.files||[]).length+1,img=mime.indexOf('image/')===0;
-  const a={id:id,name:(img?'image':'file')+'-'+n+'.'+OUT_EXT[mime],type:mime,kind:img?'image':(isPdf(mime)?'pdf':'text'),size:blob.size};
+  const n=(msg.files||[]).length+1,img=baseMime.indexOf('image/')===0;
+  const fname=customName||((img?'image':'file')+'-'+n+'.'+ext);
+  const kind=img?'image':(isPdf(baseMime)?'pdf':(isBinaryDoc({name:fname,type:baseMime})?'doc':'text'));
+  const a={id:id,name:fname,type:mime,kind:kind,size:blob.size};
   (msg.files||(msg.files=[])).push(a);
   g.saves.push(fileSave(id,blob));
+  return a;
+}
+function addOutBlob(g,blob,name,mime,readableText){
+  if(!blob)return;
+  const id=uid(),msg=g.msg;
+  const fname=name||'document.docx';
+  const m=String(mime||blob.type||'application/octet-stream').toLowerCase();
+  const baseMime=m.split(';')[0].trim();
+  const kind=isPdf(baseMime)?'pdf':(isBinaryDoc({name:fname,type:baseMime})?'doc':'text');
+  const a={id:id,name:fname,type:m,kind:kind,size:blob.size};
+  (msg.files||(msg.files=[])).push(a);
+  g.saves.push(fileSave(id,blob));
+  if(typeof readableText==='string'&&readableText.trim()){
+    g.saves.push(fileSaveText(id,readableText));
+  }
 }
 
 function dictate(){
@@ -1115,10 +1425,17 @@ async function send(){
   if(S.chats.indexOf(cur)<0)S.chats.unshift(cur);
   cur.updated=Date.now();S.lastModel=cur.model;save();
   if(typeof syncPushChat==='function')syncPushChat(cur);
+  const chosenTool=activeTool;
+  activeTool='';syncWebBtn();
   inp.value='';autosize();errMsg='';hap();
-  generate(Object.assign({checked:true},chk));
+  generate(Object.assign({checked:true,tool:chosenTool},chk));
 }
-function est(hist){let n=sysPrompt().length;hist.forEach(m=>n+=m.content.length);return Math.ceil(n/3.5)}
+function est(hist){
+  if(window.ContextEngine&&typeof window.ContextEngine.estimateMessagesTokens==='function'){
+    return window.ContextEngine.estimateMessagesTokens(hist,sysPrompt());
+  }
+  let n=sysPrompt().length;(hist||[]).forEach(m=>n+=String((m&&m.content)||'').length);return Math.ceil(n/3);
+}
 function b64(blob){
   return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=()=>rej(r.error);r.readAsDataURL(blob)});
 }
@@ -1130,10 +1447,17 @@ function buildHist(messages,lastAttSet){
   for(let i=0;i<messages.length;i++){
     const m=messages[i],atts=m.attachments||[],files=m.files||[];
     let text=m.content||'';
-    if(!text&&!atts.length&&!files.length)continue;
-    if(!text&&m.role==='assistant'&&files.length){
+    if(!text&&!atts.length&&!files.length&&!m.docRef&&!m.docData)continue;
+    if(m.role==='assistant'&&window.ContextEngine){
+      text=window.ContextEngine.messageToHistoryText(m,{compactJson:true});
+    }else if(!text&&m.role==='assistant'&&files.length){
       const allImg=files.every(f=>kindOf(f)==='image');
-      text='['+(allImg?(files.length>1?'Сгенерированы изображения':'Сгенерировано изображение'):'Сгенерирован файл')+': '+files.map(f=>f.name||'file').join(', ')+']';
+      if(allImg){
+        const pHint=m.imgMeta&&m.imgMeta.prompt?(' по запросу «'+String(m.imgMeta.prompt).slice(0,180)+'»'):'';
+        text='Пользователю было показано сгенерированное изображение'+pHint+'.';
+      }else{
+        text='Пользователю отправлен файл: '+files.map(f=>f.name||'file').join(', ')+'.';
+      }
     }
     const prev=out.length?out[out.length-1]:null;
     if(prev&&prev.role===m.role){
@@ -1159,12 +1483,12 @@ async function wireHist(hist,o){
   const out=[],missing=[],dropped=[],convertedPdfs=[],scanBlocked=[],pdfErrors=[],trimmedText=[];
   for(let i=0;i<hist.length;i++){
     const m=hist[i],atts=m.attachments||[];
-    if(m.role!=='user'||!atts.length){out.push({role:m.role,text:m.content,files:[],textAtts:[]});continue}
+    if(m.role!=='user'||!atts.length||m.isHistorical){out.push({role:m.role,text:m.content,files:[],textAtts:[]});continue}
     const baseText=m.content||'',files=[],notes=[],textAtts=[];
     for(const a of atts){
       const isLastAtt=m.lastAttSet?m.lastAttSet.has(a):(i===lastU);
       const k=kindOf(a);
-      if(k==='text'){
+      if(k==='text'||k==='doc'){
         const tb=await fileGetTextBlob(a);
         if(!tb){missing.push({name:a.name,last:isLastAtt});notes.push('[Файл «'+a.name+'» недоступен]');continue}
         textAtts.push({name:a.name,format:a.from||'text',content:await blobText(tb),last:isLastAtt});
@@ -1319,7 +1643,7 @@ function thinkFilter(out,onThink){
     end(){if(!inside&&buf)emit(buf);buf=''}
   };
 }
-const genCtx=g=>({where:'chat',provider:provName(g.pid),model:g.model,kinds:g.kinds,web:!!g.webMode,webTier:g.webTier||'',managed:g.pid==='managed'});
+const genCtx=g=>({where:'chat',provider:provName(g.pid),model:g.model,kinds:g.kinds,web:!!g.webMode,webTier:g.webTier||'',managed:g.pid==='managed'||isAdminServerProv(g.pid)});
 function canWebFallback(e,g){
   if(!e||e.name==='AbortError'||e.cloud)return false;
   const st=e.status||0;
@@ -1349,18 +1673,65 @@ function canTransientRetry(e,g){
   if(e.cloud&&e.code!=='upstream'&&e.code!=='server')return false;
   const st=e.status||0;
   if(st===401||st===402||st===403||st===404||st===413||st===422)return false;
+  const rawTxt=String((e&&(e.raw||e.message))||'');
+  if(st===429&&/free-models-per-day|дневной\s+лимит/i.test(rawTxt))return false;
   const k=classify(e,genCtx(g));
   if(k==='server'||k==='timeout'||k==='empty'||k==='rate')return true;
   if(k==='network'&&!e.cloud)return true;
   return st===502||st===503||st===504||st===529;
 }
-function trimHistForContext(h){
+function trimHistForContext(h,g){
   if(!h||h.length<=2)return null;
   let cut=Math.max(1,Math.floor(h.length*0.45));
   while(cut<h.length-1&&h[cut].role!=='user')cut++;
   if(cut>=h.length)cut=h.length-1;
+  const dropped=h.slice(0,cut);
   const next=h.slice(cut);
-  return next.length<h.length?next:null;
+  if(next.length>=h.length)return null;
+  if(g&&typeof clientSummarizeLocal==='function'){
+    const comp=clientSummarizeLocal(dropped,g.chatSummary||'');
+    if(comp)g.chatSummary=comp;
+  }
+  return next;
+}
+/* Рабочая память диалога: применяет сохранённое резюме + контролирует бюджет токенов,
+   оставляя «вживую» последние N сообщений и сжимая вытесненную часть в резюме. */
+function applyWorkingMemory(chat,hist,model,g){
+  if(!Array.isArray(hist)||hist.length<=4)return hist;
+  const keepLive=8;
+  let startIdx=0;
+  let summary=String((g&&g.chatSummary)||(chat&&chat.summary)||'').trim();
+  const covered=Math.max(0,Number((g&&g.summaryCovered)||(chat&&chat.summaryCovered))||0);
+  if(summary&&covered>=4&&hist.length>keepLive+1){
+    startIdx=Math.min(covered,hist.length-keepLive);
+    while(startIdx>0&&hist[startIdx].role!=='user')startIdx--;
+  }
+  let live=hist.slice(startIdx);
+  const budget=(typeof ctxCharBudget==='function'?ctxCharBudget(model):28000);
+  let chars=live.reduce((s,m)=>s+String(m.content||'').length,0);
+  if(chars>budget&&live.length>4){
+    let cut=0;
+    const minKeep=Math.min(4,live.length);
+    while(live.length-cut>minKeep&&chars>budget){
+      chars-=String(live[cut].content||'').length;
+      cut++;
+    }
+    while(cut<live.length-minKeep&&live[cut].role!=='user'){
+      chars-=String(live[cut].content||'').length;
+      cut++;
+    }
+    if(cut>0){
+      if(typeof clientSummarizeLocal==='function'){
+        summary=clientSummarizeLocal(live.slice(0,cut),summary);
+      }
+      live=live.slice(cut);
+    }
+  }
+  if(g&&summary)g.chatSummary=summary;
+  if(live.length&&live[0].role!=='user'){
+    live=[{role:'user',content:'…',attachments:undefined}].concat(live);
+  }
+  return live;
 }
 function sleepSignal(ms,signal){
   return new Promise((res,rej)=>{
@@ -1370,7 +1741,87 @@ function sleepSignal(ms,signal){
     if(signal)signal.addEventListener('abort',onAb,{once:true});
   });
 }
-/* Окно с ошибкой генерации и действиями: повторить, без файлов, без поиска, другая модель… */
+/* Клиентский диспетчер BYOK: использует ТОЛЬКО личный ключ пользователя (или локальный классификатор), НИКОГДА не обращается к системной Decisions-модели */
+async function classifyByokDispatcher(dispSpec,text,signal,routerCtx){
+  const t0=Date.now();
+  const localRes=clientClassifyTask(text);
+  if(!dispSpec||dispSpec==='local'){
+    return Object.assign({},localRes,{duration_ms:Date.now()-t0,skip_reason:'В Smart Auto-Routing выбран локальный классификатор'});
+  }
+  const dm=splitM(dispSpec),dpid=dm[0],dmodel=dm[1];
+  if(!dpid||!dmodel||dpid==='managed'||isAdminServerProv(dpid)){
+    return Object.assign({},localRes,{duration_ms:Date.now()-t0,skip_reason:'Диспетчер BYOK не настроен — локальный классификатор'});
+  }
+  const dp=PROV[dpid],dc=S.providers[dpid];
+  if(!dp||!dc||!dc.key||dp.audioOnly){
+    return Object.assign({},localRes,{duration_ms:Date.now()-t0,skip_reason:'Ключ провайдера диспетчера BYOK отсутствует — локальный fallback',fallback_from:dpid+'|'+dmodel});
+  }
+  const dbase=(dc.base||dp.base||'').replace(/\/+$/,'');
+  if(!dbase)return Object.assign({},localRes,{duration_ms:Date.now()-t0});
+  const sysMsg='Classify the user message strictly as JSON: {"task":"simple_chat|coding|deep_reasoning","intents":[]}. Allowed intents: "generate_image", "generate_document", "web_search". If brief dialog context is provided, classify ONLY the CURRENT user message (use context solely to resolve short follow-ups). Reply with JSON only.';
+  let snippet=String(text||'').slice(0,900);
+  if(routerCtx&&(routerCtx.summary||(Array.isArray(routerCtx.recent_messages)&&routerCtx.recent_messages.length))){
+    const parts=[];
+    const sum=String(routerCtx.summary||'').trim().slice(0,420);
+    if(sum)parts.push('Summary: '+sum);
+    const rec=Array.isArray(routerCtx.recent_messages)?routerCtx.recent_messages.slice(-3):[];
+    if(rec.length){
+      const lines=rec.map(m=>(m&&m.role==='assistant'?'Assistant: ':'User: ')+String((m&&m.content)||'').trim().slice(0,260)).filter(Boolean);
+      if(lines.length)parts.push('Recent dialog:\n'+lines.join('\n'));
+    }
+    parts.push('Current user message: '+String((routerCtx.current_text!=null?routerCtx.current_text:text)||'').slice(0,900));
+    snippet=parts.join('\n\n');
+  }
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>{try{ctrl.abort()}catch(e){}},4000);
+  const onAb=()=>{try{ctrl.abort()}catch(e){}};
+  if(signal)signal.addEventListener('abort',onAb,{once:true});
+  let failReason='';
+  try{
+    let rawTxt='';
+    if(dp.type==='oai'){
+      const r=await fetch(dbase+'/chat/completions',{
+        method:'POST',signal:ctrl.signal,
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+dc.key},
+        body:JSON.stringify({model:dmodel,temperature:0,max_tokens:70,messages:[{role:'system',content:sysMsg},{role:'user',content:snippet}]})
+      });
+      if(r.ok){const j=await r.json();rawTxt=(j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||''}
+      else failReason='HTTP '+r.status;
+    }else if(dp.type==='gemini'){
+      const r=await fetch(dbase+'/models/'+encodeURIComponent(dmodel)+':generateContent?key='+encodeURIComponent(dc.key),{
+        method:'POST',signal:ctrl.signal,
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({systemInstruction:{parts:[{text:sysMsg}]},contents:[{role:'user',parts:[{text:snippet}]}],generationConfig:{temperature:0,maxOutputTokens:70}})
+      });
+      if(r.ok){const j=await r.json();rawTxt=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts&&j.candidates[0].content.parts[0]&&j.candidates[0].content.parts[0].text)||''}
+      else failReason='HTTP '+r.status;
+    }else if(dp.type==='anthropic'){
+      const r=await fetch(dbase+'/v1/messages',{
+        method:'POST',signal:ctrl.signal,
+        headers:{'Content-Type':'application/json','x-api-key':dc.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+        body:JSON.stringify({model:dmodel,max_tokens:70,system:sysMsg,messages:[{role:'user',content:snippet}]})
+      });
+      if(r.ok){const j=await r.json();rawTxt=(j.content&&j.content[0]&&j.content[0].text)||''}
+      else failReason='HTTP '+r.status;
+    }
+    const m=String(rawTxt||'').match(/\{[\s\S]*\}/);
+    if(m){
+      const parsed=JSON.parse(m[0]);
+      const validT=['simple_chat','coding','deep_reasoning'];
+      const validI=['generate_image','generate_document','web_search'];
+      const task=validT.indexOf(parsed.task)>=0?parsed.task:localRes.task;
+      const fromDisp=Array.isArray(parsed.intents)?parsed.intents.filter(x=>validI.indexOf(x)>=0):[];
+      const intents=Array.from(new Set(fromDisp.concat(localRes.intents||[])));
+      return {task:task,intents:intents,engine:'byok-dispatcher',disp_provider:dpid,disp_model:dmodel,duration_ms:Date.now()-t0};
+    }
+    if(!failReason)failReason='Диспетчер не вернул JSON';
+  }catch(e){
+    failReason=(e&&e.name==='AbortError')?'Таймаут диспетчера (4с)':String((e&&e.message)||'Ошибка сети');
+  }
+  finally{clearTimeout(timer);if(signal)signal.removeEventListener('abort',onAb)}
+  return Object.assign({},localRes,{duration_ms:Date.now()-t0,disp_failed:true,disp_provider:dpid,disp_model:dmodel,fail_reason:failReason||'Сбой диспетчера BYOK'});
+}
+/* Окно с ошибкой генерации и действиями: повторить, без файлов, без поиска, переход на подписку… */
 async function showGenError(g){
   const info=errInfo(g.err,genCtx(g));
   if(info.kind==='nofiles'&&g.kinds.length)capSet(g.pid,g.model,g.kinds,false);   // запоминаем: эта модель не принимает такие файлы
@@ -1378,6 +1829,7 @@ async function showGenError(g){
   const act=await notice(info.dialog);
   const o=g.opts||{};
   if(act==='topup')openWallet();
+  else if(act==='switch_sub'){if(switchToSubscription())generate({force:o.force,noWeb:o.noWeb})}
   else if(act==='model')openPicker();
   else if(act==='settings')openSettings();
   else if(act==='newchat')startNew();
@@ -1386,6 +1838,207 @@ async function showGenError(g){
   else if(act==='noold')generate({noOld:true,force:o.force,noWeb:o.noWeb});
   else if(act==='noweb'){setWebOn(g.pid,g.model,false);syncWebBtn();generate({noWeb:true,force:o.force})}
 }
+function isTextAutoCandidate(mid){
+  const s=String(mid||'').trim();
+  if(!s||s==='auto')return false;
+  return !/fish-audio|whisper|transcribe|(^|[\/:-])(tts|dall-e|imagen|flux|embed|rerank|moderation|guard)|-image(-|$|:)|image-preview|decision/i.test(s);
+}
+function isImageModelCandidate(mid){
+  const s=String(mid||'').trim();
+  if(!s||s==='auto')return false;
+  return /(^|[\/:-])(dall-e|gpt-image|imagen|flux|sdxl|stable-diffusion|recraft|ideogram|seedream|riverflow)|-image(-|$|:)|image-preview|image-generation/i.test(s);
+}
+function mightNeedCloudTools(text){
+  const s=String(text||'').trim();
+  if(!s)return false;
+  return /(погод|температур|дожд|снег|ветер|прогноз|курс|доллар|евро|рубл|юан|биткоин|крипт|акци[яийю]|котировк|новост|сегодня|вчера|завтра|сейчас|нынешн|актуальн|последн(?:ие|ий|яя|их)|свеж(?:ие|ий|ая|их)|202[5-9]|рейс|поезд|расписан|табло|матч|сч[её]т|чемпион|выбор[аы]|президент|мэр|цена|цены|сто[ия]т|купить|адрес|часы\s+работ|режим\s+работ|кафе|ресторан|аптек|магазин|отел|погугл|загугл|интернет|в\s+сети|найд[иу]|поищ|проверь|узнай|нарису|отрису|изображ|картинк|фото|арт|логотип|постер|баннер|аватар|эскиз|иллюстрац|сгенериру|документ|договор|заявлен|жалоб|претензи|доверенност|резюме|расписк|справк|приказ|отч[её]т|акт\b|pdf|docx|word|ворд|pages|файл|weather|forecast|price|rate|exchange|news|today|yesterday|latest|current|recent|flight|schedule|score|match|draw|paint|render|image|photo|picture|logo|document|contract|resume|report|search|google)/i.test(s);
+}
+function buildAutoTextCandidates(dec,slot){
+  const now=Date.now();
+  const cool=(window._autoFailCool instanceof Map)?window._autoFailCool:(window._autoFailCool=new Map());
+  const isCooled=k=>{const ts=cool.get(k);return !!(ts&&(now-ts<60000));};
+  const wantStrong=slot==='coding'||slot==='deep_reasoning';
+  const isSlow=m=>/(^|[\/:-])(o1|o3|o4|r1|qwq|reasoner|thinking)([\/:-]|$)/i.test(m);
+  const isFreeOrFast=(pid,m)=>{
+    if(pid==='gemini'){
+      if(wantStrong)return /pro/i.test(m)?0:1;
+      return /flash-lite|flash/i.test(m)?0:1;
+    }
+    if(pid==='groq')return 0;
+    if(/flash-lite|flash|nano|mini|haiku|small/i.test(m))return 1;
+    return isSlow(m)?3:2;
+  };
+
+  // 1. Все текстовые модели, добавленные пользователем в список выбора в чате (openrouter/free всегда идёт ПОСЛЕ них)
+  const addedPrimary=[],addedFreeFallback=[],addedPaidOr=[];
+  let idx=0;
+  PROVIDERS.forEach(pr=>{
+    if(pr.audioOnly||pr.searchOnly||!isAvail(pr.id))return;
+    const ms=getModels(pr.id);
+    if(!Array.isArray(ms)||!ms.length)return;
+    const isMg=pr.id==='managed';
+    const isAdmSec=isAdminServerProv(pr.id);
+    const realProv=isMg?((S.providers.managed&&S.providers.managed.meta&&S.providers.managed.meta.provider)||'managed'):pr.id;
+    // Приоритет: 0 = личный ключ пользователя, 1 = назначенные managed-модели, 2 = прямые серверные провайдеры админа
+    const baseTier=!isMg&&!isAdmSec?0:(isMg?1:2);
+    ms.forEach(m=>{
+      if(!isTextAutoCandidate(m))return;
+      const isGenericFree=m==='openrouter/free';
+      const isFreeM=isGenericFree||/:free$/i.test(m);
+      const isPaidAdmOr=isAdmSec&&pr.id==='openrouter'&&!isFreeM;
+      const dedupKey=realProv+'|'+m;
+      const item={
+        pid:pr.id,
+        model:m,
+        useProxy:isMg||isAdmSec,
+        proxyProv:isMg?'':(isAdmSec?pr.id:''),
+        routed:false,
+        maxPrice:null,
+        source:'added',
+        dedupKey:dedupKey,
+        tierRank:baseTier,
+        speedRank:isFreeOrFast(realProv,m),
+        cooled:isCooled(dedupKey)?1:0,
+        origIdx:idx++
+      };
+      if(isGenericFree)addedFreeFallback.push(item);
+      else if(isPaidAdmOr)addedPaidOr.push(item);
+      else addedPrimary.push(item);
+    });
+  });
+
+  const cmpCand=(a,b)=>
+    (a.cooled-b.cooled)||
+    (a.tierRank-b.tierRank)||
+    (a.speedRank-b.speedRank)||
+    (a.origIdx-b.origIdx);
+  addedPrimary.sort(cmpCand);
+  addedPaidOr.sort(cmpCand);
+  addedFreeFallback.sort(cmpCand);
+
+  const out=[],seen=new Set();
+  const pushCand=c=>{
+    if(!c||!c.model||seen.has(c.dedupKey))return;
+    seen.add(c.dedupKey);
+    out.push(c);
+  };
+  addedPrimary.forEach(pushCand);
+  addedFreeFallback.forEach(pushCand);
+
+  // 2. Резервные системные API Cloudflare Worker: только если все модели пользователя не ответили
+  const sysFree=[],sysPaid=[];
+  const makeSys=r=>{
+    const rProv=String(r.provider||'').trim();
+    const rModel=String(r.model||'').trim();
+    if(!rProv||!rModel)return null;
+    return {
+      pid:(isAdmin&&isAdminServerProv(rProv))?rProv:'managed',
+      model:rModel,
+      useProxy:true,
+      proxyProv:rProv,
+      routed:true,
+      maxPrice:(r.max_price!=null&&Number(r.max_price)>0)?Number(r.max_price):null,
+      source:'system',
+      dedupKey:rProv+'|'+rModel
+    };
+  };
+  if(dec&&Array.isArray(dec.fallback_routes)&&dec.fallback_routes.length){
+    dec.fallback_routes.forEach(r=>{
+      const c=r&&makeSys(r);if(!c)return;
+      if(r.is_free||r.model==='openrouter/free'||/:free$/i.test(r.model)||r.provider==='groq')sysFree.push(c);
+      else sysPaid.push(c);
+    });
+  }
+  if(dec&&dec.route&&dec.route.model){
+    const rc=makeSys({provider:dec.route.provider||'openrouter',model:dec.route.model,max_price:dec.route.max_price});
+    if(rc){
+      if(!addedPrimary.length)sysFree.unshift(rc);
+      else if(dec.route.free_fallback||rc.model==='openrouter/free'||/:free$/i.test(rc.model))sysFree.push(rc);
+      else sysPaid.unshift(rc);
+    }
+  }
+  sysFree.forEach(pushCand);
+  addedPaidOr.forEach(pushCand);
+  sysPaid.forEach(pushCand);
+  return out;
+}
+
+function buildAutoImageCandidates(preferred,allowSystem){
+  const out=[],seen=new Set();
+  const push=c=>{
+    if(!c)return;
+    const k=c.kind==='system_img'?('sys|'+(c.provider||'')+'|'+(c.model||'')):(c.kind+'|'+c.id+'|'+c.model);
+    if(seen.has(k))return;
+    seen.add(k);
+    out.push(c);
+  };
+  const pref=preferred&&typeof preferred==='object'?preferred:null;
+  const prefProv=pref?String(pref.provider||'').trim().toLowerCase():'';
+  const prefModel=pref?String(pref.model||'').trim():'';
+
+  // Если редактируем системную картинку — сразу начинаем с той же системной модели, без перебора с нуля
+  if(pref&&pref.fromSystem&&allowSystem&&prefModel){
+    push({kind:'system_img',provider:prefProv,model:prefModel,fromSystem:true});
+  }
+
+  // 1. Сначала добавленные пользователем модели изображений из его списка (BYOK -> остальные)
+  const listCands=[];
+  let idx=0;
+  PROVIDERS.forEach(pr=>{
+    if(pr.audioOnly||pr.searchOnly||!isAvail(pr.id))return;
+    if(pr.id!=='openrouter'&&pr.id!=='gemini'&&pr.id!=='openai')return;
+    const c=S&&S.providers&&S.providers[pr.id];
+    const isAdmSec=isAdminServerProv(pr.id);
+    if(isAdmSec||!c||!c.key)return;
+    const ms=getModels(pr.id);
+    if(!Array.isArray(ms)||!ms.length)return;
+    const base=(c.base||pr.base||'').replace(/\/+$/,'');
+    ms.forEach(m=>{
+      if(!isImageModelCandidate(m))return;
+      listCands.push({
+        kind:'byok',
+        id:pr.id,
+        key:c.key,
+        base:base,
+        model:m,
+        source:'added',
+        isPref:!!(prefModel&&m===prefModel&&(!prefProv||pr.id===prefProv)),
+        origIdx:idx++
+      });
+    });
+  });
+  listCands.sort((a,b)=>(b.isPref-a.isPref)||(a.origIdx-b.origIdx));
+  listCands.forEach(push);
+
+  // 2. Личные BYOK ключи с дефолтной моделью генерации изображений (если не добавлены явно в список)
+  const byokDef=typeof byokImageProviders==='function'?byokImageProviders():[];
+  byokDef.forEach(bp=>{
+    push({
+      kind:'byok',
+      id:bp.id,
+      key:bp.key,
+      base:bp.base,
+      model:bp.model,
+      source:'byok_key',
+      isPref:!!(prefModel&&bp.model===prefModel&&(!prefProv||bp.id===prefProv))
+    });
+  });
+
+  // Если редактировали конкретную BYOK-модель — переносим её на 1-е место
+  if(pref&&!pref.fromSystem&&prefModel){
+    const hit=out.findIndex(x=>x.kind==='byok'&&x.model===prefModel&&(!prefProv||x.id===prefProv));
+    if(hit>0){
+      const [m]=out.splice(hit,1);
+      out.unshift(m);
+    }
+  }
+
+  // 3. Системный /images/generate (Cloudflare Worker) — как резерв, либо единственный вариант если своих ключей нет
+  if(allowSystem){
+    push({kind:'system_img',provider:prefProv,model:prefModel,fromSystem:true});
+  }
+  return out;
+}
 async function generate(opts){
   opts=opts||{};
   if(busy)return;
@@ -1393,33 +2046,549 @@ async function generate(opts){
   let n=chat.messages.length;while(n&&chat.messages[n-1].role==='assistant')n--;
   if(!n)return;
   const lastUserMsg=chat.messages[n-1];
-  const pm=splitM(chat.model),pid=pm[0],model=pm[1];
-  if(!pid||!isAvail(pid)){await needModel();return}
-  if(!opts.checked&&!opts.noMedia&&!opts.force){
+  const pm=splitM(chat.model);
+  let pid=pm[0],model=pm[1];
+  const isSysAuto=pid==='managed'&&model==='auto'&&hasSystemAuto();
+  if(!pid||(!isSysAuto&&!isAvail(pid))){await needModel();return}
+  if(!opts.checked&&!opts.noMedia&&!opts.force&&!isSysAuto){
     const chk=await mediaCheck(pid,model,lastUserMsg.attachments||[]);
     if(chk==='stop'||busy||cur!==chat)return;
     Object.assign(opts,chk);
   }
   while(chat.messages.length&&chat.messages[chat.messages.length-1].role==='assistant')chat.messages.pop();
-  const p=provOf(pid),c=S.providers[pid],mg=pid==='managed',caps=capsFor(pid,model);
+  let p=provOf(pid),c=S.providers[pid],mg=pid==='managed',useProxy=mg||isAdminServerProv(pid),proxyProv=mg?'':pid,caps=capsFor(pid,model);
   let activeHist=buildHist(chat.messages,new Set(lastUserMsg.attachments||[]));
   const msg={role:'assistant',content:'',model:chat.model};
   chat.messages.push(msg);
   const abort=new AbortController();
-  const ws=opts.noWeb?null:webSpec(pid,model);
+  const ws=opts.noWeb||isSysAuto?null:webSpec(pid,model);
   const wm=(ws&&isWebOn(pid,model))?ws.mode:null;
-  const g={chat:chat,msg:msg,abort:abort,pid:pid,model:model,hist:activeHist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
-    status:(wm&&wm!=='native')?'searching':'',webMode:wm,webTier:(wm&&ws&&ws.tier!=='native')?'paid':'',opts:opts,kinds:[],saves:[],err:null,
-    pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,foldSystem:false,voiceReasoningLow:false,noVoiceFast:false,
-    got:false,uIn:0,uOut:0,streamDone:false,done:false,stopped:false,painting:false};
-  G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;renderAll();anchorSoon();
+  const traceId=(isAdmin&&typeof genAdminTraceId==='function')?genAdminTraceId():'';
+  const g={chat:chat,msg:msg,abort:abort,pid:pid,proxyProv:proxyProv,model:model,hist:activeHist,idx:0,words:0,wordT:[],lockedPos:0,lockedWords:0,tail:null,paintT:0,
+    status:'',webMode:null,webTier:'',opts:opts,kinds:[],saves:[],err:null,
+    traceId:traceId,traceStart:Date.now(),traceSeq:0,traceEvents:[],traceSummary:{source_mode:useProxy?'managed':'byok',routing_type:opts.voice?'voice':(isSysAuto?'system_auto':'manual'),initial_provider:proxyProv||pid,initial_model:model},
+    routed:false,slot:'',maxPrice:null,byokImgDirect:null,sysImgGen:false,docGenMode:false,docFormat:'',docBuffer:'',sysOverride:'',searchContext:'',
+    memoryPrompt:'',pastContext:'',chatSummary:String(chat.summary||''),summaryCovered:Math.max(0,Number(chat.summaryCovered)||0),lastUserText:String(lastUserMsg.content||''),
+    builtCtx:null,ctxStats:null,ephemeralDocs:[],
+    pdfConverted:false,noOldTried:false,ctxTrimmed:false,compatTried:false,transientRetried:false,noStreamUsage:false,noCacheControl:false,foldSystem:false,voiceReasoningLow:false,noVoiceFast:false,
+    turnId:opts.voiceTurn||('t_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8)),decisionModel:'',decisionEngine:'',
+    got:false,uIn:0,uOut:0,uCacheRead:0,uCacheCreate:0,streamDone:false,done:false,stopped:false,painting:false};
+  const trEv=(stage,extra)=>{
+    if(!g.traceId)return;
+    g.traceSeq+=1;
+    g.traceEvents.push(Object.assign({
+      seq:g.traceSeq,
+      stage:stage,
+      source_mode:useProxy?'managed':'byok',
+      provider:proxyProv||pid||'',
+      model:model||'',
+      status:'ok',
+      duration_ms:0,
+      reason:'',
+      created_at:Date.now()
+    },extra||{}));
+  };
+  G=g;busy=true;keepSpaceChat=chat;abortC=abort;errMsg='';stick=true;anchored=true;
+  if(!opts.voice){renderAll();anchorSoon();}
   const signal=abort.signal;
-  const base=mg?'':(c.base||p.base).replace(/\/+$/,'');
-  let uIn=0,uOut=0,got=false,completed=false,filtered=false,W=[];
-  const push=d=>{if(g.stopped)return;msg.content+=d;paint();if(opts.onDelta){try{opts.onDelta(d)}catch(e){}}};
+  let base=useProxy?'':(c.base||p.base).replace(/\/+$/,'');
+  let uIn=0,uOut=0,uCacheRead=0,uCacheCreate=0,got=false,completed=false,filtered=false,W=[];
+  const push=d=>{
+    if(g.stopped)return;
+    if(g.docGenMode){g.docBuffer+=d;return}
+    msg.content+=d;
+    if(opts.voice){
+      g.idx=msg.content.length;
+      if(opts.onDelta){try{opts.onDelta(d)}catch(e){}}
+      return;
+    }
+    paint();
+    if(opts.onDelta){try{opts.onDelta(d)}catch(e){}}
+  };
   try{
     await Promise.race([configP,new Promise(r=>setTimeout(r,1500))]);
     if(signal.aborted)return;
+
+    /* ---------- Двухуровневая маршрутизация и определение интентов ---------- */
+    const lastText=String(lastUserMsg.content||'');
+    const routerCtx=(window.ContextEngine&&typeof ContextEngine.buildRouterContext==='function')?ContextEngine.buildRouterContext(chat,lastText):null;
+    if(g.traceId){
+      g.traceSummary.query_preview=lastText.slice(0,180);
+      g.traceSummary.created_at=g.traceStart;
+      trEv('request_received',{seq:1,operation:opts.voice?'voice_turn':(opts.tool?('tool:'+opts.tool):'chat_message'),meta:{selected:chat.model||''}});
+    }
+    const memP=(tg&&tg.initData&&!opts.voice)
+      ?Promise.race([
+        cloudJson('POST','/memory/context',{query:lastText.slice(0,1800),chat_id:String(chat.id||'')}).catch(()=>null),
+        new Promise(r=>setTimeout(()=>r(null),1600))
+      ])
+      :Promise.resolve(null);
+    const explicitTool=String(opts.tool||'');
+    let wantImg=explicitTool==='img';
+    let wantDoc=explicitTool==='doc';
+    let wantWeb=explicitTool==='web';
+    let webDone=false;
+    let decSearchRoute='';
+
+    // Если предыдущее сообщение ассистента — сгенерированное изображение, а пользователь просит переделать / изменить его
+    if(!explicitTool&&!opts.allowTextFallback&&!opts.voice&&n>=2){
+      const prevA=chat.messages[n-2];
+      const prevImg=(prevA&&prevA.role==='assistant'&&Array.isArray(prevA.files))?prevA.files.find(f=>kindOf(f)==='image'):null;
+      if(prevImg&&typeof isImgRedoRequest==='function'&&isImgRedoRequest(lastText)){
+        const prevUser=(n>=3&&chat.messages[n-3]&&chat.messages[n-3].role==='user')?String(chat.messages[n-3].content||''):'';
+        const baseMeta=prevA.imgMeta&&typeof prevA.imgMeta==='object'?prevA.imgMeta:null;
+        const basePrompt=(baseMeta&&baseMeta.prompt)||prevUser||lastText;
+        const prevHist=(baseMeta&&Array.isArray(baseMeta.history)&&baseMeta.history.length)?baseMeta.history.slice():[basePrompt];
+        wantImg=true;
+        g.imgEditMode=true;
+        g.imgRef={attId:prevImg.id,basePrompt:basePrompt,history:prevHist,meta:baseMeta};
+      }
+    }
+
+    const applySearchRes=sr=>{
+      if(!sr)return;
+      if(Array.isArray(sr.sources)){
+        sr.sources.forEach(item=>{if(item&&item.url)addSource(g,item.url,item.title)});
+      }
+      if(Array.isArray(sr.results)&&sr.results.length){
+        sr.results.forEach(item=>{if(item&&item.url)addSource(g,item.url,item.title)});
+      }
+      // Бэкенд уже собрал структурированный ответ по найденным данным → показываем его сразу, без второго вызова модели
+      if(sr.synthesized&&sr.route&&sr.route!=='default'&&typeof sr.summary==='string'&&sr.summary.trim()){
+        const wp={route:sr.route,widget_type:sr.widget_type||null,summary:sr.summary,data:sr.data||null,sources:Array.isArray(sr.sources)?sr.sources:[]};
+        g.synth={payload:wp,widget:(sr.widget_type&&window.WidgetRenderer&&WidgetRenderer.isValidWidget(wp))?wp:null,llm:(sr.llm_model?((sr.llm_provider||'managed')+'|'+sr.llm_model):'')};
+      }else if(sr.context_text){
+        g.searchContext='[Актуальные результаты поиска в сети ('+(sr.model||sr.provider||'web')+'):]\n'+sr.context_text+'\n\n[Инструкция: опирайся на эти актуальные факты при ответе и указывай ссылки на источники там, где это уместно.]';
+      }
+    };
+    const hasProAccess=()=>{
+      if(!useProxy)return true;
+      if(isAdmin)return true;
+      const t=typeof getActiveTier==='function'?getActiveTier():'basic';
+      return t==='pro'||t==='ultra'||t==='infinity';
+    };
+    const promptProGate=async(title,text)=>{
+      const a=await notice({icon:'lock',title:title,text:text,
+        actions:[{id:'topup',label:'Перейти на Pro / Ultra',kind:'pri'},{id:'settings',label:'Подключить свой API'},{id:'textonly',label:'Ответить текстом',kind:'ghost'}],
+        dismiss:'cancel',keepActions:true});
+      if(a==='topup'){g.cancelled=true;setTimeout(openWallet,60);return 'stop'}
+      if(a==='settings'){g.cancelled=true;setTimeout(openSettings,60);return 'stop'}
+      if(a!=='textonly'){g.cancelled=true;return 'stop'}
+      return 'textonly';
+    };
+
+    if(isSysAuto){
+      const locAuto=(!explicitTool&&!wantImg&&!opts.allowTextFallback&&!opts.voice&&typeof clientClassifyTask==='function')?clientClassifyTask(lastText):null;
+      const locAutoIntents=(locAuto&&Array.isArray(locAuto.intents))?locAuto.intents:[];
+      // Если пользователь явно нажал кнопку «Изображение», просит переделать предыдущее фото или локальный классификатор уверенно распознал генерацию картинки,
+      // сразу идём в генерацию изображений (сначала добавленные модели изображений, затем системный API)
+      if(explicitTool==='img'||g.imgEditMode||locAutoIntents.indexOf('generate_image')>=0){
+        wantImg=true;
+        if(g.traceId){
+          const skipR=explicitTool==='img'
+            ?'Облачный классификатор Decisions не запускался: явно выбрана кнопка «Изображение»'
+            :(g.imgEditMode
+              ?'Облачный классификатор Decisions не запускался: повторная правка сгенерированного изображения'
+              :'Облачный классификатор Decisions не запускался: локальный классификатор уверенно распознал генерацию изображения');
+          g.traceSummary.routing_type=explicitTool==='img'?'explicit_tool':'system_auto';
+          g.traceSummary.classifier_engine=explicitTool==='img'?'skipped':'local';
+          g.traceSummary.classifier_skip_reason=skipR;
+          trEv('classification_skipped',{seq:10,operation:g.imgEditMode?'image_redo_shortcut':'image_shortcut',provider:'local',model:explicitTool==='img'?'explicit_tool':'client_regex',status:'skipped',reason:skipR});
+        }
+      }else{
+        const applyAutoCandidate=cand=>{
+          if(!cand)return;
+          pid=cand.pid;
+          model=cand.model;
+          p=(cand.routed&&cand.proxyProv&&PROV[cand.proxyProv])?PROV[cand.proxyProv]:provOf(pid);
+          c=S.providers[pid]||{};
+          mg=pid==='managed';
+          useProxy=!!cand.useProxy;
+          proxyProv=cand.proxyProv||'';
+          base=useProxy?'':((c.base||p.base||'').replace(/\/+$/,''));
+          caps=capsFor(proxyProv||pid,model);
+          g.pid=pid;
+          g.proxyProv=proxyProv;
+          g.model=model;
+          g.routed=!!cand.routed;
+          g.maxPrice=cand.maxPrice||null;
+          msg.model=(proxyProv||pid)+'|'+model;
+          g.noStreamUsage=false;g.noCacheControl=false;g.foldSystem=false;g.voiceReasoningLow=false;g.noVoiceFast=false;g.compatTried=false;g.transientRetried=false;
+          if(g.traceId){
+            g.traceSummary.final_provider=proxyProv||pid;
+            g.traceSummary.final_model=model;
+          }
+        };
+        g.applyAutoCandidate=applyAutoCandidate;
+
+        const isDirectDoc=!opts.voice&&(explicitTool==='doc'||(!explicitTool&&!opts.allowTextFallback&&locAutoIntents.indexOf('generate_document')>=0));
+        if(isDirectDoc)wantDoc=true;
+        const preSlot=opts.voice?'simple_chat':(isDirectDoc?'coding':((locAuto&&locAuto.task)||'simple_chat'));
+        const preChain=buildAutoTextCandidates(null,preSlot);
+        const preAdded=preChain.find(x=>x.source==='added')||null;
+        const canDirectAdded=!!(preAdded&&(
+          opts.voice||
+          isDirectDoc||
+          (!explicitTool&&!opts.allowTextFallback&&!locAutoIntents.length&&!mightNeedCloudTools(lastText))
+        ));
+
+        if(canDirectAdded){
+          // Текст, голосовой чат и документы в режиме «Авто»: сначала добавленные модели из списка пользователя,
+          // при отказе — следующая добавленная, и только при отказе всех — системный API Worker / openrouter/free
+          g.slot=preSlot;
+          g.autoChain=preChain;
+          g.autoIdx=0;
+          g.needLazySysFallback=true;
+          applyAutoCandidate(preChain[0]);
+          if(g.traceId){
+            g.traceSummary.routing_type=opts.voice?'voice':(explicitTool==='doc'?'explicit_tool':'system_auto');
+            g.traceSummary.classifier_engine='local';
+            g.traceSummary.slot_operation='slot:'+preSlot;
+            g.traceSummary.initial_provider=proxyProv||pid;
+            g.traceSummary.initial_model=model;
+            trEv('model_selected',{
+              seq:20,
+              source_mode:useProxy?'managed':'byok',
+              operation:'slot:'+preSlot,
+              provider:proxyProv||pid,
+              model:model,
+              status:'ok',
+              reason:'Выбор добавленной модели из списка чата'+(opts.voice?' (голосовой чат)':(isDirectDoc?' (документ)':'')),
+              meta:{slot:preSlot,task:preSlot,candidates:preChain.length}
+            });
+          }
+        }else{
+          // Уровень 1: Системная маршрутизация Decisions (ТОЛЬКО подписка / админ)
+          const vCacheKey=(isAdmin?'admin':(typeof getActiveTier==='function'?getActiveTier():'basic'));
+          const vCached=(opts.voice&&window._voiceAutoCache&&window._voiceAutoCache.key===vCacheKey&&(Date.now()-window._voiceAutoCache.ts<180000))?window._voiceAutoCache.dec:null;
+          const forceIntent=explicitTool==='doc'||locAutoIntents.indexOf('generate_document')>=0
+            ?'generate_document'
+            :(explicitTool==='web'||locAutoIntents.indexOf('web_search')>=0?'web_search':'');
+          const canParallelWeb=forceIntent==='web_search'&&!opts.noWeb&&hasProAccess();
+          if(canParallelWeb)setGenStatus(g,'searching');
+          const chatMeta={chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80)};
+          const decBody=Object.assign(
+            {text:lastText,turn_id:g.turnId},
+            routerCtx?{router_context:{summary:routerCtx.summary,recent_messages:routerCtx.recent_messages}}:{},
+            chatMeta,
+            forceIntent?{force_intent:forceIntent}:{},
+            opts.voice?{fast_voice:true}:{},
+            (preAdded&&!opts.voice)?{preferred_added:{provider:preAdded.proxyProv||preAdded.pid,model:preAdded.model}}:{}
+          );
+          const decP=vCached
+            ?Promise.resolve(vCached)
+            :cloudJson('POST','/route/decide',decBody,g.traceId);
+          const webTargetM=preAdded?preAdded.model:(model&&model!=='auto'?model:'');
+          const webP=canParallelWeb
+            ?cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt(),turn_id:g.turnId},chatMeta,webTargetM?{target_model:webTargetM}:{}),g.traceId).then(r=>({ok:true,r:r}),e=>({ok:false,e:e}))
+            :null;
+          const dec=await decP;
+          if(signal.aborted)return;
+          if(opts.voice&&!vCached&&dec&&dec.route&&dec.route.model){
+            window._voiceAutoCache={key:vCacheKey,ts:Date.now(),dec:dec};
+          }
+          if(dec&&dec.search_route)decSearchRoute=String(dec.search_route);
+          if(dec&&dec.decision_model)g.decisionModel=String(dec.decision_model);
+          if(dec&&dec.engine)g.decisionEngine=String(dec.engine);
+          if(webP){
+            const wr=await webP;
+            if(signal.aborted)return;
+            webDone=true;
+            if(wr.ok)applySearchRes(wr.r);
+            else if(explicitTool==='web')toast((wr.e&&wr.e.raw)||'Не удалось выполнить поиск в сети, отвечаю без поиска');
+            setGenStatus(g,'');
+          }
+          const decIntents=Array.isArray(dec.intents)?dec.intents:[];
+          if(!explicitTool&&!opts.allowTextFallback&&!opts.voice){
+            if(decIntents.indexOf('generate_image')>=0)wantImg=true;
+            if(decIntents.indexOf('generate_document')>=0||locAutoIntents.indexOf('generate_document')>=0)wantDoc=true;
+            if(decIntents.indexOf('web_search')>=0||locAutoIntents.indexOf('web_search')>=0)wantWeb=true;
+          }
+          g.slot=dec.slot||'';
+          if(g.traceId&&g.slot)g.traceSummary.slot_operation='slot:'+g.slot;
+          // Для ВСЕХ текстовых/голосовых/документных/поисковых запросов в режиме «Авто»:
+          // сначала пробуем добавленные модели из списка выбора в чате, при отказе — следующую, затем системные API Worker
+          if(!wantImg){
+            const chain=buildAutoTextCandidates(dec,g.slot||(wantDoc?'coding':'simple_chat'));
+            if(chain.length){
+              g.autoChain=chain;
+              g.autoIdx=0;
+              applyAutoCandidate(chain[0]);
+              if(g.traceId){
+                g.traceSummary.initial_provider=proxyProv||pid;
+                g.traceSummary.initial_model=model;
+              }
+            }
+          }
+          if(!g.autoChain){
+            if(dec.route&&dec.route.model){
+              const rProv=dec.route.provider||'';
+              model=dec.route.model;
+              proxyProv=rProv;
+              if(rProv&&PROV[rProv])p=PROV[rProv];
+              caps=capsFor(rProv||'managed',model);
+              g.model=model;
+              g.routed=true;
+              g.maxPrice=(dec.route.max_price!=null&&Number(dec.route.max_price)>0)?Number(dec.route.max_price):null;
+              msg.model=(rProv||'managed')+'|'+model;
+              if(g.traceId){
+                if(!g.traceSummary.initial_provider)g.traceSummary.initial_provider=rProv||'managed';
+                if(!g.traceSummary.initial_model)g.traceSummary.initial_model=model;
+              }
+            }else{
+              const fb=avail().find(x=>x!=='managed|auto'&&(x.indexOf('managed|')===0||(isAdmin&&isAdminServerProv(splitM(x)[0]))));
+              if(fb){
+                const fpm=splitM(fb);
+                pid=fpm[0];model=fpm[1];p=provOf(pid);c=S.providers[pid];mg=pid==='managed';useProxy=mg||isAdminServerProv(pid);proxyProv=mg?'':pid;caps=capsFor(pid,model);
+                g.pid=pid;g.model=model;msg.model=fb;
+                trEv('fallback',{seq:55,operation:'client_route_fallback',provider:proxyProv||pid,model:model,status:'fallback',reason:'/route/decide не вернул модель — выбрана первая доступная системная модель'});
+              }
+            }
+          }
+        }
+      }
+    }else if(!useProxy&&S.byokRouting&&S.byokRouting.enabled&&!opts.voice){
+      // Уровень 2: BYOK Smart Auto-Routing (НИКОГДА не вызывает системную Decisions-модель за счёт админа)
+      const br=normByokRouting(S.byokRouting);
+      if(g.traceId){
+        g.traceSummary.source_mode='byok';
+        g.traceSummary.routing_type='byok_auto';
+        trEv('classification_start',{seq:10,source_mode:'byok',operation:'byok_dispatcher',provider:br.dispatcher==='local'?'local':splitM(br.dispatcher)[0],model:br.dispatcher==='local'?'regex_rules':splitM(br.dispatcher)[1]});
+      }
+      const dec=await classifyByokDispatcher(br.dispatcher,lastText,signal,routerCtx);
+      if(signal.aborted)return;
+      if(g.traceId){
+        if(dec.disp_failed){
+          trEv('classification_error',{seq:12,source_mode:'byok',operation:'byok_dispatcher',provider:dec.disp_provider||'',model:dec.disp_model||'',status:'error',duration_ms:dec.duration_ms||0,reason:dec.fail_reason||'Сбой BYOK диспетчера'});
+          trEv('fallback',{seq:13,source_mode:'byok',operation:'local_classifier',provider:'local',model:'regex_rules',status:'fallback',reason:'Диспетчер BYOK не ответил — локальный fallback',meta:{task:dec.task,intents:dec.intents||[]}});
+          g.traceSummary.classifier_engine='local';
+        }else{
+          trEv('classification_done',{seq:12,source_mode:'byok',operation:dec.engine==='byok-dispatcher'?'byok_dispatcher':'local_classifier',provider:dec.disp_provider||'local',model:dec.disp_model||'regex_rules',status:dec.fallback_from?'fallback':'ok',duration_ms:dec.duration_ms||0,reason:dec.skip_reason||'',meta:{task:dec.task,intents:dec.intents||[]}});
+          g.traceSummary.classifier_engine=dec.engine||'local';
+          if(dec.skip_reason)g.traceSummary.classifier_skip_reason=dec.skip_reason;
+        }
+      }
+      const decIntents=Array.isArray(dec.intents)?dec.intents:[];
+      if(!explicitTool&&!opts.allowTextFallback){
+        if(decIntents.indexOf('generate_image')>=0)wantImg=true;
+        if(decIntents.indexOf('generate_document')>=0)wantDoc=true;
+        if(decIntents.indexOf('web_search')>=0)wantWeb=true;
+      }
+      g.slot=dec.task||'';
+      if(!wantImg){
+        const targetSpec=dec.task==='simple_chat'?br.simple:br.coding;
+        if(targetSpec){
+          const tm=splitM(targetSpec),tpid=tm[0],tmodel=tm[1];
+          if(tpid&&tmodel&&tpid!=='managed'&&!isAdminServerProv(tpid)&&isAvail(tpid)&&!PROV[tpid].audioOnly&&!PROV[tpid].searchOnly){
+            pid=tpid;model=tmodel;p=PROV[pid];c=S.providers[pid];base=(c.base||p.base).replace(/\/+$/,'');caps=capsFor(pid,model);
+            g.pid=pid;g.model=model;msg.model=pid+'|'+model;
+          }
+        }
+        trEv('model_selected',{seq:18,source_mode:'byok',operation:'byok_slot:'+(dec.task||'simple_chat'),provider:pid,model:model,status:'ok'});
+        g.traceSummary.initial_provider=pid;g.traceSummary.initial_model=model;
+      }
+    }else if(!explicitTool&&!opts.allowTextFallback&&!opts.voice&&typeof clientClassifyTask==='function'){
+      // Авто-детекция интентов даже при ручном выборе конкретной модели
+      const loc=clientClassifyTask(lastText);
+      const li=Array.isArray(loc.intents)?loc.intents:[];
+      if(li.indexOf('generate_image')>=0)wantImg=true;
+      if(li.indexOf('generate_document')>=0)wantDoc=true;
+      if(li.indexOf('web_search')>=0)wantWeb=true;
+      if(g.traceId){
+        const skipReason='Облачный Decisions не запускался: модель выбрана вручную ('+(proxyProv||pid)+'|'+model+')';
+        g.traceSummary.routing_type='manual';
+        g.traceSummary.classifier_engine=li.length?'local_intents':'skipped';
+        g.traceSummary.classifier_skip_reason=skipReason;
+        trEv('classification_skipped',{seq:10,operation:'manual_model',provider:proxyProv||pid,model:model,status:'skipped',reason:skipReason,meta:li.length?{local_intents:li}:{}});
+        trEv('model_selected',{seq:15,operation:'manual_selection',provider:proxyProv||pid,model:model,status:'ok'});
+      }
+    }else if(g.traceId){
+      const skipReason=opts.voice
+        ?'Классификатор не запускался: живой голосовой режим (используется текущая модель чата)'
+        :(explicitTool
+          ?('Классификатор не запускался: явно выбран инструмент «'+explicitTool+'» при ручной модели')
+          :'Классификатор не запускался: повтор с текстовым режимом');
+      g.traceSummary.routing_type=opts.voice?'voice':(explicitTool?'explicit_tool':'manual');
+      g.traceSummary.classifier_engine='skipped';
+      g.traceSummary.classifier_skip_reason=skipReason;
+      trEv('classification_skipped',{seq:10,operation:opts.voice?'voice_mode':'explicit_mode',provider:proxyProv||pid,model:model,status:'skipped',reason:skipReason});
+      trEv('model_selected',{seq:15,operation:'selected_model',provider:proxyProv||pid,model:model,status:'ok'});
+    }
+
+    /* ---------- Обработка интента: Генерация изображения (сначала добавленные модели из списка, затем системный API) ---------- */
+    if(wantImg){
+      const allowSysImg=useProxy&&hasProAccess();
+      const imgChain=buildAutoImageCandidates(g.imgRef?g.imgRef.meta:null,allowSysImg);
+      if(!imgChain.length){
+        if(useProxy){
+          const resGate=await promptProGate('Генерация изображений — на Pro / Ultra','Генерация изображений на системных ключах доступна на тарифах Pro, Ultra и Бесконечность.');
+          if(resGate==='stop')return;
+          wantImg=false;
+        }else{
+          const a=await notice({icon:'info',title:'Нужен API-ключ для изображений или Pro / Ultra',
+            text:'Для генерации изображений подключите API-ключ OpenRouter, Google Gemini или OpenAI в настройках либо перейдите на тариф Pro / Ultra.',
+            actions:[{id:'settings',label:'Открыть настройки',kind:'pri'},{id:'switch_sub',label:'Перейти на подписку'},{id:'textonly',label:'Ответить текстом',kind:'ghost'}],
+            dismiss:'cancel',keepActions:true});
+          if(a==='settings'){g.cancelled=true;setTimeout(openSettings,60);return}
+          if(a==='switch_sub'){g.cancelled=true;setTimeout(switchToSubscription,60);return}
+          if(a!=='textonly'){g.cancelled=true;return}
+          wantImg=false;
+        }
+      }else{
+        g.imgChain=imgChain;
+        g.sysImgGen=true;
+        const firstC=imgChain[0];
+        if(firstC.kind==='byok'){
+          pid=firstC.id;model=firstC.model;p=PROV[pid];c=S.providers[pid]||{};base=firstC.base;
+          g.pid=pid;g.model=model;msg.model=pid+'|'+model;
+          trEv('model_selected',{seq:19,source_mode:'byok',operation:'added_image_selection',provider:pid,model:model,status:'ok',meta:{candidates:imgChain.length}});
+          g.traceSummary.initial_provider=pid;g.traceSummary.initial_model=model;
+        }else{
+          g.model=firstC.model||'image';
+          msg.model=(firstC.provider||'managed')+'|'+(firstC.model||'image');
+        }
+        setGenStatus(g,'imggen');
+      }
+    }
+
+    /* ---------- Обработка интента: Единый поисковый шлюз ---------- */
+    if(wantWeb&&!wantImg&&!opts.noWeb&&!webDone){
+      if(useProxy&&!hasProAccess()){
+        if(explicitTool==='web'){
+          const resGate=await promptProGate('Поиск в сети — на Pro / Ultra','Единый системный поиск в сети доступен на тарифах Pro, Ultra и Бесконечность.');
+          if(resGate==='stop')return;
+        }
+        wantWeb=false;
+      }else if(!useProxy){
+        const sKeys=typeof byokSearchKeys==='function'?byokSearchKeys():{};
+        if(!Object.keys(sKeys).length){
+          if(explicitTool==='web'){
+            const a=await notice({icon:'info',title:'Нужен API-ключ поиска или Pro / Ultra',
+              text:'Вставьте ключ Exa, Tavily, Brave Search, Serper, OpenRouter, Google Gemini или OpenAI в Профиле («Ручная настройка API») — поиск заработает автоматически. Либо перейдите на Pro / Ultra.',
+              actions:[{id:'settings',label:'Открыть настройки',kind:'pri'},{id:'switch_sub',label:'Перейти на подписку'},{id:'textonly',label:'Ответить без поиска',kind:'ghost'}],
+              dismiss:'cancel',keepActions:true});
+            if(a==='settings'){g.cancelled=true;setTimeout(openSettings,60);return}
+            if(a==='switch_sub'){g.cancelled=true;setTimeout(switchToSubscription,60);return}
+            if(a!=='textonly'){g.cancelled=true;return}
+          }
+          wantWeb=false;
+        }
+      }
+      if(wantWeb){
+        setGenStatus(g,'searching');
+        try{
+          const sr=useProxy
+            ?await cloudJson('POST','/search/web',Object.assign({query:lastText,system:sysPrompt(),turn_id:g.turnId,chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80)},decSearchRoute?{route:decSearchRoute}:{},g.slot?{slot:g.slot}:{},g.decisionModel?{decision_model:g.decisionModel}:{},g.decisionEngine?{decision_engine:g.decisionEngine}:{},model&&model!=='auto'?{target_model:model}:{}),g.traceId)
+            :await cloudJson('POST','/byok/search',{query:lastText,keys:(typeof byokSearchKeys==='function'?byokSearchKeys():{}),system:sysPrompt(),llm:(p&&p.id&&model?{provider:p.id,model:model,key:String((c&&c.key)||'').trim(),base:(c&&c.base&&c.base!==p.base)?String(c.base):''}:undefined)},g.traceId);
+          if(signal.aborted)return;
+          applySearchRes(sr);
+        }catch(se){
+          trEv('fallback',{seq:95,operation:'web_search_fallback',status:'fallback',reason:((se&&se.raw)||'Поиск в сети завершился ошибкой — ответ без поиска')});
+          if(explicitTool==='web')toast((se&&se.raw)||'Не удалось выполнить поиск в сети, отвечаю без поиска');
+        }
+        setGenStatus(g,'');
+      }
+    }
+
+    /* ---------- Обработка интента: Генерация документа (по умолчанию .docx; остальные форматы — по требованию в просмотре) ---------- */
+    if(wantDoc&&!wantImg&&window.DocGen){
+      if(useProxy&&!hasProAccess()){
+        const resGate=await promptProGate('Генерация документов — на Pro / Ultra','Создание документов (.docx, .pdf, .txt, .pages) на системных ключах доступно на тарифах Pro, Ultra и Бесконечность.');
+        if(resGate==='stop')return;
+        wantDoc=false;
+      }else{
+        g.docGenMode=true;
+        g.docFormat='docx';
+        g.sysOverride=DocGen.buildDocSystemPrompt('docx');
+        setGenStatus(g,'docgen');
+      }
+    }
+
+    const memRes=await memP;
+    if(signal.aborted)return;
+    if(memRes&&memRes.ok){
+      if(typeof MEM==='object'){
+        MEM.settings={auto_remember:memRes.auto_remember!==false,cross_chat:memRes.cross_chat!==false};
+        if(typeof memRes.facts_count==='number')MEM.count=memRes.facts_count;
+      }
+      if(memRes.facts_prompt)g.memoryPrompt=memRes.facts_prompt;
+      if(memRes.past_context)g.pastContext=memRes.past_context;
+      if(memRes.summary&&(Number(memRes.summary_covered)||0)>=g.summaryCovered){
+        g.chatSummary=memRes.summary;
+        g.summaryCovered=Number(memRes.summary_covered)||0;
+        chat.summary=memRes.summary;
+        chat.summaryCovered=g.summaryCovered;
+      }
+    }
+    if(!g.sysImgGen){
+      const CE=window.ContextEngine;
+      if(CE&&typeof CE.buildModelContext==='function'){
+        const priorMsgs=chat.messages.slice(0,n);
+        const refHits=(!g.docGenMode&&typeof CE.detectReferencedArtifacts==='function')
+          ?CE.detectReferencedArtifacts(lastText,priorMsgs)
+          :[];
+        const ephDocs=[];
+        for(const hit of refHits){
+          if(signal.aborted)return;
+          try{
+            let txt='';
+            if(hit.kind==='doc'){
+              if(typeof docGetText==='function')txt=await docGetText(hit.id);
+              if(!txt&&hit.docData&&window.DocGen&&typeof DocGen.buildReadableText==='function'){
+                txt=DocGen.buildReadableText(hit.docData)||'';
+              }
+            }else if(hit.kind==='att'&&hit.att){
+              if(typeof fileGetTextBlob==='function'){
+                const tb=await fileGetTextBlob(hit.att);
+                if(tb)txt=await blobText(tb);
+              }
+              if(!txt&&typeof getAttReadableText==='function'){
+                const r=await getAttReadableText(hit.att);
+                txt=(r&&r.text)||'';
+              }
+            }
+            if(txt&&txt.trim()){
+              ephDocs.push({id:hit.id,title:hit.title,text:txt.trim()});
+            }
+          }catch(e){}
+        }
+        if(signal.aborted)return;
+        g.ephemeralDocs=ephDocs;
+        const builtCtx=CE.buildModelContext({
+          rawMessages:priorMsgs,
+          currentUserMsg:lastUserMsg,
+          staticSystem:g.sysOverride||sysPrompt(),
+          memoryPrompt:g.memoryPrompt,
+          chatSummary:g.chatSummary,
+          summaryCovered:g.summaryCovered,
+          pastContext:g.pastContext,
+          ephemeralDocs:ephDocs,
+          searchContext:g.searchContext,
+          providerId:(p&&p.id)||proxyProv||pid,
+          providerType:(p&&p.type)||'oai',
+          model:model,
+          noCacheControl:!!g.noCacheControl
+        });
+        g.builtCtx=builtCtx;
+        g.ctxStats=builtCtx.stats;
+        activeHist=builtCtx.windowMessages;
+        g.hist=activeHist;
+        if(typeof CE.logContextMetrics==='function')CE.logContextMetrics('pre_request',builtCtx.stats);
+        if(g.traceId&&builtCtx.stats){
+          const st=builtCtx.stats;
+          trEv('context_built',{seq:195,operation:'context_builder',meta:{
+            raw_est_tok:st.rawEstTokens,sent_est_tok:st.builtEstTokens,saved_est_tok:st.savedEstTokens,
+            saved_pct:st.savedPct,raw_msgs:st.rawMsgCount,win_msgs:st.windowMsgCount,
+            has_summary:st.summaryUsed,cache_bp:st.cacheControlEnabled,
+            eph_docs:st.ephemeralDocsCount,eph_search:st.ephemeralSearchChars
+          }});
+        }
+      }else{
+        activeHist=applyWorkingMemory(chat,activeHist,model,g);
+        g.hist=activeHist;
+      }
+    }
+
     const limitMb=p.type==='anthropic'?28:p.type==='gemini'?18:24;
     const prepareWire=async(pdfAsText,isFallback)=>{
       const skip=(a,isLast)=>{
@@ -1438,7 +2607,7 @@ async function generate(opts){
         onConvert:()=>setGenStatus(g,'converting')
       });
       if(signal.aborted)return false;
-      setGenStatus(g,(g.webMode&&g.webMode!=='native')?'searching':'');
+      setGenStatus(g,(g.sysImgGen||g.byokImgDirect)?'imggen':((g.webMode&&g.webMode!=='native')?'searching':(g.docGenMode?'docgen':'')));
       if(!isFallback){
         const lost=built.info.missing.filter(x=>x.last);
         if(lost.length){
@@ -1473,6 +2642,13 @@ async function generate(opts){
         g.cancelled=true;return false;
       }
       W=built;
+      const ephText=(g.builtCtx&&g.builtCtx.ephemeralSuffix)||g.searchContext||'';
+      if(ephText&&W.length){
+        const lastW=W[W.length-1];
+        if(lastW&&lastW.role==='user'){
+          lastW.text=(lastW.text?(lastW.text+'\n\n'):'')+ephText;
+        }
+      }
       g.kinds=[];
       W.forEach(m=>m.files.forEach(f=>{if(g.kinds.indexOf(f.kind)<0)g.kinds.push(f.kind)}));
       if(built.info.dropped.length)toast('Старые вложения не переданы модели: не хватило места в запросе');
@@ -1489,121 +2665,162 @@ async function generate(opts){
     if(!(await prepareWire(initialPdfAsText,false)))return;
     if(signal.aborted)return;
 
+    const resolveBuiltCtx=()=>{
+      if(g.sysOverride)return {block1:g.sysOverride,block2:''};
+      if(g.builtCtx)return g.builtCtx;
+      const sumBlk=g.chatSummary?('[Краткое резюме предыдущей части диалога:]\n'+g.chatSummary):'';
+      return {block1:sysPrompt(),block2:[g.memoryPrompt,sumBlk,g.pastContext].filter(Boolean).join('\n\n').trim()};
+    };
+
     const runProvider=async activeWm=>{
       const think=thinkFilter(push,()=>setGenStatus(g,'thinking'));
-      if(p.type==='oai'&&activeWm==='responses'){
-        const input=W.map(m=>m.files.length
-          ?{role:m.role,content:(m.text?[{type:'input_text',text:m.text}]:[]).concat(m.files.map(f=>f.kind==='pdf'
-              ?{type:'input_file',filename:f.name||'document.pdf',file_data:'data:application/pdf;base64,'+f.data}
-              :{type:'input_image',image_url:'data:'+f.type+';base64,'+f.data}))}
-          :{role:m.role,content:m.text});
-        const body={model:model,input:input,tools:[{type:'web_search'}],stream:true};
-        if(sysPrompt())body.instructions=sysPrompt();
-        if(opts.voice&&!g.noVoiceFast&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning={effort:'low'};
-        const res=mg?await managedFetch('responses',model,JSON.stringify(body),signal,opts.voiceTurn)
-          :await fetch(base+'/responses',{method:'POST',signal:signal,
-            headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
-        if(!res.ok)throw await apiErr(res);
-        const onResp=j=>{
-          if(!j||typeof j!=='object')return;
-          if(j.type==='response.web_search_call.in_progress'||j.type==='response.web_search_call.searching'||j.type==='response.custom_tool_call.in_progress')setGenStatus(g,'searching');
-          else if(j.type==='response.reasoning_summary_text.delta'||j.type==='response.reasoning_text.delta')setGenStatus(g,'thinking');
-          else if(j.type==='response.output_text.delta'&&j.delta)think.feed(j.delta);
-          else if(j.type==='response.output_text.annotation.added'&&j.annotation&&j.annotation.url)addSource(g,j.annotation.url,j.annotation.title);
-          else if(j.type==='response.completed'&&j.response){
-            const u=j.response.usage;
-            if(u){uIn=u.input_tokens||u.prompt_tokens||0;uOut=u.output_tokens||u.completion_tokens||0;got=true}
-            (j.response.output||[]).forEach(o=>{
-              (o.content||[]).forEach(ct=>{(ct.annotations||[]).forEach(a=>{if(a&&a.url)addSource(g,a.url,a.title)})});
+      if(g.imgChain&&g.imgChain.length){
+        const refPayload=(g.imgRef&&g.imgRef.attId)?await prepareRefImage(g.imgRef.attId):null;
+        const ctxPrompt=g.imgRef?buildImgContextPrompt(g.imgRef.basePrompt,g.imgRef.history,lastText):lastText.slice(0,4000);
+        let lastImgErr=null;
+        let result=null;
+        for(let ci=0;ci<g.imgChain.length;ci++){
+          const cand=g.imgChain[ci];
+          if(signal.aborted)return;
+          if(ci>0){
+            trEv('model_switch',{
+              seq:205+ci,
+              source_mode:cand.kind==='byok'?'byok':'managed',
+              operation:cand.kind==='byok'?'image_added_failover':'image_system_fallback',
+              provider:cand.kind==='byok'?cand.id:(cand.provider||'managed'),
+              model:cand.model||'image',
+              status:'fallback',
+              reason:'Отказ предыдущей модели изображений — мгновенное переключение'
             });
-          }else if(j.type==='response.failed'||j.type==='error'||j.error){
-            const er=new Error((j.error&&j.error.message)||(j.response&&j.response.error&&j.response.error.message)||pickMsg(j.error)||'Ошибка API');
-            er.raw=er.message;er.status=+(j.error&&(j.error.code||j.error.status))||0;throw er;
-          }else if(Array.isArray(j.output)){
-            j.output.forEach(o=>{(o.content||[]).forEach(ct=>{
-              if(ct&&typeof ct.text==='string')think.feed(ct.text);
-              (ct&&ct.annotations||[]).forEach(a=>{if(a&&a.url)addSource(g,a.url,a.title)});
-            })});
-            if(j.usage){uIn=j.usage.input_tokens||j.usage.prompt_tokens||0;uOut=j.usage.output_tokens||j.usage.completion_tokens||0;got=true}
           }
-        };
-        if(/application\/json/i.test(res.headers.get('content-type')||''))onResp(await res.json());
-        else await sse(res,onResp);
-      }else if(p.type==='oai'&&activeWm==='mistral-conv'){
-        const inputs=W.map(m=>{
-          const imgs=m.files.filter(f=>f.kind==='image');
-          return imgs.length
-            ?{role:m.role,content:(m.text?[{type:'text',text:m.text}]:[]).concat(imgs.map(f=>({type:'image_url',image_url:{url:'data:'+f.type+';base64,'+f.data}})))}
-            :{role:m.role,content:m.text};
-        });
-        const body={model:model,inputs:inputs,tools:[{type:'web_search'}],store:false,stream:true};
-        if(sysPrompt())body.instructions=sysPrompt();
-        const res=mg?await managedFetch('conversations',model,JSON.stringify(body),signal,opts.voiceTurn)
-          :await fetch(base+'/conversations',{method:'POST',signal:signal,
-            headers:Object.assign({'Content-Type':'application/json','Accept':'text/event-stream'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
-        if(!res.ok)throw await apiErr(res);
-        const feedMistral=ct=>{
-          if(typeof ct==='string'){if(ct)think.feed(ct);return}
-          const arr=Array.isArray(ct)?ct:(ct&&typeof ct==='object'?[ct]:[]);
-          arr.forEach(x=>{
-            if(!x)return;
-            if(typeof x==='string'){if(x)think.feed(x)}
-            else if(x.type==='thinking')setGenStatus(g,'thinking');
-            else if(x.type==='tool_reference'&&x.url)addSource(g,x.url,x.title);
-            else if(typeof x.text==='string'&&x.text)think.feed(x.text);
-          });
-        };
-        const onMistral=j=>{
-          if(!j||typeof j!=='object')return;
-          if(j.type==='conversation.response.error'||j.type==='error'||j.error){
-            const er=new Error(j.message||pickMsg(j.error||j)||'Ошибка API');
-            er.raw=er.message;er.status=+(j.code||(j.error&&(j.error.code||j.error.status)))||0;throw er;
+          try{
+            if(cand.kind==='byok'){
+              const tByok=Date.now();
+              trEv('provider_request',{seq:210+ci,source_mode:'byok',operation:'byok_image_generation',provider:cand.id,model:cand.model});
+              const r=await editImageViaByok(cand,ctxPrompt,lastText,refPayload,signal);
+              if(signal.aborted)return;
+              trEv('provider_response',{seq:212+ci,source_mode:'byok',operation:'byok_image_generation',provider:cand.id,model:cand.model,status:'ok',duration_ms:Date.now()-tByok});
+              result={images:[{mime:r.mime||'image/png',b64:r.b64}],text:'',provider:r.provider||cand.id,model:r.model||cand.model,fromSystem:false};
+              break;
+            }else{
+              const reqBody=Object.assign(
+                {prompt:ctxPrompt,turn_id:g.turnId,chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80),slot:g.slot||'image'},
+                g.imgRef?{is_edit:true,edit_prompt:lastText.slice(0,2000)}:{},
+                (cand.provider&&cand.model)?{preferred_provider:cand.provider,preferred_model:cand.model}:{},
+                refPayload?{reference_image:refPayload}:{},
+                g.decisionModel?{decision_model:g.decisionModel}:{},
+                g.decisionEngine?{decision_engine:g.decisionEngine}:{}
+              );
+              const j=await cloudJson('POST','/images/generate',reqBody,g.traceId);
+              if(signal.aborted)return;
+              if(j&&Array.isArray(j.images)&&j.images.some(x=>x&&x.b64)){
+                result={images:j.images,text:j.text||'',provider:j.provider||'managed',model:j.model||cand.model||'',fromSystem:true};
+                break;
+              }
+              throw new Error((j&&j.text)||'Модель не вернула изображение');
+            }
+          }catch(err){
+            if(signal.aborted)return;
+            lastImgErr=err;
+            if(cand.kind==='byok'){
+              trEv('provider_error',{seq:213+ci,source_mode:'byok',operation:'byok_image_generation',provider:cand.id,model:cand.model,status:'error',reason:String((err&&(err.raw||err.message))||'Ошибка генерации').slice(0,180)});
+            }
+            if(err&&err.cloud&&(err.code==='no_credits'||err.code==='guardrail_blocked'||err.code==='pro_required'))break;
           }
-          if(j.type==='tool.execution.started')setGenStatus(g,'searching');
-          else if(j.type==='message.output.delta')feedMistral(j.content);
-          else if(j.type==='conversation.response.done'){
-            if(j.usage){uIn=j.usage.prompt_tokens||0;uOut=j.usage.completion_tokens||0;got=true}
-          }else if(Array.isArray(j.outputs)){
-            j.outputs.forEach(o=>{if(o&&o.type==='message.output')feedMistral(o.content)});
-            if(j.usage){uIn=j.usage.prompt_tokens||0;uOut=j.usage.completion_tokens||0;got=true}
-          }
-        };
-        if(/application\/json/i.test(res.headers.get('content-type')||''))onMistral(await res.json());
-        else await sse(res,onMistral);
-      }else if(p.type==='oai'){
+        }
+        if(!result){
+          if(lastImgErr)throw lastImgErr;
+          throw new Error('Не удалось получить изображение от модели. Попробуйте уточнить описание.');
+        }
+        await waitMinImgAnim(g.imgAnimStart,signal,1900);
+        if(signal.aborted)return;
+        if(result.model){
+          msg.model=(result.provider||'managed')+'|'+result.model;
+          g.traceSummary.final_provider=result.provider||'managed';
+          g.traceSummary.final_model=result.model;
+        }
+        let addedImg=null;
+        result.images.forEach(im=>{if(im&&im.b64){const f=addOutFile(g,im.mime||'image/png',im.b64);if(f&&!addedImg)addedImg=f}});
+        if(addedImg){
+          const nextHist=g.imgRef?g.imgRef.history.concat([lastText]):[lastText];
+          msg.imgMeta={
+            attId:addedImg.id,
+            prompt:g.imgRef?g.imgRef.basePrompt:lastText,
+            history:nextHist.slice(-12),
+            provider:result.provider||'managed',
+            model:result.model||'',
+            fromSystem:!!result.fromSystem
+          };
+          _justRevealImgId=addedImg.id;
+          setTimeout(()=>{if(_justRevealImgId===addedImg.id)_justRevealImgId=''},1400);
+        }
+        if(result.text)think.feed(result.text);
+        else if(!msg.files||!msg.files.length)think.feed('Не удалось получить изображение от модели. Попробуйте уточнить описание.');
+        think.end();
+        return;
+      }
+      const fastNoThink=!!(g.docGenMode||g.searchContext||g.slot==='simple_chat');
+      const noteProxySwitch=res=>{
+        if(!useProxy||!res||!res.headers)return;
+        const fp=res.headers.get('x-final-provider')||'';
+        const fm=res.headers.get('x-final-model')||'';
+        if(fm){
+          g.traceSummary.final_provider=fp||proxyProv||pid;
+          g.traceSummary.final_model=fm;
+          if(fm!==model)msg.model=(fp||proxyProv||'managed')+'|'+fm;
+        }
+      };
+      const tProv0=Date.now();
+      const ctxBlocks=resolveBuiltCtx();
+      const CE=window.ContextEngine;
+      if(!useProxy)trEv('provider_request',{seq:210+g.traceSeq,source_mode:'byok',operation:g.docGenMode?'byok_doc_chat':'byok_chat',provider:pid,model:model});
+      if(p.type==='oai'){
         const msgs=W.map(m=>m.files.length
           ?{role:m.role,content:(m.text?[{type:'text',text:m.text}]:[]).concat(m.files.map(f=>f.kind==='pdf'
               ?{type:'file',file:{filename:f.name||'document.pdf',file_data:'data:application/pdf;base64,'+f.data}}
               :{type:'image_url',image_url:{url:'data:'+f.type+';base64,'+f.data}}))}
           :{role:m.role,content:m.text});
-        const sp=sysPrompt();
         let oaiMsgs=msgs;
-        if(sp){
-          if(g.foldSystem&&msgs.length){
-            const first=msgs[0];
-            oaiMsgs=[typeof first.content==='string'
-              ?{role:first.role,content:sp+'\n\n'+first.content}
-              :{role:first.role,content:[{type:'text',text:sp}].concat(first.content)}].concat(msgs.slice(1));
-          }else{
-            oaiMsgs=[{role:'system',content:sp}].concat(msgs);
+        if(CE&&typeof CE.formatProviderPayload==='function'){
+          const fp=CE.formatProviderPayload({
+            providerType:'oai',
+            providerId:(p.id||proxyProv||pid),
+            model:model,
+            builtCtx:ctxBlocks,
+            wireMessages:msgs,
+            foldSystem:!!g.foldSystem,
+            noCacheControl:!!g.noCacheControl
+          });
+          oaiMsgs=fp.messages;
+        }else{
+          const sp=[ctxBlocks.block1,ctxBlocks.block2].filter(Boolean).join('\n\n').trim();
+          if(sp){
+            if(g.foldSystem&&msgs.length){
+              const first=msgs[0];
+              oaiMsgs=[typeof first.content==='string'
+                ?{role:first.role,content:sp+'\n\n'+first.content}
+                :{role:first.role,content:[{type:'text',text:sp}].concat(first.content)}].concat(msgs.slice(1));
+            }else{
+              oaiMsgs=[{role:'system',content:sp}].concat(msgs);
+            }
           }
         }
         const body={model:model,messages:oaiMsgs,stream:true};
         if(p.usage&&!g.noStreamUsage)body.stream_options={include_usage:true};
         if(p.id==='openrouter'&&/image/i.test(model))body.modalities=['image','text'];   // модели, которые умеют рисовать
-        if(activeWm==='openrouter')body.tools=[{type:'openrouter:web_search'}];
-        else if(activeWm==='openrouter-plugin')body.plugins=[{id:'web'}];
-        else if(activeWm==='oai-search')body.web_search_options={};
-        else if(activeWm==='deepseek')body.tools=[{type:'deepseek_web_search',name:'deepseek_web_search'},{type:'deepseek_read_url',name:'deepseek_read_url'}];
-        else if(activeWm==='groq-browser')body.tools=[{type:'browser_search'}];
-        if(opts.voice&&!g.noVoiceFast){
+        if(fastNoThink&&!g.noVoiceFast){
           if(p.id==='openrouter'||/openrouter\.ai/i.test(base))body.reasoning={effort:g.voiceReasoningLow?'low':'none',exclude:true};
           else if(p.id==='openai'&&/(^|[\/:-])(o1|o3|o4|gpt-5)/i.test(model))body.reasoning_effort='low';
         }
-        const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn)
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine,chatId:String(chat.id||''),chatTitle:String(chat.title||'').slice(0,80)})
           :await fetch(base+'/chat/completions',{method:'POST',signal:signal,
             headers:Object.assign({'Content-Type':'application/json'},c.key?{Authorization:'Bearer '+c.key}:{}),body:JSON.stringify(body)});
-        if(!res.ok)throw await apiErr(res);
+        noteProxySwitch(res);
+        if(!res.ok){
+          const er=await apiErr(res);
+          if(!useProxy)trEv('provider_error',{seq:220+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'error',duration_ms:Date.now()-tProv0,reason:'HTTP '+res.status+': '+String(er.raw||er.message||'').slice(0,180)});
+          throw er;
+        }
         const onChunk=j=>{
           if(j&&j.error){const er=new Error(pickMsg(j.error)||'Ошибка API');er.raw=er.message;er.status=+(j.error.code||j.error.status)||0;throw er}
           if(Array.isArray(j.citations))j.citations.forEach(ct=>{
@@ -1613,7 +2830,6 @@ async function generate(opts){
           const ch=j.choices&&j.choices[0];
           if(ch){
             const dl=ch.delta||ch.message||{};
-            if(activeWm&&dl.tool_calls&&dl.tool_calls.length)setGenStatus(g,'searching');
             if(dl.reasoning_content||dl.reasoning)setGenStatus(g,'thinking');
             const t=Array.isArray(dl.content)?dl.content.map(x=>(x&&(!x.type||x.type==='text'||x.type==='output_text')&&x.text)||'').join(''):(typeof dl.content==='string'?dl.content:'');
             if(t)think.feed(t);
@@ -1621,20 +2837,26 @@ async function generate(opts){
               const uc=a&&(a.url_citation||a);
               if(uc&&uc.url)addSource(g,uc.url,uc.title);
             });
-            (dl.executed_tools||(ch.message&&ch.message.executed_tools)||[]).forEach(et=>{
-              const resList=et&&et.search_results&&et.search_results.results;
-              if(Array.isArray(resList))resList.forEach(sr=>{if(sr&&sr.url)addSource(g,sr.url,sr.title)});
-            });
             (dl.images||[]).forEach(im=>{
               const u=im&&((im.image_url&&im.image_url.url)||im.url),mm=/^data:([^;,]+);base64,(.+)$/.exec(u||'');
               if(mm)addOutFile(g,mm[1],mm[2]);
             });
             if(ch.finish_reason==='content_filter')filtered=true;
           }
-          if(j.usage&&j.usage.prompt_tokens!=null){uIn=j.usage.prompt_tokens;uOut=j.usage.completion_tokens||0;got=true}
+          if(j.usage&&j.usage.prompt_tokens!=null){
+            uIn=j.usage.prompt_tokens;
+            uOut=j.usage.completion_tokens||0;
+            const pd=j.usage.prompt_tokens_details||j.usage.input_tokens_details;
+            const cr=Number((pd&&pd.cached_tokens)||j.usage.cache_read_input_tokens)||0;
+            if(cr>0)uCacheRead=Math.max(uCacheRead,cr);
+            const cc=Number(j.usage.cache_creation_input_tokens)||0;
+            if(cc>0)uCacheCreate=Math.max(uCacheCreate,cc);
+            got=true;
+          }
         };
         if(/application\/json/i.test(res.headers.get('content-type')||''))onChunk(await res.json());   // сервис ответил без потока
         else await sse(res,onChunk);
+        if(!useProxy)trEv('provider_response',{seq:225+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'ok',duration_ms:Date.now()-tProv0});
       }else if(p.type==='anthropic'){
         const wh=W.map(m=>m.files.length
           ?{role:m.role,content:m.files.map(f=>f.kind==='pdf'
@@ -1642,24 +2864,44 @@ async function generate(opts){
               :{type:'image',source:{type:'base64',media_type:f.type,data:f.data}}).concat(m.text?[{type:'text',text:m.text}]:[])}
           :{role:m.role,content:m.text});
         const body={model:model,max_tokens:Math.max(256,+S.maxTokens||4096),messages:wh,stream:true};
-        if(sysPrompt())body.system=sysPrompt();
-        if(activeWm==='anthropic')body.tools=[{type:'web_search_20250305',name:'web_search',max_uses:5}];
-        const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
+        if(CE&&typeof CE.formatProviderPayload==='function'){
+          const fp=CE.formatProviderPayload({
+            providerType:'anthropic',
+            providerId:(p.id||proxyProv||pid),
+            model:model,
+            builtCtx:ctxBlocks,
+            wireMessages:wh,
+            noCacheControl:!!g.noCacheControl
+          });
+          if(fp.system)body.system=fp.system;
+        }else{
+          const sp=[ctxBlocks.block1,ctxBlocks.block2].filter(Boolean).join('\n\n').trim();
+          if(sp)body.system=sp;
+        }
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine,chatId:String(chat.id||''),chatTitle:String(chat.title||'').slice(0,80)}):await fetch(base+'/v1/messages',{method:'POST',signal:signal,
           headers:{'Content-Type':'application/json','x-api-key':c.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)});
-        if(!res.ok)throw await apiErr(res);
+        noteProxySwitch(res);
+        if(!res.ok){
+          const er=await apiErr(res);
+          if(!useProxy)trEv('provider_error',{seq:220+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'error',duration_ms:Date.now()-tProv0,reason:'HTTP '+res.status+': '+String(er.raw||er.message||'').slice(0,180)});
+          throw er;
+        }
         await sse(res,j=>{
           if(j.type==='content_block_start'&&j.content_block){
             const cb=j.content_block;
-            if(cb.type==='server_tool_use'&&cb.name==='web_search')setGenStatus(g,'searching');
-            else if(cb.type==='thinking')setGenStatus(g,'thinking');
-            else if(cb.type==='web_search_tool_result'&&Array.isArray(cb.content)){
-              cb.content.forEach(x=>{if(x&&x.url)addSource(g,x.url,x.title)});
-            }
+            if(cb.type==='thinking')setGenStatus(g,'thinking');
           }else if(j.type==='content_block_delta'&&j.delta){
             if(j.delta.type==='thinking_delta')setGenStatus(g,'thinking');
-            else if(j.delta.type==='citations_delta'&&j.delta.citation&&j.delta.citation.url)addSource(g,j.delta.citation.url,j.delta.citation.title);
             else if(j.delta.text&&(!j.delta.type||j.delta.type==='text_delta'))think.feed(j.delta.text);
-          }else if(j.type==='message_start'&&j.message&&j.message.usage){uIn=(j.message.usage.input_tokens||0)+(j.message.usage.cache_read_input_tokens||0);got=true}
+          }else if(j.type==='message_start'&&j.message&&j.message.usage){
+            const u=j.message.usage;
+            const cr=Number(u.cache_read_input_tokens)||0;
+            const cc=Number(u.cache_creation_input_tokens)||0;
+            uIn=(Number(u.input_tokens)||0)+cr+cc;
+            if(cr>0)uCacheRead=Math.max(uCacheRead,cr);
+            if(cc>0)uCacheCreate=Math.max(uCacheCreate,cc);
+            got=true;
+          }
           else if(j.type==='message_delta'&&j.usage){uOut=j.usage.output_tokens||uOut;got=true;if(j.delta&&j.delta.stop_reason==='refusal')filtered=true}
           else if(j.type==='error'){
             const er=new Error((j.error&&j.error.message)||'Ошибка API');er.raw=er.message;
@@ -1667,38 +2909,97 @@ async function generate(opts){
             throw er;
           }
         });
+        if(!useProxy)trEv('provider_response',{seq:225+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'ok',duration_ms:Date.now()-tProv0});
       }else{
         const body={contents:W.map(m=>({role:m.role==='assistant'?'model':'user',
             parts:m.files.map(f=>({inline_data:{mime_type:f.type,data:f.data}})).concat(m.files.length&&!m.text?[]:[{text:m.text}])})),
           generationConfig:{maxOutputTokens:Math.max(256,+S.maxTokens||4096)}};
         if(/image/i.test(model))body.generationConfig.responseModalities=['TEXT','IMAGE'];   // модели, которые умеют рисовать
-        if(activeWm==='gemini')body.tools=[{googleSearch:{}}];
-        if(opts.voice&&!g.noVoiceFast&&/gemini-2\.5|gemini-3/i.test(model)){
+        if(fastNoThink&&!g.noVoiceFast&&/gemini-2\.5|gemini-3/i.test(model)){
           body.generationConfig.thinkingConfig={thinkingBudget:/pro/i.test(model)?128:0};
         }
-        if(sysPrompt())body.systemInstruction={parts:[{text:sysPrompt()}]};
-        const res=mg?await managedFetch('chat',model,JSON.stringify(body),signal,opts.voiceTurn):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
+        if(CE&&typeof CE.formatProviderPayload==='function'){
+          const fp=CE.formatProviderPayload({
+            providerType:'gemini',
+            providerId:(p.id||proxyProv||pid),
+            model:model,
+            builtCtx:ctxBlocks,
+            wireMessages:body.contents
+          });
+          if(fp.systemInstruction)body.systemInstruction=fp.systemInstruction;
+        }else{
+          const sp=[ctxBlocks.block1,ctxBlocks.block2].filter(Boolean).join('\n\n').trim();
+          if(sp)body.systemInstruction={parts:[{text:sp}]};
+        }
+        const res=useProxy?await managedFetch('chat',model,JSON.stringify(body),signal,g.turnId,proxyProv,g.routed,g.maxPrice,g.traceId,{slot:g.slot,decModel:g.decisionModel,decEngine:g.decisionEngine,chatId:String(chat.id||''),chatTitle:String(chat.title||'').slice(0,80)}):await fetch(base+'/models/'+encodeURIComponent(model)+':streamGenerateContent?alt=sse&key='+encodeURIComponent(c.key),
           {method:'POST',signal:signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-        if(!res.ok)throw await apiErr(res);
+        noteProxySwitch(res);
+        if(!res.ok){
+          const er=await apiErr(res);
+          if(!useProxy)trEv('provider_error',{seq:220+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'error',duration_ms:Date.now()-tProv0,reason:'HTTP '+res.status+': '+String(er.raw||er.message||'').slice(0,180)});
+          throw er;
+        }
         await sse(res,j=>{
           if(j&&j.error){const er=new Error(pickMsg(j.error)||'Ошибка API');er.raw=er.message;er.status=+(j.error.code||j.error.status)||0;throw er}
           const cand=j.candidates&&j.candidates[0],parts=cand&&cand.content&&cand.content.parts;
-          const gm=cand&&cand.groundingMetadata;
-          if(gm&&gm.webSearchQueries&&gm.webSearchQueries.length)setGenStatus(g,'searching');
           if(parts)parts.forEach(x=>{
             if(x.thought){setGenStatus(g,'thinking');return}   // «мысли» модели не показываем, но сообщаем, что она думает
             if(x.text)think.feed(x.text);
             const d=x.inlineData||x.inline_data;
             if(d&&d.data)addOutFile(g,d.mimeType||d.mime_type,d.data);
           });
-          if(gm&&Array.isArray(gm.groundingChunks)){
-            gm.groundingChunks.forEach(ch=>{if(ch&&ch.web&&ch.web.uri)addSource(g,ch.web.uri,ch.web.title)});
-          }
           if((j.promptFeedback&&j.promptFeedback.blockReason)||(cand&&/SAFETY|PROHIBITED|BLOCKLIST|SPII/.test(cand.finishReason||'')))filtered=true;
-          if(j.usageMetadata){uIn=j.usageMetadata.promptTokenCount||uIn;uOut=(j.usageMetadata.candidatesTokenCount||0)+(j.usageMetadata.thoughtsTokenCount||0);got=true}
+          if(j.usageMetadata){
+            uIn=j.usageMetadata.promptTokenCount||uIn;
+            uOut=(j.usageMetadata.candidatesTokenCount||0)+(j.usageMetadata.thoughtsTokenCount||0);
+            const cr=Number(j.usageMetadata.cachedContentTokenCount)||0;
+            if(cr>0)uCacheRead=Math.max(uCacheRead,cr);
+            got=true;
+          }
         });
+        if(!useProxy)trEv('provider_response',{seq:225+g.traceSeq,source_mode:'byok',operation:'byok_chat',provider:pid,model:model,status:'ok',duration_ms:Date.now()-tProv0});
       }
       think.end();
+      if(!g.stopped&&msg.files&&msg.files.some(f=>kindOf(f)==='image')&&!msg.imgMeta){
+        if(g.imgAnimStart)await waitMinImgAnim(g.imgAnimStart,signal,1900);
+        const firstImg=msg.files.find(f=>kindOf(f)==='image');
+        const nextHist=g.imgRef?g.imgRef.history.concat([lastText]):[lastText];
+        msg.imgMeta={attId:firstImg?firstImg.id:'',prompt:g.imgRef?g.imgRef.basePrompt:lastText,history:nextHist.slice(-12),provider:proxyProv||pid,model:model};
+        if(firstImg){
+          _justRevealImgId=firstImg.id;
+          setTimeout(()=>{if(_justRevealImgId===firstImg.id)_justRevealImgId=''},1400);
+        }
+      }
+      if(g.docGenMode&&window.DocGen&&!g.stopped){
+        const docObj=DocGen.parseDocJson(g.docBuffer,lastText,'docx');
+        const docId=uid();
+        const built=DocGen.generateDocFile(docObj,'docx');
+        const cleanTxt=(built&&built.readableText)||(typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(docObj):'');
+        let fileId='',fileSize=0;
+        if(built&&built.blob){
+          addOutBlob(g,built.blob,built.name,built.mime,cleanTxt);
+          const docFile=(msg.files||[]).find(f=>kindOf(f)!=='image');
+          if(docFile){fileId=docFile.id;fileSize=Number(docFile.size)||built.blob.size}
+        }
+        if(typeof docSave==='function'){
+          g.saves.push(docSave(docId,docObj,cleanTxt));
+        }
+        const summary=docObj.summary||('Документ «'+docObj.title+'» сформирован. Нажмите на карточку ниже, чтобы открыть, отредактировать или экспортировать его.');
+        // Паттерн «Ссылки вместо контента»: в истории храним только компактную ссылку docRef, а полный текст — в IndexedDB
+        msg.docRef={
+          id:docId,
+          title:String(docObj.title||'Документ'),
+          subtitle:String(docObj.subtitle||''),
+          ext:'docx',
+          summary:String(summary).replace(/\s+/g,' ').trim().slice(0,320),
+          fileId:fileId,
+          size:fileSize
+        };
+        delete msg.docData;
+        g.docGenMode=false;
+        msg.content=summary;
+        paint();
+      }
     };
 
     const runWithWebFallback=async()=>{
@@ -1707,22 +3008,24 @@ async function generate(opts){
       }catch(e){
         /* OpenRouter: если модель не поддерживает инструмент openrouter:web_search, пробуем универсальный плагин web */
         if(!g.stopped&&g.webMode==='openrouter'&&!msg.content&&!(msg.files&&msg.files.length)&&canWebFallback(e,g)){
+          trEv('fallback',{seq:240+g.traceSeq,operation:'openrouter_web_plugin',status:'fallback',reason:'Модель не поддерживает openrouter:web_search — переключение на плагин web'});
           try{
             g.webMode='openrouter-plugin';
-            uIn=0;uOut=0;got=false;filtered=false;
+            uIn=0;uOut=0;uCacheRead=0;uCacheCreate=0;got=false;filtered=false;
             await runProvider('openrouter-plugin');
             return;
           }catch(e2){e=e2}
         }
         /* Если веб-поиск не прошёл — сразу отправляем обычный запрос, не ломая настройку модели */
         if(!g.stopped&&g.webMode&&g.webMode!=='native'&&!msg.content&&!(msg.files&&msg.files.length)&&canWebFallback(e,g)){
+          trEv('fallback',{seq:245+g.traceSeq,operation:'disable_web_fallback',status:'fallback',reason:'Инструмент веб-поиска отклонён моделью — повтор без веб-поиска'});
           g.webMode=null;g.webTier='';g.status='';
           if(cur===chat){
             const idx=chat.messages.indexOf(msg);
             const nEl=idx>=0?box.querySelector('.m.a[data-i="'+idx+'"] .b'):null;
             if(nEl)nEl.innerHTML=statusHtml(g);
           }
-          uIn=0;uOut=0;got=false;filtered=false;
+          uIn=0;uOut=0;uCacheRead=0;uCacheCreate=0;got=false;filtered=false;
           await runProvider(null);
           if(cur===chat){
             syncWebBtn();
@@ -1734,11 +3037,25 @@ async function generate(opts){
       }
     };
 
-    for(let guard=0;guard<6;guard++){
+    if(g.synth&&!g.docGenMode&&!g.sysImgGen&&!g.byokImgDirect){
+      msg.content=g.synth.payload.summary;
+      if(g.synth.widget)msg.widget=g.synth.widget;
+      if(g.synth.llm&&useProxy){
+        msg.model=g.synth.llm;
+        const sm=splitM(g.synth.llm);
+        g.traceSummary.final_provider=sm[0]||'managed';
+        g.traceSummary.final_model=sm[1]||g.synth.llm;
+      }
+      got=true;completed=true;
+      setGenStatus(g,'');
+      paint();
+    }
+    const maxGuard=Math.max(12,(g.autoChain?g.autoChain.length:0)+12);
+    for(let guard=0;guard<maxGuard&&!completed;guard++){
       try{
-        uIn=0;uOut=0;got=false;filtered=false;
+        uIn=0;uOut=0;uCacheRead=0;uCacheCreate=0;got=false;filtered=false;
         await runWithWebFallback();
-        if(!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)&&!filtered&&!g.transientRetried){
+        if(!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)&&!filtered&&(g.needLazySysFallback||(g.autoChain&&g.autoIdx+1<g.autoChain.length))){
           const er=new Error('empty');er.kind='empty';throw er;
         }
         completed=true;
@@ -1751,6 +3068,7 @@ async function generate(opts){
         if(canPdfFallback(e,g)){
           if(errKind==='nofiles')capSet(pid,model,['pdf'],false);
           g.pdfConverted=true;
+          trEv('retry',{seq:260+guard,operation:'pdf_to_text_fallback',status:'retry',reason:'Модель не приняла нативный PDF — конвертация PDF в текст и повтор'});
           if(!(await prepareWire(true,true)))return;
           if(signal.aborted)return;
           continue;
@@ -1759,6 +3077,7 @@ async function generate(opts){
         const hasOldFiles=W.some(m=>m.files&&m.files.some(f=>!f.last));
         if(!g.noOldTried&&(errKind==='toomany'||errKind==='toolarge')&&hasOldFiles){
           g.noOldTried=true;opts.noOld=true;
+          trEv('retry',{seq:260+guard,operation:'drop_old_attachments',status:'retry',reason:'Превышен лимит вложений — пропуск старых файлов и повтор'});
           if(!(await prepareWire(g.pdfConverted,true)))return;
           if(signal.aborted)return;
           if(cur===chat)toast('Старые вложения пропущены, чтобы запрос прошёл');
@@ -1766,43 +3085,80 @@ async function generate(opts){
         }
         /* 3) Переполнение контекста → разово подрезаем старую часть истории */
         if(!g.ctxTrimmed&&errKind==='context'&&activeHist.length>2){
-          const trimmed=trimHistForContext(activeHist);
+          const trimmed=trimHistForContext(activeHist,g);
           if(trimmed){
             g.ctxTrimmed=true;activeHist=trimmed;g.hist=activeHist;
+            trEv('retry',{seq:260+guard,operation:'trim_context',status:'retry',reason:'Переполнение контекста — сжатие истории и повтор'});
             if(!(await prepareWire(g.pdfConverted,true)))return;
             if(signal.aborted)return;
             if(cur===chat)toast('Часть старой переписки сжата под память модели');
             continue;
           }
         }
-        /* 3.5) Голосовой режим: если модель не позволяет отключить размышление — понижаем до low или убираем параметр */
-        if(opts.voice&&!g.noVoiceFast&&(errKind==='badreq'||/reason|think|budget|effort|mandatory|unsupported|unknown|extra_forbidden/i.test(rawMsg))){
-          if((p.id==='openrouter'||/openrouter\.ai/i.test(base))&&!g.voiceReasoningLow){
-            g.voiceReasoningLow=true;
-            continue;
+        /* 4) Режим «Авто»: при любом отказе модели сразу переключаемся на следующую добавленную, затем на системный API Worker (без повторных попыток к упавшей модели) */
+        if(g.autoChain&&g.applyAutoCandidate){
+          const blockedCloud=!!(e&&e.cloud&&(e.code==='no_credits'||e.code==='guardrail_blocked'||e.code==='pro_required'));
+          if(!blockedCloud){
+            if(g.autoIdx+1>=g.autoChain.length&&g.needLazySysFallback){
+              g.needLazySysFallback=false;
+              const lazyBody=Object.assign(
+                {text:lastText,fast_route:true},
+                routerCtx?{router_context:{summary:routerCtx.summary,recent_messages:routerCtx.recent_messages}}:{},
+                opts.voice?{fast_voice:true}:{},
+                g.docGenMode?{force_intent:'generate_document'}:{}
+              );
+              const sysDec=await cloudJson('POST','/route/decide',lazyBody,g.traceId).catch(()=>null);
+              if(signal.aborted)return;
+              if(sysDec){
+                const seenKeys=new Set(g.autoChain.map(x=>x.dedupKey));
+                const extra=buildAutoTextCandidates(sysDec,g.slot||(g.docGenMode?'coding':'simple_chat')).filter(x=>x.source==='system'&&!seenKeys.has(x.dedupKey));
+                if(extra.length)g.autoChain=g.autoChain.concat(extra);
+              }
+            }
+            if(g.autoIdx+1<g.autoChain.length){
+              const prevCand=g.autoChain[g.autoIdx];
+              if(prevCand&&prevCand.dedupKey&&window._autoFailCool instanceof Map){
+                window._autoFailCool.set(prevCand.dedupKey,Date.now());
+              }
+              g.autoIdx+=1;
+              const nextCand=g.autoChain[g.autoIdx];
+              const prevName=prevCand?((prevCand.proxyProv||prevCand.pid)+'|'+prevCand.model):model;
+              g.applyAutoCandidate(nextCand);
+              trEv('model_switch',{
+                seq:255+guard,
+                source_mode:useProxy?'managed':'byok',
+                operation:nextCand.source==='system'?'auto_system_fallback':'auto_added_failover',
+                provider:proxyProv||pid,
+                model:model,
+                status:'fallback',
+                reason:'Отказ '+prevName+' ('+(e&&(e.status||errKind)||'err')+') → переключение на '+(nextCand.source==='system'?'системный API Worker':'следующую добавленную модель')
+              });
+              if(g.kinds.indexOf('pdf')>=0&&caps.pdf===false&&!g.pdfConverted){
+                g.pdfConverted=true;
+                if(!(await prepareWire(true,true)))return;
+                if(signal.aborted)return;
+              }
+              continue;
+            }
           }
-          g.noVoiceFast=true;
+        }
+        /* 5) Совместимость OpenAI/Anthropic-прокси для ручного выбора модели (если альтернативной модели для переключения нет) */
+        if(!g.noCacheControl&&errKind==='badreq'&&/cache_control|ephemeral|content.*string|invalid.*content|expected.*string|unexpected.*field/i.test(rawMsg)){
+          g.noCacheControl=true;
+          trEv('retry',{seq:260+guard,operation:'disable_cache_control',status:'retry',reason:'Провайдер отклонил cache_control — повтор без cache_control'});
           continue;
         }
-        /* 4) Совместимость OpenAI-прокси: отклонение stream_options или роли system */
         if(!g.compatTried&&p.type==='oai'&&errKind==='badreq'){
           if(p.usage&&!g.noStreamUsage&&/stream_options|include_usage|extra_forbidden|unrecognized|unknown field/i.test(rawMsg)){
             g.compatTried=true;g.noStreamUsage=true;
+            trEv('retry',{seq:260+guard,operation:'remove_stream_options',status:'retry',reason:'Провайдер отклонил stream_options — повтор без stream_options'});
             continue;
           }
           if(sysPrompt()&&!g.foldSystem&&/system|developer|role/i.test(rawMsg)){
             g.compatTried=true;g.foldSystem=true;
+            trEv('retry',{seq:260+guard,operation:'fold_system_role',status:'retry',reason:'Модель отклонила роль system — встраивание промпта в user и повтор'});
             continue;
           }
-        }
-        /* 5) Разовый тихий повтор при временном сбое провайдера (502/503/504/529/429/empty) */
-        if(canTransientRetry(e,g)){
-          g.transientRetried=true;
-          setGenStatus(g,'retrying');
-          await sleepSignal(errKind==='rate'?2000:1400,signal);
-          if(signal.aborted)return;
-          setGenStatus(g,(g.webMode&&g.webMode!=='native')?'searching':'');
-          continue;
         }
         throw e;
       }
@@ -1811,46 +3167,174 @@ async function generate(opts){
     if(g.stopped||(e&&e.name==='AbortError')){/* остановлено пользователем */}
     else g.err=e;
   }finally{
-    g.uIn=uIn;g.uOut=uOut;g.got=got;
-    if(completed&&!g.err&&!g.stopped&&!msg.content&&!(msg.files&&msg.files.length)){
+    g.uIn=uIn;g.uOut=uOut;g.uCacheRead=uCacheRead;g.uCacheCreate=uCacheCreate;g.got=got;
+    if(completed&&!g.err&&!g.stopped&&!msg.content&&!(msg.files&&msg.files.length||msg.docRef)){
       const er=new Error('empty');er.kind=filtered?'safety':'empty';g.err=er;   // пустой ответ — тоже ошибка, о которой надо сказать
     }
     if(completed&&!g.err&&g.kinds.length)capSet(pid,model,g.kinds,true);   // модель приняла файлы — запоминаем
+    if(g.traceId&&!g.cancelled&&typeof sendAdminTraceEvents==='function'){
+      const totalMs=Math.max(0,Date.now()-g.traceStart);
+      const finProv=g.traceSummary.final_provider||proxyProv||pid||'';
+      const finModel=g.traceSummary.final_model||model||'';
+      const finStatus=g.stopped?'cancelled':(g.err?'error':'ok');
+      const errReason=g.err?String((g.err&&(g.err.raw||g.err.message))||'Ошибка запроса').slice(0,240):(g.stopped?'Остановлено администратором':'');
+      trEv('completed',{
+        seq:900,
+        operation:'finalize',
+        provider:finProv,
+        model:finModel,
+        status:finStatus,
+        duration_ms:totalMs,
+        reason:errReason,
+        meta:(uIn||uOut)?{prompt_tokens:uIn,completion_tokens:uOut}:{}
+      });
+      g.traceSummary.final_provider=finProv;
+      g.traceSummary.final_model=finModel;
+      g.traceSummary.status=finStatus;
+      g.traceSummary.total_ms=totalMs;
+      g.traceSummary.error_reason=g.err?errReason:'';
+      sendAdminTraceEvents(g.traceId,g.traceSummary,g.traceEvents);
+    }
     try{await Promise.all(g.saves)}catch(e){}
     g.streamDone=true;
     if(!g.done){
       save();
-      // запрос закончился; если ответ ещё печатается — завершим, когда допечатается (кнопка «Стоп» всё это время активна)
-      if(g.idx>=msg.content.length)finishGen(g);
+      // запрос закончился; в голосе завершаем сразу (чтобы мгновенно доозвучить хвост), в тексте — когда допечатается
+      if(opts.voice||g.idx>=msg.content.length){g.idx=msg.content.length;finishGen(g);}
       else paint();
     }
   }
 }
 
-/* ---------- model picker ---------- */
-let popOpen=false;
-function openPicker(){
-  if(popOpen)return;popOpen=true;
+/* ---------- model picker (каскадное двухуровневое меню: Авто + провайдеры слева, модели справа) ---------- */
+let popOpen=false,popSubPid='',popSubQ='';
+function renderPopMain(){
   const a=avail();let h='';
+  const curPm=splitM(cur.model);
   if(!a.length){
     h='<div class="pn2">Нет доступных моделей. Добавьте API ключ и отметьте галочками нужные модели в настройках.</div><button class="pi" data-go="set"><span>Открыть настройки</span></button>';
   }else{
-    PROVIDERS.forEach(p=>{
-      const ms=isAvail(p.id)?getModels(p.id):[];if(!ms.length)return;
-      h+='<div class="pg">'+esc(provName(p.id))+'</div>';
-      ms.forEach(m=>{
-        const v=p.id+'|'+m,ws=webSpec(p.id,m),on=isWebOn(p.id,m);
-        const cls=!ws?'unavail':ws.tier==='native'?'native':(on?'on':'');
-        const ico=(!ws||(!on&&ws.tier!=='native'))?'langoff':'lang';
-        const lbl=!ws?'Модель без веб-поиска':ws.tier==='native'?'Веб-поиск встроен в модель':(on?'Выключить веб-поиск':'Включить веб-поиск');
-        h+='<div class="pi pi-m'+(v===cur.model?' sel':'')+'">'+
-          '<button type="button" class="pi-pick" data-m="'+esc(v)+'" aria-selected="'+(v===cur.model)+'"><span>'+esc(m)+'</span></button>'+
-          '<button type="button" class="pi-wbtn'+(cls?' '+cls:'')+'" data-mweb="'+esc(v)+'" aria-pressed="'+on+'" aria-label="'+esc(lbl)+'" title="'+esc(lbl)+'">'+ic(ico,16)+'</button>'+
+    if(hasSystemAuto()){
+      const v='managed|auto';
+      h+='<div class="pg">Умная маршрутизация</div>'+
+        '<div class="pi pi-m'+(v===cur.model?' sel':'')+'">'+
+          '<button type="button" class="pi-pick" data-m="'+v+'" aria-selected="'+(v===cur.model)+'"><span>Авто</span></button>'+
         '</div>';
-      });
+    }
+    const provGroups=[];
+    PROVIDERS.forEach(p=>{
+      if(p.audioOnly||p.searchOnly)return;
+      const ms=isAvail(p.id)?getModels(p.id):[];
+      if(!ms.length)return;
+      provGroups.push({p:p,ms:ms});
     });
+    if(provGroups.length){
+      h+='<div class="pg">Провайдеры</div>';
+      provGroups.forEach(g=>{
+        const pid=g.p.id,ms=g.ms;
+        const isSel=curPm[0]===pid&&cur.model!=='managed|auto';
+        const isAct=popSubPid===pid;
+        h+='<button type="button" class="pi pi-prov'+(isSel?' sel':'')+(isAct?' sub-open':'')+'" data-pprov="'+esc(pid)+'" aria-expanded="'+isAct+'">'+
+          '<span class="pi-prov-l"><b>'+esc(provName(pid))+'</b>'+(isSel&&curPm[1]?'<small>'+esc(curPm[1])+'</small>':'')+'</span>'+
+          '<span class="pi-prov-r"><span class="pi-cnt">'+ms.length+'</span>'+ic('next',15)+'</span>'+
+        '</button>';
+      });
+    }
   }
-  $('#pcard').innerHTML=h;$('#pop').classList.add('on');pushLayer(closePicker);
+  const card=$('#pcard'),st=card.scrollTop;
+  card.innerHTML=h;
+  card.scrollTop=st;
+}
+function positionPopSub(pid){
+  const pop=$('#pop'),main=$('#pcard'),sub=$('#pcardSub');
+  if(!pop||!main||!sub||!pid)return;
+  const btn=Array.from(main.querySelectorAll('[data-pprov]')).find(x=>x.dataset.pprov===pid);
+  if(!btn){sub.style.top='';sub.style.maxHeight='';return}
+  const popR=pop.getBoundingClientRect();
+  const mainR=main.getBoundingClientRect();
+  const btnR=btn.getBoundingClientRect();
+  const minTop=Math.round(mainR.top-popR.top);
+  const botSafe=typeof getBotSafePx==='function'?getBotSafePx():0;
+  const bottomLimit=Math.round(popR.height-Math.max(16,botSafe));
+  const baseMaxH=Math.max(200,Math.round(popR.height*0.64));
+  let top=Math.max(minTop,Math.round(btnR.top-popR.top));
+  let avail=bottomLimit-top;
+  if(avail<220){
+    const need=Math.min(baseMaxH,Math.max(220,sub.scrollHeight||260));
+    top=Math.max(minTop,bottomLimit-need);
+    avail=bottomLimit-top;
+  }
+  const maxH=Math.max(160,Math.min(baseMaxH,avail));
+  sub.style.top=top+'px';
+  sub.style.maxHeight=maxH+'px';
+}
+function renderPopSub(){
+  const sub=$('#pcardSub');if(!sub)return;
+  if(!popSubPid){sub.setAttribute('aria-hidden','true');return}
+  const ms=isAvail(popSubPid)?getModels(popSubPid):[];
+  const showSearch=ms.length>6;
+  const qq=popSubQ.trim().toLowerCase();
+  const list=qq?ms.filter(m=>m.toLowerCase().indexOf(qq)>=0):ms;
+  const rows=list.length
+    ?list.map(m=>{
+      const v=popSubPid+'|'+m,sel=v===cur.model;
+      return '<button type="button" class="pi pi-subm'+(sel?' sel':'')+'" data-m="'+esc(v)+'" aria-selected="'+sel+'">'+
+        '<span>'+esc(m)+'</span>'+
+      '</button>';
+    }).join('')
+    :'<div class="pn2" style="padding:12px 8px;font-size:13px;text-align:center">Не найдено</div>';
+  const listBox=sub.querySelector('#popSubList');
+  if(listBox&&sub.dataset.pid===popSubPid){
+    listBox.innerHTML=rows;
+    return;
+  }
+  sub.dataset.pid=popSubPid;
+  sub.setAttribute('aria-hidden','false');
+  sub.innerHTML=
+    '<div class="psub-h">'+
+      '<button type="button" class="psub-back" data-psub="close" aria-label="Свернуть">'+ic('back',16)+'</button>'+
+      '<b>'+esc(provName(popSubPid))+'</b>'+
+    '</div>'+
+    (showSearch?'<label class="search psub-search"><span>'+ic('search',14)+'</span><input id="popSubSearch" value="'+esc(popSubQ)+'" placeholder="Поиск модели…" autocomplete="off"></label>':'')+
+    '<div class="psub-list" id="popSubList">'+rows+'</div>';
+}
+function openPopSub(pid){
+  if(!pid)return;
+  const ms=isAvail(pid)?getModels(pid):[];
+  if(!ms.length)return;
+  const same=popSubPid===pid;
+  if(same){closePopSub();return}
+  const wasOpen=!!popSubPid;
+  popSubPid=pid;
+  popSubQ='';
+  const sub=$('#pcardSub');
+  if(sub)sub.dataset.pid='';
+  renderPopMain();
+  renderPopSub();
+  positionPopSub(pid);
+  if(!wasOpen&&sub)void sub.offsetHeight;
+  $('#pop').classList.add('has-sub');
+  const sIn=$('#popSubList');
+  if(sIn)sIn.scrollTop=0;
+}
+function closePopSub(){
+  if(!popSubPid)return;
+  popSubPid='';
+  popSubQ='';
+  $('#pop').classList.remove('has-sub');
+  const sub=$('#pcardSub');
+  if(sub){sub.setAttribute('aria-hidden','true');sub.dataset.pid=''}
+  renderPopMain();
+}
+function openPicker(){
+  if(popOpen)return;popOpen=true;
+  popSubPid='';popSubQ='';
+  const pop=$('#pop'),sub=$('#pcardSub');
+  pop.classList.remove('has-sub');
+  if(sub){sub.innerHTML='';sub.setAttribute('aria-hidden','true');sub.dataset.pid='';sub.style.top='';sub.style.maxHeight=''}
+  renderPopMain();
+  pop.classList.add('on');
+  pushLayer(popBack);
   if(Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function'){
     pullCloudSync(false).catch(()=>{});
   }else if(isAvail('managed')&&Date.now()-managedSyncTs>30000){
@@ -1858,14 +3342,39 @@ function openPicker(){
     syncManaged().then(()=>{
       save();
       const after=JSON.stringify(S.providers.managed.models||[]);
-      if(popOpen&&before!==after){closePicker();openPicker()}
+      if(popOpen&&before!==after){renderPopMain();if(popSubPid){renderPopSub();positionPopSub(popSubPid)}}
     }).catch(()=>{});
   }
 }
-function closePicker(){if(!popOpen)return;popOpen=false;$('#pop').classList.remove('on');popLayer(closePicker)}
+function popBack(){
+  if(popSubPid){closePopSub();return}
+  closePicker();
+}
+function closePicker(){
+  if(!popOpen)return;
+  popOpen=false;popSubPid='';popSubQ='';
+  const pop=$('#pop'),sub=$('#pcardSub');
+  pop.classList.remove('on','has-sub');
+  if(sub){sub.innerHTML='';sub.setAttribute('aria-hidden','true');sub.dataset.pid='';sub.style.top='';sub.style.maxHeight=''}
+  popLayer(popBack);
+}
+$('#pcard').addEventListener('scroll',()=>{if(popOpen&&popSubPid)positionPopSub(popSubPid)},{passive:true});
 $('#btnModel').addEventListener('click',()=>popOpen?closePicker():openPicker());
+$('#pop').addEventListener('input',e=>{
+  if(e.target&&e.target.id==='popSubSearch'){
+    popSubQ=e.target.value;
+    renderPopSub();
+  }
+});
 $('#pop').addEventListener('click',e=>{
   if(e.target.id==='pop'){closePicker();return}
+  if(e.target.closest('[data-psub="close"]')){hap('light');closePopSub();return}
+  const pr=e.target.closest('[data-pprov]');
+  if(pr){
+    hap('light');
+    openPopSub(pr.dataset.pprov);
+    return;
+  }
   const wb=e.target.closest('[data-mweb]');
   if(wb){
     const v=wb.dataset.mweb,pm=splitM(v),ws=webSpec(pm[0],pm[1]);
@@ -1952,8 +3461,7 @@ function openConn(view){
        '<div class="cn-t">Для начала работы подключите API</div>'+
        '<div class="cn-have"><button class="btn pri cn-b" data-cn="have">У меня есть API-ключ</button><button class="cn-ibtn" data-cn="help" aria-label="Как получить API-ключ?">i</button></div>'+
        '<div class="cn-sep"></div>'+
-       '<div class="cn-code"><input id="cnCode" class="cn-promo" placeholder="Промокод" autocomplete="off" autocapitalize="off" spellcheck="false">'+
-       '<button class="btn cn-b" data-cn="redeem">Применить код</button></div>'+
+       '<button class="btn cn-b" data-cn="claimbonus">Получить API-ключ</button>'+
        '<div class="cn-f">Подключение занимает всего несколько минут</div></div>';
   d.classList.add('on');
   const card=d.querySelector('.dcard');if(card)card.scrollTop=0;
@@ -1969,45 +3477,115 @@ function openConn(view){
     else if(a==='help')openConn('help');
     else if(a==='reqcode')openConn('request');
     else if(a==='back')openConn();
+    else if(a==='claimbonus'){
+      if(typeof submitWelcomeBonusRequest!=='function')return;
+      b.disabled=true;b.textContent='Отправка…';
+      const res=await submitWelcomeBonusRequest();
+      if(res&&res.ok){
+        b.textContent='Заявка отправлена';
+        await notice({
+          icon:'ok',
+          title:res.already_sent?'Заявка уже отправлена':'Заявка отправлена',
+          text:res.already_sent
+            ?'Ваша заявка на приветственный бонус уже отправлена! Как только доступ будет готов, бот пришлёт кнопку подключения прямо в чат.'
+            :'Заявка на приветственный бонус отправлена администратору. Как только доступ будет готов, бот пришлёт кнопку подключения прямо в чат Telegram.'
+        });
+      }else{
+        b.disabled=false;b.textContent='Получить API-ключ';
+      }
+    }
     else if(a==='sendreq'){
       const ta=$('#cnReqText'),text=ta?ta.value.trim():'';
       b.disabled=true;b.textContent='Отправка…';
       const ok=await submitCodeRequest(text);
       if(ok){
         openConn();
-        await notice({icon:'ok',title:'Заявка отправлена',text:'Администратор получил вашу заявку на код настройки. Когда код будет готов, бот пришлёт его вам прямо в чат Telegram.'});
+        await notice({icon:'ok',title:'Заявка отправлена',text:'Администратор получил вашу заявку. Когда доступ будет готов, бот пришлёт кнопку подключения прямо в чат Telegram.'});
       }else{
         b.disabled=false;b.textContent='Отправить заявку';
       }
-    }
-    else if(a==='redeem'){
-      const ci=$('#cnCode'),v=ci?ci.value.trim():'';
-      if(!v){infoBox('Вставьте код','Скопируйте код быстрой настройки или ссылку, которую вам прислали, и вставьте в поле.');return}
-      b.disabled=true;
-      try{if(await redeemCode(v)){closeConn();toast('Готово! API подключён')}else b.disabled=false}
-      catch(err){b.disabled=false;showError(err,{where:'cloud',title:'Не удалось применить код',noNav:true})}
     }
   };
 }
 
 /* ---------- drawer ---------- */
 let dOpen=false;
+function walRingHtml(pct,valTxt,label,cls,compactLbl){
+  const p=Math.max(0,Math.min(100,Number(pct)||0));
+  const r=9,c=2*Math.PI*r,off=c*(1-p/100);
+  const tone=cls||(p<=0||p<15?'low':(p<35?'mid':'ok'));
+  const txtHtml=typeof valTxt==='string'&&valTxt.endsWith('%')
+    ?esc(valTxt.slice(0,-1))+'<span class="dr-ring-pct">%</span>'
+    :esc(valTxt);
+  return '<span class="dr-ring '+tone+'">'+
+    '<svg class="dr-ring-svg" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">'+
+      '<circle class="dr-ring-tr" cx="12" cy="12" r="'+r+'"/>'+
+      '<circle class="dr-ring-val" cx="12" cy="12" r="'+r+'" stroke-dasharray="'+c.toFixed(2)+'" stroke-dashoffset="'+off.toFixed(2)+'"/>'+
+    '</svg>'+
+    '<span class="dr-ring-info"><b class="dr-ring-txt">'+txtHtml+'</b>'+(label?'<small class="dr-ring-lbl'+(compactLbl?' half':'')+'">'+esc(label)+'</small>':'')+'</span>'+
+  '</span>';
+}
 function syncDrawerWal(){
-  syncTopTier();
+  if(typeof updateComposer==='function')updateComposer();
   const b=$('#btnDrawerWal');if(!b)return;
-  const c=S.providers.managed,cr=c.credits,show=!isAdmin&&(isAvail('managed')||(cr&&cr.enabled));
+  const c=S.providers.managed,cr=(typeof WAL==='object'&&WAL&&WAL.data)||c.credits,show=!isAdmin&&(isAvail('managed')||(cr&&cr.enabled));
   b.hidden=!show;
   if(!show)return;
   const isInf=!!(cr&&cr.unlimited);
+  const activeTier=normTier(isInf?'infinity':((cr&&cr.tier)||(typeof getActiveTier==='function'?getActiveTier():'basic')));
+  const bal=Math.max(0,Number(cr&&cr.balance)||0);
+  const freeActive=!isInf&&(!!(cr&&cr.free_active)||activeTier==='free'||bal<=0);
   const balEl=$('#drWalBal');
-  if(balEl){balEl.textContent=isInf?'∞':fmtCr((cr&&cr.balance)||0);balEl.classList.toggle('inf',isInf)}
-  const tierEl=$('#drWalTier');
-  if(tierEl&&typeof tierBadgeHtml==='function'){
-    tierEl.innerHTML=isInf?'':tierBadgeHtml(getActiveTier(),'sz-sm');
-    tierEl.hidden=isInf;
+  if(balEl){
+    if(isInf){
+      balEl.innerHTML=walRingHtml(100,'∞','tok.','inf');
+    }else if(freeActive){
+      const dLim=Math.max(1,Number(cr&&cr.free_daily_limit)||FREE_DAILY_LIMIT);
+      const wLim=Math.max(1,Number(cr&&cr.free_weekly_limit)||FREE_WEEKLY_LIMIT);
+      const dRem=cr&&cr.free_daily_remaining!=null?Math.max(0,Number(cr.free_daily_remaining)||0):dLim;
+      const wRem=cr&&cr.free_weekly_remaining!=null?Math.max(0,Number(cr.free_weekly_remaining)||0):wLim;
+      const dPct=Math.round(Math.min(100,Math.max(0,dRem/dLim*100)));
+      const wPct=Math.round(Math.min(100,Math.max(0,wRem/wLim*100)));
+      balEl.innerHTML='<span class="dr-ring-pair">'+
+        walRingHtml(dPct,dPct+'%','D','',true)+
+        walRingHtml(wPct,wPct+'%','W','',true)+
+      '</span>';
+    }else{
+      const gr=Math.max(bal,Number(cr&&cr.total_granted)||0);
+      const pct=gr>0?Math.round(Math.min(100,Math.max(0,bal/gr*100))):0;
+      balEl.innerHTML=walRingHtml(pct,pct+'%','tok.');
+    }
   }
   const topEl=b.querySelector('.dr-topup');
-  if(topEl)topEl.textContent=isInf?'Безлимит':'Пополнить';
+  if(topEl)topEl.innerHTML=ic('wallet',16);
+  const tierEl=$('#drWalTier');
+  if(tierEl&&typeof tierBadgeHtml==='function'){
+    tierEl.innerHTML=isInf?'':tierBadgeHtml(activeTier,'sz-sm');
+    tierEl.hidden=isInf;
+    b.classList.toggle('has-tier',!isInf);
+    if(!isInf){
+      const pad=activeTier==='ultra'?7:5;
+      const setCut=()=>{
+        const w=Math.ceil(tierEl.offsetWidth||0);
+        if(w>0){
+          if(topEl&&b.clientWidth>0){
+            const topCenterR=b.clientWidth-(topEl.offsetLeft+topEl.offsetWidth/2);
+            const r=Math.max(8,Math.round(topCenterR-w/2));
+            b.style.setProperty('--tier-r',r+'px');
+          }
+          b.style.setProperty('--tier-w',w+'px');
+          b.style.setProperty('--tier-pad',pad+'px');
+        }
+      };
+      setCut();
+      requestAnimationFrame(setCut);
+    }else{
+      b.style.removeProperty('--tier-r');
+      b.style.removeProperty('--tier-w');
+      b.style.removeProperty('--tier-pad');
+    }
+  }
+  b.setAttribute('aria-label',isInf?'Кошелёк · Безлимит':'Кошелёк · Пополнить');
 }
 function openDrawer(){if(dOpen)return;dOpen=true;$('#q').value='';renderDrawer();syncDrawerWal();$('#drawer').classList.add('open');$('#scrim').classList.add('on');pushLayer(closeDrawer);inp.blur();if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{})}
 function closeDrawer(){if(!dOpen)return;dOpen=false;$('#drawer').classList.remove('open');$('#scrim').classList.remove('on');popLayer(closeDrawer)}
@@ -2028,7 +3606,6 @@ function renderDrawer(){
 }
 $('#q').addEventListener('input',renderDrawer);
 function startNew(){stopGen();closeDrawer();newChat();hap()}
-$('#btnNew').addEventListener('click',startNew);
 $('#btnNew2').addEventListener('click',startNew);
 $('#chatList').addEventListener('click',async e=>{
   const it=e.target.closest('.ci');if(!it)return;
@@ -2048,7 +3625,7 @@ function menuSheet(chat,anchor){
     const d=$('#dlg');
     d.innerHTML='<div class="dcard" style="padding:10px"><div class="pg" style="text-transform:none;letter-spacing:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(chat.title)+'</div>'+
       '<button class="pi" data-r="ren">'+ic('edit',18)+'<span style="flex:1;margin-left:10px">Переименовать</span></button>'+
-      '<button class="pi" data-r="del" style="color:#ff8a8a">'+ic('trash',18)+'<span style="flex:1;margin-left:10px">Удалить</span></button></div>';
+      '<button class="pi" data-r="del" style="color:#ff8a8a">'+ic('minus',18)+'<span style="flex:1;margin-left:10px">Удалить</span></button></div>';
     d.classList.add('context');
     d.classList.add('on');
     positionContextMenu(anchor);
@@ -2059,4 +3636,633 @@ function menuSheet(chat,anchor){
 }
 $('#btnSettings').addEventListener('click',()=>{closeDrawer();openSettings()});
 $('#btnDrawerWal').addEventListener('click',()=>{closeDrawer();openWallet()});
+
+/* ---------- Редактирование сгенерированных изображений и плавная анимация рисования ---------- */
+function isImgRedoRequest(text){
+  const t=String(text||'').trim();
+  if(!t||t.length>320)return false;
+  return /(передела|перерису|перегенерир|не\s+так|не\s+то\b|по[\s-]?другому|другой\s+вариант|другую\s+картинк|другое\s+изображен|ещ[её]\s+раз|попробуй\s+ещ[её]|заново|не\s+понравил|не\s+устроил|измени|поменяй|исправь|дорису|добавь|убери|удали|сделай\s+(е[её]|его|фон|цвет|ярче|темнее|светлее|реалистичн|мультяшн|красивее|крупнее|меньше|больше|в\s+другом|в\s+стиле|другим|другой|синим|красным|зел[её]ным|белым|ч[её]рным|ночью|дн[её]м|зимой|летом|по[\s-]?другому)|вместо\s+этого|regenerate|redraw|redo\b|edit\s+image)/i.test(t);
+}
+function buildImgContextPrompt(basePrompt,history,editInstruction){
+  const base=String(basePrompt||'').trim();
+  const edit=String(editInstruction||'').trim();
+  const prevEdits=Array.isArray(history)?history.slice(1).filter(Boolean):[];
+  const parts=[];
+  if(base)parts.push('Исходный запрос изображения: '+base);
+  if(prevEdits.length)parts.push('Предыдущие правки: '+prevEdits.slice(-6).join('; '));
+  if(edit)parts.push('Новые изменения (обязательно применить, сохранив контекст и стиль): '+edit);
+  return parts.join('\n').slice(0,3900)||edit||base;
+}
+function waitMinImgAnim(startTs,signal,minMs){
+  const target=Number(minMs)||1900;
+  const elapsed=Date.now()-(Number(startTs)||0);
+  const rem=target-elapsed;
+  if(rem<=0)return Promise.resolve();
+  return new Promise(res=>{
+    let done=false;
+    const finish=()=>{if(done)return;done=true;clearTimeout(tm);if(signal&&onAb)signal.removeEventListener('abort',onAb);res()};
+    const onAb=()=>finish();
+    const tm=setTimeout(finish,rem);
+    if(signal){
+      if(signal.aborted){finish();return}
+      signal.addEventListener('abort',onAb,{once:true});
+    }
+  });
+}
+async function prepareRefImage(attId){
+  try{
+    const blob=await fileGet(attId);
+    if(!blob)return null;
+    const mime=String(blob.type||'image/png').toLowerCase().split(';')[0].trim();
+    if(blob.size<=1100000&&/^image\/(png|jpeg|webp)$/.test(mime)){
+      const data=await b64(blob);
+      return data?{mime:mime,data:data}:null;
+    }
+    const u=URL.createObjectURL(blob);
+    try{
+      const im=await new Promise((res,rej)=>{const x=new Image();x.onload=()=>res(x);x.onerror=rej;x.src=u});
+      const maxD=1280;
+      const sc=Math.min(1,maxD/Math.max(im.naturalWidth||1,im.naturalHeight||1));
+      const w=Math.max(1,Math.round((im.naturalWidth||512)*sc));
+      const h=Math.max(1,Math.round((im.naturalHeight||512)*sc));
+      const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+      cv.getContext('2d').drawImage(im,0,0,w,h);
+      const dataUrl=cv.toDataURL('image/jpeg',0.88);
+      const idx=dataUrl.indexOf(',');
+      return idx>0?{mime:'image/jpeg',data:dataUrl.slice(idx+1)}:null;
+    }finally{URL.revokeObjectURL(u)}
+  }catch(e){return null}
+}
+async function editImageViaByok(chosen,ctxPrompt,editText,refPayload,signal){
+  const multimodalPrompt=refPayload
+    ?('Отредактируй приложенное изображение строго по указанию пользователя, сохранив общую композицию и стиль.\nПравка: '+editText+'\nПолный контекст: '+ctxPrompt).slice(0,3900)
+    :ctxPrompt;
+  if(chosen.id==='openai'){
+    const res=await fetch(chosen.base+'/images/generations',{
+      method:'POST',signal:signal,
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+chosen.key},
+      body:JSON.stringify({model:chosen.model,prompt:ctxPrompt,n:1,size:'1024x1024',response_format:'b64_json'})
+    });
+    if(!res.ok)throw await apiErr(res);
+    const j=await res.json();
+    const item=j&&Array.isArray(j.data)&&j.data[0];
+    if(item&&item.b64_json)return {mime:'image/png',b64:item.b64_json,provider:'openai',model:chosen.model};
+    throw new Error('Модель не вернула изображение');
+  }
+  if(chosen.id==='gemini'){
+    const parts=refPayload
+      ?[{inline_data:{mime_type:refPayload.mime,data:refPayload.data}},{text:multimodalPrompt}]
+      :[{text:ctxPrompt}];
+    const res=await fetch(chosen.base+'/models/'+encodeURIComponent(chosen.model)+':generateContent?key='+encodeURIComponent(chosen.key),{
+      method:'POST',signal:signal,
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({contents:[{role:'user',parts:parts}],generationConfig:{responseModalities:['IMAGE','TEXT']}})
+    });
+    if(!res.ok)throw await apiErr(res);
+    const j=await res.json();
+    const pts=j&&j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts;
+    if(Array.isArray(pts)){
+      for(let i=0;i<pts.length;i++){
+        const d=pts[i].inlineData||pts[i].inline_data;
+        if(d&&d.data)return {mime:d.mimeType||d.mime_type||'image/png',b64:d.data,provider:'gemini',model:chosen.model};
+      }
+    }
+    throw new Error('Модель Gemini не вернула изображение');
+  }
+  // OpenRouter multimodal chat/completions
+  const content=refPayload
+    ?[{type:'image_url',image_url:{url:'data:'+refPayload.mime+';base64,'+refPayload.data}},{type:'text',text:multimodalPrompt}]
+    :ctxPrompt;
+  const res=await fetch(chosen.base+'/chat/completions',{
+    method:'POST',signal:signal,
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+chosen.key},
+    body:JSON.stringify({model:chosen.model,modalities:['image','text'],messages:[{role:'user',content:content}]})
+  });
+  if(!res.ok)throw await apiErr(res);
+  const j=await res.json();
+  const msg=j&&j.choices&&j.choices[0]&&j.choices[0].message;
+  const imgs=(msg&&Array.isArray(msg.images))?msg.images:[];
+  for(let i=0;i<imgs.length;i++){
+    const u=imgs[i]&&((imgs[i].image_url&&imgs[i].image_url.url)||imgs[i].url);
+    const mm=/^data:([^;,]+);base64,(.+)$/.exec(u||'');
+    if(mm)return {mime:mm[1],b64:mm[2],provider:'openrouter',model:chosen.model};
+  }
+  throw new Error('Модель не вернула изображение');
+}
+
+const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,abort:null,changed:false,editCount:0};
+(function initImgEditor(){
+  const ov=$('#imgEditor');if(!ov)return;
+  const bg=$('#imgEdBg'),closeBtn=$('#imgEdClose'),frame=$('#imgEdFrame'),img=$('#imgEdImg');
+  const paintEl=$('#imgEdPaint'),cap=$('#imgEdCap'),inpEl=$('#imgEdInp'),sendBtn=$('#imgEdSend'),badge=$('#imgEdBadge');
+  if(closeBtn)closeBtn.innerHTML=ic('x',20);
+  if(sendBtn)sendBtn.innerHTML=ic('up',20);
+
+  const syncSend=()=>{
+    if(!sendBtn||!inpEl)return;
+    sendBtn.disabled=IMG_ED.busy||!inpEl.value.trim();
+    inpEl.style.height='auto';
+    inpEl.style.height=Math.min(inpEl.scrollHeight,110)+'px';
+  };
+  let edKbRaf=0;
+  const applyEdKb=()=>{
+    if(!IMG_ED.open){
+      ov.classList.remove('kb-open');
+      ov.style.removeProperty('--ed-kb');
+      return;
+    }
+    if(window.scrollY)window.scrollTo(0,0);
+    const v=window.visualViewport;
+    const appEl=$('#app');
+    const appH=appEl?appEl.getBoundingClientRect().height:window.innerHeight;
+    const vh=v?v.height:appH;
+    const vTop=v?Math.max(0,Math.round(v.offsetTop)):0;
+    const kb=Math.max(0,Math.round(appH-vh-vTop));
+    const focused=!!(inpEl&&document.activeElement===inpEl);
+    ov.classList.toggle('kb-open',kb>20||focused);
+    if(kb>20)ov.style.setProperty('--ed-kb',kb+'px');
+    else ov.style.removeProperty('--ed-kb');
+  };
+  const syncEdKb=()=>{
+    if(edKbRaf)return;
+    edKbRaf=requestAnimationFrame(()=>{edKbRaf=0;applyEdKb()});
+  };
+  if(window.visualViewport){
+    window.visualViewport.addEventListener('resize',syncEdKb);
+    window.visualViewport.addEventListener('scroll',syncEdKb);
+  }
+  if(inpEl){
+    inpEl.addEventListener('input',syncSend);
+    inpEl.addEventListener('focus',()=>{
+      syncEdKb();
+      setTimeout(syncEdKb,120);
+      setTimeout(syncEdKb,320);
+    });
+    inpEl.addEventListener('blur',()=>{
+      setTimeout(syncEdKb,80);
+      setTimeout(syncEdKb,280);
+    });
+    inpEl.addEventListener('keydown',e=>{
+      if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!sendBtn.disabled)submitImgEdit()}
+    });
+  }
+  if(sendBtn)sendBtn.addEventListener('click',()=>submitImgEdit());
+  if(closeBtn)closeBtn.addEventListener('click',()=>closeImgEditor());
+  if(bg)bg.addEventListener('click',()=>{if(!IMG_ED.busy)closeImgEditor()});
+
+  window.closeImgEditor=function closeImgEditor(){
+    if(!IMG_ED.open)return;
+    if(IMG_ED.abort){try{IMG_ED.abort.abort()}catch(e){}IMG_ED.abort=null}
+    IMG_ED.busy=false;
+    IMG_ED.open=false;
+    if(inpEl)inpEl.blur();
+    if(paintEl)paintEl.hidden=true;
+    if(frame)frame.classList.remove('painting','revealed');
+    ov.classList.remove('open','kb-open');
+    ov.style.removeProperty('--ed-kb');
+    ov.setAttribute('aria-hidden','true');
+    popLayer(closeImgEditor);
+    const wasChanged=IMG_ED.changed;
+    const targetChat=IMG_ED.chat;
+    IMG_ED.changed=false;
+    setTimeout(()=>{
+      if(!IMG_ED.open&&img)img.removeAttribute('src');
+      if(wasChanged&&cur===targetChat)renderMsgs();
+    },260);
+  };
+
+  window.openImgEditor=async function openImgEditor(msgIdx,attId,thumbEl){
+    if(busy||IMG_ED.open)return;
+    const m=cur&&cur.messages&&cur.messages[msgIdx];
+    if(!m||!Array.isArray(m.files))return;
+    const fileObj=m.files.find(f=>f.id===attId);
+    if(!fileObj)return;
+
+    let u=urlCache.get(attId);
+    if(!u){const b=await fileGet(attId);if(b)u=getUrl(attId,b)}
+    if(!u){toast('Изображение недоступно');return}
+
+    IMG_ED.open=true;IMG_ED.busy=false;IMG_ED.chat=cur;IMG_ED.msgIdx=msgIdx;
+    IMG_ED.attId=attId;IMG_ED.thumbEl=thumbEl||null;IMG_ED.changed=false;
+    const histLen=(m.imgMeta&&Array.isArray(m.imgMeta.history))?Math.max(0,m.imgMeta.history.length-1):0;
+    IMG_ED.editCount=histLen;
+    if(badge)badge.textContent=histLen?('Редактирование · правка '+histLen):'Редактирование';
+    if(paintEl)paintEl.hidden=true;
+    if(frame)frame.classList.remove('painting','revealed');
+    if(inpEl){inpEl.value='';inpEl.disabled=false;syncSend()}
+    if(img)img.src=u;
+
+    // FLIP-эффект: стартовая позиция берётся от миниатюры в чате, затем плавно вылетает в центр
+    let startTf='scale(.78) translate3d(0,18px,0)';
+    if(thumbEl&&thumbEl.getBoundingClientRect){
+      const r=thumbEl.getBoundingClientRect();
+      if(r.width>20&&r.height>20){
+        const cx=window.innerWidth/2;
+        const cy=window.innerHeight*0.44;
+        const dx=(r.left+r.width/2)-cx;
+        const dy=(r.top+r.height/2)-cy;
+        const targetW=Math.min(window.innerWidth*0.86,370);
+        const sc=Math.max(0.35,Math.min(0.95,r.width/Math.max(1,targetW)));
+        startTf='translate3d('+dx.toFixed(1)+'px,'+dy.toFixed(1)+'px,0) scale('+sc.toFixed(3)+')';
+      }
+    }
+    ov.style.setProperty('--ed-from',startTf);
+    ov.setAttribute('aria-hidden','false');
+    ov.classList.remove('open');
+    void ov.offsetWidth;
+    ov.classList.add('open');
+    pushLayer(closeImgEditor);
+    hap('light');
+  };
+
+  async function submitImgEdit(){
+    if(!IMG_ED.open||IMG_ED.busy||!inpEl)return;
+    const editText=inpEl.value.trim();
+    if(!editText)return;
+    const chat=IMG_ED.chat;
+    const m=chat&&chat.messages&&chat.messages[IMG_ED.msgIdx];
+    if(!m||!Array.isArray(m.files))return;
+    const fIdx=m.files.findIndex(f=>f.id===IMG_ED.attId);
+    if(fIdx<0)return;
+
+    const pm=splitM(chat.model||'');
+    const useProxy=(pm[0]==='managed'||isAdminServerProv(pm[0])||isAdmin||(typeof getActiveTier==='function'&&/^(pro|ultra|infinity)$/.test(getActiveTier())));
+    const canManaged=useProxy&&(isAdmin||(typeof getActiveTier==='function'&&/^(pro|ultra|infinity)$/.test(getActiveTier())));
+    const prevMeta=m.imgMeta&&typeof m.imgMeta==='object'?m.imgMeta:null;
+    const imgChain=buildAutoImageCandidates(prevMeta,canManaged);
+    if(!imgChain.length){
+      toast('Редактирование изображений доступно на Pro / Ultra или со своим API-ключом');
+      return;
+    }
+
+    // Определяем исходный промпт и историю правок (не засоряя чат)
+    let basePrompt=(prevMeta&&prevMeta.prompt)||'';
+    if(!basePrompt&&IMG_ED.msgIdx>0){
+      for(let k=IMG_ED.msgIdx-1;k>=0;k--){
+        if(chat.messages[k]&&chat.messages[k].role==='user'&&chat.messages[k].content){
+          basePrompt=String(chat.messages[k].content).trim();
+          break;
+        }
+      }
+    }
+    const prevHist=(prevMeta&&Array.isArray(prevMeta.history)&&prevMeta.history.length)
+      ?prevMeta.history.slice()
+      :(basePrompt?[basePrompt]:[]);
+    const ctxPrompt=buildImgContextPrompt(basePrompt,prevHist,editText);
+
+    IMG_ED.busy=true;
+    const ac=new AbortController();
+    IMG_ED.abort=ac;
+    inpEl.disabled=true;
+    syncSend();
+    if(paintEl)paintEl.hidden=false;
+    if(frame){frame.classList.remove('revealed');frame.classList.add('painting')}
+    hap('medium');
+
+    const tStart=Date.now();
+    try{
+      const refPayload=await prepareRefImage(IMG_ED.attId);
+      if(ac.signal.aborted)return;
+
+      let outImg=null;
+      let lastEditErr=null;
+      const traceId=(isAdmin&&typeof genAdminTraceId==='function')?genAdminTraceId():'';
+      for(let ci=0;ci<imgChain.length;ci++){
+        const cand=imgChain[ci];
+        if(ac.signal.aborted)return;
+        try{
+          if(cand.kind==='byok'){
+            const r=await editImageViaByok(cand,ctxPrompt,editText,refPayload,ac.signal);
+            if(ac.signal.aborted)return;
+            outImg={mime:r.mime||'image/png',b64:r.b64,provider:r.provider||cand.id,model:r.model||cand.model,fromSystem:false};
+            break;
+          }else{
+            const reqBody=Object.assign(
+              {
+                prompt:ctxPrompt,
+                edit_prompt:editText.slice(0,2000),
+                is_edit:true,
+                turn_id:'ie_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),
+                chat_id:String(chat.id||''),
+                chat_title:String(chat.title||'').slice(0,80),
+                slot:'image'
+              },
+              (cand.provider&&cand.model)?{preferred_provider:cand.provider,preferred_model:cand.model}:{},
+              refPayload?{reference_image:refPayload}:{}
+            );
+            const j=await cloudJson('POST','/images/generate',reqBody,traceId);
+            if(ac.signal.aborted)return;
+            const first=j&&Array.isArray(j.images)&&j.images.find(x=>x&&x.b64);
+            if(!first)throw new Error((j&&j.text)||'Модель не вернула отредактированное изображение');
+            outImg={mime:first.mime||'image/png',b64:first.b64,provider:j.provider||'managed',model:j.model||cand.model||'',fromSystem:true};
+            break;
+          }
+        }catch(err){
+          if(ac.signal.aborted)return;
+          lastEditErr=err;
+          if(err&&err.cloud&&(err.code==='no_credits'||err.code==='guardrail_blocked'||err.code==='pro_required'))break;
+        }
+      }
+      if(!outImg)throw lastEditErr||new Error('Не удалось перерисовать изображение');
+
+      // Минимальная длительность красивой анимации перерисовки
+      await waitMinImgAnim(tStart,ac.signal,1900);
+      if(ac.signal.aborted)return;
+
+      const mime=String(outImg.mime||'image/png').toLowerCase();
+      const ext=OUT_EXT[mime]||OUT_EXT[mime.split(';')[0].trim()]||'png';
+      const newBlob=b64ToBlob(outImg.b64,mime);
+      const newId=uid();
+      await fileSave(newId,newBlob);
+      const newUrl=getUrl(newId,newBlob);
+
+      // Предзагружаем картинку, чтобы перерисовка прошла без мигания
+      await new Promise(res=>{
+        const pre=new Image();
+        pre.onload=res;pre.onerror=res;
+        pre.src=newUrl;
+      });
+      if(ac.signal.aborted)return;
+
+      const oldId=IMG_ED.attId;
+      const oldFile=m.files[fIdx];
+      m.files[fIdx]={
+        id:newId,
+        name:(oldFile&&oldFile.name?oldFile.name.replace(/\.[^.]+$/,''):'image-1')+'.'+ext,
+        type:mime,
+        kind:'image',
+        size:newBlob.size
+      };
+      if(outImg.model)m.model=(outImg.provider||'managed')+'|'+outImg.model;
+      const nextHist=prevHist.concat([editText]).slice(-12);
+      m.imgMeta={attId:newId,prompt:basePrompt||editText,history:nextHist,provider:outImg.provider||'',model:outImg.model||'',fromSystem:!!outImg.fromSystem};
+      chat.updated=Date.now();
+      save();
+      if(typeof syncPushChat==='function')syncPushChat(chat);
+
+      // Удаляем старый бинарник после успешной замены
+      if(oldId&&oldId!==newId){
+        fileDel([oldId]);
+        const oldUrl=urlCache.get(oldId);
+        if(oldUrl){try{URL.revokeObjectURL(oldUrl)}catch(e){}urlCache.delete(oldId)}
+      }
+
+      IMG_ED.attId=newId;
+      IMG_ED.changed=true;
+      IMG_ED.editCount+=1;
+      if(badge)badge.textContent='Редактирование · правка '+IMG_ED.editCount;
+      if(img)img.src=newUrl;
+
+      // Обновляем миниатюру в чате сразу под оверлеем
+      if(cur===chat){
+        const row=box.querySelector('.m.a[data-i="'+IMG_ED.msgIdx+'"]');
+        if(row){
+          const oldIm=row.querySelector('img[data-att="'+oldId+'"]');
+          if(oldIm){oldIm.dataset.att=newId;oldIm.src=newUrl}
+          const oldBtn=row.querySelector('[data-imgedit="'+oldId+'"]');
+          if(oldBtn)oldBtn.dataset.imgedit=newId;
+        }
+      }
+
+      if(paintEl)paintEl.hidden=true;
+      if(frame){
+        frame.classList.remove('painting');
+        frame.classList.add('revealed');
+        setTimeout(()=>{if(frame)frame.classList.remove('revealed')},760);
+      }
+      inpEl.value='';
+      hap('light');
+      if(canManaged&&typeof loadWallet==='function'){WAL.ts=0;setTimeout(()=>{loadWallet(true).catch(()=>{})},450)}
+    }catch(err){
+      if(!ac.signal.aborted){
+        if(paintEl)paintEl.hidden=true;
+        if(frame)frame.classList.remove('painting');
+        const msgTxt=(err&&(err.raw||err.message))||'Не удалось перерисовать изображение';
+        toast(msgTxt);
+      }
+    }finally{
+      if(IMG_ED.abort===ac)IMG_ED.abort=null;
+      IMG_ED.busy=false;
+      if(inpEl){inpEl.disabled=false;syncSend()}
+    }
+  }
+})();
+
+/* ---------- Полноэкранный просмотр, редактирование и экспорт документа (#docViewer) ---------- */
+const DOC_FS={open:false,editing:false,chat:null,msgIdx:-1,fmt:'docx',docObj:null};
+(function initDocViewer(){
+  const sec=$('#docViewer');if(!sec)return;
+  const backBtn=$('#docFsBack'),titleEl=$('#docFsTitle'),copyBtn=$('#docFsCopy'),editBtn=$('#docFsEditBtn');
+  const bodyEl=$('#docFsBody'),fmtsEl=$('#docFsFmts'),dlBtn=$('#docFsDl'),botBtn=$('#docFsBot');
+  if(backBtn)backBtn.innerHTML=ic('back',24);
+  if(copyBtn)copyBtn.innerHTML=ic('copy',19);
+
+  const getMsg=()=>(DOC_FS.chat&&DOC_FS.chat.messages&&DOC_FS.chat.messages[DOC_FS.msgIdx])||null;
+  const getDocObj=()=>DOC_FS.docObj||(getMsg()&&getMsg().docData)||null;
+
+  function renderFormatBar(){
+    const fmts=['docx','pdf','txt','pages'];
+    if(fmtsEl){
+      fmtsEl.innerHTML=fmts.map(f=>
+        '<button type="button" class="doc-fs-fmt'+(DOC_FS.fmt===f?' on':'')+'" data-doc-fmt="'+f+'" role="radio" aria-checked="'+(DOC_FS.fmt===f?'true':'false')+'">.'+f+'</button>'
+      ).join('');
+    }
+    const ext=String(DOC_FS.fmt||'docx').toUpperCase();
+    if(dlBtn)dlBtn.innerHTML=ic('download',16)+'<span>Скачать .'+esc(ext)+'</span>';
+    if(botBtn){
+      botBtn.hidden=false;
+      botBtn.innerHTML=ic('send',15)+'<span>В бот</span>';
+    }
+  }
+
+  function renderPaperHtml(doc){
+    const d=(window.DocGen&&DocGen.generateDocFile)?doc:doc;
+    const hr=Array.isArray(d.header_right)&&d.header_right.length
+      ?'<div class="doc-p-head">'+d.header_right.map(l=>'<div>'+esc(l)+'</div>').join('')+'</div>'
+      :'';
+    const cd=(d.city||d.date)
+      ?'<div class="doc-p-cd"><span>'+esc(d.city||'')+'</span><span>'+esc(d.date||'')+'</span></div>'
+      :'';
+    const secs=(Array.isArray(d.sections)?d.sections:[]).map(s=>{
+      let h='';
+      if(s.heading)h+='<div class="doc-p-h'+(/^(ПРОШУ|ТРЕБУЮ|ЗАЯВЛЯЮ):?$/i.test(s.heading)?' center':'')+'">'+esc(s.heading)+'</div>';
+      if(Array.isArray(s.paragraphs)){
+        h+=s.paragraphs.map(p=>'<p class="doc-p-para">'+esc(p)+'</p>').join('');
+      }
+      if(Array.isArray(s.bullets)&&s.bullets.length){
+        h+='<div class="doc-p-list">'+s.bullets.map(b=>{
+          const pref=/^\d+[.)]\s+/.test(b)?'':'• ';
+          return '<div class="doc-p-li">'+esc(pref+b)+'</div>';
+        }).join('')+'</div>';
+      }
+      return h;
+    }).join('');
+    const atts=Array.isArray(d.attachments)&&d.attachments.length
+      ?'<div class="doc-p-h">Приложения:</div><div class="doc-p-list">'+d.attachments.map(a=>'<div class="doc-p-li">'+esc((/^\d+[.)]\s+/.test(a)?'':'• ')+a)+'</div>').join('')+'</div>'
+      :'';
+    const sig=d.signature&&(d.signature.role||d.signature.name||d.signature.date)
+      ?'<div class="doc-p-sig"><span>'+esc([d.signature.date||d.date,d.signature.role].filter(Boolean).join(' · '))+'</span><span>'+esc(d.signature.name?('________ / '+d.signature.name+' /'):'________')+'</span></div>'
+      :'';
+    return '<article class="doc-paper">'+
+      hr+cd+
+      '<h1 class="doc-p-title">'+esc(d.title||'ДОКУМЕНТ')+'</h1>'+
+      (d.subtitle?'<div class="doc-p-sub">'+esc(d.subtitle)+'</div>':'')+
+      secs+atts+sig+
+    '</article>';
+  }
+
+  function renderEditFormHtml(doc){
+    const f=(window.DocGen&&typeof DocGen.docToEditFields==='function')
+      ?DocGen.docToEditFields(doc)
+      :{title:doc.title||'',subtitle:doc.subtitle||'',headerRight:(doc.header_right||[]).join('\n'),cityDate:[doc.city,doc.date].filter(Boolean).join(' — '),bodyText:'',sigRole:'',sigName:'',sigDate:''};
+    return '<div class="doc-ed-form">'+
+      '<label class="doc-ed-fld"><span>Заголовок</span><input id="docEdTitle" type="text" value="'+esc(f.title)+'"></label>'+
+      '<label class="doc-ed-fld"><span>Подзаголовок (предмет)</span><input id="docEdSub" type="text" value="'+esc(f.subtitle)+'" placeholder="Необязательно"></label>'+
+      '<label class="doc-ed-fld"><span>Шапка (Кому / От кого)</span><textarea id="docEdHead" rows="4" placeholder="Каждая строка с новой строки">'+esc(f.headerRight)+'</textarea></label>'+
+      '<label class="doc-ed-fld"><span>Город и дата</span><input id="docEdCd" type="text" value="'+esc(f.cityDate)+'" placeholder="г. Москва — «___» _______ 202__ г."></label>'+
+      '<label class="doc-ed-fld"><span>Основной текст документа</span><textarea id="docEdBody" rows="12">'+esc(f.bodyText)+'</textarea></label>'+
+      '<div class="doc-ed-sig-grid">'+
+        '<label class="doc-ed-fld"><span>Роль (подпись)</span><input id="docEdSigRole" type="text" value="'+esc(f.sigRole)+'" placeholder="Заявитель"></label>'+
+        '<label class="doc-ed-fld"><span>ФИО</span><input id="docEdSigName" type="text" value="'+esc(f.sigName)+'" placeholder="[И.О. Фамилия]"></label>'+
+      '</div>'+
+      '<label class="doc-ed-fld"><span>Дата подписи</span><input id="docEdSigDate" type="text" value="'+esc(f.sigDate)+'" placeholder="«___» _______ 202__ г."></label>'+
+    '</div>';
+  }
+
+  function renderDocFs(){
+    const dObj=getDocObj();
+    if(!dObj)return;
+    if(titleEl)titleEl.textContent=dObj.title||'Документ';
+    if(editBtn){
+      editBtn.textContent=DOC_FS.editing?'Сохранить':'Редактировать';
+      editBtn.classList.toggle('pri',DOC_FS.editing);
+    }
+    if(copyBtn)copyBtn.hidden=DOC_FS.editing;
+    if(bodyEl){
+      bodyEl.innerHTML=DOC_FS.editing?renderEditFormHtml(dObj):renderPaperHtml(dObj);
+      bodyEl.scrollTop=0;
+    }
+    renderFormatBar();
+  }
+
+  async function saveDocEdits(){
+    const m=getMsg();
+    const curDoc=getDocObj();
+    if(!m||!curDoc||!window.DocGen)return;
+    const fields={
+      title:($('#docEdTitle')&&$('#docEdTitle').value)||'',
+      subtitle:($('#docEdSub')&&$('#docEdSub').value)||'',
+      headerRight:($('#docEdHead')&&$('#docEdHead').value)||'',
+      cityDate:($('#docEdCd')&&$('#docEdCd').value)||'',
+      bodyText:($('#docEdBody')&&$('#docEdBody').value)||'',
+      sigRole:($('#docEdSigRole')&&$('#docEdSigRole').value)||'',
+      sigName:($('#docEdSigName')&&$('#docEdSigName').value)||'',
+      sigDate:($('#docEdSigDate')&&$('#docEdSigDate').value)||''
+    };
+    const updated=typeof DocGen.applyEditsToDoc==='function'?DocGen.applyEditsToDoc(curDoc,fields):curDoc;
+    DOC_FS.docObj=updated;
+    const docId=(m.docRef&&m.docRef.id)||uid();
+    let fileId=(m.docRef&&m.docRef.fileId)||'';
+    let fileSize=(m.docRef&&Number(m.docRef.size))||0;
+    try{
+      const built=DocGen.generateDocFile(updated,'docx');
+      const cleanTxt=(built&&built.readableText)||(typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(updated):'');
+      if(built&&built.blob){
+        const files=m.files||(m.files=[]);
+        const docIdx=files.findIndex(f=>kindOf(f)!=='image');
+        fileId=docIdx>=0?files[docIdx].id:(fileId||uid());
+        fileSize=built.blob.size;
+        const entry={id:fileId,name:built.name,type:built.mime,kind:'doc',size:fileSize};
+        if(docIdx>=0)files[docIdx]=entry;
+        else files.push(entry);
+        await fileSave(fileId,built.blob);
+        if(cleanTxt)await fileSaveText(fileId,cleanTxt);
+      }
+      if(typeof docSave==='function')await docSave(docId,updated,cleanTxt);
+    }catch(e){}
+    m.docRef={
+      id:docId,
+      title:String(updated.title||'Документ'),
+      subtitle:String(updated.subtitle||''),
+      ext:'docx',
+      summary:String(updated.summary||(m.docRef&&m.docRef.summary)||m.content||'').slice(0,320),
+      fileId:fileId,
+      size:fileSize
+    };
+    delete m.docData;
+    if(DOC_FS.chat){
+      DOC_FS.chat.updated=Date.now();
+      save();
+      if(typeof syncPushChat==='function')syncPushChat(DOC_FS.chat);
+      if(cur===DOC_FS.chat)renderMsgs();
+    }
+    DOC_FS.editing=false;
+    renderDocFs();
+    hap('light');
+    toast('Документ обновлён');
+  }
+
+  function exportDocOnDemand(mode,anchor){
+    const dObj=getDocObj();
+    if(!dObj||!window.DocGen)return;
+    const fmt=DOC_FS.fmt||'docx';
+    try{
+      const out=DocGen.generateDocFile(dObj,fmt);
+      if(out&&out.blob)saveFlow(out.blob,out.name,anchor,mode);
+      hap();
+    }catch(err){
+      toast('Не удалось экспортировать в .'+fmt.toUpperCase());
+    }
+  }
+
+  window.closeDocViewer=function closeDocViewer(){
+    if(!DOC_FS.open)return;
+    DOC_FS.open=false;
+    DOC_FS.editing=false;
+    DOC_FS.docObj=null;
+    sec.classList.remove('open');
+    popLayer(closeDocViewer);
+  };
+
+  window.openDocViewer=async function openDocViewer(msgIdx){
+    const m=cur&&cur.messages&&cur.messages[msgIdx];
+    if(!m||(!m.docRef&&!m.docData))return;
+    const dObj=typeof loadMsgDocData==='function'?await loadMsgDocData(m):(m.docData||null);
+    if(!dObj){toast('Документ недоступен на этом устройстве');return}
+    DOC_FS.open=true;
+    DOC_FS.editing=false;
+    DOC_FS.chat=cur;
+    DOC_FS.msgIdx=msgIdx;
+    DOC_FS.fmt='docx';
+    DOC_FS.docObj=dObj;
+    renderDocFs();
+    if(!sec.classList.contains('open')){
+      sec.classList.add('open');
+      pushLayer(closeDocViewer);
+    }
+    hap('light');
+  };
+
+  if(backBtn)backBtn.addEventListener('click',()=>closeDocViewer());
+  if(copyBtn)copyBtn.addEventListener('click',()=>{
+    const dObj=getDocObj();
+    if(!dObj||!window.DocGen)return;
+    const txt=typeof DocGen.buildReadableText==='function'?DocGen.buildReadableText(dObj):'';
+    if(txt){hap();copyText(txt)}
+  });
+  if(editBtn)editBtn.addEventListener('click',()=>{
+    if(DOC_FS.editing){saveDocEdits()}
+    else{DOC_FS.editing=true;hap('light');renderDocFs()}
+  });
+  if(fmtsEl)fmtsEl.addEventListener('click',e=>{
+    const b=e.target.closest('[data-doc-fmt]');if(!b)return;
+    DOC_FS.fmt=b.dataset.docFmt||'docx';
+    hapSel();
+    renderFormatBar();
+  });
+  if(dlBtn)dlBtn.addEventListener('click',()=>exportDocOnDemand('',dlBtn));
+  if(botBtn)botBtn.addEventListener('click',()=>exportDocOnDemand('bot',botBtn));
+})();
+
+
 

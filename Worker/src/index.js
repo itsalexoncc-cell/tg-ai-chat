@@ -11,17 +11,22 @@ import { ALLOWED_ORIGIN, CORS_METHODS } from "./config/constants.js";
 import { logErr, response } from "./core/http.js";
 import { ensureSchema } from "./db/schema.js";
 import { runBatch } from "./services/broadcasts.js";
+import { maybeSyncCatalogDaily } from "./services/catalog.js";
 import { handleAdmin } from "./handlers/broadcasts.js";
+import { handleCatalog } from "./handlers/catalog.js";
 import { handleConfig } from "./handlers/config.js";
 import { handleFeedback } from "./handlers/feedback.js";
 import { handleFiles } from "./handlers/files.js";
 import { handleFinance } from "./handlers/finance.js";
 import { handleKeys } from "./handlers/keys.js";
+import { handleMemory } from "./handlers/memory.js";
 import { handlePatches } from "./handlers/patches.js";
 import { handlePayments } from "./handlers/payments.js";
+import { handleRouting } from "./handlers/routing.js";
 import { handleSetup } from "./handlers/setup.js";
 import { handleSync } from "./handlers/sync.js";
 import { handleThemes } from "./handlers/themes.js";
+import { handleTraces } from "./handlers/traces.js";
 import { handleVoice } from "./handlers/voice.js";
 import { handleWebhook } from "./handlers/webhook.js";
 
@@ -39,7 +44,7 @@ export default {
         headers: {
           "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
           "Access-Control-Allow-Methods": CORS_METHODS,
-          "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+          "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data, X-Trace-Id",
           "Access-Control-Max-Age": "86400",
           "Vary": "Origin"
         }
@@ -60,6 +65,18 @@ export default {
     if (url.pathname === "/webhook") return handleWebhook(request, env);
 
     if (url.pathname === "/files/send") return handleFiles(request, env);
+
+    if (url.pathname === "/route/decide" || url.pathname === "/search/web" || url.pathname === "/byok/search" || url.pathname === "/byok/voice/stt" || url.pathname === "/byok/voice/tts" || url.pathname === "/images/generate") {
+      return handleRouting(request, env, url, ctx);
+    }
+
+    if (url.pathname === "/admin/traces" || url.pathname.startsWith("/admin/traces/")) {
+      return handleTraces(request, env, url, ctx);
+    }
+
+    if (url.pathname === "/admin/coefficients" || url.pathname === "/admin/catalog" || url.pathname.startsWith("/admin/catalog/")) {
+      return handleCatalog(request, env, url, ctx);
+    }
 
     if (url.pathname === "/voice/stt" || url.pathname === "/voice/tts" || url.pathname === "/admin/voice-config") {
       return handleVoice(request, env, url, ctx);
@@ -93,6 +110,10 @@ export default {
       return handleFinance(request, env, url);
     }
 
+    if (url.pathname === "/memory" || url.pathname.startsWith("/memory/")) {
+      return handleMemory(request, env, url);
+    }
+
     if (url.pathname === "/sync" || url.pathname.startsWith("/sync/")) {
       return handleSync(request, env, url);
     }
@@ -108,7 +129,7 @@ export default {
     return handleKeys(request, env, url);
   },
 
-  /* Необязательный Cron Trigger (раз в минуту): дорассылает незавершённые рассылки, даже если приложение закрыто */
+  /* Cron Trigger: дорассылка незавершённых рассылок + автообновление каталога моделей и цен раз в сутки */
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       try {
@@ -121,6 +142,7 @@ export default {
             if (!st || st.status !== "sending" || st.busy || st.retry_after) break;
           }
         }
+        await maybeSyncCatalogDaily(env);
       } catch (e) { logErr("cron", e); }
     })());
   }

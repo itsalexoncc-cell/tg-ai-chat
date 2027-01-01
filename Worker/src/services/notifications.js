@@ -24,7 +24,7 @@ export async function notifyAdminFeedback(env, { type, text, anonymous, userId, 
   if (!isReq && !cfg.rev) return;
 
   const head = isReq
-    ? "🔑 <b>Новая заявка на код</b>"
+    ? "🔑 <b>Новая заявка на доступ</b>"
     : type === "bug"
       ? "🐞 <b>Сообщение об ошибке</b>"
       : type === "idea"

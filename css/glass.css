@@ -207,10 +207,10 @@
   background:linear-gradient(to bottom,var(--fade),transparent);
   -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
   -webkit-mask-image:linear-gradient(to bottom,#000 45%,transparent);mask-image:linear-gradient(to bottom,#000 45%,transparent)}
-#bottom::before{bottom:0;top:-34px;
-  background:linear-gradient(to top,var(--fade),transparent);
-  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
-  -webkit-mask-image:linear-gradient(to top,#000 50%,transparent);mask-image:linear-gradient(to top,#000 50%,transparent)}
+#bottom::before{bottom:0;top:-28px;
+  background:linear-gradient(to top,var(--fade) 72%,transparent);
+  -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+  -webkit-mask-image:linear-gradient(to top,#000 76%,transparent);mask-image:linear-gradient(to top,#000 76%,transparent)}
 .empty{color:var(--muted)}
 .empty-t{color:var(--text);opacity:.86}
 
@@ -235,9 +235,119 @@
 .sh > .ib:active{background:var(--flt-btn)}
 #top .circle,.sh > .ib{border-radius:50%}
 #top .pill,.sh h2,.sh .tsw{border-radius:999px}
-#top .pill{padding:0 14px 0 18px;font-size:14.5px;font-weight:600}
+#top .pill,
+:root[data-theme="light"] #top .pill,
+:root[data-season] #top .pill,
+:root[data-season][data-theme="light"] #top .pill{
+  position:fixed!important;
+  left:50%!important;
+  right:auto!important;
+  top:calc(max(12px,var(--sat)) + 20px)!important;
+  transform:translate(-50%,-50%)!important;
+  z-index:12;
+  height:32px;
+  max-width:calc(100vw - 184px);
+  padding:0 10px;
+  gap:4px;
+  font-size:14.5px;
+  font-weight:500;
+  letter-spacing:.005em;
+  background:transparent!important;
+  box-shadow:none!important;
+  border:0!important;
+  color:var(--muted)!important;
+  text-shadow:none!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+  transition:opacity .14s ease;
+}
+:root[data-tg-csa="1"] #top .pill,
+:root[data-tg-csa="1"][data-theme="light"] #top .pill,
+:root[data-tg-csa="1"][data-season] #top .pill,
+:root[data-tg-csa="1"][data-season][data-theme="light"] #top .pill{
+  top:var(--model-top,calc(max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px)) + (var(--tg-content-safe-area-inset-top,0px) / 2)))!important;
+  max-width:calc(100vw - 216px);
+}
+#top .pill::before,#top .pill::after{content:none!important;display:none!important}
+#top .pill:active{opacity:.6;filter:none!important;transform:translate(-50%,-50%)!important}
+#top .pill i{display:inline-flex;align-items:center;opacity:.8;flex:none}
+#pop{
+  --pop-w:min(calc(100vw - 136px),244px);
+}
+#pop .pcard{
+  top:calc(max(12px,var(--sat)) + 44px);
+  max-height:64vh;
+  margin:0;
+}
+:root[data-tg-csa="1"] #pop .pcard{
+  top:calc(var(--model-top,var(--sat)) + 22px);
+}
+#pop .pcard-main{
+  left:calc(50% - var(--pop-w) / 2);
+  right:auto;
+  width:var(--pop-w);
+  transition:left .3s cubic-bezier(.22,1,.36,1);
+  z-index:2;
+}
+#pop.has-sub .pcard-main{
+  left:max(10px,calc(50% - var(--pop-w) - 5px));
+}
+#pop .pcard-main .pi-prov.sub-open{
+  background:var(--sel-bg);
+  box-shadow:var(--sel-sh);
+}
+#pop .pcard-sub{
+  left:auto;
+  right:max(10px,calc(50% - var(--pop-w) - 5px));
+  width:var(--pop-w);
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+  opacity:0;
+  pointer-events:none;
+  transform:translateX(-22px) scale(.96);
+  transform-origin:top left;
+  transition:opacity .24s ease,transform .3s cubic-bezier(.22,1,.36,1);
+  box-shadow:var(--flt-sh-lg),-10px 0 28px rgba(0,0,0,.22);
+  z-index:3;
+}
+:root[data-theme="light"] #pop .pcard-sub{
+  box-shadow:var(--flt-sh-lg),-10px 0 28px rgba(15,23,42,.12);
+}
+#pop.has-sub .pcard-sub{
+  opacity:1;
+  pointer-events:auto;
+  transform:translateX(0) scale(1);
+  transition:opacity .24s ease,transform .3s cubic-bezier(.22,1,.36,1),top .24s cubic-bezier(.22,1,.36,1);
+}
+.psub-h{
+  display:flex;align-items:center;gap:6px;flex:none;
+  padding:2px 4px 8px;margin-bottom:4px;
+  border-bottom:1px solid var(--sep,rgba(148,163,184,.16));
+}
+.psub-h b{font-size:13.5px;font-weight:600;color:var(--text);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.psub-back{
+  flex:none;width:28px;height:28px;border-radius:999px;border:0;
+  display:grid;place-items:center;background:var(--flt-btn);box-shadow:var(--flt-sh-sm);color:var(--text);
+}
+.psub-search{
+  flex:none!important;width:100%!important;height:36px!important;min-height:36px!important;
+  padding:0 10px!important;margin:0 0 6px!important;gap:6px!important;box-sizing:border-box;
+}
+.psub-search input{
+  flex:1!important;min-width:0!important;height:100%!important;padding:0!important;margin:0!important;
+  font-size:13.5px!important;background:transparent!important;box-shadow:none!important;border-radius:0!important;
+}
+.psub-list{
+  flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  display:flex;flex-direction:column;gap:2px;padding:2px 0;
+}
+.pi.pi-subm{
+  padding:9px 10px;margin:1px 0;border-radius:14px;font-size:13.5px;word-break:break-word;line-height:1.25;
+}
+.pi.pi-subm span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .sh h2{font-size:15px;font-weight:600;padding:0 16px}
-#settings .manbtn{border-radius:999px}
+#settings .manbtn:not(.set-tile){border-radius:999px}
 
 /* Нижнее поле ввода — полукруглая капсула с круглой кнопкой отправки */
 .composer,:root[data-theme="light"] .composer{
@@ -347,9 +457,11 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root:not([data-season])[data-theme="light"] .mrow.on{color:#1d4ed8}
 :root[data-theme] .bar{background:var(--deb-bg);box-shadow:var(--deb-sh)}
 :root[data-theme] .bar i{background:var(--acc)}
+:root[data-theme] .bar i.mid{background:#f59e0b}
 :root[data-theme] .bar i.low{background:var(--danger)}
 :root[data-season] .bar{background:rgba(127,127,140,.28)}
 :root[data-season] .bar i{background:linear-gradient(90deg,#64d2ff,#0a84ff)}
+:root[data-season] .bar i.mid{background:linear-gradient(90deg,#fbbf24,#f59e0b)}
 :root[data-season] .bar i.low{background:linear-gradient(90deg,#ff9f0a,#ff453a)}
 :root[data-theme] .mrow.on .cb{background:var(--acc);border-color:var(--acc);color:#fff}
 :root:not([data-season]):not([data-theme="light"]) .tsw .moon{color:#93c5fd}
@@ -363,6 +475,50 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #toast{background:var(--flt-bg);color:var(--text);box-shadow:var(--flt-sh-lg);border-radius:999px;font-weight:500}
 :root[data-theme="light"] #toast{background:var(--flt-bg);color:var(--text)}
 #drawer,:root[data-theme="light"] #drawer{background:var(--flt-bg);box-shadow:var(--flt-sh-lg)}
+/* Вырез в верхней рамке кнопки кошелька в боковом меню под подписью тарифа */
+.dr-wal.has-tier{
+  box-shadow:0 1px 2px rgba(0,0,0,.36),0 4px 12px -6px rgba(0,0,0,.50);
+}
+:root[data-theme="light"] .dr-wal.has-tier{
+  box-shadow:0 1px 2px rgba(15,23,42,.04),0 2px 6px -2px rgba(15,23,42,.05);
+}
+:root[data-season] .dr-wal.has-tier{
+  box-shadow:0 8px 20px -8px rgba(0,0,0,.55),0 2px 6px -1px rgba(0,0,0,.28);
+}
+:root[data-season][data-theme="light"] .dr-wal.has-tier{
+  box-shadow:0 8px 20px -10px rgba(30,41,59,.28),0 2px 6px -2px rgba(30,41,59,.12);
+}
+.dr-wal.has-tier::after{
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  z-index:2;
+  box-shadow:var(--rim);
+  --_tl:calc(100% - var(--tier-r,16px) - var(--tier-w,34px) - var(--tier-pad,5px));
+  --_tr:calc(100% - var(--tier-r,16px) + var(--tier-pad,5px));
+  -webkit-mask-image:
+    linear-gradient(to right,#000 0,#000 var(--_tl),transparent var(--_tl),transparent var(--_tr),#000 var(--_tr),#000 100%),
+    linear-gradient(#000,#000);
+  -webkit-mask-position:0 0,0 8px;
+  -webkit-mask-size:100% 8px,100% calc(100% - 8px);
+  -webkit-mask-repeat:no-repeat,no-repeat;
+  mask-image:
+    linear-gradient(to right,#000 0,#000 var(--_tl),transparent var(--_tl),transparent var(--_tr),#000 var(--_tr),#000 100%),
+    linear-gradient(#000,#000);
+  mask-position:0 0,0 8px;
+  mask-size:100% 8px,100% calc(100% - 8px);
+  mask-repeat:no-repeat,no-repeat;
+}
+@media (hover:hover){
+  :root:not([data-season])[data-theme="light"] .dr-wal.has-tier:hover{
+    box-shadow:0 2px 8px -2px rgba(15,23,42,.08);
+  }
+  :root:not([data-season])[data-theme="light"] .dr-wal.has-tier:hover::after{
+    box-shadow:inset 0 0 0 1px #cbd5e1;
+  }
+}
 .web-hint.on,.web-hint.avail{box-shadow:var(--flt-sh-sm)}
 
 .manbtn.wal-btn .wal-ic-o,:root[data-theme="light"] .manbtn.wal-btn .wal-ic-o{color:currentColor}
@@ -391,12 +547,12 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 @keyframes dlgBg{from{opacity:0}to{opacity:1}}
 @keyframes popIn{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:scale(1)}}
 @keyframes finDialogIn{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:scale(1)}}
-#dlg.on:not(.context),#dlg2.on{animation:dlgBg .22s ease backwards}
+#dlg.on:not(.context),#dlg2.on{animation:dlgBg .2s ease both}
 #dlg.on:not(.context) .dcard,#dlg2.on .dcard,#dlg2.on .dcard.nt{
-  animation:dlgIn .24s cubic-bezier(.2,.8,.2,1) backwards;will-change:transform,opacity}
+  animation:dlgIn .24s cubic-bezier(.22,1,.36,1) both;will-change:transform,opacity}
 #dlg.finance-dialog .dcard.fin-dialog{
-  animation:finDialogIn .24s cubic-bezier(.2,.8,.2,1) both;will-change:transform,opacity}
-#pop.on .pcard{transform-origin:top right;animation:popIn .28s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity}
+  animation:finDialogIn .24s cubic-bezier(.22,1,.36,1) both;will-change:transform,opacity}
+#pop.on .pcard-main{transform-origin:top center;animation:popIn .26s cubic-bezier(.2,.9,.25,1.05) backwards;will-change:transform,opacity,left}
 
 /* ===== Кнопки-иконки: ровно по центру ===== */
 .btn.sm.pk-dl,.btn.sm.rc-del,.btn.sm.rc-ico,.btn.sm.rc-tr{padding:0!important;display:grid;place-items:center;line-height:0;min-width:0}
@@ -468,11 +624,11 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 /* Модальные окна Финансов (включая «Балансы → Модели» и кнопку «Сохранить») */
 .dcard.fb{padding:20px 20px 26px}
 .dcard.fb.fin-user-dialog{
-  display:flex;flex-direction:column;height:auto;max-height:min(80vh,650px);
-  overflow:hidden;padding:20px;
+  display:flex;flex-direction:column;height:auto;max-height:min(100%,650px);
+  overflow:hidden;padding:20px;min-height:0;
 }
 .fin-dialog-content{
-  flex:1;min-height:72px;max-height:60vh;overflow-y:auto;
+  flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;
   margin:10px -20px -20px;padding:4px 20px 30px;
   -webkit-overflow-scrolling:touch;overscroll-behavior:contain;
 }
@@ -525,7 +681,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
    Панель управления (#upd, #fbPage, #finPage, #relPage) и её модальные окна
    всегда используют дизайн V2 вне зависимости от выбранной темы пользователей.
    ===================================================================== */
-#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,
+#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,#app #routingTextPage,#app #voiceCfgPage,#app #catalogPage,#app #tracePage,#app #userAdminPage,
 :root[data-admin-open="1"] #dlg,
 :root[data-admin-open="1"] #dlg2,
 :root[data-admin-open="1"] #toast{
@@ -560,37 +716,39 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   --deb-sh:var(--base-deb-sh);
   color:var(--base-text);
 }
-#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage{
+#app #upd,#app #fbPage,#app #finPage,#app #relPage,#app #voicePage,#app #routingTextPage,#app #voiceCfgPage,#app #catalogPage,#app #tracePage,#app #userAdminPage{
   background:var(--base-amb),var(--base-bg);
 }
 
 /* Заголовки секций и табличные цифры в админке */
-#updBody h3,#fbPageBody h3,#finBody h3,#relPageBody h3,#voicePageBody h3{
+#updBody h3,#fbPageBody h3,#finBody h3,#relPageBody h3,#voicePageBody h3,#routingTextBody h3,#voiceCfgBody h3,#catBody h3,#traceBody h3,#uaBody h3{
   font-size:11.5px;
   font-weight:600;
   letter-spacing:.07em;
   color:var(--base-muted);
 }
-#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,
+#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,#routingTextPage .sh h2,#voiceCfgPage .sh h2,#catalogPage .sh h2,#tracePage .sh h2,#userAdminPage .sh h2,
 #finPage .fin-big,#finPage .fin-stat b,#finPage .pk-adm-cr,#finPage .wal-num,
 :root[data-admin-open="1"] .dcard h4{
   letter-spacing:-.015em;
 }
 #finPage .fin-big,#finPage .fin-stat b,#finPage .fin-row-r,#finPage .fin-u-bal,
 #finPage .pk-adm-cr,#finPage .wal-num,#finPage .pkg-cr,#finPage .pkg-st,#finPage .tx-r b,
-#fbPage .fb-tbadge,#fbPage .fb-badge,#upd .fb-badge,#upd .th-acc-cnt,#voicePage .va-summary b,
+#fbPage .fb-tbadge,#fbPage .fb-badge,#upd .fb-badge,#upd .th-acc-cnt,#voicePage .va-summary b,#voiceCfgPage .va-summary b,
+#userAdminPage .tx-r b,
 :root[data-admin-open="1"] .tx-r b{
   font-variant-numeric:tabular-nums;
 }
 
 /* Шапки страниц админки и закреплённые панели вкладок */
-#upd .sh > .ib,#fbPage .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib,#voicePage .sh > .ib{
+#upd .sh > .ib,#fbPage .sh > .ib,#finPage .sh > .ib,#relPage .sh > .ib,#voicePage .sh > .ib,#routingTextPage .sh > .ib,#voiceCfgPage .sh > .ib,#catalogPage .sh > .ib,#tracePage .sh > .ib,#userAdminPage .sh > .ib,
+#voicePage .sh-acts > .ib,#routingTextPage .sh-acts > .ib,#voiceCfgPage .sh-acts > .ib,#catalogPage .sh-acts > .ib,#tracePage .sh-acts > .ib{
   border-radius:50%;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
   color:var(--base-text);
 }
-#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2{
+#upd .sh h2,#fbPage .sh h2,#finPage .sh h2,#relPage .sh h2,#voicePage .sh h2,#routingTextPage .sh h2,#voiceCfgPage .sh h2,#catalogPage .sh h2,#tracePage .sh h2,#userAdminPage .sh h2{
   border-radius:999px;
   background:var(--base-flt-bg);
   box-shadow:var(--base-flt-sh-sm);
@@ -599,7 +757,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   font-weight:600;
   padding:0 16px;
 }
-#upd .sh::before,#voicePage .sh::before{
+#upd .sh::before,#voicePage .sh::before,#routingTextPage .sh::before,#voiceCfgPage .sh::before,#catalogPage .sh::before,#tracePage .sh::before,#userAdminPage .sh::before{
   -webkit-backdrop-filter:blur(14px);
   backdrop-filter:blur(14px);
 }
@@ -624,10 +782,11 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #fbPage .uc,#fbPage .gb,#fbPage .sk,
 #finPage .fin-card,#finPage .wal-prev,#finPage .pkg,#finPage .uc,#finPage .gb,#finPage .sk,
 #relPage .uc,#relPage .gb,#relPage .sk,
-#voicePage .gb{
+#voicePage .gb,#routingTextPage .gb,#voiceCfgPage .gb,#catalogPage .gb,#tracePage .gb,#tracePage .sk,
+#userAdminPage .gb,#userAdminPage .sk{
   border-radius:26px;
 }
-#upd .manbtn{
+#upd .manbtn,#voicePage .manbtn{
   border-radius:999px;
 }
 #fbPage .req-card,#fbPage .fin-u,
@@ -635,7 +794,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   border-radius:22px;
 }
 #updBody .pv.th-acc .pvh{border-radius:26px}
-#updBody .pv.th-acc .th-acc-cur{
+#updBody .pv.th-acc .th-acc-cur,#voicePage .th-acc-cur{
   border-radius:999px;
   background:var(--base-flt-btn);
   box-shadow:var(--base-rim);
@@ -662,7 +821,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 }
 
 /* Кнопки админки и админских модалок — полукруглые капсулы */
-#upd .btn,#fbPage .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,#voicePage .btn,
+#upd .btn,#fbPage .btn,#finPage .btn,#finPage .fin-actbtn,#finPage .pkg-st,#relPage .btn,#voicePage .btn,#routingTextPage .btn,#voiceCfgPage .btn,#catalogPage .btn,#tracePage .btn,#userAdminPage .btn,
 :root[data-admin-open="1"] #dlg .btn,
 :root[data-admin-open="1"] #dlg2 .btn,
 :root[data-admin-open="1"] .nt-btns .btn,
@@ -671,14 +830,14 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   font-weight:600;
   text-shadow:none;
 }
-#upd .btn.pri,#fbPage .btn.pri,#finPage .btn.pri,#finPage .pkg-st,#relPage .btn.pri,#voicePage .btn.pri,
+#upd .btn.pri,#fbPage .btn.pri,#finPage .btn.pri,#finPage .pkg-st,#relPage .btn.pri,#voicePage .btn.pri,#routingTextPage .btn.pri,#voiceCfgPage .btn.pri,#catalogPage .btn.pri,#tracePage .btn.pri,#userAdminPage .btn.pri,
 :root[data-admin-open="1"] #dlg .btn.pri,
 :root[data-admin-open="1"] #dlg2 .btn.pri,
 :root[data-admin-open="1"] .fb-type.on,
 :root[data-admin-open="1"] .fb-chip.on{
   text-shadow:none;
 }
-#upd .btn.dan,#fbPage .btn.dan,#finPage .btn.dan,#relPage .btn.dan,
+#upd .btn.dan,#fbPage .btn.dan,#finPage .btn.dan,#relPage .btn.dan,#tracePage .btn.dan,#userAdminPage .btn.dan,
 :root[data-admin-open="1"] #dlg .btn.dan,
 :root[data-admin-open="1"] #dlg2 .btn.dan{
   color:#fca5a5;
@@ -687,11 +846,12 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root[data-theme="light"] #fbPage .btn.dan,
 :root[data-theme="light"] #finPage .btn.dan,
 :root[data-theme="light"] #relPage .btn.dan,
+:root[data-theme="light"] #userAdminPage .btn.dan,
 :root[data-theme="light"][data-admin-open="1"] #dlg .btn.dan,
 :root[data-theme="light"][data-admin-open="1"] #dlg2 .btn.dan{
   color:#b91c1c;
 }
-#fbPage .fb-chip,#finPage .fb-chip{
+#fbPage .fb-chip,#finPage .fb-chip,#userAdminPage .fb-chip{
   border-radius:999px;
   font-weight:600;
 }
@@ -701,6 +861,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #fbPage .gb input,#fbPage .gb select,
 #finPage .fin-inrow input,#finPage .gb input,
 #relPage .gb input,#relPage .gb select,#relPage .attach-btn,
+#userAdminPage .gb input,#userAdminPage .gb select,
 :root[data-admin-open="1"] .dcard input,
 :root[data-admin-open="1"] .dcard select{
   border-radius:999px;
@@ -711,6 +872,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #fbPage .gb textarea,#fbPage .rc-codebar,#fbPage .mbox,
 #finPage .fin-stat,#finPage .gb textarea,
 #relPage .gb textarea,#relPage .pt-st,#relPage .pt-f,#relPage .tgp,
+#userAdminPage .mbox,
 :root[data-admin-open="1"] .fb-ta,
 :root[data-admin-open="1"] .dcard .mbox,
 :root[data-admin-open="1"] .nt-tips,
@@ -722,12 +884,13 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #fbPage .gb input:focus,#fbPage .gb textarea:focus,#fbPage .gb select:focus,
 #finPage .fin-inrow input:focus,#finPage .gb input:focus,#finPage .gb textarea:focus,
 #relPage .gb input:focus,#relPage .gb textarea:focus,#relPage .gb select:focus,
+#userAdminPage .gb input:focus,#userAdminPage .gb select:focus,
 :root[data-admin-open="1"] .dcard input:focus,
 :root[data-admin-open="1"] .dcard select:focus,
 :root[data-admin-open="1"] .fb-ta:focus{
   box-shadow:var(--base-focus);
 }
-#fbPage .qs-u,#fbPage .mrow,#finPage .mrow,
+#fbPage .qs-u,#fbPage .mrow,#finPage .mrow,#userAdminPage .mrow,
 :root[data-admin-open="1"] .qs-u,
 :root[data-admin-open="1"] .mrow{
   border-radius:20px;
@@ -768,7 +931,8 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   #upd .manbtn:hover,#upd .btn:hover:not(:disabled),#upd .sh > .ib:hover,
   #fbPage .btn:hover:not(:disabled),#fbPage .fb-tab:hover:not(.on),#fbPage .fb-chip:hover:not(.on),#fbPage .sh > .ib:hover,
   #finPage .btn:hover:not(:disabled),#finPage .fin-tab:hover:not(.on),#finPage .fin-actbtn:hover,#finPage .sh > .ib:hover,
-  #relPage .btn:hover:not(:disabled),#relPage .fb-tab:hover:not(.on),#relPage .sh > .ib:hover{
+  #relPage .btn:hover:not(:disabled),#relPage .fb-tab:hover:not(.on),#relPage .sh > .ib:hover,
+  #userAdminPage .btn:hover:not(:disabled),#userAdminPage .fb-chip:hover:not(.on),#userAdminPage .sh > .ib:hover{
     filter:brightness(1.05);
   }
   :root[data-theme="light"] #upd .manbtn:hover,
@@ -776,14 +940,16 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   :root[data-theme="light"] #fbPage .sh > .ib:hover,
   :root[data-theme="light"] #finPage .sh > .ib:hover,
   :root[data-theme="light"] #finPage .fin-actbtn:hover,
-  :root[data-theme="light"] #relPage .sh > .ib:hover{
+  :root[data-theme="light"] #relPage .sh > .ib:hover,
+  :root[data-theme="light"] #userAdminPage .sh > .ib:hover{
     filter:none;
     box-shadow:0 2px 8px -2px rgba(15,23,42,.08),inset 0 0 0 1px #cbd5e1;
   }
   :root[data-theme="light"] #upd .btn:hover:not(.pri):not(.dan):not(:disabled),
   :root[data-theme="light"] #fbPage .btn:hover:not(.pri):not(.dan):not(:disabled),
   :root[data-theme="light"] #finPage .btn:hover:not(.pri):not(.dan):not(:disabled),
-  :root[data-theme="light"] #relPage .btn:hover:not(.pri):not(.dan):not(:disabled){
+  :root[data-theme="light"] #relPage .btn:hover:not(.pri):not(.dan):not(:disabled),
+  :root[data-theme="light"] #userAdminPage .btn:hover:not(.pri):not(.dan):not(:disabled){
     filter:none;
     background:#e2e8f0;
   }

@@ -2,9 +2,19 @@ import { logErr } from "../core/http.js";
 
 /* ---------- схема БД (создаётся автоматически при первом обращении) ---------- */
 let schemaReady = false;
+let schemaPromise = null;
+const SCHEMA_MARKER_KEY = "schema_v28";
 
-export async function ensureSchema(env) {
-  if (schemaReady) return;
+async function initSchema(env) {
+  // Быстрый путь: если миграции уже выполнены в этой БД — один лёгкий SELECT вместо 40+ запросов на каждом холодном старте
+  try {
+    const marker = await env.DB.prepare("SELECT value FROM app_config WHERE key = ?").bind(SCHEMA_MARKER_KEY).first();
+    if (marker && marker.value === "1") {
+      schemaReady = true;
+      return;
+    }
+  } catch {}
+
   await env.DB.batch([
     env.DB.prepare("CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS users (telegram_user_id TEXT PRIMARY KEY, first_name TEXT, username TEXT, language_code TEXT, blocked INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP, last_seen TEXT DEFAULT CURRENT_TIMESTAMP)"),
@@ -17,7 +27,7 @@ export async function ensureSchema(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, first_name TEXT, username TEXT, type TEXT NOT NULL DEFAULT 'review', text TEXT NOT NULL, anonymous INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new', created_at INTEGER NOT NULL)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback (created_at DESC)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_feedback_user_time ON feedback (user_id, created_at)"),
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_balances (telegram_user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, reserved INTEGER NOT NULL DEFAULT 0, total_granted INTEGER NOT NULL DEFAULT 0, total_spent INTEGER NOT NULL DEFAULT 0, unlimited INTEGER NOT NULL DEFAULT 0, tier TEXT NOT NULL DEFAULT 'basic', updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_balances (telegram_user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, reserved INTEGER NOT NULL DEFAULT 0, total_granted INTEGER NOT NULL DEFAULT 0, total_spent INTEGER NOT NULL DEFAULT 0, unlimited INTEGER NOT NULL DEFAULT 0, tier TEXT NOT NULL DEFAULT 'basic', free_day_key TEXT NOT NULL DEFAULT '', free_day_spent INTEGER NOT NULL DEFAULT 0, free_week_key TEXT NOT NULL DEFAULT '', free_week_spent INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS credit_transactions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, amount INTEGER NOT NULL, balance_after INTEGER NOT NULL, meta TEXT, created_at INTEGER NOT NULL)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_tx_user_time ON credit_transactions (user_id, created_at DESC)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS usage_logs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0, credits_charged INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'ok', created_at INTEGER NOT NULL)"),
@@ -32,7 +42,19 @@ export async function ensureSchema(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS setup_redemptions (code TEXT NOT NULL, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (code, user_id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS user_state (telegram_user_id TEXT PRIMARY KEY, payload TEXT NOT NULL, iv TEXT NOT NULL, updated_at INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS user_chats (telegram_user_id TEXT NOT NULL, chat_id TEXT NOT NULL, payload TEXT NOT NULL, iv TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (telegram_user_id, chat_id))"),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_chats_user_time ON user_chats (telegram_user_id, updated_at DESC)")
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_chats_user_time ON user_chats (telegram_user_id, updated_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS system_models (id TEXT PRIMARY KEY, provider TEXT NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', price_input REAL NOT NULL DEFAULT 0, price_output REAL NOT NULL DEFAULT 0, price_unit TEXT NOT NULL DEFAULT '1m_tokens', price_sort REAL NOT NULL DEFAULT 0, is_free INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active', source TEXT NOT NULL DEFAULT 'seed', price_manual INTEGER NOT NULL DEFAULT 0, meta TEXT NOT NULL DEFAULT '{}', last_seen_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_system_models_type_status ON system_models (type, status, price_sort)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_system_models_provider ON system_models (provider, type)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'detail', payload TEXT NOT NULL, iv TEXT NOT NULL, source_chat_id TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_memories_user_time ON user_memories (user_id, updated_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS chat_summaries (user_id TEXT NOT NULL, chat_id TEXT NOT NULL, payload TEXT NOT NULL, iv TEXT NOT NULL, covered_count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, chat_id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memory_settings (user_id TEXT PRIMARY KEY, auto_remember INTEGER NOT NULL DEFAULT 1, cross_chat INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS admin_traces (trace_id TEXT PRIMARY KEY, admin_user_id TEXT NOT NULL, source_mode TEXT NOT NULL DEFAULT 'managed', routing_type TEXT NOT NULL DEFAULT 'manual', classifier_engine TEXT NOT NULL DEFAULT 'none', classifier_skip_reason TEXT NOT NULL DEFAULT '', initial_provider TEXT NOT NULL DEFAULT '', initial_model TEXT NOT NULL DEFAULT '', final_provider TEXT NOT NULL DEFAULT '', final_model TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'in_progress', total_ms INTEGER NOT NULL DEFAULT 0, query_preview TEXT NOT NULL DEFAULT '', error_reason TEXT NOT NULL DEFAULT '', has_fallback INTEGER NOT NULL DEFAULT 0, event_count INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_traces_time ON admin_traces (created_at DESC)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_traces_status ON admin_traces (status, created_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS admin_trace_events (id TEXT PRIMARY KEY, trace_id TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL, operation TEXT NOT NULL DEFAULT '', source_mode TEXT NOT NULL DEFAULT 'managed', provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'ok', duration_ms INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_trace_events_trace ON admin_trace_events (trace_id, created_at ASC, seq ASC)")
   ]);
   // однократный перенос уже существующих пользователей (у кого сохранены ключи)
   try {
@@ -40,13 +62,20 @@ export async function ensureSchema(env) {
       "INSERT OR IGNORE INTO users (telegram_user_id) SELECT DISTINCT telegram_user_id FROM user_keys"
     ).run();
   } catch {}
-  // миграции для уже существующей таблицы setup_codes
-  try { await env.DB.prepare("ALTER TABLE setup_codes ADD COLUMN target_user_id TEXT").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE setup_codes ADD COLUMN request_id TEXT").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE setup_codes ADD COLUMN initial_credits INTEGER NOT NULL DEFAULT 0").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE user_balances ADD COLUMN unlimited INTEGER NOT NULL DEFAULT 0").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE user_balances ADD COLUMN tier TEXT NOT NULL DEFAULT 'basic'").run(); } catch {}
-  try { await env.DB.prepare("ALTER TABLE payments ADD COLUMN tier TEXT").run(); } catch {}
+  // миграции для уже существующей таблицы setup_codes / user_balances / payments
+  const alters = [
+    "ALTER TABLE setup_codes ADD COLUMN target_user_id TEXT",
+    "ALTER TABLE setup_codes ADD COLUMN request_id TEXT",
+    "ALTER TABLE setup_codes ADD COLUMN initial_credits INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE user_balances ADD COLUMN unlimited INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE user_balances ADD COLUMN tier TEXT NOT NULL DEFAULT 'basic'",
+    "ALTER TABLE user_balances ADD COLUMN free_day_key TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE user_balances ADD COLUMN free_day_spent INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE user_balances ADD COLUMN free_week_key TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE user_balances ADD COLUMN free_week_spent INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE payments ADD COLUMN tier TEXT"
+  ];
+  await Promise.all(alters.map(sql => env.DB.prepare(sql).run().catch(() => {})));
   // однократная очистка старых записей балансов @itsalexon и @tvoipupsik8 и синхронизация total_granted
   try {
     const cleaned = await env.DB.prepare("SELECT value FROM app_config WHERE key = 'cleanup_v14_legacy_balances'").first();
@@ -80,5 +109,19 @@ export async function ensureSchema(env) {
       ]);
     }
   } catch (e) { logErr("schema.backfill", e); }
+
+  try {
+    await env.DB.prepare(
+      "INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES (?, '1', CURRENT_TIMESTAMP)"
+    ).bind(SCHEMA_MARKER_KEY).run();
+  } catch {}
   schemaReady = true;
+}
+
+export async function ensureSchema(env) {
+  if (schemaReady) return;
+  if (!schemaPromise) {
+    schemaPromise = initSchema(env).finally(() => { schemaPromise = null; });
+  }
+  return schemaPromise;
 }

@@ -7,45 +7,128 @@ const hap=t=>{try{tg&&tg.HapticFeedback&&tg.HapticFeedback.impactOccurred(t||'li
 const hapSel=()=>{try{if(window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.HapticFeedback&&window.Telegram.WebApp.HapticFeedback.selectionChanged)window.Telegram.WebApp.HapticFeedback.selectionChanged()}catch(e){}};
 
 /* ---------- Тарифы VEYRA Credits и типографические бейджи ---------- */
-const TIER_MIN_TOKENS=200000;
-const TIER_MAX_TOKENS=5000000;
-const TIER_STEP_TOKENS=50000;
-const TIER_DEFAULT_TOKENS=1000000;
-const TIER_MAX_DISCOUNT=0.10;
+let TIER_MIN_TOKENS=200000;
+let TIER_MAX_TOKENS=5000000;
+let TIER_STEP_TOKENS=50000;
+let TIER_DEFAULT_TOKENS=1000000;
+let TIER_MAX_DISCOUNT=0.10;
+let FREE_DAILY_LIMIT=5000;
+let FREE_WEEKLY_LIMIT=15000;
 const TIERS=[
-  {id:'basic',title:'Basic',desc:'Базовые модели',baseRate:6,minStars:24},
+  {id:'basic',title:'Basic',desc:'Базовые модели',badge:'',baseRate:6,minStars:24},
   {id:'pro',title:'Pro',desc:'Быстрые и стабильные модели',baseRate:15,minStars:60,badge:'Популярный'},
-  {id:'ultra',title:'Ultra',desc:'Флагманские модели',baseRate:60,minStars:240}
+  {id:'ultra',title:'Ultra',desc:'Флагманские модели',badge:'',baseRate:60,minStars:240}
+];
+function fmtShortTok(n){
+  const v=Math.max(0,Math.round(Number(n)||0));
+  if(v>=1000000){const m=v/1000000;return (Math.abs(m-Math.round(m))<0.01?Math.round(m):m.toFixed(1).replace(/\.0$/,''))+' млн'}
+  if(v>=1000){const k=v/1000;return (Math.abs(k-Math.round(k))<0.01?Math.round(k):k.toFixed(1).replace(/\.0$/,''))+' тыс.'}
+  return String(v);
+}
+function applyTierPricing(raw){
+  if(!raw||typeof raw!=='object')return;
+  if(Number(raw.step_tokens)>=10000)TIER_STEP_TOKENS=Math.round(Number(raw.step_tokens)/10000)*10000;
+  if(Number(raw.min_tokens)>=TIER_STEP_TOKENS)TIER_MIN_TOKENS=Math.round(Number(raw.min_tokens)/TIER_STEP_TOKENS)*TIER_STEP_TOKENS;
+  if(Number(raw.max_tokens)>TIER_MIN_TOKENS)TIER_MAX_TOKENS=Math.round(Number(raw.max_tokens)/TIER_STEP_TOKENS)*TIER_STEP_TOKENS;
+  if(raw.max_discount!=null&&Number.isFinite(Number(raw.max_discount))){
+    TIER_MAX_DISCOUNT=Math.max(0,Math.min(0.6,Number(raw.max_discount)));
+  }
+  if(raw.free_daily_limit!=null&&Number.isFinite(Number(raw.free_daily_limit))){
+    FREE_DAILY_LIMIT=Math.max(0,Math.min(10000000,Math.round(Number(raw.free_daily_limit))));
+  }
+  if(raw.free_weekly_limit!=null&&Number.isFinite(Number(raw.free_weekly_limit))){
+    const wk=Math.max(0,Math.min(50000000,Math.round(Number(raw.free_weekly_limit))));
+    FREE_WEEKLY_LIMIT=FREE_DAILY_LIMIT>0?Math.max(FREE_DAILY_LIMIT,wk):wk;
+  }
+  const freeItem=typeof ALL_TIERS!=='undefined'&&ALL_TIERS.find(x=>x.id==='free');
+  if(freeItem){
+    freeItem.desc=FREE_DAILY_LIMIT.toLocaleString('ru-RU')+' / день · '+FREE_WEEKLY_LIMIT.toLocaleString('ru-RU')+' / нед.';
+  }
+  TIER_DEFAULT_TOKENS=Math.max(TIER_MIN_TOKENS,Math.min(TIER_MAX_TOKENS,Math.round(1000000/TIER_STEP_TOKENS)*TIER_STEP_TOKENS));
+  const rt=raw.tiers&&typeof raw.tiers==='object'?raw.tiers:{};
+  TIERS.forEach(t=>{
+    const src=rt[t.id];
+    if(src&&typeof src==='object'){
+      if(typeof src.title==='string'&&src.title.trim())t.title=src.title.trim();
+      if(typeof src.desc==='string')t.desc=src.desc.trim()||t.desc;
+      if(typeof src.badge==='string')t.badge=src.badge.trim();
+      const r=Number(src.baseRate);
+      if(Number.isFinite(r)&&r>0)t.baseRate=r;
+    }
+    t.minStars=Math.max(1,Math.ceil((TIER_MIN_TOKENS/TIER_STEP_TOKENS)*t.baseRate));
+  });
+}
+function getTierPricingSnapshot(){
+  const tiers={};
+  TIERS.forEach(t=>{tiers[t.id]={id:t.id,title:t.title,desc:t.desc,badge:t.badge||'',baseRate:t.baseRate,minStars:t.minStars}});
+  return {
+    min_tokens:TIER_MIN_TOKENS,
+    max_tokens:TIER_MAX_TOKENS,
+    step_tokens:TIER_STEP_TOKENS,
+    max_discount:TIER_MAX_DISCOUNT,
+    free_daily_limit:FREE_DAILY_LIMIT,
+    free_weekly_limit:FREE_WEEKLY_LIMIT,
+    tiers:tiers
+  };
+}
+const ALL_TIERS=[
+  {id:'free',title:'Free',desc:'5 000 / день · 15 000 / нед.'},
+  {id:'basic',title:'Basic',desc:'Базовые модели'},
+  {id:'pro',title:'Pro',desc:'Быстрые и стабильные модели'},
+  {id:'ultra',title:'Ultra',desc:'Флагманские модели'},
+  {id:'infinity',title:'Бесконечность',desc:'Без ограничений',adminOnly:true}
 ];
 const STAR_SVG='<svg class="tg-star" viewBox="0 0 24 24" aria-hidden="true"><path fill="#F5A800" d="M12 2.4c.55 0 1.05.31 1.29.81l2.33 4.86 5.34.72c.55.07 1.01.45 1.18.98.17.53.02 1.11-.39 1.49l-3.9 3.72.97 5.31c.1.55-.13 1.11-.58 1.43-.45.33-1.05.37-1.54.1L12 19.25l-4.7 2.57c-.49.27-1.09.23-1.54-.1-.45-.32-.68-.88-.58-1.43l.97-5.31-3.9-3.72c-.41-.38-.56-.96-.39-1.49.17-.53.63-.91 1.18-.98l5.34-.72 2.33-4.86c.24-.5.74-.81 1.29-.81Z"/><path fill="#FFE15A" d="M12 2.4c.55 0 1.05.31 1.29.81l2.33 4.86 5.34.72c.55.07 1.01.45 1.18.98.06.2.08.4.05.6-.44-.12-1.85-.28-4.55.34-4.18.96-6.95 3.12-8.88 5.29l-.97 5.31c-.07.37.02.74.22 1.04-.44-.08-.84-.36-1.02-.81-.09-.23-.12-.48-.07-.74l.97-5.31-3.9-3.72c-.41-.38-.56-.96-.39-1.49.17-.53.63-.91 1.18-.98l5.34-.72 2.33-4.86c.24-.5.74-.81 1.29-.81Z" opacity=".62"/></svg>';
 function normTier(t){
   const k=String(t||'basic').trim().toLowerCase();
+  return k==='free'||k==='basic'||k==='pro'||k==='ultra'||k==='infinity'?k:'basic';
+}
+function normPaidTier(t){
+  const k=String(t||'basic').trim().toLowerCase();
   return k==='pro'||k==='ultra'?k:'basic';
 }
 function calcTierOffer(tierId,rawTokens){
-  const t=TIERS.find(x=>x.id===normTier(tierId))||TIERS[1];
+  const t=TIERS.find(x=>x.id===normPaidTier(tierId))||TIERS[1];
   const n=Number(rawTokens);
   const clamped=Math.max(TIER_MIN_TOKENS,Math.min(TIER_MAX_TOKENS,Math.round((Number.isFinite(n)?n:TIER_DEFAULT_TOKENS)/TIER_STEP_TOKENS)*TIER_STEP_TOKENS));
   const steps=clamped/TIER_STEP_TOKENS;
-  const discount=TIER_MAX_DISCOUNT*(clamped-TIER_MIN_TOKENS)/(TIER_MAX_TOKENS-TIER_MIN_TOKENS);
-  const stars=Math.ceil(steps*t.baseRate*(1-discount));
+  const span=TIER_MAX_TOKENS-TIER_MIN_TOKENS;
+  const discount=span>0?(TIER_MAX_DISCOUNT*(clamped-TIER_MIN_TOKENS)/span):0;
+  const stars=Math.max(1,Math.ceil(steps*t.baseRate*(1-discount)));
   const pct=discount*100;
   const discLabel=pct>0.01?('-'+(Math.abs(pct-Math.round(pct))<0.05?Math.round(pct):pct.toFixed(1))+'%'):'';
   return {tier:t.id,title:t.title,tokens:clamped,stars:stars,discount:discount,discLabel:discLabel};
 }
 function getActiveTier(){
   try{
-    if(typeof WAL==='object'&&WAL&&WAL.data&&WAL.data.tier)return normTier(WAL.data.tier);
-    if(typeof S==='object'&&S&&S.providers&&S.providers.managed&&S.providers.managed.credits&&S.providers.managed.credits.tier){
-      return normTier(S.providers.managed.credits.tier);
+    if(typeof isAdmin!=='undefined'&&isAdmin)return 'infinity';
+    if(typeof WAL==='object'&&WAL&&WAL.data){
+      if(WAL.data.unlimited||WAL.data.tier==='infinity')return 'infinity';
+      if(WAL.data.tier)return normTier(WAL.data.tier);
+    }
+    if(typeof S==='object'&&S&&S.providers&&S.providers.managed&&S.providers.managed.credits){
+      const cr=S.providers.managed.credits;
+      if(cr.unlimited||cr.tier==='infinity')return 'infinity';
+      if(cr.tier)return normTier(cr.tier);
     }
   }catch(e){}
   return 'basic';
 }
+function tierLabel(tier){
+  const k=normTier(tier);
+  const o=ALL_TIERS.find(x=>x.id===k);
+  return o?o.title:'Basic';
+}
 function tierBadgeHtml(tier,cls){
   const k=normTier(tier);
-  const label=k==='ultra'?'Ultra':(k==='pro'?'Pro':'Basic');
   const extra=cls?(' '+cls):'';
+  if(k==='infinity'){
+    return infinityBadgeHtml(cls);
+  }
+  if(k==='free'){
+    return '<span class="tier-word tier-free'+extra+'">Free</span>';
+  }
+  const label=k==='ultra'?'Ultra':(k==='pro'?'Pro':'Basic');
   if(k==='basic'){
     return '<span class="tier-word tier-basic'+extra+'">'+label+'</span>';
   }
@@ -68,7 +151,7 @@ function tierBadgeHtml(tier,cls){
 const INF_SVG='<svg class="inf-svg" viewBox="0 0 36 18" fill="none" aria-hidden="true"><path d="M9.5 14.2C6.4 14.2 4 11.9 4 9s2.4-5.2 5.5-5.2c3.2 0 5.7 2.5 8.5 5.2 2.8 2.7 5.3 5.2 8.5 5.2 3.1 0 5.5-2.3 5.5-5.2S29.6 3.8 26.5 3.8c-3.2 0-5.7 2.5-8.5 5.2-2.8 2.7-5.3 5.2-8.5 5.2Z" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function infinityBadgeHtml(cls){
   const extra=cls?(' '+cls):'';
-  return '<span class="tier-word tier-bh'+extra+'" aria-label="Безлимит">'+
+  return '<span class="tier-word tier-bh'+extra+'" aria-label="Бесконечность">'+
     '<span class="bh-shape-glow" aria-hidden="true">'+INF_SVG+'</span>'+
     '<span class="bh-core">'+INF_SVG+'</span>'+
   '</span>';
@@ -131,6 +214,7 @@ const I={
  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
  moon:'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>',
  plug:'<path d="M9 2v5M15 2v5M7 7h10v4a5 5 0 0 1-10 0Z"/><path d="M12 16v6"/>',
+ brain:'<path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.6 6.5a3 3 0 0 0 .4-1.375M6 5.125A3 3 0 0 0 6.4 6.5M3.48 10.9a4 4 0 0 1 .58-.4M19.94 10.5a4 4 0 0 1 .58.4M6 18a4 4 0 0 1-1.97-.52M19.97 17.48A4 4 0 0 1 18 18"/>',
  cloud:'<path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5Z"/>',
  warn:'<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>',
  info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
@@ -168,6 +252,11 @@ const PROVIDERS=[
  {id:'xai',name:'xAI (Grok)',type:'oai',base:'https://api.x.ai/v1',models:['grok-4']},
  {id:'mistral',name:'Mistral',type:'oai',base:'https://api.mistral.ai/v1',models:['mistral-large-latest','mistral-small-latest']},
  {id:'groq',name:'Groq',type:'oai',base:'https://api.groq.com/openai/v1',models:['llama-3.3-70b-versatile']},
+ {id:'deepgram',name:'Deepgram (Голос)',type:'audio',base:'https://api.deepgram.com',models:[],audioOnly:true},
+ {id:'serper',name:'Serper (Поиск)',type:'search',base:'https://google.serper.dev',models:[],searchOnly:true},
+ {id:'tavily',name:'Tavily (Поиск)',type:'search',base:'https://api.tavily.com',models:[],searchOnly:true},
+ {id:'brave',name:'Brave Search (Поиск)',type:'search',base:'https://api.search.brave.com',models:[],searchOnly:true},
+ {id:'exa',name:'Exa (Поиск)',type:'search',base:'https://api.exa.ai',models:[],searchOnly:true},
  {id:'custom',name:'Endpoint 1',type:'oai',base:'',models:[],custom:true},
  {id:'custom2',name:'Endpoint 2',type:'oai',base:'',models:[],custom:true},
  {id:'custom3',name:'Endpoint 3',type:'oai',base:'',models:[],custom:true},
@@ -177,6 +266,92 @@ const PROVIDERS=[
 ];
 const PROV={};PROVIDERS.forEach(p=>PROV[p.id]=p);
 const VISIBLE=PROVIDERS.filter(p=>!p.hidden);
+
+/* Готовые BYOK-адаптеры: пользователю достаточно вставить API-ключ, функции определяются автоматически */
+const BYOK_ADAPTERS={
+  openrouter:{caps:['chat','stt','tts','image','web'],stt:'fish-audio/transcribe-2-pro:free',tts:'fish-audio/s3-pro:free',image:'google/gemini-2.5-flash-image'},
+  groq:{caps:['chat','stt'],stt:'whisper-large-v3-turbo'},
+  deepgram:{caps:['stt','tts'],stt:'nova-3',tts:'flux-olga-ru'},
+  gemini:{caps:['chat','stt','tts','image','web'],stt:'gemini-2.5-flash',tts:'gemini-2.5-flash-preview-tts',image:'gemini-2.5-flash-image'},
+  openai:{caps:['chat','stt','tts','image','web'],stt:'whisper-1',tts:'gpt-4o-mini-tts',image:'gpt-image-1'},
+  anthropic:{caps:['chat','web']},
+  deepseek:{caps:['chat']},
+  xai:{caps:['chat','web']},
+  mistral:{caps:['chat']},
+  serper:{caps:['web']},
+  tavily:{caps:['web']},
+  brave:{caps:['web']},
+  exa:{caps:['web']}
+};
+const CAP_LABELS={chat:'Чат',stt:'STT',tts:'TTS',image:'Изображения',web:'Поиск'};
+function byokCapsFor(pid){
+  const a=BYOK_ADAPTERS[pid];
+  return a&&Array.isArray(a.caps)?a.caps.slice():['chat'];
+}
+function normByokRouting(raw){
+  const r=raw&&typeof raw==='object'?raw:{};
+  return {
+    enabled:!!r.enabled,
+    dispatcher:typeof r.dispatcher==='string'&&r.dispatcher.trim()?r.dispatcher.trim():'local',
+    simple:typeof r.simple==='string'?r.simple.trim():'',
+    coding:typeof r.coding==='string'?r.coding.trim():'',
+    image:typeof r.image==='string'&&r.image.trim()?r.image.trim():'auto'
+  };
+}
+function byokAllChatModels(){
+  const out=[];
+  VISIBLE.forEach(p=>{
+    if(p.audioOnly||p.searchOnly)return;
+    if(!isAvail(p.id)||isAdminServerProv(p.id))return;
+    getModels(p.id).forEach(m=>out.push(p.id+'|'+m));
+  });
+  return out;
+}
+function byokImageProviders(){
+  const order=['openrouter','gemini','openai'];
+  const pref=S&&S.byokRouting&&S.byokRouting.image&&S.byokRouting.image!=='auto'?S.byokRouting.image:'';
+  const sorted=pref&&order.indexOf(pref)>=0?[pref].concat(order.filter(x=>x!==pref)):order;
+  const out=[];
+  sorted.forEach(pid=>{
+    const c=S&&S.providers&&S.providers[pid];
+    if(c&&c.key&&!isAdminServerProv(pid)){
+      out.push({id:pid,key:c.key,base:(c.base||PROV[pid].base).replace(/\/+$/,''),model:BYOK_ADAPTERS[pid].image,name:provName(pid)});
+    }
+  });
+  return out;
+}
+function byokSearchKeys(){
+  const keys={};
+  ['serper','tavily','brave','exa','openrouter','gemini','openai','xai','anthropic'].forEach(pid=>{
+    const c=S&&S.providers&&S.providers[pid];
+    if(c&&c.key&&!isAdminServerProv(pid))keys[pid]=c.key.trim();
+  });
+  return keys;
+}
+const _CL_RUW='[а-яёa-z0-9]';
+const _CL_IMG_NOUNS='(?:картинк'+_CL_RUW+'*|изображен'+_CL_RUW+'*|фото(?:графи'+_CL_RUW+'*)?|фотк'+_CL_RUW+'*|арт'+_CL_RUW+'*|логотип'+_CL_RUW+'*|иллюстрац'+_CL_RUW+'*|обложк'+_CL_RUW+'*|аватар'+_CL_RUW+'*|рисун'+_CL_RUW+'*|портрет'+_CL_RUW+'*|постер'+_CL_RUW+'*|баннер'+_CL_RUW+'*|обо[ий]'+_CL_RUW+'*|эскиз'+_CL_RUW+'*|открытк'+_CL_RUW+'*|стикер'+_CL_RUW+'*|мем'+_CL_RUW+'*)';
+const _CL_IMG_RE=new RegExp('(?:^|[\\s,.;:!?])((?:нарисуй(?:те)?|нарисовать|отрисуй(?:те)?|изобрази(?:те)?|визуализируй(?:те)?)|(?:сгенерируй(?:те)?|сгенерировать|создай(?:те)?|создать|сделай(?:те)?|сделать|покажи(?:те)?|выдай(?:те)?|придумай(?:те)?\\s+и\\s+(?:нарисуй|сделай|создай))\\s+(?:[а-яёa-z0-9-]+\\s+){0,3}'+_CL_IMG_NOUNS+'|(?:generate|create|make|render|paint|draw)\\s+(?:[a-z0-9-]+\\s+){0,3}(?:image|picture|photo|photograph|illustration|logo|art|artwork|portrait|poster|banner|avatar|wallpaper|sketch)|draw\\s+(?:me\\s+)?(?:an?\\s+)?)','i');
+const _CL_IMG_EXCL_RE=/(\b(?:css|svg|canvas|html|matplotlib|chart\.js|echarts|plotly|mermaid|graphviz|react|three\.js)\b|(?:^|[\s,.;:!?])как\s+(?:нарисовать|сделать|создать|сгенерировать|отрисовать)|промпт[а-яё]*\s+(?:для|на)\s+(?:генерац|картин|изображ|фото|midjourney|flux|dall)|prompt\s+for\s+(?:image|midjourney|flux|dall))/i;
+const _CL_DOC_NOUNS='(?:заявлен'+_CL_RUW+'*|жалоб'+_CL_RUW+'*|претензи'+_CL_RUW+'*|договор'+_CL_RUW+'*|соглашен'+_CL_RUW+'*|акт'+_CL_RUW+'*|доверенност'+_CL_RUW+'*|резюме|коммерческ'+_CL_RUW+'*\\s+предложен'+_CL_RUW+'*|приказ'+_CL_RUW+'*|докладн'+_CL_RUW+'*|объяснительн'+_CL_RUW+'*|характеристик'+_CL_RUW+'*|ходатайств'+_CL_RUW+'*|иск(?:ов'+_CL_RUW+'*\\s+заявлен'+_CL_RUW+'*|а|у|ом)?|расписк'+_CL_RUW+'*|уведомлен'+_CL_RUW+'*|обращен'+_CL_RUW+'*|справк'+_CL_RUW+'*|протокол'+_CL_RUW+'*|служебн'+_CL_RUW+'*\\s+записк'+_CL_RUW+'*|официальн'+_CL_RUW+'*\\s+письм'+_CL_RUW+'*|документ'+_CL_RUW+'*|отч[её]т'+_CL_RUW+'*|файл'+_CL_RUW+'*\\s+(?:pdf|docx|txt|pages|ворд|word)|pdf|docx|pages|ворд'+_CL_RUW+'*|word)';
+const _CL_DOC_RE=new RegExp('(?:^|[\\s,.;:!?])((?:составь(?:те)?|составить|напиши(?:те)?|написать|подготовь(?:те)?|подготовить|сделай(?:те)?|сделать|оформи(?:те)?|оформить|сгенерируй(?:те)?|сгенерировать|создай(?:те)?|создать|сформируй(?:те)?|сформировать|выпиши(?:те)?)\\s+(?:[а-яёa-z0-9-]+\\s+){0,3}'+_CL_DOC_NOUNS+'|(?:нужн[оаы]?|нужен|требуется)\\s+(?:[а-яёa-z0-9-]+\\s+){0,2}(?:заявлен'+_CL_RUW+'*|жалоб'+_CL_RUW+'*|претензи'+_CL_RUW+'*|договор'+_CL_RUW+'*|доверенност'+_CL_RUW+'*|расписк'+_CL_RUW+'*|резюме|ходатайств'+_CL_RUW+'*|акт\\s+|документ'+_CL_RUW+'*)|(?:сохрани(?:те)?|экспортируй(?:те)?|выгрузи(?:те)?)\\s+(?:в|как)\\s+(?:pdf|docx|txt|pages|файл|документ)|в\\s+формате\\s+(?:pdf|docx|txt|pages)|(?:export|save)\\s+(?:as|to)\\s+(?:pdf|docx|txt|pages)|(?:generate|create|draft|write|prepare)\\s+(?:[a-z0-9-]+\\s+){0,3}(?:document|report|contract|agreement|complaint|application|letter|resume|cv|pdf|docx|pages))','i');
+const _CL_DOC_EXCL_RE=/(?:^|[\s,.;:!?])(?:как\s+(?:написать|составить|оформить|подготовить|сделать|подать)|что\s+такое\s+(?:договор|акт|заявлен|жалоб|претензи|доверенност)|проверь(?:те)?\s+(?:договор|документ|заявлен)|разбери(?:те)?\s+(?:договор|документ))/i;
+const _CL_WEB_RE=new RegExp('(?:^|[\\s,.;:!?])((?:погугли(?:те)?|загугли(?:те)?|в\\s+интернет[еа]?|в\\s+сети|в\\s+гугл[еа]?|в\\s+яндекс[еа]?)|(?:найди(?:те)?|найти|поищи(?:те)?|поискать|посмотри(?:те)?|проверь(?:те)?|узнай(?:те)?)\\s+(?:[а-яёa-z0-9-]+\\s+){0,3}(?:в\\s+(?:интернет|сет[иь]|гугл|яндекс|веб)|информац'+_CL_RUW+'*|новост'+_CL_RUW+'*|цен[ауы]?|курс'+_CL_RUW+'*|погод'+_CL_RUW+'*|отзыв'+_CL_RUW+'*|сайт'+_CL_RUW+'*|расписан'+_CL_RUW+'*|контакт'+_CL_RUW+'*|адрес'+_CL_RUW+'*|телефон'+_CL_RUW+'*)|(?:свеж'+_CL_RUW+'*|последн'+_CL_RUW+'*|главн'+_CL_RUW+'*|актуальн'+_CL_RUW+'*|сегодняшн'+_CL_RUW+'*)\\s+новост'+_CL_RUW+'*|новост'+_CL_RUW+'*\\s+(?:за\\s+)?(?:сегодня|вчера|мир'+_CL_RUW+'*|росси'+_CL_RUW+'*|недел'+_CL_RUW+'*)|что\\s+(?:произошло|случилось|нового)\\s+(?:сегодня|вчера|в\\s+мире|сейчас)|(?:прогноз\\s+погод'+_CL_RUW+'*|(?:какая|какой|будет|сколько)\\s+(?:[а-яё-]+\\s+){0,2}погод'+_CL_RUW+'*|погод[ауеы]\\s+(?:в|на|сейчас|сегодня|завтра|утром|вечером|[а-яё]{3,}))|(?:курс\\s+(?:[а-яёa-z0-9-]+\\s+){0,2}(?:доллар'+_CL_RUW+'*|евро|рубл'+_CL_RUW+'*|юан'+_CL_RUW+'*|фунт'+_CL_RUW+'*|биткоин'+_CL_RUW+'*|эфир'+_CL_RUW+'*|btc|eth|usdt|usd|eur|валют'+_CL_RUW+'*|крипт'+_CL_RUW+'*)|какой\\s+(?:сейчас|сегодня)\\s+курс)|сколько\\s+(?:сейчас\\s+|сегодня\\s+)?сто[ия]т\\s+(?:доллар|евро|биткоин|btc|eth|акци|золот|нефт|iphone|айфон|macbook|ps5|квадратн|билет|[а-яёa-z0-9-]+)|актуальн'+_CL_RUW+'*\\s+(?:цен'+_CL_RUW+'*|тариф'+_CL_RUW+'*|верси'+_CL_RUW+'*|расписан'+_CL_RUW+'*|курс'+_CL_RUW+'*|ставк'+_CL_RUW+'*|данн'+_CL_RUW+'*|информац'+_CL_RUW+'*)|кто\\s+(?:сейчас|ныне|сегодня)\\s+(?:президент|премьер|мэр|глава|тренер|чемпион)|(?:какой\\s+)?сч[её]т\\s+матча|результат'+_CL_RUW+'*\\s+(?:матч'+_CL_RUW+'*|игр'+_CL_RUW+'*|выбор'+_CL_RUW+'*)|когда\\s+(?:выйдет|выходит|вышел|состоится|начн[её]тся)\\s+|search\\s+(?:the\\s+)?web|google\\s+(?:it|this)|look\\s+up|latest\\s+news|current\\s+(?:price|weather|rate)|weather\\s+in|exchange\\s+rate|what\\s+happened\\s+today)','i');
+/* «Карточные» запросы (погода / курсы и котировки / расписание / товар и цена / место и часы работы) — нужен поиск в сети и виджет */
+const _CL_CARD_RE=/(?:^|[\s,.;:!?])(?:прогноз\s+погод[а-яё]*|погод[ауеы]\s+(?:в|во|на|сейчас|сегодня|завтра|послезавтра)|температур[ауы]\s+(?:воздуха|на\s+улице|сейчас|сегодня|завтра|в\s+[а-яё]{3,})|weather\s+(?:in|for|today|tomorrow)|курс[ауы]?\s+(?:[а-яёa-z0-9/$-]+\s+){0,2}(?:доллар[а-яё]*|евро|рубл[а-яё]*|юан[а-яё]*|фунт[а-яё]*|биткоин[а-яё]*|эфир[а-яё]*|btc|eth|usdt|usd|eur|rub|валют[а-яё]*|крипт[а-яё]*)|котировк[иа]|цен[аы]\s+акци[ий]|\b(?:usd|eur|btc|eth)\s*[\/-]\s*(?:rub|usd|eur|usdt)\b|расписани[еяю]\s+(?:поезд[а-яё]*|электрич[а-яё]*|автобус[а-яё]*|рейс[а-яё]*|самол[её]т[а-яё]*)|(?:статус|табло)\s+рейс[а-яё]*|рейс\s+[a-zа-я]{1,3}[-\s]?\d{2,5}\b|flight\s+(?:status|schedule)|(?:сколько\s+(?:сейчас\s+)?сто[ия]т|цен[аы]\s+на|где\s+купить)\s+(?:iphone|айфон|macbook|ipad|airpods|samsung|galaxy|xiaomi|pixel|ps5|playstation|xbox|смартфон[а-яё]*|ноутбук[а-яё]*|наушник[а-яё]*|телевизор[а-яё]*|видеокарт[а-яё]*)|(?:адрес|часы\s+работы|режим\s+работы|график\s+работы|телефон|где\s+находится)\s+(?:кафе|ресторан[а-яё]*|кофейн[а-яё]*|бар|аптек[а-яё]*|магазин[а-яё]*|музе[яй]|кинотеатр[а-яё]*|клиник[а-яё]*|отел[яь]|гостиниц[а-яё]*))/i;
+const _CL_CODE_RE=/(```|\b(?:function|const|let|var|class|import|export|async|await|SELECT\s+.+\s+FROM|CREATE\s+TABLE|def\s+\w+|public\s+static|console\.log|docker|kubernetes|nginx|git\s+|npm\s+|pip\s+|regex|typescript|javascript|python|golang|rust|kotlin|swift|solidity|graphql)\b|напиши\s+(?:код|скрипт|функци|запрос\s+sql|программ)|исправь\s+(?:баг|ошибк|код)|рефакторинг|отладк)/i;
+const _CL_REASON_RE=/(докажи|теорем|пошагов(?:ый|ое)\s+(?:анализ|разбор|план)|глубок(?:ий|ое)\s+анализ|сравни\s+подробно|архитектур(?:а|у|ное)|бизнес-?план|стратеги(?:я|ю)|математическ|дифференциальн|интеграл|сложн(?:ая|ый)\s+задач|analyze\s+in\s+depth|step[- ]by[- ]step\s+proof|architecture\s+design|trade-?offs)/i;
+function clientClassifyTask(text){
+  const s=String(text||'').trim();
+  const intents=[];
+  if(_CL_IMG_RE.test(s)&&!_CL_IMG_EXCL_RE.test(s))intents.push('generate_image');
+  if(_CL_DOC_RE.test(s)&&!_CL_DOC_EXCL_RE.test(s)&&intents.indexOf('generate_image')<0)intents.push('generate_document');
+  if(_CL_WEB_RE.test(s)||(_CL_CARD_RE.test(s)&&!_CL_CODE_RE.test(s)))intents.push('web_search');
+  let task='simple_chat';
+  if(_CL_CODE_RE.test(s))task='coding';
+  else if(_CL_REASON_RE.test(s)||s.length>=480)task='deep_reasoning';
+  return {task:task,intents:intents,engine:'local'};
+}
+
 /* реальное описание провайдера: для системного слота берём тип/флаги того провайдера, что указан в коде */
 const provOf=pid=>{if(pid==='managed'){const m=S.providers.managed.meta;return (m&&PROV[m.provider])||PROV.managed}return PROV[pid]};
 const IS_DEV=window.location.pathname==='/tg-ai-chat/dev'||window.location.pathname.startsWith('/tg-ai-chat/dev/');
@@ -185,8 +360,10 @@ const APP_LINK='https://t.me/Ghataimodel_bot';   // если у Mini App ест�
 /* Базовый промпт: добавляется к каждому запросу у всех пользователей. Свой промпт из настроек дописывается после него. */
 const DEFAULT_SYSTEM='';   // по умолчанию базового промпта нет; его задаёт администратор на сервере
 let remoteSystem=null,isAdmin=false,unreadFeedback=0;   // базовый промпт с сервера, признак администратора и число новых отзывов
+let adminProviders=[],adminSecrets={};   // провайдеры с настроенными секретами Worker для админа (только ID, без ключей)
 let adminNotify={req:true,rev:true};
-let serverVoice={enabled:false,stt:false,tts:false,stt_label:'',tts_label:'',stt_credits:0,tts_per_100_credits:0};
+let adminTracesEnabled=true;
+let serverVoice={enabled:false,stt:false,tts:false,byok_free_stt:false,byok_free_tts:false,stt_label:'',tts_label:'',stt_credits:0,tts_per_100_credits:0};
 let voiceMode=false;
 const VOICE_SYSTEM_ADDON='Ты сейчас в живом голосовом звонке. Отвечай ОЧЕНЬ кратко: максимум 1–3 коротких разговорных предложения (до 45 слов), сразу по сути, без длинных вступлений, без списков, таблиц, markdown и звёздочек — текст сразу озвучивается вслух. Если вопрос объёмный, дай краткую суть и спроси, рассказать ли подробнее.';
 const sysPrompt=()=>{
@@ -195,6 +372,64 @@ const sysPrompt=()=>{
   const v=voiceMode?VOICE_SYSTEM_ADDON:'';
   return [base,u,v].filter(Boolean).join('\n\n').trim();
 };
+/* ---------- Система контекста и памяти (D1, привязка к пользователю) ---------- */
+const MEM_CAT_LABELS={profile:'Профиль',preference:'Предпочтения',style:'Стиль общения',task:'Задачи',detail:'Детали'};
+const MEM={loaded:false,loading:false,settings:{auto_remember:true,cross_chat:true},facts:[],count:0,ts:0};
+async function loadMemory(force){
+  if(!tg||!tg.initData)return MEM;
+  if(MEM.loading)return MEM;
+  if(!force&&MEM.loaded&&Date.now()-MEM.ts<45000)return MEM;
+  MEM.loading=true;
+  try{
+    const j=await cloudJson('GET','/memory');
+    if(j&&j.ok){
+      MEM.settings={
+        auto_remember:!(j.settings&&j.settings.auto_remember===false),
+        cross_chat:!(j.settings&&j.settings.cross_chat===false)
+      };
+      MEM.facts=Array.isArray(j.facts)?j.facts:[];
+      MEM.count=typeof j.count==='number'?j.count:MEM.facts.length;
+      MEM.loaded=true;
+      MEM.ts=Date.now();
+    }
+  }catch(e){}
+  finally{MEM.loading=false}
+  return MEM;
+}
+function clientSummarizeLocal(messages,prevSummary,maxLen){
+  maxLen=maxLen||1100;
+  const parts=[];
+  const prev=String(prevSummary||'').trim();
+  if(prev)parts.push(prev);
+  (Array.isArray(messages)?messages:[]).forEach(m=>{
+    if(!m||!m.content)return;
+    const role=m.role==='assistant'?'Ассистент':'Пользователь';
+    const clean=String(m.content).replace(/\s+/g,' ').trim();
+    if(!clean)return;
+    parts.push(role+': '+(clean.length>140?clean.slice(0,139).trimEnd()+'…':clean));
+  });
+  if(!parts.length)return '';
+  const joined=parts.join('\n');
+  if(joined.length<=maxLen)return joined;
+  if(prev){
+    const headLen=Math.min(320,prev.length);
+    const tailLen=Math.max(260,maxLen-headLen-8);
+    return prev.slice(0,headLen).trimEnd()+'\n…\n'+joined.slice(-tailLen).trimStart();
+  }
+  return '…\n'+joined.slice(-(maxLen-2)).trimStart();
+}
+function clientMayContainFact(text){
+  const s=String(text||'').trim();
+  if(s.length<10)return false;
+  if(s.endsWith('?')&&s.length<45)return false;
+  return /(?:^|[\s,])(?:меня\s+зовут|зови\s+меня|я\s+(?:(?:всегда|очень|сильно|безумно|просто|обычно)\s+){0,2}(?:живу|работаю|учусь|занимаюсь|делаю|пишу|использую|люблю|обожаю|ненавижу|не\s+люблю|предпочитаю|не\s+переношу|хочу|планирую)|мне\s+(?:очень\s+|сильно\s+)?(?:нравится|не\s+нравится)|мой\s+(?:проект|бизнес|город|возраст|опыт|стек)|моя\s+(?:работа|профессия|цель|задача|компания|команда)|мои\s+(?:предпочтения|интересы|цели)|запомни|отвечай\s+(?:кратко|подробно|на\s+)|пиши\s+(?:кратко|подробно|на\s+)|обращайся\s+|my\s+name|call\s+me|i\s+(?:really\s+)?(?:live|work|use|prefer|like|love|hate|am\s+a)|remember\s+that|my\s+(?:project|goal|job))/i.test(s)||s.length>=60;
+}
+function ctxCharBudget(model){
+  const m=String(model||'').toLowerCase();
+  if(/(claude|gemini-2\.5|gemini-3|gpt-4\.1|gpt-5|o3|o4|grok-4)/.test(m))return 48000;
+  if(/(gpt-4o|deepseek|mistral-large|qwen)/.test(m))return 32000;
+  return 22000;
+}
 let configLoaded=false,configInFlight=null;
 function loadConfig(){
   if(configLoaded)return Promise.resolve();
@@ -208,14 +443,32 @@ function loadConfig(){
       configLoaded=true;
       if(typeof j.system_prompt==='string')remoteSystem=j.system_prompt;
       isAdmin=!!j.admin;
+      adminProviders=isAdmin&&Array.isArray(j.admin_providers)?j.admin_providers.slice():[];
+      adminSecrets=isAdmin&&j.admin_secrets&&typeof j.admin_secrets==='object'?Object.assign({},j.admin_secrets):{};
+      if(isAdmin&&adminProviders.length&&typeof S==='object'&&S&&S.providers){
+        adminProviders.forEach(pid=>{if(S.providers[pid])S.providers[pid].key=''});
+      }
       if(typeof j.unread_feedback==='number')unreadFeedback=Math.max(0,j.unread_feedback);
       if(j.admin_notify&&typeof j.admin_notify==='object')adminNotify={req:j.admin_notify.req!==false,rev:j.admin_notify.rev!==false};
+      if(typeof j.admin_traces_enabled==='boolean')adminTracesEnabled=j.admin_traces_enabled;
       if(j.voice&&typeof j.voice==='object')serverVoice=Object.assign({},serverVoice,j.voice);
+      if(j.tier_pricing&&typeof applyTierPricing==='function')applyTierPricing(j.tier_pricing);
       if('seasonal_theme' in j&&typeof applySeasonalTheme==='function')applySeasonalTheme(j.seasonal_theme||null,true);
+      if(isAdmin&&adminProviders.length){
+        if(typeof cur==='object'&&cur&&typeof avail==='function'){
+          const av=avail();
+          if((!cur.model||av.indexOf(cur.model)<0)&&av.length){
+            cur.model=av.indexOf(S.lastModel)>=0?S.lastModel:av[0];
+            if(typeof renderTop==='function')renderTop();
+          }
+        }
+        if(typeof connOpen!=='undefined'&&connOpen&&typeof hasSetup==='function'&&hasSetup()&&typeof closeConn==='function')closeConn();
+      }
       syncFbBadges();
       if(typeof syncNotifySw==='function')syncNotifySw();
       if(typeof syncDrawerWal==='function')syncDrawerWal();
       if($('#settings')&&$('#settings').classList.contains('open'))renderSettings();
+      if($('#manual')&&$('#manual').classList.contains('open')&&typeof renderProvs==='function')renderProvs();
       if(isAdmin&&typeof bgReady!=='undefined'&&bgReady&&typeof bgPreloadAdmin==='function')bgPreloadAdmin();
     }catch(e){}
     finally{configInFlight=null}
@@ -342,7 +595,8 @@ function setTheme(t){
 }
 let S=null;
 try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}
-S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',caps:{},webOn:{},deletedChats:{},settingsUpdated:0,cloudSyncedAt:0},S||{});
+S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',caps:{},webOn:{},deletedChats:{},byokRouting:normByokRouting(),settingsUpdated:0,cloudSyncedAt:0},S||{});
+S.byokRouting=normByokRouting(S.byokRouting);
 if(!S.caps||typeof S.caps!=='object')S.caps={};
 if(!S.webOn||typeof S.webOn!=='object')S.webOn={};
 if(!S.deletedChats||typeof S.deletedChats!=='object')S.deletedChats={};
@@ -354,6 +608,11 @@ function saveLocalOnly(){
   try{
     const stored=JSON.parse(JSON.stringify(S));
     PROVIDERS.forEach(p=>{if(stored.providers[p.id])stored.providers[p.id].key=''});
+    (stored.chats||[]).forEach(ch=>{
+      (ch.messages||[]).forEach(m=>{
+        if(m&&m.docRef&&m.docData)delete m.docData;
+      });
+    });
     localStorage.setItem(KEY,JSON.stringify(stored));
   }catch(e){}
 }
@@ -379,6 +638,7 @@ function extractCloudSettings(){
     maxTokens:S.maxTokens||4096,
     lastModel:S.lastModel||'',
     webOn:S.webOn&&typeof S.webOn==='object'?S.webOn:{},
+    byokRouting:normByokRouting(S.byokRouting),
     theme:currentTheme
   };
 }
@@ -388,6 +648,7 @@ function settingsFingerprint(){
 function hasMeaningfulLocalSettings(){
   if((S.system||'').trim()||(S.maxTokens&&S.maxTokens!==4096))return true;
   if(S.webOn&&Object.keys(S.webOn).length)return true;
+  if(S.byokRouting&&S.byokRouting.enabled)return true;
   return VISIBLE.some(p=>{
     const c=S.providers[p.id];
     if(!c)return false;
@@ -425,6 +686,7 @@ function applyCloudSettings(cs,ts){
   if(Number.isFinite(Number(cs.maxTokens))&&Number(cs.maxTokens)>=0)S.maxTokens=Number(cs.maxTokens);
   if(typeof cs.lastModel==='string')S.lastModel=cs.lastModel;
   S.webOn=(cs.webOn&&typeof cs.webOn==='object')?Object.assign({},cs.webOn):{};
+  S.byokRouting=normByokRouting(cs.byokRouting);
   if((cs.theme==='light'||cs.theme==='dark')&&cs.theme!==currentTheme){
     currentTheme=cs.theme;
     try{localStorage.setItem(THEME_KEY,currentTheme)}catch(e){}
@@ -447,18 +709,73 @@ function scheduleSettingsSync(){
   clearTimeout(settingsSyncT);
   settingsSyncT=setTimeout(()=>{pushCloudSettings()},900);
 }
+function cleanImgMetaForCloud(raw){
+  if(!raw||typeof raw!=='object')return null;
+  const o={};
+  if(typeof raw.prompt==='string'&&raw.prompt.trim()){
+    o.prompt=raw.prompt.trim().replace(/data:[a-z0-9.+\/-]{3,40};base64,[A-Za-z0-9+\/=\r\n]{100,}/gi,'[изображение]').slice(0,400);
+  }
+  if(Array.isArray(raw.history)&&raw.history.length){
+    o.history=raw.history.slice(-8).filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim().slice(0,200));
+    if(!o.history.length)delete o.history;
+  }
+  if(raw.provider)o.provider=String(raw.provider).slice(0,40);
+  if(raw.model)o.model=String(raw.model).slice(0,120);
+  if(typeof raw.fromSystem==='boolean')o.fromSystem=raw.fromSystem;
+  if(raw.attId)o.attId=String(raw.attId).slice(0,80);
+  if(typeof raw.url==='string'&&/^https?:\/\//i.test(raw.url))o.url=raw.url.slice(0,400);
+  return Object.keys(o).length?o:null;
+}
+function cleanDocRefForCloud(m){
+  const ref=m&&m.docRef&&typeof m.docRef==='object'?m.docRef:(m&&m.docData&&typeof m.docData==='object'?{id:m.docData.id||'',title:m.docData.title||'Документ',subtitle:m.docData.subtitle||'',ext:m.docData.format||'docx',summary:m.docData.summary||''}:null);
+  if(!ref)return null;
+  const o={id:String(ref.id||'').slice(0,80),title:String(ref.title||'Документ').slice(0,140)};
+  if(ref.subtitle)o.subtitle=String(ref.subtitle).slice(0,180);
+  if(ref.ext)o.ext=String(ref.ext).slice(0,12);
+  if(ref.summary)o.summary=String(ref.summary).slice(0,320);
+  if(ref.fileId)o.fileId=String(ref.fileId).slice(0,80);
+  if(Number.isFinite(Number(ref.size))&&Number(ref.size)>=0)o.size=Math.round(Number(ref.size));
+  return (o.id||o.title)?o:null;
+}
 function cleanChatForCloud(c){
   if(!c||!c.id)return null;
   const msgs=(Array.isArray(c.messages)?c.messages:[]).map(m=>{
-    const o={role:m.role==='assistant'?'assistant':'user',content:String(m.content||'')};
+    const content=String(m.content||'').replace(/data:[a-z0-9.+\/-]{3,40};base64,[A-Za-z0-9+\/=\r\n]{120,}/gi,'[изображение]');
+    const o={role:m.role==='assistant'?'assistant':'user',content:content};
     if(m.model)o.model=String(m.model);
     if(m.timestamp)o.timestamp=Number(m.timestamp)||0;
+    if(m.widget&&typeof m.widget==='object'&&m.widget.widget_type)o.widget=m.widget;
     if(Array.isArray(m.sources)&&m.sources.length)o.sources=m.sources.slice(0,12).map(s=>({url:String(s.url||''),title:String(s.title||'')}));
     if(Array.isArray(m.attachments)&&m.attachments.length)o.attachments=m.attachments.map(a=>({id:a.id,name:a.name,type:a.type,kind:a.kind,size:a.size,from:a.from}));
     if(Array.isArray(m.files)&&m.files.length)o.files=m.files.map(a=>({id:a.id,name:a.name,type:a.type,kind:a.kind,size:a.size}));
+    const dr=cleanDocRefForCloud(m);if(dr)o.docRef=dr;
+    const im=cleanImgMetaForCloud(m.imgMeta);if(im)o.imgMeta=im;
+    if(m.usage&&typeof m.usage==='object'){
+      o.usage={
+        prompt_tokens:Math.max(0,Math.round(Number(m.usage.prompt_tokens)||0)),
+        completion_tokens:Math.max(0,Math.round(Number(m.usage.completion_tokens)||0)),
+        total_tokens:Math.max(0,Math.round(Number(m.usage.total_tokens)||0)),
+        cached_tokens:Math.max(0,Math.round(Number(m.usage.cached_tokens)||0)),
+        estimated_prompt_tokens:Math.max(0,Math.round(Number(m.usage.estimated_prompt_tokens)||0)),
+        saved_tokens:Math.max(0,Math.round(Number(m.usage.saved_tokens)||0)),
+        source:m.usage.source==='api'?'api':'estimated'
+      };
+    }
     return o;
   });
-  return {id:String(c.id),title:String(c.title||'Новый чат').slice(0,120),model:String(c.model||''),updated:Number(c.updated)||Date.now(),messages:msgs};
+  const out={id:String(c.id),title:String(c.title||'Новый чат').slice(0,120),model:String(c.model||''),updated:Number(c.updated)||Date.now(),messages:msgs};
+  if(typeof c.summary==='string'&&c.summary.trim())out.summary=c.summary.trim().slice(0,1200);
+  if(Number(c.summaryCovered)>0)out.summaryCovered=Math.round(Number(c.summaryCovered));
+  if(c.tokenStats&&typeof c.tokenStats==='object'){
+    out.tokenStats={
+      prompt:Math.max(0,Math.round(Number(c.tokenStats.prompt)||0)),
+      completion:Math.max(0,Math.round(Number(c.tokenStats.completion)||0)),
+      cached:Math.max(0,Math.round(Number(c.tokenStats.cached)||0)),
+      saved_est:Math.max(0,Math.round(Number(c.tokenStats.saved_est)||0)),
+      turns:Math.max(0,Math.round(Number(c.tokenStats.turns)||0))
+    };
+  }
+  return out;
 }
 function syncPushChat(chat){
   if(!chat||!chat.id||!tg||!tg.initData)return;
@@ -521,6 +838,7 @@ async function pullCloudSync(isBoot){
       const keysData=res[1];
       if(keysData&&keysData.keys&&typeof keysData.keys==='object'){
         VISIBLE.forEach(pr=>{
+          if(isAdminServerProv(pr.id)){S.providers[pr.id].key='';return}
           const nextK=keysData.keys[pr.id]||'';
           if(S.providers[pr.id].key!==nextK){S.providers[pr.id].key=nextK;uiChanged=true}
         });
@@ -585,6 +903,9 @@ async function pullCloudSync(isBoot){
         const rMsgs=Array.isArray(rc.messages)?rc.messages:[];
         if(!lc){
           const added={id:id,title:rc.title||'Новый чат',model:rc.model||'',updated:rUpd,messages:rMsgs};
+          if(typeof rc.summary==='string'&&rc.summary)added.summary=rc.summary;
+          if(Number(rc.summaryCovered)>0)added.summaryCovered=Math.round(Number(rc.summaryCovered));
+          if(rc.tokenStats&&typeof rc.tokenStats==='object')added.tokenStats=rc.tokenStats;
           S.chats.push(added);
           localMap.set(id,added);
           chatsChanged=true;
@@ -595,6 +916,9 @@ async function pullCloudSync(isBoot){
             lc.model=rc.model||lc.model;
             lc.updated=rUpd;
             lc.messages=rMsgs;
+            if(typeof rc.summary==='string'&&rc.summary)lc.summary=rc.summary;
+            if(Number(rc.summaryCovered)>0)lc.summaryCovered=Math.round(Number(rc.summaryCovered));
+            if(rc.tokenStats&&typeof rc.tokenStats==='object')lc.tokenStats=rc.tokenStats;
             chatsChanged=true;
             if(cur&&String(cur.id)===id)curUpdated=true;
           }
@@ -692,7 +1016,10 @@ function setManagedMeta(d){
     clearWebCaps('managed');
   }
   c.limit=initCr;
-  if(d.credits&&typeof d.credits==='object')c.credits=d.credits;
+  if(d.credits&&typeof d.credits==='object'){
+    c.credits=d.credits;
+    if(typeof WAL==='object'&&WAL&&WAL.data)Object.assign(WAL.data,d.credits);
+  }
   if(cur&&cur.model&&cur.model.indexOf('managed|')===0){
     const av=avail();
     if(!av.includes(cur.model)){cur.model=av[0]||'';S.lastModel=cur.model;renderTop()}
@@ -702,25 +1029,56 @@ async function syncManaged(){
   const d=await cloudJson('GET','/managed');
   managedSyncTs=Date.now();
   const c=S.providers.managed;
-  if(d.credits&&typeof d.credits==='object')c.credits=d.credits;
+  if(d.credits&&typeof d.credits==='object'){
+    c.credits=d.credits;
+    if(typeof WAL==='object'&&WAL&&WAL.data)Object.assign(WAL.data,d.credits);
+  }
   if(d.active)setManagedMeta(d);
   else if(c.meta){c.meta=null;c.limit=0;delete c.models;delete c.enabled;delete c.bal}
 }
-async function cloudJson(method,path,body){
+function genAdminTraceId(){
+  if(!isAdmin||!adminTracesEnabled)return '';
+  const ts=Date.now().toString(36);
+  let rnd='';
+  try{
+    const a=new Uint8Array(6);crypto.getRandomValues(a);
+    rnd=Array.from(a,b=>b.toString(16).padStart(2,'0')).join('');
+  }catch(e){rnd=Math.random().toString(36).slice(2,12)}
+  return 'tr_'+ts+'_'+rnd;
+}
+function sendAdminTraceEvents(traceId,summary,events){
+  if(!isAdmin||!adminTracesEnabled||!traceId||!tg||!tg.initData)return;
+  fetch(CLOUD_API+'/admin/traces/events',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData,'X-Trace-Id':traceId},
+    body:JSON.stringify({trace_id:traceId,summary:summary||{},events:Array.isArray(events)?events:[]})
+  }).catch(()=>{});
+}
+async function cloudJson(method,path,body,traceId){
   if(!tg||!tg.initData)throw needTg();
   const h={'X-Telegram-Init-Data':tg.initData};
   if(body!==undefined)h['Content-Type']='application/json';
+  if(isAdmin&&traceId)h['X-Trace-Id']=String(traceId);
   const res=await fetchRetry(CLOUD_API+path,{method:method,headers:h,body:body!==undefined?JSON.stringify(body):undefined});
   let j={};try{j=await res.json()}catch(e){}
   if(!res.ok)throw cloudErr(res,j);
   return j;
 }
 /* запрос к провайдеру через воркер: ключ подставляется на сервере */
-function managedFetch(op,model,body,signal,vturn){
+function managedFetch(op,model,body,signal,vturn,provider,routed,maxPrice,traceId,txMeta){
   if(!tg||!tg.initData)return Promise.reject(needTg());
   const h={'X-Telegram-Init-Data':tg.initData},hasBody=body!==undefined;
   if(hasBody)h['Content-Type']='application/json';
-  const q='?op='+op+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'');
+  if(isAdmin&&traceId)h['X-Trace-Id']=String(traceId);
+  const mp=(maxPrice!==undefined&&maxPrice!==null&&Number(maxPrice)>0)?'&max_price='+encodeURIComponent(String(maxPrice)):'';
+  const tm=(txMeta&&typeof txMeta==='object')
+    ?((txMeta.slot?'&slot='+encodeURIComponent(String(txMeta.slot)):'')
+      +(txMeta.decModel?'&dec_model='+encodeURIComponent(String(txMeta.decModel)):'')
+      +(txMeta.decEngine?'&dec_engine='+encodeURIComponent(String(txMeta.decEngine)):'')
+      +(txMeta.chatId?'&chat_id='+encodeURIComponent(String(txMeta.chatId)):'')
+      +(txMeta.chatTitle?'&chat_title='+encodeURIComponent(String(txMeta.chatTitle).slice(0,80)):''))
+    :'';
+  const q='?op='+op+(provider?'&provider='+encodeURIComponent(provider):'')+(model?'&model='+encodeURIComponent(model):'')+(vturn?'&vturn='+encodeURIComponent(vturn):'')+(routed?'&routed=1':'')+mp+tm;
   return fetch(CLOUD_API+'/managed/proxy'+q,
     {method:'POST',signal:signal,headers:h,body:hasBody?body:undefined});
 }
@@ -757,13 +1115,13 @@ function bootHide(fast){
 }
 async function bootUnlock(title,sub){
   const b=$('#boot');if(!b||b.hidden||b.classList.contains('hide'))return;
-  const minWait=Math.max(0,450-(Date.now()-bootT));
+  const minWait=Math.max(0,180-(Date.now()-bootT));
   if(minWait)await new Promise(r=>setTimeout(r,minWait));
   if(b.hidden||b.classList.contains('hide'))return;
   bootText(title||'Ключи синхронизированы',sub||'Готово к работе');
   b.classList.add('ok');
   try{if(tg&&tg.HapticFeedback&&tg.HapticFeedback.notificationOccurred)tg.HapticFeedback.notificationOccurred('success');else hap('light')}catch(e){}
-  await new Promise(r=>setTimeout(r,620));
+  await new Promise(r=>setTimeout(r,380));
   bootHide(false);
 }
 function modelsReadyText(){
@@ -773,7 +1131,7 @@ function modelsReadyText(){
 async function loadCloudKeys(){
   if(!tg||!tg.initData){bootHide(true);showError(needTg(),{where:'cloud'});return 1}
   let migrated=0,loaded=0,failed=0;
-  const toMig=VISIBLE.filter(p=>S.providers[p.id].key);
+  const toMig=VISIBLE.filter(p=>S.providers[p.id].key&&!isAdminServerProv(p.id));
   const keysTask=(async()=>{
     try{
       if(toMig.length){
@@ -784,6 +1142,7 @@ async function loadCloudKeys(){
       const data=await cloudJson('GET','/keys?all=1');
       if(data&&data.keys&&typeof data.keys==='object'){
         VISIBLE.forEach(p=>{
+          if(isAdminServerProv(p.id)){S.providers[p.id].key='';return}
           const k=data.keys[p.id];
           if(k&&!S.providers[p.id].key){S.providers[p.id].key=k;loaded++}
         });
@@ -795,13 +1154,14 @@ async function loadCloudKeys(){
       if(err&&err.status===401){failed++;return}
       await Promise.all(VISIBLE.map(async p=>{
         const c=S.providers[p.id];
-        if(c.key)return;
+        if(c.key||isAdminServerProv(p.id))return;
         try{const data=await cloudKeyRequest('GET',p.id);if(data.key){c.key=data.key;loaded++}}
         catch(e){failed++}
       }));
     }
   })();
-  await Promise.all([keysTask,syncManaged().catch(()=>{failed++}),pullCloudSync(true).catch(()=>{})]);
+  const syncP=pullCloudSync(true).catch(()=>{});
+  await Promise.all([keysTask,syncManaged().catch(()=>{failed++}),Promise.race([syncP,new Promise(r=>setTimeout(r,450))])]);
   saveLocalOnly();
   if(failed){bootHide(true);syncFailedNotice()}
   else if((migrated||loaded)&&!bootVisible())toast('Ключи синхронизированы с облаком');
@@ -820,24 +1180,26 @@ function syncFailedNotice(){
     const f=await loadCloudKeys();
     const av=avail();
     if(cur&&(!cur.model||av.indexOf(cur.model)<0))cur.model=av.indexOf(S.lastModel)>=0?S.lastModel:(av[0]||'');
-    if(!f&&hasSetup())closeConn();
+    if(!f&&(hasSetup()||isAdmin))closeConn();
     renderTop();
     if(!f){
-      if(hasSetup()){await bootUnlock('Ключи синхронизированы',modelsReadyText());startBgPreload()}
+      if(hasSetup()||isAdmin){await bootUnlock('Ключи синхронизированы',modelsReadyText());startBgPreload()}
       else bootHide(false);
     }
   });
 }
 
+const isAdminServerProv=pid=>!!(isAdmin&&Array.isArray(adminProviders)&&adminProviders.indexOf(pid)>=0);
 const allModels=pid=>{const c=S.providers[pid];return Array.isArray(c.models)?c.models:PROV[pid].models};
 /* модели, отмеченные галочкой (доступны на главном экране); если галочки ещё не трогали — доступны все */
 const getModels=pid=>{const c=S.providers[pid],all=allModels(pid);return Array.isArray(c.enabled)?all.filter(m=>c.enabled.indexOf(m)>=0):all};
 const provName=pid=>{const c=S.providers[pid];if(pid==='managed')return (c&&c.meta&&(c.meta.name||(PROV[c.meta.provider]&&PROV[c.meta.provider].name)))||'Системный';const p=PROV[pid];return (p&&p.custom&&c&&c.name)||(p&&p.name)||pid||'Модель'};
-const isAvail=pid=>{const p=PROV[pid],c=S.providers[pid];return p.managed?!!c.meta:p.custom?!!c.base:!!c.key};
-const hasSetup=()=>PROVIDERS.some(p=>isAvail(p.id));
-const avail=()=>{const r=[];PROVIDERS.forEach(p=>{if(isAvail(p.id))getModels(p.id).forEach(m=>r.push(p.id+'|'+m))});return r};
+const isAvail=pid=>{const p=PROV[pid],c=S.providers[pid];if(!p||!c)return false;if(p.managed)return !!c.meta;if(isAdminServerProv(pid))return true;return p.custom?!!c.base:!!c.key};
+const hasSystemAuto=()=>isAvail('managed')||(isAdmin&&Array.isArray(adminProviders)&&adminProviders.length>0);
+const hasSetup=()=>!!isAdmin||PROVIDERS.some(p=>!p.audioOnly&&!p.searchOnly&&isAvail(p.id));
+const avail=()=>{const r=[];if(hasSystemAuto())r.push('managed|auto');PROVIDERS.forEach(p=>{if(!p.audioOnly&&!p.searchOnly&&isAvail(p.id))getModels(p.id).forEach(m=>r.push(p.id+'|'+m))});return r};
 const splitM=s=>{const i=(s||'').indexOf('|');return i<0?['','']:[s.slice(0,i),s.slice(i+1)]};
-const modelLabel=s=>{const m=splitM(s)[1];if(!m)return 'Выбрать модель';const t=m.split('/').pop();return t.length>20?t.slice(0,19)+'…':t};
+const modelLabel=s=>{if(s==='managed|auto')return 'Авто';const m=splitM(s)[1];if(!m)return 'Выбрать модель';if(m==='auto')return 'Авто';const t=m.split('/').pop();return t.length>20?t.slice(0,19)+'…':t};
 
 let cur=null,busy=false,abortC=null,errMsg='',rec=null;
 function newChat(){
@@ -848,11 +1210,45 @@ function newChat(){
 
 /* ---------- helpers ---------- */
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2600)}
+function getTopSafePx(){
+  const sa=Math.max(0,Number(tg&&tg.safeAreaInset&&tg.safeAreaInset.top)||0);
+  const csa=Math.max(0,Number(tg&&tg.contentSafeAreaInset&&tg.contentSafeAreaInset.top)||0);
+  const fromTg=sa+csa;
+  const topEl=$('#top');
+  const fromCss=topEl?(parseFloat(getComputedStyle(topEl).paddingTop)||0):0;
+  return Math.ceil(Math.max(fromTg,fromCss));
+}
+function getBotSafePx(){
+  const sb=Math.max(0,Number(tg&&tg.safeAreaInset&&tg.safeAreaInset.bottom)||0);
+  const csb=Math.max(0,Number(tg&&tg.contentSafeAreaInset&&tg.contentSafeAreaInset.bottom)||0);
+  const botEl=$('#bottom');
+  const fromCss=botEl?(parseFloat(getComputedStyle(botEl).paddingBottom)||0):0;
+  return Math.ceil(Math.max(sb+csb,fromCss));
+}
 function fit(){
   const v=window.visualViewport;
   const h=(tg&&tg.viewportHeight)||(v&&v.height)||window.innerHeight;
-  document.documentElement.style.setProperty('--h',h+'px');
+  const root=document.documentElement;
+  root.style.setProperty('--h',h+'px');
+  try{
+    const sa=Math.max(0,Number(tg&&tg.safeAreaInset&&tg.safeAreaInset.top)||0);
+    const csa=Math.max(0,Number(tg&&tg.contentSafeAreaInset&&tg.contentSafeAreaInset.top)||0);
+    if(csa>0){
+      root.dataset.tgCsa='1';
+      root.style.setProperty('--model-top',Math.round(sa+csa/2)+'px');
+    }else{
+      delete root.dataset.tgCsa;
+      root.style.removeProperty('--model-top');
+    }
+    const satPx=getTopSafePx();
+    if(satPx>0)root.style.setProperty('--sat-px',satPx+'px');
+    else root.style.removeProperty('--sat-px');
+  }catch(e){}
   window.scrollTo(0,0);
+  if(typeof kbFix==='function'){
+    const d=$('#dlg');
+    if(d&&d.classList.contains('on')&&!d.classList.contains('context'))kbFix();
+  }
   if(busy&&anchored)anchorLast();
   else if(stick&&!busy)box.scrollTop=box.scrollHeight;
 }
@@ -1004,7 +1400,7 @@ async function apiErr(res){
   if(body&&typeof body.code==='string'&&APP_CODES.indexOf(body.code)>=0){er.cloud=true;er.code=body.code}   // ответил наш сервер, а не провайдер ИИ
   return er;
 }
-const APP_CODES=['need_telegram','session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server','rate'];
+const APP_CODES=['need_telegram','session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server','rate','guardrail_blocked','tier_required','byok_key_required','byok_no_system_decision','voice_overloaded','no_model_within_price_limit','search_not_configured'];
 const needTg=()=>{const er=new Error('need telegram');er.cloud=true;er.code='need_telegram';return er};
 /* Ошибка собственного сервера (Worker) */
 function cloudErr(res,j){
@@ -1025,6 +1421,9 @@ function classify(e,ctx){
     if(e.code==='need_telegram')return 'needtg';
     if(e.code==='no_managed')return 'nomanaged';
     if(e.code==='no_credits')return 'nocredits';
+    if(e.code==='guardrail_blocked')return 'guardrail';
+    if(e.code==='tier_required')return 'tier_req';
+    if(e.code==='byok_key_required')return 'byok_key';
     if(e.code==='upstream')return 'server';
     if(e.code==='rate'||st===429)return 'rate';
     if(e.code==='too_large'||st===413)return 'toolarge';
@@ -1056,6 +1455,7 @@ const ACT={
   retry:{id:'retry',label:'Повторить',kind:'pri'},
   model:{id:'model',label:'Выбрать другую модель',kind:'pri'},
   topup:{id:'topup',label:'Пополнить баланс',kind:'pri'},
+  switch_sub:{id:'switch_sub',label:'Перейти на подписку',kind:'pri'},
   settings:{id:'settings',label:'Открыть настройки',kind:'pri'},
   text:{id:'text',label:'Отправить без файлов',kind:''},
   noweb:{id:'noweb',label:'Отправить без поиска',kind:'pri'},
@@ -1067,12 +1467,29 @@ const ACT={
 const CHAT_ONLY=['retry','text','noold','noweb','newchat'];
 const GENERIC_KINDS=['network','server','timeout','unknown','msg','cloudserver','badreq'];
 
+/* Переключение на подписку в один клик (Smart Fallback для BYOK) */
+function switchToSubscription(){
+  const av=avail();
+  const sysM=av.find(x=>x==='managed|auto')||av.find(x=>x.indexOf('managed|')===0);
+  if(sysM&&cur){
+    cur.model=sysM;
+    S.lastModel=sysM;
+    save();
+    if(typeof renderTop==='function')renderTop();
+    toast('Переключено на подписку ('+modelLabel(sysM)+')');
+    return true;
+  }
+  if(typeof openWallet==='function')openWallet();
+  return false;
+}
+
 /* Тексты для людей: что случилось, почему, что делать */
 function copyFor(kind,ctx,e){
   const prov=ctx.provider||'сервис ИИ',mdl=ctx.model?'«'+ctx.model+'»':'выбранная модель';
   const files=!!(ctx.kinds&&ctx.kinds.length);
   const hasImg=files&&ctx.kinds.indexOf('image')>=0,hasPdf=files&&ctx.kinds.indexOf('pdf')>=0;
   const what=hasImg&&hasPdf?'фото и PDF':hasPdf?'PDF-документ':'фото';
+  const canSmartSub=ctx.where==='chat'&&!ctx.managed&&!isAdmin;
   switch(kind){
     case 'network':
       if(ctx.where==='chat'&&files)return {icon:'img',title:'Сервис не принимает этот файл',
@@ -1096,13 +1513,40 @@ function copyFor(kind,ctx,e){
         text:'«'+prov+'» отклонил запрос с веб-поиском: поиск в интернете оплачивается отдельно, даже на бесплатных моделях.',
         tips:['Отправьте этот же вопрос без веб-поиска — обычный запрос сработает бесплатно.','Или выберите модель с бесплатным автопоиском (например, Google Gemini).'],
         acts:['noweb','model','close']};
+      if(canSmartSub)return {icon:'warn',title:'На вашем API-ключе закончился баланс',
+        text:'«'+prov+'» отклонил запрос: на личном счёте нет средств или исчерпан лимит. Вы можете переключиться на подписку в один клик и продолжить работу без перерыва.',
+        tips:['Нажмите «Перейти на подписку», чтобы использовать системные модели без настройки ключей.','Либо пополните баланс в личном кабинете «'+prov+'».'],
+        acts:['switch_sub','model','close'],keepActions:true};
       return {icon:'warn',title:'На аккаунте закончились средства',
         text:'Сервис отказал в запросе: на счёте нет денег или исчерпан лимит. Это ограничение самого сервиса, а не приложения.',
         tips:['Пополните баланс или проверьте лимиты в личном кабинете «'+prov+'».','Либо выберите другую модель или другой сервис.'],acts:['model','close']};
     case 'rate':
+      if(canSmartSub)return {icon:'warn',title:'Сработал Rate Limit на вашем ключе',
+        text:'«'+prov+'» временно ограничил число запросов по вашему ключу. Можно подождать или переключиться на подписку в один клик.',
+        tips:['Нажмите «Перейти на подписку» для стабильной работы без лимитов бесплатного ключа.','Или подождите минуту и повторите попытку.'],
+        acts:['switch_sub','retry','close'],keepActions:true};
       return {icon:'warn',title:'Слишком много запросов',
         text:'Сервис временно ограничил число запросов — так бывает на бесплатных тарифах и при высокой нагрузке.',
         tips:['Подождите минуту и повторите попытку.'],acts:['retry','model','close']};
+    case 'guardrail': {
+      const gt=String((e&&(e.raw||e.message))||'');
+      return {icon:'lock',title:'Запрос отклонён фильтром защиты',
+        text:/[А-Яа-яЁё]/.test(gt)?gt:'Запрос не прошёл проверку защиты от спама и злоупотреблений. Измените текст сообщения и попробуйте снова.',
+        acts:['ok'],keepActions:true,notError:true};
+    }
+    case 'tier_req': {
+      const tt=String((e&&(e.raw||e.message))||'');
+      return {icon:'lock',title:'Функция доступна на Pro / Ultra',
+        text:/[А-Яа-яЁё]/.test(tt)?tt:'Генерация изображений, документов и системный веб-поиск на системных ключах доступны на тарифах Pro и Ultra.',
+        tips:['Перейдите на тариф Pro или Ultra в кошельке.','Либо подключите свой API-ключ (OpenRouter, Google Gemini или OpenAI) в настройках.'],
+        acts:['topup','settings','close'],keepActions:true,notError:true};
+    }
+    case 'byok_key': {
+      const bt=String((e&&(e.raw||e.message))||'');
+      return {icon:'info',title:'Нужен подходящий API-ключ или Pro / Ultra',
+        text:/[А-Яа-яЁё]/.test(bt)?bt:'Для этой функции подключите подходящий API-ключ в настройках или перейдите на тариф Pro / Ultra.',
+        acts:['settings','switch_sub','close'],keepActions:true,notError:true};
+    }
     case 'toomany':
       return {icon:'file',title:'Слишком много вложений в диалоге',
         text:'Модель принимает ограниченное число фото и файлов за один запрос, а в этом диалоге их накопилось слишком много. Старые вложения отправляются модели при каждом сообщении.',
@@ -1171,11 +1615,11 @@ function copyFor(kind,ctx,e){
     case 'nomanaged':
       return {icon:'lock',title:'Системное подключение отключено',
         text:'Код быстрой настройки, по которому подключён ассистент, больше не действует: администратор мог его отозвать или удалить.',
-        tips:['Подключите свой API-ключ в настройках или примените новый промокод.'],acts:['settings','close']};
+        tips:['Подключите свой API-ключ в настройках или запросите новый доступ.'],acts:['settings','close']};
     case 'nocredits':
-      return {icon:'warn',title:'Закончились VEYRA Credits',
-        text:'На вашем балансе не осталось VEYRA Credits. Пополните баланс или примените новый промокод, чтобы продолжить общение.',
-        tips:['Нажмите «Пополнить баланс», чтобы выбрать пакет VEYRA Credits и сразу продолжить работу.','Либо переключитесь на свой API-ключ.'],acts:['topup','model','close']};
+      return {icon:'warn',title:'Закончились токены',
+        text:'На вашем балансе не осталось токенов. Пополните баланс, чтобы продолжить общение.',
+        tips:['Нажмите «Пополнить баланс», чтобы выбрать пакет токенов и сразу продолжить работу.','Либо переключитесь на свой API-ключ.'],acts:['topup','model','close']};
     case 'cloudserver':
       return {icon:'warn',title:'Сервер приложения временно недоступен',text:'Это сбой на стороне приложения, не ваш. Повторите попытку чуть позже.',acts:['retry','close']};
     case 'msg': {
@@ -1207,23 +1651,25 @@ function errInfo(e,ctx){
   lines.push('Тип: '+kind+' · '+new Date().toLocaleString('ru-RU'));
   const chat=ctx.where==='chat';
   let acts=(C.acts||['ok']).filter(Boolean).filter(id=>chat||(id==='retry'?!!ctx.retry:CHAT_ONLY.indexOf(id)<0));
-  if(ctx.noNav)acts=acts.filter(id=>id!=='model'&&id!=='settings'&&id!=='newchat');
+  if(ctx.noNav)acts=acts.filter(id=>id!=='model'&&id!=='settings'&&id!=='newchat'&&id!=='switch_sub');
   if(!chat)acts=acts.map(id=>id==='close'?'ok':id);
   if(ctx.retry&&!chat&&kind!=='needtg'&&kind!=='toolarge'&&acts.indexOf('retry')<0)acts.unshift('retry');   // «Повторить» вне чата (например, при сохранении файла)
   if(ctx.retry&&!chat)acts=acts.map(id=>id==='ok'?'close':id);
   acts=acts.filter((id,i)=>acts.indexOf(id)===i);
   if(!acts.length)acts=['ok'];
+  const nonErr=kind==='nocredits'||!!C.notError;
   return {kind:kind,title:title,short:title,
     dialog:{icon:C.icon||'error',title:title,text:C.text,tips:C.tips,details:lines.join('\n'),
-      errKind:kind,isError:kind!=='nocredits',reportable:kind!=='nocredits'&&kind!=='needtg',
+      errKind:kind,isError:!nonErr,keepActions:!!C.keepActions,reportable:!nonErr&&kind!=='needtg',
       actions:acts.map(id=>ACT[id]),dismiss:'close'}};
 }
-/* Показывает окно ошибки; «Выбрать модель», «Настройки», «Новый чат» выполняются сразу, остальное возвращается вызывающему коду */
+/* Показывает окно ошибки; «Выбрать модель», «Настройки», «Новый чат», «Перейти на подписку» выполняются сразу, остальное возвращается вызывающему коду */
 async function showError(e,ctx){
   if(e&&e.name==='AbortError')return null;
   const info=errInfo(e,ctx);
   const act=await notice(info.dialog);
   if(act==='topup')openWallet();
+  else if(act==='switch_sub')switchToSubscription();
   else if(act==='model')openPicker();
   else if(act==='settings')openSettings();
   else if(act==='newchat')startNew();
@@ -1248,7 +1694,7 @@ function stopSeasonFx(){
   }
 }
 function isAdminViewOpen(){
-  return ['#upd','#fbPage','#finPage','#relPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
+  return ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#catalogPage','#tracePage','#userAdminPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
 }
 function syncAdminThemeScope(){
   const open=isAdminViewOpen();
@@ -1266,7 +1712,7 @@ function syncAdminThemeScope(){
 }
 if(window.MutationObserver){
   const adminThemeObs=new MutationObserver(syncAdminThemeScope);
-  ['#upd','#fbPage','#finPage','#relPage'].forEach(sel=>{
+  ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#catalogPage','#tracePage','#userAdminPage'].forEach(sel=>{
     const el=$(sel);
     if(el)adminThemeObs.observe(el,{attributes:true,attributeFilter:['class']});
   });

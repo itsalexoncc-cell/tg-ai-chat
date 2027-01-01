@@ -1,4 +1,5 @@
 import { getAppUrl } from "../config/constants.js";
+import { hasProviderSecret } from "../config/secrets.js";
 import { authUser } from "../core/auth.js";
 import { decryptKey, encryptKey } from "../core/crypto.js";
 import { escHtml } from "../core/html.js";
@@ -6,7 +7,7 @@ import { logErr, readJson, response, validProvider } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
 import { managedProxy } from "../services/ai/proxy.js";
-import { getPackages } from "../services/billingConfig.js";
+import { getPackages, getTierPricing } from "../services/billingConfig.js";
 import { getUserCredits, grantUserCredits } from "../services/credits.js";
 import { genCode, loadManaged, managedMeta, normCode } from "../services/managed.js";
 import { R, tgCall } from "../services/telegram.js";
@@ -18,18 +19,23 @@ export async function handleSetup(request, env, url, ctx) {
     await ensureSchema(env);
     const p = url.pathname, m = request.method;
 
-    // баланс, пакеты и история операций VEYRA Credits текущего пользователя
+    // баланс, пакеты, тарифы и история операций VEYRA Credits текущего пользователя
+    // Списания администратором и смена тарифов НИКОГДА не возвращаются в кошелёк пользователя
     if (p === "/credits" && m === "GET") {
-      const [d, txRes, allPkgs] = await Promise.all([
+      const [d, txRes, allPkgs, tierPricing] = await Promise.all([
         loadManaged(env, a.userId),
         env.DB.prepare(
-          "SELECT id, type, amount, balance_after, meta, created_at FROM credit_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 200"
+          "SELECT id, type, amount, balance_after, meta, created_at FROM credit_transactions " +
+          "WHERE user_id = ? AND type NOT IN ('admin_debit', 'admin_tier', 'admin_unlimited', 'admin_limited') " +
+          "AND NOT (type = 'admin_grant' AND amount < 0) " +
+          "ORDER BY created_at DESC LIMIT 200"
         ).bind(a.userId).all(),
-        getPackages(env)
+        getPackages(env),
+        getTierPricing(env)
       ]);
-      const credits = await getUserCredits(env, a.userId, d);
+      const credits = await getUserCredits(env, a.userId, d, a.isAdmin);
       const pkgs = allPkgs.filter(x => x.active !== false);
-      return response(Object.assign(credits, { transactions: txRes.results, packages: pkgs }));
+      return response(Object.assign(credits, { transactions: txRes.results, packages: pkgs, tier_pricing: tierPricing }));
     }
 
     // проверка кода без списания: есть ли уже системное подключение (нужно для подтверждения перезаписи)
@@ -99,10 +105,10 @@ export async function handleSetup(request, env, url, ctx) {
         } else {
           if (first) {
             await env.DB.prepare(
-              "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, updated_at) VALUES (?, 0, 0, 0, 0, 0, ?)"
+              "INSERT OR IGNORE INTO user_balances (telegram_user_id, balance, reserved, total_granted, total_spent, unlimited, tier, updated_at) VALUES (?, 0, 0, 0, 0, 0, 'free', ?)"
             ).bind(a.userId, Date.now()).run();
           }
-          credits = await getUserCredits(env, a.userId, d);
+          credits = await getUserCredits(env, a.userId, d, a.isAdmin);
         }
         return response(Object.assign(managedMeta(d), { credits }));
       } catch (err) {
@@ -123,7 +129,7 @@ export async function handleSetup(request, env, url, ctx) {
     // статус системного подключения (без ключа и адреса) + баланс VEYRA Credits
     if (p === "/managed" && m === "GET") {
       const d = await loadManaged(env, a.userId);
-      const credits = await getUserCredits(env, a.userId, d);
+      const credits = await getUserCredits(env, a.userId, d, a.isAdmin);
       return response(d ? Object.assign({ active: true, credits }, managedMeta(d)) : { active: false, credits });
     }
 
@@ -134,7 +140,7 @@ export async function handleSetup(request, env, url, ctx) {
     }
 
     // проксирование запроса к провайдеру: ключ подставляется на сервере, кредиты контролируются здесь же
-    if (p === "/managed/proxy" && m === "POST") return await managedProxy(request, env, a.userId, url, ctx);
+    if (p === "/managed/proxy" && m === "POST") return await managedProxy(request, env, a.userId, url, ctx, a.isAdmin);
 
     if (!a.isAdmin) return response({ error: "Forbidden" }, 403);
 
@@ -144,10 +150,12 @@ export async function handleSetup(request, env, url, ctx) {
       if (!validProvider(b.provider)) return response({ error: "Неверный провайдер" }, 400);
       const key = typeof b.key === "string" ? b.key.trim() : "";
       if (key.length > 10000) return response({ error: "Ключ слишком длинный" }, 400);
+      const useWorkerKey = !key && hasProviderSecret(env, b.provider);
       const initialCredits = Math.max(0, parseInt(b.initial_credits != null ? b.initial_credits : b.limit) || 0);
       const payload = {
         provider: b.provider,
         key,
+        use_worker_key: useWorkerKey,
         base: typeof b.base === "string" ? b.base.trim().slice(0, 300) : "",
         name: typeof b.name === "string" ? b.name.trim().slice(0, 40) : "",
         limit: initialCredits,
@@ -169,7 +177,11 @@ export async function handleSetup(request, env, url, ctx) {
 
     if (p === "/admin/setup-codes" && m === "GET") {
       const { results } = await env.DB.prepare(
-        "SELECT code, provider, note, max_uses, uses, revoked, created_at, expires_at, target_user_id, request_id, initial_credits FROM setup_codes ORDER BY created_at DESC LIMIT 30"
+        "SELECT c.code, c.provider, c.note, c.max_uses, c.uses, c.revoked, c.created_at, c.expires_at, c.target_user_id, c.request_id, c.initial_credits, " +
+        "u.first_name AS target_first_name, u.username AS target_username " +
+        "FROM setup_codes c " +
+        "LEFT JOIN users u ON u.telegram_user_id = c.target_user_id " +
+        "ORDER BY c.created_at DESC LIMIT 30"
       ).all();
       return response({ items: results });
     }
@@ -210,42 +222,28 @@ export async function handleSetup(request, env, url, ctx) {
       const row = await env.DB.prepare(
         "SELECT code, provider, revoked, uses, max_uses, expires_at FROM setup_codes WHERE code = ?"
       ).bind(code).first();
-      if (!row) return response({ error: "Код не найден" }, 404);
+      if (!row) return response({ error: "Ссылка не найдена" }, 404);
       if (row.revoked || row.uses >= row.max_uses || row.expires_at <= Date.now()) {
-        return response({ error: "Этот код уже недействителен, использован или отозван" }, 400);
+        return response({ error: "Эта ссылка уже недействительна, использована или отозвана" }, 400);
       }
-      const mode = body.mode === "button" || body.mode === "code" ? body.mode : "both";
       const comment = typeof body.message === "string" ? body.message.trim().slice(0, 500) : "";
       const webAppUrl = getAppUrl(env) + "?startapp=" + encodeURIComponent(code);
-      const lines = [];
-      if (mode === "button") {
-        lines.push("🔑 <b>Доступ к VEYRA AI готов!</b>");
-        if (comment) lines.push("", escHtml(comment));
-        lines.push("", "Нажмите кнопку «Вставить API» ниже, для автоматического применения настройки.");
-      } else if (mode === "code") {
-        lines.push("🔑 <b>Ваш код быстрой настройки готов!</b>", "", "Код: <code>" + escHtml(code) + "</code>");
-        if (comment) lines.push("", escHtml(comment));
-        lines.push("", "Скопируйте код и вставьте его в приложении в разделе «Быстрая настройка».");
-      } else {
-        lines.push("🔑 <b>Доступ к VEYRA AI готов!</b>", "", "Код: <code>" + escHtml(code) + "</code>");
-        if (comment) lines.push("", escHtml(comment));
-        lines.push("", "Нажмите кнопку «Вставить API» ниже, для автоматического применения настройки, или скопируйте код вручную.");
-      }
+      const lines = ["🔑 <b>Доступ к VEYRA AI готов!</b>"];
+      if (comment) lines.push("", escHtml(comment));
+      lines.push("", "Нажмите кнопку «Вставить API» ниже, для автоматического применения настройки.");
       const payload = {
         chat_id: targetId,
         text: lines.join("\n"),
-        parse_mode: "HTML"
-      };
-      if (mode !== "code") {
-        payload.reply_markup = {
+        parse_mode: "HTML",
+        reply_markup: {
           inline_keyboard: [[{ text: "Вставить API", web_app: { url: webAppUrl } }]]
-        };
-      }
+        }
+      };
       const r = R(await tgCall(env, "sendMessage", payload));
       if (!r.ok) {
         if (r.code === 403 || (r.code === 400 && /chat not found|user is deactivated|PEER_ID_INVALID/i.test(r.desc))) {
           return response({
-            error: "Бот не может написать этому пользователю: он не запускал бота (/start) или заблокировал его. Скопируйте и отправьте код вручную."
+            error: "Бот не может написать этому пользователю: он не запускал бота (/start) или заблокировал его. Скопируйте и отправьте ссылку вручную."
           }, 400);
         }
         return response({ error: "Telegram: " + (r.desc || "не удалось отправить сообщение") }, 400);
