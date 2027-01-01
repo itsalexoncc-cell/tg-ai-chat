@@ -1432,6 +1432,7 @@ function cloudErr(res,j){
   if(j&&j.edit_limit!=null)er.editLimit=j.edit_limit;
   if(j&&j.edit_used!=null)er.editUsed=j.edit_used;
   if(j&&j.reset_in)er.resetIn=j.reset_in;
+  if(j&&Array.isArray(j.required_tiers))er.requiredTiers=j.required_tiers;
   return er;
 }
 
@@ -1571,10 +1572,13 @@ function copyFor(kind,ctx,e){
     }
     case 'img_edit_limit': {
       const lt=String((e&&(e.raw||e.message))||'');
+      const canUltra=!e||!Array.isArray(e.requiredTiers)||e.requiredTiers.indexOf('ultra')>=0;
       return {icon:'lock',title:'Лимит редактирования на сегодня исчерпан',
-        text:/[А-Яа-яЁё]/.test(lt)?lt:'Дневной лимит редактирования изображений исчерпан. Подождите сброса лимита или перейдите на тариф Ultra — там редактирование без ограничений.',
-        tips:['Вы можете продолжать генерировать новые изображения по текстовому описанию.','На тарифе Ultra редактирование изображений доступно без дневного лимита.'],
-        acts:['ultra','close'],keepActions:true,notError:true};
+        text:/[А-Яа-яЁё]/.test(lt)?lt:(canUltra?'Дневной лимит редактирования изображений исчерпан. Подождите сброса лимита или перейдите на тариф Ultra.':'Дневной лимит редактирования изображений исчерпан. Подождите сброса лимита.'),
+        tips:canUltra
+          ?['Вы можете продолжать генерировать новые изображения по текстовому описанию.','На тарифе Ultra доступен повышенный дневной лимит редактирования изображений.']
+          :['Вы можете продолжать генерировать новые изображения по текстовому описанию.'],
+        acts:canUltra?['ultra','close']:['close'],keepActions:true,notError:true};
     }
     case 'byok_key': {
       const bt=String((e&&(e.raw||e.message))||'');
@@ -1729,7 +1733,7 @@ function stopSeasonFx(){
   }
 }
 function isAdminViewOpen(){
-  return ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#catalogPage','#tracePage','#userAdminPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
+  return ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#imageCfgPage','#catalogPage','#tracePage','#userAdminPage'].some(sel=>{const el=$(sel);return !!(el&&el.classList.contains('open'))});
 }
 function syncAdminThemeScope(){
   const open=isAdminViewOpen();
@@ -1747,7 +1751,7 @@ function syncAdminThemeScope(){
 }
 if(window.MutationObserver){
   const adminThemeObs=new MutationObserver(syncAdminThemeScope);
-  ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#catalogPage','#tracePage','#userAdminPage'].forEach(sel=>{
+  ['#upd','#fbPage','#finPage','#relPage','#voicePage','#voiceCfgPage','#routingTextPage','#imageCfgPage','#catalogPage','#tracePage','#userAdminPage'].forEach(sel=>{
     const el=$(sel);
     if(el)adminThemeObs.observe(el,{attributes:true,attributeFilter:['class']});
   });

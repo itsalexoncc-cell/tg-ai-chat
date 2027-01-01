@@ -1015,7 +1015,11 @@ export async function handleRouting(request, env, url, ctx) {
       const imgSlotId = isEdit ? "image_edit" : "image";
       const editQuota = await checkImageEditDailyLimit(env, a.userId, tier, cfg.image_edit_billing, a.isAdmin);
       if (isEdit && !editQuota.allowed) {
-        const limitMsg = "Дневной лимит редактирования изображений исчерпан (" + editQuota.used + " из " + editQuota.limit + "). Сброс " + editQuota.resetIn + ". Вы можете продолжать генерировать новые изображения по тексту или перейти на тариф Ultra — там редактирование без ограничений.";
+        const ultraLimit = cfg.image_edit_billing && cfg.image_edit_billing.ultra_daily_limit != null
+          ? Math.max(0, Math.round(Number(cfg.image_edit_billing.ultra_daily_limit)))
+          : 20;
+        const canUpgradeUltra = tier !== "ultra" && (ultraLimit === 0 || ultraLimit > editQuota.limit);
+        const limitMsg = "Дневной лимит редактирования изображений исчерпан (" + editQuota.used + " из " + editQuota.limit + "). Сброс " + editQuota.resetIn + ". Вы можете продолжать генерировать новые изображения по тексту" + (canUpgradeUltra ? (ultraLimit === 0 ? " или перейти на тариф Ultra — там редактирование без ограничений." : " или перейти на тариф Ultra (до " + ultraLimit + " редактирований в день).") : ".");
         if (trace) {
           trace.addEvent({ stage: "quota_blocked", operation: "image_edit_limit", status: "error", reason: limitMsg });
           trace.setSummary({ status: "error", error_reason: limitMsg });
@@ -1028,7 +1032,7 @@ export async function handleRouting(request, env, url, ctx) {
           edit_used: editQuota.used,
           reset_at: editQuota.resetAt,
           reset_in: editQuota.resetIn,
-          required_tiers: ["ultra"]
+          required_tiers: canUpgradeUltra ? ["ultra"] : []
         }, 429);
       }
 

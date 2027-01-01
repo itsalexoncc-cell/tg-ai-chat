@@ -70,15 +70,14 @@ function formatResetInRu(now = Date.now()) {
 export async function checkImageEditDailyLimit(env, userId, tier, editBillingCfg = null, isAdmin = false) {
   if (isAdmin) return { allowed: true, unlimited: true, limit: 0, used: 0, remaining: Infinity };
   const t = normTierId(tier, "basic");
-  if (t === "ultra") return { allowed: true, unlimited: true, limit: 0, used: 0, remaining: Infinity };
   let limit = 4;
-  if (t === "pro") {
+  if (t === "ultra") {
+    limit = editBillingCfg && editBillingCfg.ultra_daily_limit != null
+      ? Math.max(0, Math.round(Number(editBillingCfg.ultra_daily_limit)))
+      : 20;
+  } else {
     limit = editBillingCfg && editBillingCfg.pro_daily_limit != null
       ? Math.max(0, Math.round(Number(editBillingCfg.pro_daily_limit)))
-      : 4;
-  } else if (t === "infinity") {
-    limit = editBillingCfg && editBillingCfg.infinity_daily_limit != null
-      ? Math.max(0, Math.round(Number(editBillingCfg.infinity_daily_limit)))
       : 4;
   }
   if (limit === 0) return { allowed: true, unlimited: true, limit: 0, used: 0, remaining: Infinity };

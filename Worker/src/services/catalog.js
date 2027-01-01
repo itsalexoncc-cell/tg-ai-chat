@@ -49,7 +49,7 @@ export const DEFAULT_COEFF_CFG = {
     base_credits: 750,
     multiplier: 1,
     pro_daily_limit: 4,
-    infinity_daily_limit: 4
+    ultra_daily_limit: 20
   },
   decisions_billing: {
     base_credits: 10,
@@ -248,7 +248,7 @@ export function normCoeffConfig(raw, legacyVoice) {
     base_credits: Math.round(clampNum(rieb.base_credits, DEFAULT_COEFF_CFG.image_edit_billing.base_credits, 0, 1000000)),
     multiplier: round2(clampNum(rieb.multiplier, DEFAULT_COEFF_CFG.image_edit_billing.multiplier, 0, 100)),
     pro_daily_limit: Math.round(clampNum(rieb.pro_daily_limit, DEFAULT_COEFF_CFG.image_edit_billing.pro_daily_limit, 0, 1000)),
-    infinity_daily_limit: Math.round(clampNum(rieb.infinity_daily_limit, DEFAULT_COEFF_CFG.image_edit_billing.infinity_daily_limit, 0, 1000))
+    ultra_daily_limit: Math.round(clampNum(rieb.ultra_daily_limit, DEFAULT_COEFF_CFG.image_edit_billing.ultra_daily_limit, 0, 1000))
   };
 
   const decisions_billing = {

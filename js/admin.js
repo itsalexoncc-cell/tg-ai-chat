@@ -2705,7 +2705,7 @@ function cfSlotInnerHtml(def){
   const imgEditMult=ieb.multiplier!=null?ieb.multiplier:1;
   const imgEditFin=imgEditMult&&imgEditBase?Math.max(1,Math.round(imgEditBase*imgEditMult)):0;
   const imgEditLimPro=ieb.pro_daily_limit!=null?ieb.pro_daily_limit:4;
-  const imgEditLimInf=ieb.infinity_daily_limit!=null?ieb.infinity_daily_limit:4;
+  const imgEditLimUltra=ieb.ultra_daily_limit!=null?ieb.ultra_daily_limit:20;
   const imgFields=def.id==='image'
     ?'<div class="cf-inline-bar cols-2" style="margin-top:8px">'+
        '<div class="cf-inline-pair"><span>База (ток.)</span><input type="number" inputmode="numeric" min="0" max="1000000" step="10" id="cfImgBase" class="cf-num-in md" value="'+(ib.base_credits!=null?ib.base_credits:500)+'"></div>'+
@@ -2719,10 +2719,10 @@ function cfSlotInnerHtml(def){
        '</div>'+
        '<div class="cf-inline-note" id="cfImgEditPrev">Списание за 1 редактирование: <b>'+fmtCr(imgEditFin)+' ток.</b></div>'+
        '<div class="cf-inline-bar cols-2" style="margin-top:6px">'+
-         '<div class="cf-inline-pair"><span>Лимит Pro (/день)</span><input type="number" inputmode="numeric" min="0" max="1000" step="1" id="cfImgEditLimPro" class="cf-num-in sm" value="'+imgEditLimPro+'"></div>'+
-         '<div class="cf-inline-pair"><span>Лимит Беск. (/день)</span><input type="number" inputmode="numeric" min="0" max="1000" step="1" id="cfImgEditLimInf" class="cf-num-in sm" value="'+imgEditLimInf+'"></div>'+
+         '<div class="cf-inline-pair"><span>Pro / Беск. (/день)</span><input type="number" inputmode="numeric" min="0" max="1000" step="1" id="cfImgEditLimPro" class="cf-num-in sm" value="'+imgEditLimPro+'"></div>'+
+         '<div class="cf-inline-pair"><span>Ultra (/день)</span><input type="number" inputmode="numeric" min="0" max="1000" step="1" id="cfImgEditLimUltra" class="cf-num-in sm" value="'+imgEditLimUltra+'"></div>'+
        '</div>'+
-       '<div class="cf-inline-note">Админ и Ultra — без ограничений (0 = без лимита).</div>'
+       '<div class="cf-inline-note">Без ограничений — только у админа (0 = без лимита для тарифа).</div>'
       :'');
   const decBase=db.base_credits!=null?db.base_credits:10;
   const decMult=db.multiplier!=null?db.multiplier:1;
@@ -2812,10 +2812,12 @@ function renderVoiceAdmin(){
   const mainIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot!=='stt'&&it.slot!=='tts');
   const voiceIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot==='stt'||it.slot==='tts');
   const textIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>CF_TEXT_IDS.indexOf(it.slot)>=0);
+  const imgIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot==='image'||it.slot==='image_edit');
   const voiceBadge=voiceIssues.length
     ?('⚠ '+voiceIssues.length)
     :(v.enabled===false?'Выкл':('Вкл · ×'+(v.multiplier!=null?v.multiplier:1)));
   const textBadge=textIssues.length?('⚠ '+textIssues.length):'3 слота';
+  const imgBadge=imgIssues.length?('⚠ '+imgIssues.length):'2 слота';
   const catBadge=depCnt?(actCnt+' · ⚠ '+depCnt):(actCnt+' акт.');
 
   const warnBanner=mainIssues.length
@@ -2825,8 +2827,6 @@ function renderVoiceAdmin(){
      '</div>'
     :'';
 
-  const imgDef=CF_SLOTS.find(s=>s.id==='image');
-  const imgEditDef=CF_SLOTS.find(s=>s.id==='image_edit');
   const decDef=CF_SLOTS.find(s=>s.id==='decisions');
   const decWarn=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot.decisions)||{};
   const searchWarn=(VA.warnings&&VA.warnings.bySlot&&VA.warnings.bySlot.search)||{};
@@ -2855,6 +2855,10 @@ function renderVoiceAdmin(){
         '<span>Настройка текста</span>'+
         '<span class="mright"><span class="th-acc-cur'+(textIssues.length?' warn':'')+'">'+esc(textBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
       '</button>'+
+      '<button type="button" class="manbtn cf-nav-btn" data-cf="openimagecfg">'+
+        '<span>Изображения</span>'+
+        '<span class="mright"><span class="th-acc-cur'+(imgIssues.length?' warn':'')+'">'+esc(imgBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
+      '</button>'+
       '<button type="button" class="manbtn cf-nav-btn" data-cf="openvoicecfg">'+
         '<span>Голосовой чат</span>'+
         '<span class="mright"><span class="th-acc-cur'+(voiceIssues.length?' warn':'')+'">'+esc(voiceBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
@@ -2864,10 +2868,6 @@ function renderVoiceAdmin(){
         '<span class="mright"><span class="th-acc-cur'+(depCnt?' warn':'')+'">'+esc(catBadge)+'</span><span class="chev">'+ic('next',18)+'</span></span>'+
       '</button>'+
     '</div>'+
-
-    '<h3>Изображения</h3>'+
-    (imgDef?cfSlotCardHtml(imgDef):'')+
-    (imgEditDef?cfSlotCardHtml(imgEditDef):'')+
 
     '<h3>Веб-поиск</h3>'+
     '<div class="gb va-card cf-slot'+(searchWarn.model||searchWarn.fallback?' warn':'')+'">'+
@@ -2923,29 +2923,6 @@ function renderVoiceAdmin(){
     });
   });
   bindMaxPriceInputs(box);
-  const syncImgFields=()=>{
-    if(!VA.cfg)return;
-    const b=Math.max(0,Math.round(Number($('#cfImgBase').value)||0));
-    const m=Math.max(0,Number($('#cfImgMult').value)||0);
-    VA.cfg.image_billing.base_credits=b;VA.cfg.image_billing.multiplier=m;
-    markVaDirty();
-    const p=$('#cfImgPrev');
-    if(p)p.innerHTML='Списание за 1 генерацию: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' ток.</b>';
-  };
-  ['#cfImgBase','#cfImgMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncImgFields)});
-  const syncImgEditFields=()=>{
-    if(!VA.cfg)return;
-    VA.cfg.image_edit_billing=VA.cfg.image_edit_billing||{base_credits:750,multiplier:1,pro_daily_limit:4,infinity_daily_limit:4};
-    if($('#cfImgEditBase'))VA.cfg.image_edit_billing.base_credits=Math.max(0,Math.round(Number($('#cfImgEditBase').value)||0));
-    if($('#cfImgEditMult'))VA.cfg.image_edit_billing.multiplier=Math.max(0,Number($('#cfImgEditMult').value)||0);
-    if($('#cfImgEditLimPro'))VA.cfg.image_edit_billing.pro_daily_limit=Math.max(0,Math.min(1000,Math.round(Number($('#cfImgEditLimPro').value)||0)));
-    if($('#cfImgEditLimInf'))VA.cfg.image_edit_billing.infinity_daily_limit=Math.max(0,Math.min(1000,Math.round(Number($('#cfImgEditLimInf').value)||0)));
-    markVaDirty();
-    const b=VA.cfg.image_edit_billing.base_credits,m=VA.cfg.image_edit_billing.multiplier;
-    const p=$('#cfImgEditPrev');
-    if(p)p.innerHTML='Списание за 1 редактирование: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' ток.</b>';
-  };
-  ['#cfImgEditBase','#cfImgEditMult','#cfImgEditLimPro','#cfImgEditLimInf'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncImgEditFields)});
   const syncDecFields=()=>{
     if(!VA.cfg)return;
     VA.cfg.decisions_billing=VA.cfg.decisions_billing||{base_credits:10,multiplier:1};
@@ -2997,6 +2974,55 @@ function renderRoutingTextPage(){
     :'';
   box.innerHTML=warnBanner+'<h3>Текстовые слоты</h3>'+CF_TEXT_SLOTS.map(cfSlotCardHtml).join('');
   bindMaxPriceInputs(box);
+}
+
+function renderImageCfgPage(){
+  cfComputeWarnings();
+  const box=$('#imageCfgBody');
+  if(!box)return;
+  if(!VA.cfg){
+    box.innerHTML='<div class="gb"><p class="hint" style="margin:6px 2px">'+(VA.loading?'Загрузка настроек…':'Не удалось загрузить настройки. Нажмите «Обновить» сверху.')+'</p></div>';
+    return;
+  }
+  const imgIssues=((VA.warnings&&VA.warnings.issues)||[]).filter(it=>it.slot==='image'||it.slot==='image_edit');
+  const warnBanner=imgIssues.length
+    ?'<div class="cf-alert">'+
+       '<b>⚠ Проблема с моделями изображений ('+imgIssues.length+')</b>'+
+       '<ul>'+imgIssues.map(it=>'<li><b>'+esc(it.label)+'</b> ('+(it.field==='fallback'?'резерв':'основная')+'): <code>'+esc(it.model)+'</code></li>').join('')+'</ul>'+
+     '</div>'
+    :'';
+  const imgDef=CF_SLOTS.find(s=>s.id==='image');
+  const imgEditDef=CF_SLOTS.find(s=>s.id==='image_edit');
+  box.innerHTML=
+    warnBanner+
+    '<h3>Изображения</h3>'+
+    (imgDef?cfSlotCardHtml(imgDef):'')+
+    (imgEditDef?cfSlotCardHtml(imgEditDef):'');
+  bindMaxPriceInputs(box);
+  const syncImgFields=()=>{
+    if(!VA.cfg)return;
+    VA.cfg.image_billing=VA.cfg.image_billing||{base_credits:500,multiplier:1};
+    const b=Math.max(0,Math.round(Number($('#cfImgBase').value)||0));
+    const m=Math.max(0,Number($('#cfImgMult').value)||0);
+    VA.cfg.image_billing.base_credits=b;VA.cfg.image_billing.multiplier=m;
+    markVaDirty();
+    const p=$('#cfImgPrev');
+    if(p)p.innerHTML='Списание за 1 генерацию: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' ток.</b>';
+  };
+  ['#cfImgBase','#cfImgMult'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncImgFields)});
+  const syncImgEditFields=()=>{
+    if(!VA.cfg)return;
+    VA.cfg.image_edit_billing=VA.cfg.image_edit_billing||{base_credits:750,multiplier:1,pro_daily_limit:4,ultra_daily_limit:20};
+    if($('#cfImgEditBase'))VA.cfg.image_edit_billing.base_credits=Math.max(0,Math.round(Number($('#cfImgEditBase').value)||0));
+    if($('#cfImgEditMult'))VA.cfg.image_edit_billing.multiplier=Math.max(0,Number($('#cfImgEditMult').value)||0);
+    if($('#cfImgEditLimPro'))VA.cfg.image_edit_billing.pro_daily_limit=Math.max(0,Math.min(1000,Math.round(Number($('#cfImgEditLimPro').value)||0)));
+    if($('#cfImgEditLimUltra'))VA.cfg.image_edit_billing.ultra_daily_limit=Math.max(0,Math.min(1000,Math.round(Number($('#cfImgEditLimUltra').value)||0)));
+    markVaDirty();
+    const b=VA.cfg.image_edit_billing.base_credits,m=VA.cfg.image_edit_billing.multiplier;
+    const p=$('#cfImgEditPrev');
+    if(p)p.innerHTML='Списание за 1 редактирование: <b>'+fmtCr(m&&b?Math.max(1,Math.round(b*m)):0)+' ток.</b>';
+  };
+  ['#cfImgEditBase','#cfImgEditMult','#cfImgEditLimPro','#cfImgEditLimUltra'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('input',syncImgEditFields)});
 }
 
 function renderVoiceCfgPage(){
@@ -3149,6 +3175,7 @@ function renderCatalogPage(){
 function renderCfAll(){
   renderVoiceAdmin();
   if($('#routingTextPage')&&$('#routingTextPage').classList.contains('open'))renderRoutingTextPage();
+  if($('#imageCfgPage')&&$('#imageCfgPage').classList.contains('open'))renderImageCfgPage();
   if($('#voiceCfgPage')&&$('#voiceCfgPage').classList.contains('open'))renderVoiceCfgPage();
   if($('#catalogPage')&&$('#catalogPage').classList.contains('open'))renderCatalogPage();
 }
@@ -3405,10 +3432,11 @@ async function loadVoiceAdmin(silent,force){
   if(!isAdmin||VA.loading||VA.saving)return;
   if(VA.dirty&&!force)return;
   VA.loading=true;
-  const rf=$('#voiceRefresh'),rf2=$('#voiceCfgRefresh'),rf3=$('#routingTextRefresh');
+  const rf=$('#voiceRefresh'),rf2=$('#voiceCfgRefresh'),rf3=$('#routingTextRefresh'),rf4=$('#imageCfgRefresh');
   if(rf)rf.classList.add('spin');
   if(rf2)rf2.classList.add('spin');
   if(rf3)rf3.classList.add('spin');
+  if(rf4)rf4.classList.add('spin');
   if(!VA.cfg)renderCfAll();
   try{
     const j=await upApi('GET','/admin/coefficients');
@@ -3434,6 +3462,7 @@ async function loadVoiceAdmin(silent,force){
     if(rf)rf.classList.remove('spin');
     if(rf2)rf2.classList.remove('spin');
     if(rf3)rf3.classList.remove('spin');
+    if(rf4)rf4.classList.remove('spin');
     renderCfAll();
   }
 }
@@ -3448,7 +3477,7 @@ async function saveVoiceAdmin(btn){
     if(Number.isFinite(v)&&v>=0)payload.tier_multipliers[inp.dataset.cftier]=v;
   });
   payload.slots=payload.slots||{};
-  document.querySelectorAll('#voicePageBody [data-cfmaxp],#routingTextBody [data-cfmaxp]').forEach(inp=>{
+  document.querySelectorAll('#voicePageBody [data-cfmaxp],#routingTextBody [data-cfmaxp],#imageCfgBody [data-cfmaxp]').forEach(inp=>{
     const sid=inp.dataset.cfmaxp;
     const slObj=payload.slots[sid]||(payload.slots[sid]={mode:'auto',model:'auto',fallback:'',max_price:null});
     const raw=inp.value.trim();
@@ -3461,11 +3490,11 @@ async function saveVoiceAdmin(btn){
   if($('#vaVoiceId'))payload.voice.voice_id=$('#vaVoiceId').value.trim();
   if($('#cfImgBase'))payload.image_billing.base_credits=Math.max(0,Math.round(Number($('#cfImgBase').value)||0));
   if($('#cfImgMult'))payload.image_billing.multiplier=Math.max(0,Number($('#cfImgMult').value)||0);
-  payload.image_edit_billing=payload.image_edit_billing||{base_credits:750,multiplier:1,pro_daily_limit:4,infinity_daily_limit:4};
+  payload.image_edit_billing=payload.image_edit_billing||{base_credits:750,multiplier:1,pro_daily_limit:4,ultra_daily_limit:20};
   if($('#cfImgEditBase'))payload.image_edit_billing.base_credits=Math.max(0,Math.round(Number($('#cfImgEditBase').value)||0));
   if($('#cfImgEditMult'))payload.image_edit_billing.multiplier=Math.max(0,Number($('#cfImgEditMult').value)||0);
   if($('#cfImgEditLimPro'))payload.image_edit_billing.pro_daily_limit=Math.max(0,Math.min(1000,Math.round(Number($('#cfImgEditLimPro').value)||0)));
-  if($('#cfImgEditLimInf'))payload.image_edit_billing.infinity_daily_limit=Math.max(0,Math.min(1000,Math.round(Number($('#cfImgEditLimInf').value)||0)));
+  if($('#cfImgEditLimUltra'))payload.image_edit_billing.ultra_daily_limit=Math.max(0,Math.min(1000,Math.round(Number($('#cfImgEditLimUltra').value)||0)));
   payload.decisions_billing=payload.decisions_billing||{base_credits:10,multiplier:1};
   if($('#cfDecBase'))payload.decisions_billing.base_credits=Math.max(0,Math.round(Number($('#cfDecBase').value)||0));
   if($('#cfDecMult'))payload.decisions_billing.multiplier=Math.max(0,Number($('#cfDecMult').value)||0);
@@ -3478,7 +3507,7 @@ async function saveVoiceAdmin(btn){
   payload.guardrails=payload.guardrails||{enabled:false,max_chars:32000,blocked_patterns:''};
   if($('#cfGuardMax'))payload.guardrails.max_chars=Math.max(2000,Math.min(200000,Math.round(Number($('#cfGuardMax').value)||32000)));
   if($('#cfGuardPat'))payload.guardrails.blocked_patterns=$('#cfGuardPat').value.trim();
-  const btns=[$('#voiceSave'),$('#voiceCfgSave'),$('#routingTextSave')].filter(Boolean);
+  const btns=[$('#voiceSave'),$('#voiceCfgSave'),$('#routingTextSave'),$('#imageCfgSave')].filter(Boolean);
   if(btn&&btns.indexOf(btn)<0)btns.push(btn);
   btns.forEach(b=>{b.disabled=true;b.textContent='Сохранение…'});
   try{
@@ -3537,6 +3566,21 @@ function closeRoutingTextPage(){
   pg.classList.remove('open');
   popLayer(closeRoutingTextPage);
 }
+function openImageCfgPage(){
+  if(!isAdmin)return;
+  const pg=$('#imageCfgPage');if(!pg)return;
+  if(!pg.classList.contains('open')){
+    pg.classList.add('open');
+    pushLayer(closeImageCfgPage);
+  }
+  try{renderImageCfgPage()}catch(e){console.error(e)}
+  if(!VA.loaded)loadVoiceAdmin(false,false);
+}
+function closeImageCfgPage(){
+  const pg=$('#imageCfgPage');if(!pg||!pg.classList.contains('open'))return;
+  pg.classList.remove('open');
+  popLayer(closeImageCfgPage);
+}
 function openVoiceCfgPage(){
   if(!isAdmin)return;
   const pg=$('#voiceCfgPage');if(!pg)return;
@@ -3582,6 +3626,13 @@ if(_rtRef){_rtRef.innerHTML=ic('refresh',20);_rtRef.addEventListener('click',()=
 const _rtSave=$('#routingTextSave');
 if(_rtSave){_rtSave.addEventListener('click',()=>{hap();saveVoiceAdmin(_rtSave)})}
 
+const _icBack=$('#imageCfgBack');
+if(_icBack){_icBack.innerHTML=ic('back',24);_icBack.addEventListener('click',closeImageCfgPage)}
+const _icRef=$('#imageCfgRefresh');
+if(_icRef){_icRef.innerHTML=ic('refresh',20);_icRef.addEventListener('click',()=>{hap();loadVoiceAdmin(false,true)})}
+const _icSave=$('#imageCfgSave');
+if(_icSave){_icSave.addEventListener('click',()=>{hap();saveVoiceAdmin(_icSave)})}
+
 const _vcBack=$('#voiceCfgBack');
 if(_vcBack){_vcBack.innerHTML=ic('back',24);_vcBack.addEventListener('click',closeVoiceCfgPage)}
 const _vcRef=$('#voiceCfgRefresh');
@@ -3601,6 +3652,7 @@ function handleCfClick(e){
   if(cf&&VA.cfg){
     const act=cf.dataset.cf;
     if(act==='openroutingtext'){hap();openRoutingTextPage();return}
+    if(act==='openimagecfg'){hap();openImageCfgPage();return}
     if(act==='openvoicecfg'){hap();openVoiceCfgPage();return}
     if(act==='opencatalog'){hap();openCatalogPage();return}
     if(act==='sync'){hap();syncCatalogAdmin(cf);return}
@@ -3656,7 +3708,7 @@ function handleCfClick(e){
   else if(a==='defvoice'){if(VA.cfg&&VA.cfg.voice){VA.cfg.voice.voice_id=VA_DEF_VOICE;markVaDirty();hap();renderCfAll()}}
   else if(a==='save'){hap();saveVoiceAdmin(b)}
 }
-['#voicePageBody','#routingTextBody','#voiceCfgBody','#catBody'].forEach(sel=>{
+['#voicePageBody','#routingTextBody','#imageCfgBody','#voiceCfgBody','#catBody'].forEach(sel=>{
   const el=$(sel);
   if(el)el.addEventListener('click',handleCfClick);
 });

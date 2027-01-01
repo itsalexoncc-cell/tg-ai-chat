@@ -4242,12 +4242,14 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
         if(paintEl)paintEl.hidden=true;
         if(frame)frame.classList.remove('painting');
         if(err&&err.cloud&&err.code==='image_edit_limit'){
-          const info=err.resetIn?(' Сброс через '+err.resetIn+'.'):'';
+          const canUltra=!Array.isArray(err.requiredTiers)||err.requiredTiers.indexOf('ultra')>=0;
           const act=await notice({
             icon:'lock',
             title:'Лимит редактирования на сегодня исчерпан',
-            text:((err.raw||err.message||'Достигнут дневной лимит редактирования изображений.')+info+' Вы можете подождать сброса лимита или перейти на Ultra (без ограничений).'),
-            actions:[{id:'ultra',label:'Перейти на Ultra',kind:'pri'},{id:'wait',label:'Подождать сброса',kind:'ghost'}],
+            text:(err.raw||err.message||'Достигнут дневной лимит редактирования изображений.'),
+            actions:canUltra
+              ?[{id:'ultra',label:'Перейти на Ultra',kind:'pri'},{id:'wait',label:'Подождать сброса',kind:'ghost'}]
+              :[{id:'wait',label:'Подождать сброса',kind:'pri'}],
             dismiss:'wait',
             keepActions:true
           });
