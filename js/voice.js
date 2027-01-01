@@ -212,24 +212,79 @@
   }
 
   /* ---------- UI оверлея ---------- */
+  const CLOUD_FRAME_COUNT=6;
+  const CLOUD_FRAME_VER='2';
+  let cloudPreloaded=false;
+
+  function resolveCloudFrameUrl(idx,ver){
+    const v=ver||CLOUD_FRAME_VER;
+    try{
+      const link=document.querySelector('link[href*="components.css"]');
+      if(link&&link.href){
+        return new URL('voice-cloud/frame-'+idx+'.webp?v='+v,link.href).href;
+      }
+    }catch(e){}
+    try{
+      const base=window.location.href;
+      const safeBase=/\/$/.test(base)||/\.html?(?:[?#]|$)/i.test(base)?base:(base.replace(/([?#].*)?$/,'/')+((base.match(/[?#].*$/)||[''])[0]));
+      return new URL('css/voice-cloud/frame-'+idx+'.webp?v='+v,safeBase).href;
+    }catch(e){}
+    return 'css/voice-cloud/frame-'+idx+'.webp?v='+v;
+  }
+
+  function preloadVoiceCloud(){
+    if(cloudPreloaded)return;
+    try{
+      if(navigator.connection&&navigator.connection.saveData)return;
+    }catch(e){}
+    cloudPreloaded=true;
+    for(let i=0;i<CLOUD_FRAME_COUNT;i++){
+      try{
+        const im=new Image();
+        im.decoding=i===0?'sync':'async';
+        im.src=resolveCloudFrameUrl(i);
+      }catch(e){}
+    }
+  }
+
+  const CLOUD_FALLBACK_SVG=
+    '<svg viewBox="0 0 276 194" width="276" height="194" xmlns="http://www.w3.org/2000/svg" focusable="false">'+
+      '<defs>'+
+        '<radialGradient id="voClTop" cx="46%" cy="32%" r="64%">'+
+          '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>'+
+          '<stop offset="62%" stop-color="#eef4ff" stop-opacity="0.92"/>'+
+          '<stop offset="100%" stop-color="#cbd8ef" stop-opacity="0.72"/>'+
+        '</radialGradient>'+
+        '<radialGradient id="voClGlow" cx="50%" cy="62%" r="52%">'+
+          '<stop offset="0%" stop-color="#d8e6ff" stop-opacity="0.86"/>'+
+          '<stop offset="100%" stop-color="#9cb6e0" stop-opacity="0"/>'+
+        '</radialGradient>'+
+      '</defs>'+
+      '<ellipse cx="138" cy="126" rx="92" ry="30" fill="url(#voClGlow)"/>'+
+      '<path d="M76 142c-22 0-38-12-38-28 0-14 12-25 28-27 4-20 22-35 44-35 10 0 20 3 28 9 9-12 24-19 41-19 28 0 51 20 53 46 15 4 26 15 26 28 0 15-15 26-34 26H76z" fill="url(#voClTop)"/>'+
+      '<ellipse cx="118" cy="84" rx="34" ry="22" fill="#fff" opacity="0.62"/>'+
+      '<ellipse cx="176" cy="78" rx="38" ry="24" fill="#fff" opacity="0.48"/>'+
+      '<ellipse cx="146" cy="106" rx="64" ry="24" fill="#f7faff" opacity="0.5"/>'+
+    '</svg>';
+
   function ensureDom(){
     if(V.el)return;
     const d=document.createElement('section');
     d.id='voiceOverlay';
     d.setAttribute('aria-label','Голосовой ассистент Live');
+    let framesHtml='';
+    for(let i=0;i<CLOUD_FRAME_COUNT;i++){
+      const src=resolveCloudFrameUrl(i);
+      const dec=i===0?' decoding="sync" fetchpriority="high"':' decoding="async"';
+      framesHtml+='<img class="vo-cf vo-cf-'+i+'" data-idx="'+i+'" src="'+src+'" loading="eager" alt="" draggable="false"'+dec+'>';
+    }
     d.innerHTML=
       '<div class="vo-center">'+
         '<button class="vo-orb-wrap" id="voOrb" type="button" aria-label="Голосовой ассистент">'+
           '<span class="vo-cloud-aura" aria-hidden="true"></span>'+
           '<span class="vo-cloud-depth" aria-hidden="true">'+
-            '<span class="vo-cloud-frames">'+
-              '<img class="vo-cf vo-cf-0" src="css/voice-cloud/frame-0.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-1" src="css/voice-cloud/frame-1.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-2" src="css/voice-cloud/frame-2.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-3" src="css/voice-cloud/frame-3.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-4" src="css/voice-cloud/frame-4.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-5" src="css/voice-cloud/frame-5.webp?v=1" alt="" draggable="false" decoding="async">'+
-            '</span>'+
+            '<span class="vo-cloud-fallback" aria-hidden="true">'+CLOUD_FALLBACK_SVG+'</span>'+
+            '<span class="vo-cloud-frames">'+framesHtml+'</span>'+
           '</span>'+
         '</button>'+
         '<div class="vo-status" id="voStatus">Подключение…</div>'+
@@ -246,6 +301,29 @@
     V.btnMute=$('#voMute');
     V.btnAction=$('#voAct');
     V.btnEnd=$('#voEnd');
+
+    const depth=d.querySelector('.vo-cloud-depth');
+    const imgs=d.querySelectorAll('.vo-cf');
+    const markReady=img=>{
+      img.classList.add('loaded');
+      if(depth)depth.classList.add('ready');
+    };
+    imgs.forEach(img=>{
+      img.addEventListener('load',()=>{
+        if(img.naturalWidth>0)markReady(img);
+      });
+      img.addEventListener('error',()=>{
+        if(!img.dataset.retried){
+          img.dataset.retried='1';
+          const idx=Number(img.dataset.idx)||0;
+          img.src=resolveCloudFrameUrl(idx,String(Date.now()));
+          return;
+        }
+        img.hidden=true;
+        if(depth&&!d.querySelector('.vo-cf.loaded'))depth.classList.remove('ready');
+      });
+      if(img.complete&&img.naturalWidth>0)markReady(img);
+    });
 
     V.btnEnd.addEventListener('click',()=>{hap('medium');closeVoice()});
     V.btnMute.addEventListener('click',()=>{hap();toggleMute()});
@@ -1364,8 +1442,11 @@
   const btn=$('#btnLive');
   if(btn){
     btn.innerHTML=ic('wave',22);
+    btn.addEventListener('pointerdown',preloadVoiceCloud,{once:true,passive:true});
+    btn.addEventListener('touchstart',preloadVoiceCloud,{once:true,passive:true});
     btn.addEventListener('click',()=>openVoice());
   }
+  setTimeout(preloadVoiceCloud,2500);
 
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden&&V.open)closeVoice();

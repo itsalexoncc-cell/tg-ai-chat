@@ -436,21 +436,20 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .vo-orb-wrap{
   --lvl:0;
   --spk:0;
-  --c-glow:rgba(130,192,255,.32);
+  --c-glow:rgba(130,192,255,.36);
   position:relative;width:288px;height:210px;
   display:grid;place-items:center;
-  perspective:520px;
   border:0;background:none;padding:0;cursor:pointer;
   overflow:visible;
   -webkit-tap-highlight-color:transparent;
 }
 .vo-cloud-aura{
   position:absolute;
-  width:250px;height:150px;
+  width:258px;height:158px;
   border-radius:50%;
-  background:radial-gradient(ellipse at 50% 52%,var(--c-glow) 0%,rgba(130,192,255,0) 72%);
+  background:radial-gradient(ellipse at 50% 54%,var(--c-glow) 0%,rgba(130,192,255,0) 72%);
   filter:blur(24px);
-  opacity:.52;
+  opacity:.62;
   transform:scale(1);
   transition:background .38s ease,opacity .22s ease,transform .12s ease;
   pointer-events:none;
@@ -460,20 +459,40 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
   width:276px;height:194px;
   display:block;
   transform-origin:50% 52%;
-  transform:translate3d(0,0,0) scale(1);
-  transition:transform .045s cubic-bezier(.2,1,.3,1),filter .26s ease,opacity .28s ease;
-  filter:drop-shadow(0 12px 28px rgba(4,9,24,.45)) drop-shadow(0 0 24px var(--c-glow));
-  will-change:transform;
+  transform:scale(1);
+  transition:transform .05s cubic-bezier(.2,1,.3,1),opacity .28s ease;
+}
+.vo-cloud-fallback{
+  position:absolute;left:0;top:0;width:100%;height:100%;
+  display:block;pointer-events:none;
+  opacity:1;
+  transition:opacity .24s ease;
+  animation:voFallbackFloat 3.6s ease-in-out infinite;
+}
+.vo-cloud-fallback svg{
+  display:block;width:100%;height:100%;
+}
+.vo-cloud-depth.ready .vo-cloud-fallback{
+  opacity:0;
+  animation:none;
 }
 .vo-cloud-frames{
   position:relative;width:100%;height:100%;display:block;
+  opacity:0;
+  transition:opacity .24s ease;
+}
+.vo-cloud-depth.ready .vo-cloud-frames{
+  opacity:1;
 }
 .vo-cf{
-  position:absolute;inset:0;width:100%;height:100%;
+  position:absolute;left:0;top:0;width:100%;height:100%;
+  display:block;
   object-fit:contain;pointer-events:none;user-select:none;
-  opacity:0;will-change:opacity,transform;
+  -webkit-user-drag:none;
+  opacity:0;
   animation:voCloudMorph 12s linear infinite;
 }
+.vo-cf[hidden]{display:none!important;animation:none!important}
 .vo-cf-0{animation-delay:0s}
 .vo-cf-1{animation-delay:-2s}
 .vo-cf-2{animation-delay:-4s}
@@ -481,48 +500,51 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .vo-cf-4{animation-delay:-8s}
 .vo-cf-5{animation-delay:-10s}
 
-/* Плавное зацикленное изменение формы облака: 6 фотореалистичных кадров мягко перетекают с лёгким дрейфом пара */
-@keyframes voCloudMorph{
-  0%{opacity:0;transform:translate3d(-7px,0,0) scale(.975)}
-  10%{opacity:.9;transform:translate3d(-3px,0,0) scale(.992)}
-  16.67%{opacity:1;transform:translate3d(0,0,0) scale(1)}
-  26.67%{opacity:.9;transform:translate3d(4px,0,0) scale(1.012)}
-  36%{opacity:0;transform:translate3d(9px,0,0) scale(1.028)}
-  100%{opacity:0;transform:translate3d(9px,0,0) scale(1.028)}
+@keyframes voFallbackFloat{
+  0%,100%{transform:translateY(2px) scale(.99)}
+  50%{transform:translateY(-5px) scale(1.015)}
 }
 
-/* Подсветка состояний без прыжков (вперёд-назад облако реагирует ТОЛЬКО на озвучку) */
+/* Плавное зацикленное изменение формы облака: 6 фотореалистичных кадров мягко перетекают с лёгким дрейфом пара */
+@keyframes voCloudMorph{
+  0%{opacity:0;transform:translateX(-7px) scale(.975)}
+  10%{opacity:.9;transform:translateX(-3px) scale(.992)}
+  16.67%{opacity:1;transform:translateX(0) scale(1)}
+  26.67%{opacity:.9;transform:translateX(4px) scale(1.012)}
+  36%{opacity:0;transform:translateX(9px) scale(1.028)}
+  100%{opacity:0;transform:translateX(9px) scale(1.028)}
+}
+
+/* Подсветка состояний без прыжков (масштабом и подъёмом облако реагирует ТОЛЬКО на озвучку) */
 #voiceOverlay[data-state="thinking"] .vo-orb-wrap,
 #voiceOverlay[data-state="transcribing"] .vo-orb-wrap{
-  --c-glow:rgba(167,139,250,.42);
+  --c-glow:rgba(167,139,250,.48);
 }
 
 #voiceOverlay[data-state="speaking"] .vo-orb-wrap{
-  --c-glow:rgba(120,220,255,.46);
+  --c-glow:rgba(120,220,255,.52);
 }
 #voiceOverlay[data-state="speaking"] .vo-cloud-depth{
-  transform:translate3d(0,0,calc(var(--spk,0) * 20px)) scale(calc(.99 + var(--spk,0) * .045));
-  filter:drop-shadow(0 14px 30px rgba(4,9,24,.48)) drop-shadow(0 0 calc(20px + var(--spk,0) * 14px) var(--c-glow));
+  transform:translateY(calc(var(--spk,0) * -4px)) scale(calc(.99 + var(--spk,0) * .065));
 }
 #voiceOverlay[data-state="speaking"] .vo-cloud-aura{
-  opacity:calc(.54 + var(--spk,0) * .28);
+  opacity:calc(.62 + var(--spk,0) * .28);
   transform:scale(calc(.98 + var(--spk,0) * .12));
 }
 
 #voiceOverlay[data-state="muted"] .vo-orb-wrap{
-  --c-glow:rgba(148,163,184,.16);
+  --c-glow:rgba(148,163,184,.2);
 }
 #voiceOverlay[data-state="muted"] .vo-cloud-depth{
   opacity:.52;
-  filter:grayscale(.45) drop-shadow(0 8px 18px rgba(4,9,24,.35));
 }
 
 #voiceOverlay[data-state="error"] .vo-orb-wrap{
-  --c-glow:rgba(248,113,113,.42);
+  --c-glow:rgba(248,113,113,.48);
 }
 
 @media (prefers-reduced-motion:reduce){
-  .vo-cf{animation:none!important}
+  .vo-cf,.vo-cloud-fallback{animation:none!important}
   .vo-cf-0{opacity:1}
 }
 
@@ -552,13 +574,13 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
   color:#0f172a;
 }
 :root[data-theme="light"] .vo-orb-wrap{
-  --c-glow:rgba(255,255,255,.55);
+  --c-glow:rgba(37,99,235,.22);
 }
-:root[data-theme="light"] .vo-cloud-depth{
-  filter:drop-shadow(0 14px 26px rgba(30,64,120,.2)) drop-shadow(0 2px 10px rgba(30,64,120,.1));
+:root[data-theme="light"] .vo-cloud-aura{
+  opacity:.72;
 }
-:root[data-theme="light"] #voiceOverlay[data-state="speaking"] .vo-cloud-depth{
-  filter:drop-shadow(0 18px 34px rgba(30,64,120,.26)) drop-shadow(0 4px 16px rgba(59,130,246,.2));
+:root[data-theme="light"] #voiceOverlay[data-state="speaking"] .vo-orb-wrap{
+  --c-glow:rgba(59,130,246,.32);
 }
 :root[data-theme="light"] .vo-status{color:#0f172a}
 :root[data-theme="light"] .vo-btn{background:rgba(15,23,42,.09);color:#0f172a}
