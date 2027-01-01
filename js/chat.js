@@ -1835,7 +1835,7 @@ async function showGenError(g){
   if(info.kind==='model'&&g.pid==='managed'){syncManaged().then(()=>save()).catch(()=>{})}
   const act=await notice(info.dialog);
   const o=g.opts||{};
-  if(act==='topup')openWallet();
+  if(act==='topup'||act==='ultra')openWallet();
   else if(act==='switch_sub'){if(switchToSubscription())generate({force:o.force,noWeb:o.noWeb})}
   else if(act==='model')openPicker();
   else if(act==='settings')openSettings();
@@ -2149,6 +2149,14 @@ async function generate(opts){
         wantImg=true;
         g.imgEditMode=true;
         g.imgRef={attId:prevImg.id,basePrompt:basePrompt,history:prevHist,meta:baseMeta};
+      }
+    }
+    // Если пользователь прикрепил фото и просит отредактировать / перерисовать — тоже маршрутизируем в image_edit (обход лимита скачиванием блокируется)
+    if(!wantImg&&!explicitTool&&!opts.allowTextFallback&&!opts.voice&&lastUserMsg&&Array.isArray(lastUserMsg.attachments)){
+      const userImg=lastUserMsg.attachments.find(a=>a&&kindOf(a)==='image'&&a.id);
+      if(userImg&&typeof isImgRedoRequest==='function'&&isImgRedoRequest(lastText)){
+        wantImg=true;
+        g.imgEditMode=true;
       }
     }
 
@@ -2718,9 +2726,10 @@ async function generate(opts){
               result={images:[{mime:r.mime||'image/png',b64:r.b64}],text:'',provider:r.provider||cand.id,model:r.model||cand.model,fromSystem:false};
               break;
             }else{
+              const isEditReq=!!(g.imgEditMode||g.imgRef||refPayload);
               const reqBody=Object.assign(
-                {prompt:ctxPrompt,turn_id:g.turnId,chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80),slot:g.slot||'image'},
-                g.imgRef?{is_edit:true,edit_prompt:lastText.slice(0,2000)}:{},
+                {prompt:ctxPrompt,turn_id:g.turnId,chat_id:String(chat.id||''),chat_title:String(chat.title||'').slice(0,80),slot:isEditReq?'image_edit':'image'},
+                isEditReq?{is_edit:true,edit_prompt:lastText.slice(0,2000)}:{},
                 (cand.provider&&cand.model)?{preferred_provider:cand.provider,preferred_model:cand.model}:{},
                 refPayload?{reference_image:refPayload}:{},
                 g.decisionModel?{decision_model:g.decisionModel}:{},
@@ -2748,7 +2757,7 @@ async function generate(opts){
             if(cand.kind==='byok'){
               trEv('provider_error',{seq:213+ci,source_mode:'byok',operation:'byok_image_generation',provider:cand.id,model:cand.model,status:'error',reason:String((err&&(err.raw||err.message))||'Ошибка генерации').slice(0,180)});
             }
-            if(err&&err.cloud&&(err.code==='no_credits'||err.code==='guardrail_blocked'||err.code==='pro_required'))break;
+            if(err&&err.cloud&&(err.code==='no_credits'||err.code==='guardrail_blocked'||err.code==='pro_required'||err.code==='tier_required'||err.code==='image_edit_limit'))break;
           }
         }
         if(!result){
@@ -3120,7 +3129,7 @@ async function generate(opts){
         }
         /* 4) Режим «Авто»: при любом отказе модели сразу переключаемся на следующую добавленную, затем на системный API Worker (без повторных попыток к упавшей модели) */
         if(g.autoChain&&g.applyAutoCandidate){
-          const blockedCloud=!!(e&&e.cloud&&(e.code==='no_credits'||e.code==='guardrail_blocked'||e.code==='pro_required'));
+          const blockedCloud=!!(e&&e.cloud&&(e.code==='no_credits'||e.code==='guardrail_blocked'||e.code==='pro_required'||e.code==='tier_required'||e.code==='image_edit_limit'));
           if(!blockedCloud){
             if(g.autoIdx+1>=g.autoChain.length&&g.needLazySysFallback){
               g.needLazySysFallback=false;
@@ -4138,7 +4147,7 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
                 turn_id:'ie_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),
                 chat_id:String(chat.id||''),
                 chat_title:String(chat.title||'').slice(0,80),
-                slot:'image'
+                slot:'image_edit'
               },
               (cand.provider&&cand.model)?{preferred_provider:cand.provider,preferred_model:cand.model}:{},
               refPayload?{reference_image:refPayload}:{}
@@ -4155,7 +4164,7 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
         }catch(err){
           if(ac.signal.aborted)return;
           lastEditErr=err;
-          if(err&&err.cloud&&(err.code==='no_credits'||err.code==='guardrail_blocked'||err.code==='pro_required'))break;
+          if(err&&err.cloud&&(err.code==='no_credits'||err.code==='guardrail_blocked'||err.code==='pro_required'||err.code==='tier_required'||err.code==='image_edit_limit'))break;
         }
       }
       if(!outImg)throw lastEditErr||new Error('Не удалось перерисовать изображение');
@@ -4232,8 +4241,21 @@ const IMG_ED={open:false,busy:false,chat:null,msgIdx:-1,attId:'',thumbEl:null,ab
       if(!ac.signal.aborted){
         if(paintEl)paintEl.hidden=true;
         if(frame)frame.classList.remove('painting');
-        const msgTxt=(err&&(err.raw||err.message))||'Не удалось перерисовать изображение';
-        toast(msgTxt);
+        if(err&&err.cloud&&err.code==='image_edit_limit'){
+          const info=err.resetIn?(' Сброс через '+err.resetIn+'.'):'';
+          const act=await notice({
+            icon:'lock',
+            title:'Лимит редактирования на сегодня исчерпан',
+            text:((err.raw||err.message||'Достигнут дневной лимит редактирования изображений.')+info+' Вы можете подождать сброса лимита или перейти на Ultra (без ограничений).'),
+            actions:[{id:'ultra',label:'Перейти на Ultra',kind:'pri'},{id:'wait',label:'Подождать сброса',kind:'ghost'}],
+            dismiss:'wait',
+            keepActions:true
+          });
+          if(act==='ultra'){close();setTimeout(openWallet,60)}
+        }else{
+          const msgTxt=(err&&(err.raw||err.message))||'Не удалось перерисовать изображение';
+          toast(msgTxt);
+        }
       }
     }finally{
       if(IMG_ED.abort===ac)IMG_ED.abort=null;

@@ -981,9 +981,9 @@ function extractTxOps(it){
     ops.push({op:isW?'weather':'web_search',label:isW?'Погода (Open-Meteo)':'Поиск в интернете',model:src,inTok:0,outTok:0,cost:it.amt,count:1});
     return ops;
   }
-  if(kind==='image_generation'){
+  if(kind==='image_generation'||kind==='image_edit'){
     const im=m.model?txModelDisplay(m.model):'';
-    ops.push({op:'image_generation',label:'Генерация изображения',model:im,inTok:0,outTok:0,cost:it.amt,count:1});
+    ops.push({op:kind,label:kind==='image_edit'?'Редактирование изображения':'Генерация изображения',model:im,inTok:0,outTok:0,cost:it.amt,count:1});
     return ops;
   }
   if(m.decision_model){

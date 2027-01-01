@@ -57,6 +57,7 @@ export async function handleCatalog(request, env, url, ctx) {
               !x.meta || !Array.isArray(x.meta.input_modalities) || !x.meta.input_modalities.length ||
               (x.type === "image" && (
                 !x.meta.image_endpoint ||
+                x.meta.est_per_image != null ||
                 (x.price_unit === "per_image" && Number(x.price_input) > 0 && Number(x.price_input) < 0.001)
               ))
             ))

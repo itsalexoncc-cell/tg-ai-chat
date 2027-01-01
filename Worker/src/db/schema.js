@@ -3,7 +3,7 @@ import { logErr } from "../core/http.js";
 /* ---------- схема БД (создаётся автоматически при первом обращении) ---------- */
 let schemaReady = false;
 let schemaPromise = null;
-const SCHEMA_MARKER_KEY = "schema_v29";
+const SCHEMA_MARKER_KEY = "schema_v30";
 
 async function initSchema(env) {
   // Быстрый путь: если миграции уже выполнены в этой БД — один лёгкий SELECT вместо 40+ запросов на каждом холодном старте
@@ -27,7 +27,7 @@ async function initSchema(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, first_name TEXT, username TEXT, type TEXT NOT NULL DEFAULT 'review', text TEXT NOT NULL, anonymous INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new', created_at INTEGER NOT NULL)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback (created_at DESC)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_feedback_user_time ON feedback (user_id, created_at)"),
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_balances (telegram_user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, reserved INTEGER NOT NULL DEFAULT 0, total_granted INTEGER NOT NULL DEFAULT 0, total_spent INTEGER NOT NULL DEFAULT 0, unlimited INTEGER NOT NULL DEFAULT 0, tier TEXT NOT NULL DEFAULT 'basic', free_day_key TEXT NOT NULL DEFAULT '', free_day_spent INTEGER NOT NULL DEFAULT 0, free_week_key TEXT NOT NULL DEFAULT '', free_week_spent INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_balances (telegram_user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, reserved INTEGER NOT NULL DEFAULT 0, total_granted INTEGER NOT NULL DEFAULT 0, total_spent INTEGER NOT NULL DEFAULT 0, unlimited INTEGER NOT NULL DEFAULT 0, tier TEXT NOT NULL DEFAULT 'basic', free_day_key TEXT NOT NULL DEFAULT '', free_day_spent INTEGER NOT NULL DEFAULT 0, free_week_key TEXT NOT NULL DEFAULT '', free_week_spent INTEGER NOT NULL DEFAULT 0, img_edit_day_key TEXT NOT NULL DEFAULT '', img_edit_day_count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS credit_transactions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, amount INTEGER NOT NULL, balance_after INTEGER NOT NULL, meta TEXT, created_at INTEGER NOT NULL)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_tx_user_time ON credit_transactions (user_id, created_at DESC)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS usage_logs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0, credits_charged INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'ok', created_at INTEGER NOT NULL)"),
@@ -76,6 +76,8 @@ async function initSchema(env) {
     "ALTER TABLE user_balances ADD COLUMN free_day_spent INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE user_balances ADD COLUMN free_week_key TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE user_balances ADD COLUMN free_week_spent INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE user_balances ADD COLUMN img_edit_day_key TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE user_balances ADD COLUMN img_edit_day_count INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE payments ADD COLUMN tier TEXT",
     "ALTER TABLE broadcasts ADD COLUMN plain_text TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE broadcasts ADD COLUMN entities TEXT NOT NULL DEFAULT '[]'"

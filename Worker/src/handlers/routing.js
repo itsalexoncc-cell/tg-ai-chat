@@ -8,11 +8,12 @@ import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
 import {
   getCoefficientsConfig,
+  isImageEditCapable,
   isOpenRouterImagesOnlyModel,
   listCatalogModels,
   resolveOpenRouterImageEndpoint
 } from "../services/catalog.js";
-import { chargeDecisionsCredits, chargeFixedCredits, getUserCredits, normTierId, settleUsage } from "../services/credits.js";
+import { chargeDecisionsCredits, chargeFixedCredits, checkImageEditDailyLimit, getUserCredits, incrementImageEditDailyUsage, normTierId, settleUsage } from "../services/credits.js";
 import { runPreflightGuardrails } from "../services/guardrails.js";
 import { loadManaged } from "../services/managed.js";
 import {
@@ -968,7 +969,7 @@ export async function handleRouting(request, env, url, ctx) {
         }
       }
       const editInstruction = typeof body.edit_prompt === "string" ? body.edit_prompt.trim().slice(0, 2000) : "";
-      const isEdit = !!(refImg || body.is_edit);
+      const isEdit = !!(refImg || body.is_edit || body.slot === "image_edit");
       const multimodalPrompt = refImg
         ? (
           "Отредактируй приложенное изображение строго по указанию пользователя, сохранив общую композицию, стиль и детали, которые не просили менять.\n" +
@@ -1011,11 +1012,33 @@ export async function handleRouting(request, env, url, ctx) {
         return response({ error: guard.reason, code: guard.code }, 400);
       }
 
-      const imgBill = cfg.image_billing || {};
-      const imgCost = Math.max(1, Math.round((Number(imgBill.base_credits) || 2500) * (Number(imgBill.multiplier) || 1)));
-      if (!a.isAdmin && !credits.unlimited && (credits.free_active || credits.available < imgCost)) {
+      const imgSlotId = isEdit ? "image_edit" : "image";
+      const editQuota = await checkImageEditDailyLimit(env, a.userId, tier, cfg.image_edit_billing, a.isAdmin);
+      if (isEdit && !editQuota.allowed) {
+        const limitMsg = "Дневной лимит редактирования изображений исчерпан (" + editQuota.used + " из " + editQuota.limit + "). Сброс " + editQuota.resetIn + ". Вы можете продолжать генерировать новые изображения по тексту или перейти на тариф Ultra — там редактирование без ограничений.";
+        if (trace) {
+          trace.addEvent({ stage: "quota_blocked", operation: "image_edit_limit", status: "error", reason: limitMsg });
+          trace.setSummary({ status: "error", error_reason: limitMsg });
+          await trace.flush(ctx);
+        }
         return response({
-          error: "Недостаточно токенов для генерации изображения (требуется " + imgCost + " ток.).",
+          error: limitMsg,
+          code: "image_edit_limit",
+          edit_limit: editQuota.limit,
+          edit_used: editQuota.used,
+          reset_at: editQuota.resetAt,
+          reset_in: editQuota.resetIn,
+          required_tiers: ["ultra"]
+        }, 429);
+      }
+
+      const imgBill = isEdit ? (cfg.image_edit_billing || {}) : (cfg.image_billing || {});
+      const rawBase = imgBill.base_credits != null ? Number(imgBill.base_credits) : (isEdit ? 750 : 500);
+      const rawMult = imgBill.multiplier != null ? Number(imgBill.multiplier) : 1;
+      const imgCost = (rawBase > 0 && rawMult > 0) ? Math.max(1, Math.round(rawBase * rawMult)) : 0;
+      if (!a.isAdmin && !credits.unlimited && imgCost > 0 && (credits.free_active || credits.available < imgCost)) {
+        return response({
+          error: "Недостаточно токенов для " + (isEdit ? "редактирования" : "генерации") + " изображения (требуется " + imgCost + " ток.).",
           code: "no_credits",
           balance: credits.balance
         }, 402);
@@ -1033,21 +1056,21 @@ export async function handleRouting(request, env, url, ctx) {
         return response({ error: "На сервере не настроен провайдер генерации изображений", code: "not_configured" }, 503);
       }
 
-      const built = buildImageCandidates(env, cfg, catModels, tier);
+      const built = buildImageCandidates(env, cfg, catModels, tier, imgSlotId, { textOnlyOnly: !isEdit && !editQuota.allowed });
       if (built && built.error) {
         if (trace) {
-          trace.addEvent({ stage: "model_selected", operation: "slot:image", status: "error", reason: built.error });
+          trace.addEvent({ stage: "model_selected", operation: "slot:" + imgSlotId, status: "error", reason: built.error });
           trace.setSummary({ status: "error", error_reason: built.error });
           await trace.flush(ctx);
         }
         return response({ error: built.error, code: built.code || "no_model_within_price_limit" }, 400);
       }
-      const imgSlot = (cfg && cfg.slots && cfg.slots.image) || {};
+      const imgSlot = (cfg && cfg.slots && cfg.slots[imgSlotId]) || {};
       const hasPriceCap = imgSlot.mode !== "manual" && imgSlot.max_price != null && Number(imgSlot.max_price) > 0;
       if ((!built || !Array.isArray(built.candidates) || !built.candidates.length) && hasPriceCap) {
-        const errTxt = "В каталоге нет моделей изображений дешевле $" + Number(imgSlot.max_price) + " за картинку. Увеличьте лимит «Макс. цена» в разделе «Коэффициенты» или выберите модель вручную.";
+        const errTxt = "В каталоге нет моделей " + (isEdit ? "редактирования " : "") + "изображений дешевле $" + Number(imgSlot.max_price) + " за картинку. Увеличьте лимит «Макс. цена» в разделе «Коэффициенты» или выберите модель вручную.";
         if (trace) {
-          trace.addEvent({ stage: "model_selected", operation: "slot:image", status: "error", reason: errTxt });
+          trace.addEvent({ stage: "model_selected", operation: "slot:" + imgSlotId, status: "error", reason: errTxt });
           trace.setSummary({ status: "error", error_reason: errTxt });
           await trace.flush(ctx);
         }
@@ -1059,36 +1082,39 @@ export async function handleRouting(request, env, url, ctx) {
       const rawCandidates = (built && Array.isArray(built.candidates) && built.candidates.length)
         ? built.candidates.slice()
         : (orKey
-          ? [{ provider: "openrouter", model: "google/gemini-2.5-flash-image", output_modalities: ["image", "text"] }]
+          ? [{ provider: "openrouter", model: "google/gemini-2.5-flash-image", output_modalities: ["image", "text"], supports_input_references: true }]
           : (gemKey
-            ? [{ provider: "gemini", model: "gemini-2.5-flash-image", output_modalities: null }]
-            : [{ provider: "openai", model: "gpt-image-1", output_modalities: null }]));
+            ? [{ provider: "gemini", model: "gemini-2.5-flash-image", output_modalities: null, supports_input_references: true }]
+            : [{ provider: "openai", model: "gpt-image-1", output_modalities: null, supports_input_references: true }]));
 
-      // При редактировании сразу ставим первой ту модель, которая успешно сгенерировала предыдущую картинку
+      // При редактировании учитываем preferred_model ТОЛЬКО если модель поддерживает входное изображение
       const prefProv = typeof body.preferred_provider === "string" ? body.preferred_provider.trim().toLowerCase() : "";
       const prefModel = typeof body.preferred_model === "string" ? body.preferred_model.trim() : "";
       const candidates = rawCandidates.slice();
       if (prefModel) {
         const matchIdx = candidates.findIndex(c => c.model === prefModel && (!prefProv || c.provider === prefProv));
-        if (matchIdx > 0) {
-          const [matched] = candidates.splice(matchIdx, 1);
-          candidates.unshift(matched);
-        } else if (matchIdx < 0) {
-          const effProv = (prefProv === "openrouter" && orKey) ? "openrouter"
-            : ((prefProv === "gemini" && gemKey) ? "gemini"
-              : ((prefProv === "openai" && oaiKey) ? "openai" : ""));
-          if (effProv) {
-            const catHit = Array.isArray(catModels) ? catModels.find(m => m && m.provider === effProv && m.id === prefModel) : null;
-            const hitMeta = (catHit && catHit.meta && typeof catHit.meta === "object") ? catHit.meta : {};
+        const effProv = (prefProv === "openrouter" && orKey) ? "openrouter"
+          : ((prefProv === "gemini" && gemKey) ? "gemini"
+            : ((prefProv === "openai" && oaiKey) ? "openai" : (matchIdx >= 0 ? candidates[matchIdx].provider : "")));
+        const catHit = (effProv && Array.isArray(catModels))
+          ? catModels.find(m => m && m.provider === effProv && m.id === prefModel)
+          : null;
+        const hitMeta = (catHit && catHit.meta && typeof catHit.meta === "object") ? catHit.meta : {};
+        const prefEditCapable = isImageEditCapable(catHit || { id: prefModel, provider: effProv, meta: hitMeta });
+        const allowPref = isEdit ? prefEditCapable : (!editQuota.allowed ? !prefEditCapable : true);
+
+        if (allowPref) {
+          if (matchIdx > 0) {
+            const [matched] = candidates.splice(matchIdx, 1);
+            candidates.unshift(matched);
+          } else if (matchIdx < 0 && effProv) {
             candidates.unshift({
               provider: effProv,
               model: prefModel,
               output_modalities: Array.isArray(hitMeta.output_modalities) ? hitMeta.output_modalities : null,
               input_modalities: Array.isArray(hitMeta.input_modalities) ? hitMeta.input_modalities : null,
               image_endpoint: typeof hitMeta.image_endpoint === "string" ? hitMeta.image_endpoint : "",
-              supports_input_references: typeof hitMeta.supports_input_references === "boolean"
-                ? hitMeta.supports_input_references
-                : (Array.isArray(hitMeta.input_modalities) ? hitMeta.input_modalities.includes("image") : null)
+              supports_input_references: prefEditCapable
             });
           }
         }
@@ -1107,7 +1133,7 @@ export async function handleRouting(request, env, url, ctx) {
       if (trace && candidates[0]) {
         trace.addEvent({
           stage: "model_selected",
-          operation: "slot:image",
+          operation: "slot:" + imgSlotId,
           provider: candidates[0].provider,
           model: candidates[0].model,
           status: "ok",
@@ -1442,19 +1468,25 @@ export async function handleRouting(request, env, url, ctx) {
         }, lastStatus >= 400 && lastStatus < 600 ? lastStatus : 502);
       }
 
-      const billed = await chargeFixedCredits(env, a.userId, managed, imgCost, {
-        kind: "image_generation",
-        turn_id: typeof body.turn_id === "string" ? body.turn_id.trim() : "",
-        chat_id: typeof body.chat_id === "string" ? body.chat_id.trim().slice(0, 80) : "",
-        chat_title: typeof body.chat_title === "string" ? body.chat_title.trim().slice(0, 80) : "",
-        slot: typeof body.slot === "string" && body.slot.trim() ? body.slot.trim() : "image",
-        decision_model: typeof body.decision_model === "string" ? body.decision_model.trim() : "",
-        decision_engine: typeof body.decision_engine === "string" ? body.decision_engine.trim() : "",
-        provider: usedProv,
-        model: usedModel
-      }, a.isAdmin);
-      if (!billed.ok) {
-        return response({ error: "Недостаточно токенов на балансе.", code: "no_credits", balance: billed.balance }, 402);
+      let billed = { ok: true, charged: 0 };
+      if (imgCost > 0) {
+        billed = await chargeFixedCredits(env, a.userId, managed, imgCost, {
+          kind: isEdit ? "image_edit" : "image_generation",
+          turn_id: typeof body.turn_id === "string" ? body.turn_id.trim() : "",
+          chat_id: typeof body.chat_id === "string" ? body.chat_id.trim().slice(0, 80) : "",
+          chat_title: typeof body.chat_title === "string" ? body.chat_title.trim().slice(0, 80) : "",
+          slot: imgSlotId,
+          decision_model: typeof body.decision_model === "string" ? body.decision_model.trim() : "",
+          decision_engine: typeof body.decision_engine === "string" ? body.decision_engine.trim() : "",
+          provider: usedProv,
+          model: usedModel
+        }, a.isAdmin);
+        if (!billed.ok) {
+          return response({ error: "Недостаточно токенов на балансе.", code: "no_credits", balance: billed.balance }, 402);
+        }
+      }
+      if (isEdit && !a.isAdmin) {
+        await incrementImageEditDailyUsage(env, a.userId);
       }
 
       if (trace) {
@@ -1468,14 +1500,25 @@ export async function handleRouting(request, env, url, ctx) {
         await trace.flush(ctx);
       }
 
-      return response({
+      const outPayload = {
         ok: true,
         provider: usedProv,
         model: usedModel,
         images: extracted.images,
         text: extracted.text,
         credits_charged: billed.charged || 0
-      });
+      };
+      if (isEdit && !editQuota.unlimited) {
+        const usedAfter = editQuota.used + 1;
+        outPayload.edit_quota = {
+          limit: editQuota.limit,
+          used: usedAfter,
+          remaining: Math.max(0, editQuota.limit - usedAfter),
+          reset_at: editQuota.resetAt,
+          reset_in: editQuota.resetIn
+        };
+      }
+      return response(outPayload);
     }
 
     return response({ error: "Not found" }, 404);

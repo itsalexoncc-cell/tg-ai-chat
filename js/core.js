@@ -1423,12 +1423,15 @@ async function apiErr(res){
   if(body&&typeof body.code==='string'&&APP_CODES.indexOf(body.code)>=0){er.cloud=true;er.code=body.code}   // ответил наш сервер, а не провайдер ИИ
   return er;
 }
-const APP_CODES=['need_telegram','session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server','rate','guardrail_blocked','tier_required','byok_key_required','byok_no_system_decision','voice_overloaded','no_model_within_price_limit','search_not_configured'];
+const APP_CODES=['need_telegram','session','forbidden','no_managed','no_credits','upstream','bot_blocked','too_large','bad_request','server','rate','guardrail_blocked','tier_required','byok_key_required','byok_no_system_decision','voice_overloaded','no_model_within_price_limit','search_not_configured','image_edit_limit'];
 const needTg=()=>{const er=new Error('need telegram');er.cloud=true;er.code='need_telegram';return er};
 /* Ошибка собственного сервера (Worker) */
 function cloudErr(res,j){
   const er=new Error((j&&j.error)||('Ошибка '+res.status));
   er.status=res.status;er.code=j&&j.code;er.cloud=true;er.raw=(j&&j.error)||'';
+  if(j&&j.edit_limit!=null)er.editLimit=j.edit_limit;
+  if(j&&j.edit_used!=null)er.editUsed=j.edit_used;
+  if(j&&j.reset_in)er.resetIn=j.reset_in;
   return er;
 }
 
@@ -1446,6 +1449,7 @@ function classify(e,ctx){
     if(e.code==='no_credits')return 'nocredits';
     if(e.code==='guardrail_blocked')return 'guardrail';
     if(e.code==='tier_required')return 'tier_req';
+    if(e.code==='image_edit_limit')return 'img_edit_limit';
     if(e.code==='byok_key_required')return 'byok_key';
     if(e.code==='upstream')return 'server';
     if(e.code==='rate'||st===429)return 'rate';
@@ -1478,6 +1482,7 @@ const ACT={
   retry:{id:'retry',label:'Повторить',kind:'pri'},
   model:{id:'model',label:'Выбрать другую модель',kind:'pri'},
   topup:{id:'topup',label:'Пополнить баланс',kind:'pri'},
+  ultra:{id:'ultra',label:'Перейти на Ultra',kind:'pri'},
   switch_sub:{id:'switch_sub',label:'Перейти на подписку',kind:'pri'},
   settings:{id:'settings',label:'Открыть настройки',kind:'pri'},
   text:{id:'text',label:'Отправить без файлов',kind:''},
@@ -1563,6 +1568,13 @@ function copyFor(kind,ctx,e){
         text:/[А-Яа-яЁё]/.test(tt)?tt:'Генерация изображений, документов и системный веб-поиск на системных ключах доступны на тарифах Pro и Ultra.',
         tips:['Перейдите на тариф Pro или Ultra в кошельке.','Либо подключите свой API-ключ (OpenRouter, Google Gemini или OpenAI) в настройках.'],
         acts:['topup','settings','close'],keepActions:true,notError:true};
+    }
+    case 'img_edit_limit': {
+      const lt=String((e&&(e.raw||e.message))||'');
+      return {icon:'lock',title:'Лимит редактирования на сегодня исчерпан',
+        text:/[А-Яа-яЁё]/.test(lt)?lt:'Дневной лимит редактирования изображений исчерпан. Подождите сброса лимита или перейдите на тариф Ultra — там редактирование без ограничений.',
+        tips:['Вы можете продолжать генерировать новые изображения по текстовому описанию.','На тарифе Ultra редактирование изображений доступно без дневного лимита.'],
+        acts:['ultra','close'],keepActions:true,notError:true};
     }
     case 'byok_key': {
       const bt=String((e&&(e.raw||e.message))||'');
@@ -1691,7 +1703,7 @@ async function showError(e,ctx){
   if(e&&e.name==='AbortError')return null;
   const info=errInfo(e,ctx);
   const act=await notice(info.dialog);
-  if(act==='topup')openWallet();
+  if(act==='topup'||act==='ultra')openWallet();
   else if(act==='switch_sub')switchToSubscription();
   else if(act==='model')openPicker();
   else if(act==='settings')openSettings();

@@ -20,7 +20,8 @@ export const SLOT_DEFS = [
   { id: "decisions",      label: "Decisions (маршрутизация)", types: ["decision", "text"], defaultModel: "auto", defaultFallback: "google/gemini-2.5-flash-lite" },
   { id: "stt",            label: "Распознавание речи (STT)",  types: ["stt"],              defaultModel: "auto", defaultFallback: "whisper-large-v3-turbo" },
   { id: "tts",            label: "Озвучка речи (TTS)",        types: ["tts"],              defaultModel: "auto", defaultFallback: "fish-audio/s3-pro:free" },
-  { id: "image",          label: "Генерация изображений",     types: ["image"],            defaultModel: "auto", defaultFallback: "google/gemini-2.5-flash-image" }
+  { id: "image",          label: "Генерация изображений",     types: ["image"],            defaultModel: "auto", defaultFallback: "google/gemini-2.5-flash-image" },
+  { id: "image_edit",     label: "Редактирование изображений",types: ["image"],            defaultModel: "auto", defaultFallback: "google/gemini-2.5-flash-image" }
 ];
 
 export const DEFAULT_COEFF_CFG = {
@@ -43,6 +44,12 @@ export const DEFAULT_COEFF_CFG = {
   image_billing: {
     base_credits: 500,
     multiplier: 1
+  },
+  image_edit_billing: {
+    base_credits: 750,
+    multiplier: 1,
+    pro_daily_limit: 4,
+    infinity_daily_limit: 4
   },
   decisions_billing: {
     base_credits: 10,
@@ -73,7 +80,8 @@ export const DEFAULT_COEFF_CFG = {
     decisions:      { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-lite", max_price: null },
     stt:            { mode: "auto", model: "auto", fallback: "whisper-large-v3-turbo", max_price: null },
     tts:            { mode: "auto", model: "auto", fallback: "fish-audio/s3-pro:free", max_price: null },
-    image:          { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-image", max_price: null }
+    image:          { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-image", max_price: null },
+    image_edit:     { mode: "auto", model: "auto", fallback: "google/gemini-2.5-flash-image", max_price: null }
   }
 };
 
@@ -230,9 +238,17 @@ export function normCoeffConfig(raw, legacyVoice) {
     dg_voice: dgVoice
   };
 
+  const rieb = o.image_edit_billing && typeof o.image_edit_billing === "object" ? o.image_edit_billing : {};
   const image_billing = {
     base_credits: Math.round(clampNum(rib.base_credits, DEFAULT_COEFF_CFG.image_billing.base_credits, 0, 1000000)),
     multiplier: round2(clampNum(rib.multiplier, DEFAULT_COEFF_CFG.image_billing.multiplier, 0, 100))
+  };
+
+  const image_edit_billing = {
+    base_credits: Math.round(clampNum(rieb.base_credits, DEFAULT_COEFF_CFG.image_edit_billing.base_credits, 0, 1000000)),
+    multiplier: round2(clampNum(rieb.multiplier, DEFAULT_COEFF_CFG.image_edit_billing.multiplier, 0, 100)),
+    pro_daily_limit: Math.round(clampNum(rieb.pro_daily_limit, DEFAULT_COEFF_CFG.image_edit_billing.pro_daily_limit, 0, 1000)),
+    infinity_daily_limit: Math.round(clampNum(rieb.infinity_daily_limit, DEFAULT_COEFF_CFG.image_edit_billing.infinity_daily_limit, 0, 1000))
   };
 
   const decisions_billing = {
@@ -287,7 +303,7 @@ export function normCoeffConfig(raw, legacyVoice) {
     slots[def.id] = { mode, model, fallback, max_price };
   }
 
-  return { tier_multipliers, voice, image_billing, decisions_billing, search, routing, guardrails, slots };
+  return { tier_multipliers, voice, image_billing, image_edit_billing, decisions_billing, search, routing, guardrails, slots };
 }
 
 export function invalidateCoeffCache() {}
@@ -333,6 +349,7 @@ export async function saveCoefficientsConfig(env, raw) {
     tier_multipliers: Object.assign({}, prev.tier_multipliers, (raw && raw.tier_multipliers) || {}),
     voice: Object.assign({}, prev.voice, (raw && raw.voice) || {}),
     image_billing: Object.assign({}, prev.image_billing, (raw && raw.image_billing) || {}),
+    image_edit_billing: Object.assign({}, prev.image_edit_billing, (raw && raw.image_edit_billing) || {}),
     decisions_billing: Object.assign({}, prev.decisions_billing, (raw && raw.decisions_billing) || {}),
     search: Object.assign({}, prev.search, (raw && raw.search) || {}),
     routing: Object.assign({}, prev.routing, (raw && raw.routing) || {}),
@@ -582,53 +599,52 @@ export async function deleteCatalogModel(env, id) {
 
 /* ---------- Синхронизация каталога с API провайдеров ---------- */
 
-/* Минимальные ориентировочные цены ($ за 1 картинку) для популярных мультимодальных image-моделей,
-   у которых OpenRouter API в общем каталоге часто отдаёт только текстовый prompt/completion или цену входного фото. */
-export function knownImagePriceFloor(modelId) {
-  const s = String(modelId || "").toLowerCase();
-  if (!s) return 0;
-  if (/gemini-3(\.\d+)?-pro-image/.test(s)) return 0.139;
-  if (/gemini-3\.1-flash-lite-image/.test(s)) return 0.02;
-  if (/gemini-3\.1-flash-image/.test(s)) return 0.067;
-  if (/gemini-2\.5-flash-image/.test(s)) return 0.039;
-  if (/gpt-5-image-mini/.test(s)) return 0.03;
-  if (/gpt-5-image/.test(s)) return 0.2;
-  if (/gpt-image-1-mini/.test(s)) return 0.015;
-  if (/gpt-image-1(?![\w-])/.test(s)) return 0.04;
-  if (/flux\.2-max/.test(s)) return 0.07;
-  if (/flux\.2-flex/.test(s)) return 0.06;
-  if (/flux\.2-pro/.test(s)) return 0.05;
-  if (/gpt-5\.4-image/.test(s)) return 0.1;
-  if (/gpt-image-2/.test(s)) return 0.04;
-  if (/gemini-nano-banana-3/.test(s)) return 0.0504;
-  if (/gemini-nano-banana-2/.test(s)) return 0.045;
-  if (/hy-image/.test(s)) return 0.032;
-  if (/muse-image/.test(s)) return 0.01;
-  if (/flux-3(?:\.\d+|-\d+)?-image/.test(s)) return 0.0225;
-  if (/flux\.2-klein/.test(s)) return 0.014;
-  if (/seedream/.test(s)) return 0.04;
-  if (/riverflow/.test(s)) return 0.06;
-  if (/minimax-[a-z0-9-]*image/.test(s)) return 0.03;
-  if (/recraft/.test(s)) return 0.04;
-  if (/krea/.test(s)) return 0.03;
-  if (/grok-imagine/.test(s)) return 0.02;
-  if (/qwen-image/.test(s)) return 0.02;
-  if (/mai-image/.test(s)) return 0.02;
+/* Искусственные нижние пороги цен отключены: используем точные цены OpenRouter как есть. */
+export function knownImagePriceFloor() {
   return 0;
 }
 
-export function estimatePerImageFromTokenRate(modelId, priceInput1M, priceOutput1M, isImageOutputToken) {
-  const floor = knownImagePriceFloor(modelId);
+export function isImageEditCapable(m) {
+  if (!m) return false;
+  const meta = (m.meta && typeof m.meta === "object") ? m.meta : {};
+  if (typeof meta.supports_input_references === "boolean") return meta.supports_input_references;
+  if (Array.isArray(meta.input_modalities) && meta.input_modalities.length) {
+    return meta.input_modalities.map(x => String(x || "").trim().toLowerCase()).includes("image");
+  }
+  if (typeof meta.modality === "string" && meta.modality.includes("->")) {
+    return meta.modality.split("->")[0].toLowerCase().includes("image");
+  }
+  const prov = String(m.provider || "").toLowerCase();
+  if (prov === "gemini") return true;
+  if (prov === "openai") return !/^dall-e-3/i.test(String(m.id || ""));
+  return false;
+}
+
+/* OpenRouter иногда кодирует фиксированную цену за 1 картинку в pricing.image_output
+   как price_per_image / 4175 (USD за 1 токен). Отличаем её от «честных» цен за 1M токенов. */
+export function tryRecoverOpenRouterFlatPerImage(perTokenUsd) {
+  const p = Number(perTokenUsd);
+  if (!Number.isFinite(p) || p <= 0 || p >= 0.001) return 0;
+  const per1M = p * 1e6;
+  const isExactPer1M = Math.abs(per1M - Math.round(per1M * 1000) / 1000) < 1e-6;
+  const perImg4175 = p * 4175;
+  const roundedImg = Math.round(perImg4175 * 100000) / 100000;
+  if (!isExactPer1M && roundedImg >= 0.001 && Math.abs(perImg4175 - roundedImg) < 1e-7) {
+    return roundedImg;
+  }
+  return 0;
+}
+
+export function estimatePerImageFromTokenRate(_modelId, priceInput1M, priceOutput1M, isImageOutputToken) {
   const pi = Math.max(0, Number(priceInput1M) || 0);
   const po = Math.max(0, Number(priceOutput1M) || 0);
   if (isImageOutputToken && po > 0) {
     const outTokens = po < 20 ? 4175 : 1680;
-    return roundPrice(Math.max((pi * 500 + po * outTokens) / 1e6, floor));
+    return roundPrice((pi * 500 + po * outTokens) / 1e6);
   }
   if (po >= 15) {
-    return roundPrice(Math.max((pi * 500 + po * 1290) / 1e6, floor));
+    return roundPrice((pi * 500 + po * 1290) / 1e6);
   }
-  if (floor > 0) return floor;
   return 0;
 }
 
@@ -731,7 +747,6 @@ function parseOpenRouterEntry(m, forcedType) {
   let price_unit = "1m_tokens";
   let imagePriceUnknown = false;
   let imageOutputPerToken = false;
-  let estPerImage = 0;
   const PER_TOKEN_THRESHOLD = 0.001;
 
   if (isDynamic) {
@@ -740,24 +755,36 @@ function parseOpenRouterEntry(m, forcedType) {
     price_unit = type === "image" ? "per_image" : "1m_tokens";
   } else if (type === "image") {
     const isMultimodalText = outMod.includes("text");
-    const floor = knownImagePriceFloor(id);
     price_unit = "per_image";
     if (pImgOut > 0 && pImgOut < PER_TOKEN_THRESHOLD) {
-      // OpenRouter передаёт pricing.image_output в USD за 1 токен изображения (например 0.0000016 = $1.60/1M)
-      price_unit = "1m_tokens";
-      const inTokUsd = pPrompt > 0 ? pPrompt : (pImg > 0 && pImg < PER_TOKEN_THRESHOLD ? pImg : 0);
-      price_input = roundPrice(inTokUsd * 1e6);
-      price_output = roundPrice(pImgOut * 1e6);
-      imageOutputPerToken = true;
-      estPerImage = estimatePerImageFromTokenRate(id, price_input, price_output, true);
+      const recoveredFlat = tryRecoverOpenRouterFlatPerImage(pImgOut);
+      if (recoveredFlat > 0) {
+        // OpenRouter передаёт фиксированную цену за картинку как price_per_image / 4175
+        price_unit = "per_image";
+        price_input = roundPrice(recoveredFlat);
+        price_output = 0;
+      } else {
+        // Реальная цена за 1 токен изображения (например 0.0000016 = $1.60/1M)
+        price_unit = "1m_tokens";
+        const inTokUsd = pPrompt > 0 ? pPrompt : (pImg > 0 && pImg < PER_TOKEN_THRESHOLD ? pImg : 0);
+        price_input = roundPrice(inTokUsd * 1e6);
+        price_output = roundPrice(pImgOut * 1e6);
+        imageOutputPerToken = true;
+      }
     } else if (pImgOut >= PER_TOKEN_THRESHOLD) {
       price_input = roundPrice(pImgOut);
     } else if (pImgTok > 0) {
-      price_unit = "1m_tokens";
-      price_input = roundPrice(pPrompt * 1e6);
-      price_output = roundPrice(pImgTok * 1e6);
-      imageOutputPerToken = true;
-      estPerImage = estimatePerImageFromTokenRate(id, price_input, price_output, true);
+      const recoveredFlat = tryRecoverOpenRouterFlatPerImage(pImgTok);
+      if (recoveredFlat > 0) {
+        price_unit = "per_image";
+        price_input = roundPrice(recoveredFlat);
+        price_output = 0;
+      } else {
+        price_unit = "1m_tokens";
+        price_input = roundPrice(pPrompt * 1e6);
+        price_output = roundPrice(pImgTok * 1e6);
+        imageOutputPerToken = true;
+      }
     } else if (pReq > 0) {
       price_input = roundPrice(pReq);
     } else if (pImg >= PER_TOKEN_THRESHOLD && !isMultimodalText) {
@@ -769,9 +796,6 @@ function parseOpenRouterEntry(m, forcedType) {
       price_unit = "1m_tokens";
       price_input = roundPrice(pPrompt * 1e6);
       price_output = roundPrice(pComp * 1e6);
-      estPerImage = estimatePerImageFromTokenRate(id, price_input, price_output, false);
-    } else if (floor > 0) {
-      price_input = floor;
     } else if (pImg >= PER_TOKEN_THRESHOLD) {
       price_input = roundPrice(pImg);
     } else if (pPrompt > 0 || pComp > 0 || pReason > 0 || (pImg > 0 && pImg < PER_TOKEN_THRESHOLD)) {
@@ -783,10 +807,6 @@ function parseOpenRouterEntry(m, forcedType) {
     } else {
       price_input = 0;
       imagePriceUnknown = !/:free$/i.test(id);
-    }
-    if (price_unit === "per_image" && !/:free$/i.test(id) && floor > 0 && price_input < floor) {
-      price_input = floor;
-      imagePriceUnknown = false;
     }
   } else if (type === "stt") {
     if (pAudio > 0) {
@@ -849,14 +869,15 @@ function parseOpenRouterEntry(m, forcedType) {
     : (type === "image"
       ? (/:free$/i.test(id) ? 1 : 0)
       : ((/:free$/i.test(id) || (pPrompt === 0 && pComp === 0 && pReason === 0 && pImg === 0 && pImgOut === 0 && pImgTok === 0 && pAudio === 0 && pAudioOut === 0 && pReq === 0 && pWebSearch === 0)) ? 1 : 0));
-  const price_sort = (type === "image" && estPerImage > 0)
-    ? computePriceSort(estPerImage, 0, "per_image", is_free)
-    : computePriceSort(price_input, price_output, price_unit, is_free);
+  let price_sort = computePriceSort(price_input, price_output, price_unit, is_free);
+  // Для изображений ставим модели с фиксированной ценой за картинку выше моделей с ценой за 1M токенов
+  if (type === "image" && price_unit === "1m_tokens" && !is_free && price_sort < DYNAMIC_PRICE_SORT - 1000) {
+    price_sort = Number((price_sort + 1000).toFixed(6));
+  }
   const meta = {};
   if (isDynamic) meta.dynamic_price = true;
   if (imagePriceUnknown) meta.image_price_unknown = true;
   if (imageOutputPerToken) meta.image_output_per_token = true;
-  if (estPerImage > 0) meta.est_per_image = estPerImage;
   if (m && m.context_length) meta.context_length = Number(m.context_length) || 0;
   if (inMod.length) meta.input_modalities = inMod;
   if (outMod.length) meta.output_modalities = outMod;
