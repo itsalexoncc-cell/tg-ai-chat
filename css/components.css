@@ -436,6 +436,7 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 .vo-orb-wrap{
   --lvl:0;
   --spk:0;
+  --pulse:0;
   --c-glow:rgba(130,192,255,.36);
   position:relative;width:288px;height:210px;
   display:grid;place-items:center;
@@ -460,7 +461,7 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
   display:block;
   transform-origin:50% 52%;
   transform:scale(1);
-  transition:transform .05s cubic-bezier(.2,1,.3,1),opacity .28s ease;
+  transition:transform .18s ease,opacity .28s ease;
 }
 .vo-cloud-fallback{
   position:absolute;left:0;top:0;width:100%;height:100%;
@@ -515,7 +516,7 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
   100%{opacity:0;transform:translateX(9px) scale(1.028)}
 }
 
-/* Подсветка состояний без прыжков (масштабом и подъёмом облако реагирует ТОЛЬКО на озвучку) */
+/* Живая пульсация облака в такт голосу пользователя (listening) и озвучке ассистента (speaking) */
 #voiceOverlay[data-state="thinking"] .vo-orb-wrap,
 #voiceOverlay[data-state="transcribing"] .vo-orb-wrap{
   --c-glow:rgba(167,139,250,.48);
@@ -524,12 +525,16 @@ button.ufile small{flex:none;opacity:.6;font-size:12px}
 #voiceOverlay[data-state="speaking"] .vo-orb-wrap{
   --c-glow:rgba(120,220,255,.52);
 }
+#voiceOverlay[data-state="listening"] .vo-cloud-depth,
 #voiceOverlay[data-state="speaking"] .vo-cloud-depth{
-  transform:translateY(calc(var(--spk,0) * -4px)) scale(calc(.99 + var(--spk,0) * .065));
+  transform:translateY(calc(var(--pulse,0) * -5px)) scale(calc(1 + var(--pulse,0) * .115));
+  transition:opacity .28s ease;
 }
+#voiceOverlay[data-state="listening"] .vo-cloud-aura,
 #voiceOverlay[data-state="speaking"] .vo-cloud-aura{
-  opacity:calc(.62 + var(--spk,0) * .28);
-  transform:scale(calc(.98 + var(--spk,0) * .12));
+  opacity:calc(.58 + var(--pulse,0) * .32);
+  transform:scale(calc(.98 + var(--pulse,0) * .16));
+  transition:background .38s ease;
 }
 
 #voiceOverlay[data-state="muted"] .vo-orb-wrap{
