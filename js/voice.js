@@ -50,6 +50,10 @@
     ttsQueue:[],
     playing:false,
     playingViaEl:false,
+    elEnv:null,
+    browserSpeaking:false,
+    spkLvl:0,
+    micLvl:0,
     curSource:null,
     genDone:false,
     textBuf:'',
@@ -212,24 +216,79 @@
   }
 
   /* ---------- UI оверлея ---------- */
+  const CLOUD_FRAME_COUNT=6;
+  const CLOUD_FRAME_VER='2';
+  let cloudPreloaded=false;
+
+  function resolveCloudFrameUrl(idx,ver){
+    const v=ver||CLOUD_FRAME_VER;
+    try{
+      const link=document.querySelector('link[href*="components.css"]');
+      if(link&&link.href){
+        return new URL('voice-cloud/frame-'+idx+'.webp?v='+v,link.href).href;
+      }
+    }catch(e){}
+    try{
+      const base=window.location.href;
+      const safeBase=/\/$/.test(base)||/\.html?(?:[?#]|$)/i.test(base)?base:(base.replace(/([?#].*)?$/,'/')+((base.match(/[?#].*$/)||[''])[0]));
+      return new URL('css/voice-cloud/frame-'+idx+'.webp?v='+v,safeBase).href;
+    }catch(e){}
+    return 'css/voice-cloud/frame-'+idx+'.webp?v='+v;
+  }
+
+  function preloadVoiceCloud(){
+    if(cloudPreloaded)return;
+    try{
+      if(navigator.connection&&navigator.connection.saveData)return;
+    }catch(e){}
+    cloudPreloaded=true;
+    for(let i=0;i<CLOUD_FRAME_COUNT;i++){
+      try{
+        const im=new Image();
+        im.decoding=i===0?'sync':'async';
+        im.src=resolveCloudFrameUrl(i);
+      }catch(e){}
+    }
+  }
+
+  const CLOUD_FALLBACK_SVG=
+    '<svg viewBox="0 0 276 194" width="276" height="194" xmlns="http://www.w3.org/2000/svg" focusable="false">'+
+      '<defs>'+
+        '<radialGradient id="voClTop" cx="46%" cy="32%" r="64%">'+
+          '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>'+
+          '<stop offset="62%" stop-color="#eef4ff" stop-opacity="0.92"/>'+
+          '<stop offset="100%" stop-color="#cbd8ef" stop-opacity="0.72"/>'+
+        '</radialGradient>'+
+        '<radialGradient id="voClGlow" cx="50%" cy="62%" r="52%">'+
+          '<stop offset="0%" stop-color="#d8e6ff" stop-opacity="0.86"/>'+
+          '<stop offset="100%" stop-color="#9cb6e0" stop-opacity="0"/>'+
+        '</radialGradient>'+
+      '</defs>'+
+      '<ellipse cx="138" cy="126" rx="92" ry="30" fill="url(#voClGlow)"/>'+
+      '<path d="M76 142c-22 0-38-12-38-28 0-14 12-25 28-27 4-20 22-35 44-35 10 0 20 3 28 9 9-12 24-19 41-19 28 0 51 20 53 46 15 4 26 15 26 28 0 15-15 26-34 26H76z" fill="url(#voClTop)"/>'+
+      '<ellipse cx="118" cy="84" rx="34" ry="22" fill="#fff" opacity="0.62"/>'+
+      '<ellipse cx="176" cy="78" rx="38" ry="24" fill="#fff" opacity="0.48"/>'+
+      '<ellipse cx="146" cy="106" rx="64" ry="24" fill="#f7faff" opacity="0.5"/>'+
+    '</svg>';
+
   function ensureDom(){
     if(V.el)return;
     const d=document.createElement('section');
     d.id='voiceOverlay';
     d.setAttribute('aria-label','Голосовой ассистент Live');
+    let framesHtml='';
+    for(let i=0;i<CLOUD_FRAME_COUNT;i++){
+      const src=resolveCloudFrameUrl(i);
+      const dec=i===0?' decoding="sync" fetchpriority="high"':' decoding="async"';
+      framesHtml+='<img class="vo-cf vo-cf-'+i+'" data-idx="'+i+'" src="'+src+'" loading="eager" alt="" draggable="false"'+dec+'>';
+    }
     d.innerHTML=
       '<div class="vo-center">'+
         '<button class="vo-orb-wrap" id="voOrb" type="button" aria-label="Голосовой ассистент">'+
           '<span class="vo-cloud-aura" aria-hidden="true"></span>'+
           '<span class="vo-cloud-depth" aria-hidden="true">'+
-            '<span class="vo-cloud-frames">'+
-              '<img class="vo-cf vo-cf-0" src="css/voice-cloud/frame-0.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-1" src="css/voice-cloud/frame-1.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-2" src="css/voice-cloud/frame-2.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-3" src="css/voice-cloud/frame-3.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-4" src="css/voice-cloud/frame-4.webp?v=1" alt="" draggable="false" decoding="async">'+
-              '<img class="vo-cf vo-cf-5" src="css/voice-cloud/frame-5.webp?v=1" alt="" draggable="false" decoding="async">'+
-            '</span>'+
+            '<span class="vo-cloud-fallback" aria-hidden="true">'+CLOUD_FALLBACK_SVG+'</span>'+
+            '<span class="vo-cloud-frames">'+framesHtml+'</span>'+
           '</span>'+
         '</button>'+
         '<div class="vo-status" id="voStatus">Подключение…</div>'+
@@ -246,6 +305,29 @@
     V.btnMute=$('#voMute');
     V.btnAction=$('#voAct');
     V.btnEnd=$('#voEnd');
+
+    const depth=d.querySelector('.vo-cloud-depth');
+    const imgs=d.querySelectorAll('.vo-cf');
+    const markReady=img=>{
+      img.classList.add('loaded');
+      if(depth)depth.classList.add('ready');
+    };
+    imgs.forEach(img=>{
+      img.addEventListener('load',()=>{
+        if(img.naturalWidth>0)markReady(img);
+      });
+      img.addEventListener('error',()=>{
+        if(!img.dataset.retried){
+          img.dataset.retried='1';
+          const idx=Number(img.dataset.idx)||0;
+          img.src=resolveCloudFrameUrl(idx,String(Date.now()));
+          return;
+        }
+        img.hidden=true;
+        if(depth&&!d.querySelector('.vo-cf.loaded'))depth.classList.remove('ready');
+      });
+      if(img.complete&&img.naturalWidth>0)markReady(img);
+    });
 
     V.btnEnd.addEventListener('click',()=>{hap('medium');closeVoice()});
     V.btnMute.addEventListener('click',()=>{hap();toggleMute()});
@@ -804,16 +886,53 @@
     checkTurnFinished(turnId);
   }
 
-  /* ---------- TTS очередь + предзагрузка и преддекодирование следующего чанка ---------- */
+  /* ---------- TTS очередь + предзагрузка, преддекодирование и огибающая громкости для всех скоростей ---------- */
+  function buildAudioEnvelope(audioBuf){
+    if(!audioBuf||typeof audioBuf.getChannelData!=='function'||!audioBuf.sampleRate||!audioBuf.length)return null;
+    const data=audioBuf.getChannelData(0);
+    const stepSec=0.02;
+    const win=Math.max(1,Math.floor(audioBuf.sampleRate*stepSec));
+    const n=Math.ceil(data.length/win);
+    if(!n)return null;
+    const raw=new Float32Array(n);
+    const nonZero=[];
+    for(let i=0;i<n;i++){
+      const start=i*win;
+      const end=Math.min(data.length,start+win);
+      let sum=0;
+      for(let j=start;j<end;j++){const s=data[j];sum+=s*s}
+      const rms=Math.sqrt(sum/Math.max(1,end-start));
+      raw[i]=rms;
+      if(rms>0.008)nonZero.push(rms);
+    }
+    let p95=0.12;
+    if(nonZero.length){
+      nonZero.sort();
+      p95=nonZero[Math.min(nonZero.length-1,Math.floor(nonZero.length*0.95))];
+    }
+    const gate=0.012;
+    const ref=Math.max(0.055,p95);
+    const denom=Math.max(0.001,ref-gate);
+    const env=new Float32Array(n);
+    for(let i=0;i<n;i++){
+      const above=raw[i]-gate;
+      if(above<=0){env[i]=0;continue}
+      const norm=Math.min(1,above/denom);
+      env[i]=Math.pow(norm,0.85);
+    }
+    return {env:env,stepSec:stepSec,duration:audioBuf.duration||(n*stepSec)};
+  }
+
   function enqueueTts(text,turnId){
     if(!V.open||turnId!==V.turnId||!text)return;
-    const spd=getTtsSpeed();
     const promise=fetchTtsAudio(text,turnId).then(async res=>{
       if(!res||!res.ab||!V.open||turnId!==V.turnId)return res;
-      if(Math.abs(spd-1)<0.01&&V.ctx){
+      if(V.ctx){
         try{
           if(V.ctx.state!=='running')await V.ctx.resume();
-          res.audioBuf=await V.ctx.decodeAudioData(res.ab.slice(0));
+          const audioBuf=await V.ctx.decodeAudioData(res.ab.slice(0));
+          res.audioBuf=audioBuf;
+          res.audioEnv=buildAudioEnvelope(audioBuf);
         }catch(e){}
       }
       return res;
@@ -963,17 +1082,19 @@
       if(!res)continue;
       if(V.state!=='speaking')setState('speaking');
       if(res.ab){
-        await playAudioBytes(res.ab,res.mime,turnId,res.audioBuf||null);
+        await playAudioBytes(res.ab,res.mime,turnId,res.audioBuf||null,res.audioEnv||null);
       }else if(res.browser&&res.text){
         await playBrowserSpeech(res.text,turnId);
       }
     }
     V.playing=false;
     V.playingViaEl=false;
+    V.elEnv=null;
+    V.browserSpeaking=false;
     checkTurnFinished(turnId);
   }
 
-  async function playAudioBytes(ab,mime,turnId,preBuf){
+  async function playAudioBytes(ab,mime,turnId,preBuf,preEnv){
     if(!V.open||turnId!==V.turnId)return;
     const speed=getTtsSpeed();
     // При скорости 1.0× используем WebAudio (с преддекодированным AudioBuffer и живым анализатором сферы)
@@ -983,6 +1104,7 @@
         const audioBuf=preBuf||await V.ctx.decodeAudioData(ab.slice(0));
         if(!V.open||turnId!==V.turnId)return;
         V.playingViaEl=false;
+        V.elEnv=null;
         await new Promise(resolve=>{
           const src=V.ctx.createBufferSource();
           src.buffer=audioBuf;
@@ -999,10 +1121,21 @@
       if(!V.open||turnId!==V.turnId){resolve();return}
       const a=ensureAudioEl();
       const url=URL.createObjectURL(new Blob([ab],{type:mime||'audio/mpeg'}));
+      let active=true;
       V.playingViaEl=true;
+      V.elEnv=preEnv||(preBuf?buildAudioEnvelope(preBuf):null);
+      if(!V.elEnv&&V.ctx){
+        V.ctx.decodeAudioData(ab.slice(0)).then(buf=>{
+          if(active&&V.open&&turnId===V.turnId&&V.playingViaEl){
+            V.elEnv=buildAudioEnvelope(buf);
+          }
+        }).catch(()=>{});
+      }
       const done=()=>{
+        active=false;
         a.onended=null;a.onerror=null;
         V.playingViaEl=false;
+        V.elEnv=null;
         try{URL.revokeObjectURL(url)}catch(e){}
         resolve();
       };
@@ -1022,10 +1155,12 @@
         const u=new SpeechSynthesisUtterance(text);
         u.lang='ru-RU';
         u.rate=getTtsSpeed();
-        u.onend=resolve;
-        u.onerror=resolve;
+        u.onstart=()=>{if(V.open&&turnId===V.turnId)V.browserSpeaking=true};
+        u.onend=()=>{V.browserSpeaking=false;resolve()};
+        u.onerror=()=>{V.browserSpeaking=false;resolve()};
+        V.browserSpeaking=true;
         window.speechSynthesis.speak(u);
-      }catch(e){resolve()}
+      }catch(e){V.browserSpeaking=false;resolve()}
     });
   }
 
@@ -1043,6 +1178,8 @@
     try{window.speechSynthesis&&window.speechSynthesis.cancel()}catch(e){}
     V.playing=false;
     V.playingViaEl=false;
+    V.elEnv=null;
+    V.browserSpeaking=false;
   }
 
   function checkTurnFinished(turnId){
@@ -1163,6 +1300,7 @@
     const outBuf=new Uint8Array(128);
     V.lastFrameTs=performance.now();
     V.spkLvl=0;
+    V.micLvl=0;
 
     const step=(now)=>{
       if(!V.open)return;
@@ -1171,23 +1309,49 @@
 
       let level=0;
       let spkRaw=0;
-      if(V.state==='speaking'&&V.outAnalyser&&!V.playingViaEl){
-        V.outAnalyser.getByteTimeDomainData(outBuf);
-        let sum=0;
-        for(let i=0;i<outBuf.length;i++){const v=(outBuf[i]-128)/128;sum+=v*v}
-        const raw=Math.min(1,Math.sqrt(sum/outBuf.length)*5.4);
-        spkRaw=Math.pow(raw,1.35);
-        level=spkRaw;
-      }else if(V.state==='speaking'){
-        const t=now*0.001;
-        spkRaw=Math.max(0,Math.min(1,0.08+0.58*Math.pow(Math.abs(Math.sin(t*5.6)),2.4)+0.34*Math.pow(Math.max(0,Math.sin(t*11.4+0.6)),2.2)));
-        level=spkRaw;
+      let micRaw=0;
+      if(V.state==='speaking'){
+        if(!V.playingViaEl&&V.curSource&&V.outAnalyser){
+          V.outAnalyser.getByteTimeDomainData(outBuf);
+          let sum=0;
+          for(let i=0;i<outBuf.length;i++){const v=(outBuf[i]-128)/128;sum+=v*v}
+          const rms=Math.sqrt(sum/outBuf.length);
+          spkRaw=rms>0.015?Math.min(1,Math.pow((rms-0.015)*6.5,0.88)):0;
+          level=spkRaw;
+        }else if(V.playingViaEl&&V.audioEl&&!V.audioEl.paused&&!V.audioEl.ended&&V.audioEl.readyState>=2){
+          const eo=V.elEnv;
+          if(eo&&eo.env&&eo.env.length){
+            const pos=(V.audioEl.currentTime||0)/eo.stepSec;
+            const i0=Math.floor(pos);
+            if(i0>=0&&i0<eo.env.length){
+              const i1=Math.min(eo.env.length-1,i0+1);
+              const frac=pos-i0;
+              spkRaw=eo.env[i0]*(1-frac)+eo.env[i1]*frac;
+            }else{
+              spkRaw=0;
+            }
+          }else{
+            const t=now*0.001;
+            spkRaw=Math.max(0,Math.min(1,0.08+0.42*Math.pow(Math.abs(Math.sin(t*5.4)),2.2)+0.24*Math.pow(Math.max(0,Math.sin(t*10.8+0.5)),2.0)));
+          }
+          level=spkRaw;
+        }else if(V.browserSpeaking){
+          const t=now*0.001;
+          spkRaw=Math.max(0,Math.min(1,0.08+0.42*Math.pow(Math.abs(Math.sin(t*5.4)),2.2)+0.24*Math.pow(Math.max(0,Math.sin(t*10.8+0.5)),2.0)));
+          level=spkRaw;
+        }else{
+          spkRaw=0;
+          level=0;
+        }
       }else if(V.state==='listening'&&!V.muted&&V.inAnalyser){
         V.inAnalyser.getByteTimeDomainData(inBuf);
         let sum=0;
         for(let i=0;i<inBuf.length;i++){const v=(inBuf[i]-128)/128;sum+=v*v}
         const rms=Math.sqrt(sum/inBuf.length);
-        level=Math.min(1,rms*6.5);
+        const micGate=Math.max(0.005,V.noiseFloor*1.35);
+        const micAbove=Math.max(0,rms-micGate);
+        micRaw=micAbove>0?Math.min(1,Math.pow(micAbove*10.5,0.85)):0;
+        level=micRaw;
 
         if(V.sttCfg&&V.sttCfg.kind!=='browser'){
           if(!V.recording&&V.calibMs<320){
@@ -1223,15 +1387,27 @@
       }
 
       if(V.state==='speaking'){
-        V.spkLvl=spkRaw>V.spkLvl?(V.spkLvl+(spkRaw-V.spkLvl)*0.8):(V.spkLvl+(spkRaw-V.spkLvl)*0.4);
+        V.spkLvl=spkRaw>V.spkLvl?(V.spkLvl+(spkRaw-V.spkLvl)*0.78):(V.spkLvl+(spkRaw-V.spkLvl)*0.36);
+        if(V.spkLvl<0.005)V.spkLvl=0;
       }else{
-        V.spkLvl*=0.74;
+        V.spkLvl*=0.72;
         if(V.spkLvl<0.005)V.spkLvl=0;
       }
+
+      if(V.state==='listening'&&!V.muted){
+        V.micLvl=micRaw>V.micLvl?(V.micLvl+(micRaw-V.micLvl)*0.72):(V.micLvl+(micRaw-V.micLvl)*0.34);
+        if(V.micLvl<0.005)V.micLvl=0;
+      }else{
+        V.micLvl*=0.72;
+        if(V.micLvl<0.005)V.micLvl=0;
+      }
+
+      const pulse=V.state==='speaking'?V.spkLvl:(V.state==='listening'&&!V.muted?V.micLvl:0);
 
       if(V.orb){
         V.orb.style.setProperty('--lvl',level.toFixed(3));
         V.orb.style.setProperty('--spk',V.spkLvl.toFixed(3));
+        V.orb.style.setProperty('--pulse',pulse.toFixed(3));
       }
       V.raf=requestAnimationFrame(step);
     };
@@ -1364,8 +1540,11 @@
   const btn=$('#btnLive');
   if(btn){
     btn.innerHTML=ic('wave',22);
+    btn.addEventListener('pointerdown',preloadVoiceCloud,{once:true,passive:true});
+    btn.addEventListener('touchstart',preloadVoiceCloud,{once:true,passive:true});
     btn.addEventListener('click',()=>openVoice());
   }
+  setTimeout(preloadVoiceCloud,2500);
 
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden&&V.open)closeVoice();
