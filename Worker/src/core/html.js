@@ -60,6 +60,7 @@ export function toHtml(src) {
   s = escHtml(s)
     .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, "$1<i>$2</i>")
+    .replace(/(^|[^_\w])__([^_\n]+)__(?!_)/g, "$1<u>$2</u>")
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (m, t, u) =>
       '<a href="' + u.replace(/"/g, "&quot;") + '">' + t + "</a>");
   s = s.replace(/\u0001(\d+)\u0001/g, (m, i) => {
@@ -93,11 +94,13 @@ function toTitleHtml(title) {
 function parseSegments(src, opts) {
   const allowBold = opts.bold;
   const allowItalic = opts.italic;
+  const allowUnderline = !!opts.underline;
   const allowLink = opts.link;
   const allowCode = opts.code;
   const entities = [];
   let out = "";
   let i = 0;
+  let justClosed = false;
   const len = src.length;
 
   while (i < len) {
@@ -116,6 +119,7 @@ function parseSegments(src, opts) {
           custom_emoji_id: ce.id
         });
         i += ce.len;
+        justClosed = true;
         continue;
       }
     }
@@ -130,6 +134,7 @@ function parseSegments(src, opts) {
         out += codeTxt;
         entities.push({ type: "code", offset, length: codeTxt.length });
         i = close + 1;
+        justClosed = true;
         continue;
       }
     }
@@ -141,6 +146,7 @@ function parseSegments(src, opts) {
         const inner = parseSegments(lm.label, {
           bold: allowBold,
           italic: allowItalic,
+          underline: allowUnderline,
           link: false,
           code: false
         });
@@ -152,6 +158,7 @@ function parseSegments(src, opts) {
             entities.push(Object.assign({}, e, { offset: e.offset + offset }));
           }
           i += lm.len;
+          justClosed = true;
           continue;
         }
       }
@@ -164,6 +171,7 @@ function parseSegments(src, opts) {
         const inner = parseSegments(src.slice(i + 2, close), {
           bold: false,
           italic: allowItalic,
+          underline: allowUnderline,
           link: allowLink,
           code: false
         });
@@ -175,20 +183,22 @@ function parseSegments(src, opts) {
             entities.push(Object.assign({}, e, { offset: e.offset + offset }));
           }
           i = close + 2;
+          justClosed = true;
           continue;
         }
       }
     }
 
-    // 5. Italic *...* (только если перед * нет * и \w, и после закрывающей * нет *)
+    // 5. Italic *...* (только если перед * нет * и \w, либо предыдущий токен только что закрылся)
     if (allowItalic && ch === "*" && src[i + 1] !== "*") {
-      const prev = i > 0 ? src[i - 1] : "";
+      const prev = !justClosed && i > 0 ? src[i - 1] : "";
       if (!prev || !/[*\w]/.test(prev)) {
         const close = findClosingItalic(src, i + 1);
         if (close > i + 1) {
           const inner = parseSegments(src.slice(i + 1, close), {
-            bold: false,
+            bold: allowBold,
             italic: false,
+            underline: allowUnderline,
             link: allowLink,
             code: false
           });
@@ -200,6 +210,35 @@ function parseSegments(src, opts) {
               entities.push(Object.assign({}, e, { offset: e.offset + offset }));
             }
             i = close + 1;
+            justClosed = true;
+            continue;
+          }
+        }
+      }
+    }
+
+    // 6. Underline __...__ (не ломаем идентификаторы вида foo__bar__baz)
+    if (allowUnderline && ch === "_" && src[i + 1] === "_") {
+      const prev = !justClosed && i > 0 ? src[i - 1] : "";
+      if (!prev || !/[_\w]/.test(prev)) {
+        const close = findClosingUnderline(src, i + 2);
+        if (close > i + 2) {
+          const inner = parseSegments(src.slice(i + 2, close), {
+            bold: allowBold,
+            italic: allowItalic,
+            underline: false,
+            link: allowLink,
+            code: false
+          });
+          if (inner.text.length > 0) {
+            const offset = out.length;
+            out += inner.text;
+            entities.push({ type: "underline", offset, length: inner.text.length });
+            for (const e of inner.entities) {
+              entities.push(Object.assign({}, e, { offset: e.offset + offset }));
+            }
+            i = close + 2;
+            justClosed = true;
             continue;
           }
         }
@@ -207,6 +246,7 @@ function parseSegments(src, opts) {
     }
 
     out += ch;
+    justClosed = false;
     i++;
   }
 
@@ -238,6 +278,7 @@ function matchLinkAt(src, pos) {
 
 function findClosingBold(src, start) {
   let j = start;
+  let inItalic = false;
   while (j < src.length) {
     const ch = src[j];
     if (ch === "\n") return -1;
@@ -246,10 +287,11 @@ function findClosingBold(src, start) {
       if (ce) { j += ce.len; continue; }
     }
     if (ch === "*" && src[j + 1] === "*") {
-      // Если закрывается *** (курсив внутри жирного), относим первую * к курсиву, а ** — к жирному
-      if (src[j + 2] === "*") j++;
+      // Если внутри открыт курсив и закрывается ***, первую * относим к курсиву, а ** — к жирному
+      if (inItalic && src[j + 2] === "*") j++;
       return j;
     }
+    if (ch === "*") inItalic = !inItalic;
     j++;
   }
   return -1;
@@ -276,12 +318,34 @@ function findClosingItalic(src, start) {
   return -1;
 }
 
+function findClosingUnderline(src, start) {
+  let j = start;
+  while (j < src.length) {
+    const ch = src[j];
+    if (ch === "\n") return -1;
+    if (ch === "{" || ch === "!" || ch === "<") {
+      const ce = matchCustomEmojiAt(src, j);
+      if (ce) { j += ce.len; continue; }
+    }
+    if (ch === "_" && src[j + 1] === "_") {
+      if (src[j + 2] === "_") {
+        j++;
+        continue;
+      }
+      return j;
+    }
+    j++;
+  }
+  return -1;
+}
+
 export function parseTitleWithCustomEmoji(rawTitle) {
   const trimmed = String(rawTitle || "").trim();
   if (!trimmed) return { text: "", entities: [] };
   const inner = parseSegments(trimmed, {
     bold: false,
     italic: false,
+    underline: false,
     link: false,
     code: false
   });
@@ -297,6 +361,7 @@ export function parseTelegramMarkup(src) {
   return parseSegments(trimmed, {
     bold: true,
     italic: true,
+    underline: true,
     link: true,
     code: true
   });

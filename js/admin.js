@@ -104,12 +104,13 @@ function ceMatchLinkAt(src,pos){
   return null;
 }
 function ceFindBoldEnd(src,start){
-  let j=start;
+  let j=start,inItalic=false;
   while(j<src.length){
     const ch=src[j];
     if(ch==='\n')return -1;
     if(ch==='{'||ch==='!'||ch==='<'){const ce=ceMatchAt(src,j);if(ce){j+=ce.len;continue}}
-    if(ch==='*'&&src[j+1]==='*'){if(src[j+2]==='*')j++;return j}
+    if(ch==='*'&&src[j+1]==='*'){if(inItalic&&src[j+2]==='*')j++;return j}
+    if(ch==='*')inItalic=!inItalic;
     j++;
   }
   return -1;
@@ -125,8 +126,20 @@ function ceFindItalicEnd(src,start){
   }
   return -1;
 }
+function ceFindUnderEnd(src,start){
+  let j=start;
+  while(j<src.length){
+    const ch=src[j];
+    if(ch==='\n')return -1;
+    if(ch==='{'||ch==='!'||ch==='<'){const ce=ceMatchAt(src,j);if(ce){j+=ce.len;continue}}
+    if(ch==='_'&&src[j+1]==='_'){if(src[j+2]==='_'){j++;continue}return j}
+    j++;
+  }
+  return -1;
+}
 function ceParseSegs(src,opts){
-  const entities=[];let out='',i=0,len=src.length;
+  const allowUnder=!!opts.underline;
+  const entities=[];let out='',i=0,justClosed=false,len=src.length;
   while(i<len){
     const ch=src[i];
     if(ch==='{'||ch==='!'||ch==='<'){
@@ -134,7 +147,7 @@ function ceParseSegs(src,opts){
       if(ce){
         const offset=out.length;out+=ce.emoji;
         entities.push({type:'custom_emoji',offset:offset,length:ce.emoji.length,custom_emoji_id:ce.id});
-        i+=ce.len;continue;
+        i+=ce.len;justClosed=true;continue;
       }
     }
     if(opts.code&&ch==='`'){
@@ -142,58 +155,73 @@ function ceParseSegs(src,opts){
       if(close>i+1&&(nl===-1||close<nl)){
         const codeTxt=src.slice(i+1,close),offset=out.length;out+=codeTxt;
         entities.push({type:'code',offset:offset,length:codeTxt.length});
-        i=close+1;continue;
+        i=close+1;justClosed=true;continue;
       }
     }
     if(opts.link&&ch==='['){
       const lm=ceMatchLinkAt(src,i);
       if(lm){
-        const inner=ceParseSegs(lm.label,{bold:opts.bold,italic:opts.italic,link:false,code:false});
+        const inner=ceParseSegs(lm.label,{bold:opts.bold,italic:opts.italic,underline:allowUnder,link:false,code:false});
         if(inner.text.length>0){
           const offset=out.length;out+=inner.text;
           entities.push({type:'text_link',offset:offset,length:inner.text.length,url:lm.url});
           inner.entities.forEach(e=>entities.push(Object.assign({},e,{offset:e.offset+offset})));
-          i+=lm.len;continue;
+          i+=lm.len;justClosed=true;continue;
         }
       }
     }
     if(opts.bold&&ch==='*'&&src[i+1]==='*'){
       const close=ceFindBoldEnd(src,i+2);
       if(close>i+2){
-        const inner=ceParseSegs(src.slice(i+2,close),{bold:false,italic:opts.italic,link:opts.link,code:false});
+        const inner=ceParseSegs(src.slice(i+2,close),{bold:false,italic:opts.italic,underline:allowUnder,link:opts.link,code:false});
         if(inner.text.length>0){
           const offset=out.length;out+=inner.text;
           entities.push({type:'bold',offset:offset,length:inner.text.length});
           inner.entities.forEach(e=>entities.push(Object.assign({},e,{offset:e.offset+offset})));
-          i=close+2;continue;
+          i=close+2;justClosed=true;continue;
         }
       }
     }
     if(opts.italic&&ch==='*'&&src[i+1]!=='*'){
-      const prev=i>0?src[i-1]:'';
+      const prev=!justClosed&&i>0?src[i-1]:'';
       if(!prev||!/[*\w]/.test(prev)){
         const close=ceFindItalicEnd(src,i+1);
         if(close>i+1){
-          const inner=ceParseSegs(src.slice(i+1,close),{bold:false,italic:false,link:opts.link,code:false});
+          const inner=ceParseSegs(src.slice(i+1,close),{bold:opts.bold,italic:false,underline:allowUnder,link:opts.link,code:false});
           if(inner.text.length>0){
             const offset=out.length;out+=inner.text;
             entities.push({type:'italic',offset:offset,length:inner.text.length});
             inner.entities.forEach(e=>entities.push(Object.assign({},e,{offset:e.offset+offset})));
-            i=close+1;continue;
+            i=close+1;justClosed=true;continue;
           }
         }
       }
     }
-    out+=ch;i++;
+    if(allowUnder&&ch==='_'&&src[i+1]==='_'){
+      const prev=!justClosed&&i>0?src[i-1]:'';
+      if(!prev||!/[_\w]/.test(prev)){
+        const close=ceFindUnderEnd(src,i+2);
+        if(close>i+2){
+          const inner=ceParseSegs(src.slice(i+2,close),{bold:opts.bold,italic:opts.italic,underline:false,link:opts.link,code:false});
+          if(inner.text.length>0){
+            const offset=out.length;out+=inner.text;
+            entities.push({type:'underline',offset:offset,length:inner.text.length});
+            inner.entities.forEach(e=>entities.push(Object.assign({},e,{offset:e.offset+offset})));
+            i=close+2;justClosed=true;continue;
+          }
+        }
+      }
+    }
+    out+=ch;justClosed=false;i++;
   }
   return {text:out,entities:entities};
 }
 /* Зеркальная копия серверного Worker/src/core/html.js:composeTelegramMessage — байт-в-байт одинаковые UTF-16 offset/length */
 function composeTgMsg(title,text){
   const tTrim=String(title||'').trim(),bTrim=String(text||'').trim();
-  const titleRes=tTrim?ceParseSegs(tTrim,{bold:false,italic:false,link:false,code:false}):{text:'',entities:[]};
+  const titleRes=tTrim?ceParseSegs(tTrim,{bold:false,italic:false,underline:false,link:false,code:false}):{text:'',entities:[]};
   const titleEnts=titleRes.text?[{type:'bold',offset:0,length:titleRes.text.length}].concat(titleRes.entities):[];
-  const bodyRes=bTrim?ceParseSegs(bTrim,{bold:true,italic:true,link:true,code:true}):{text:'',entities:[]};
+  const bodyRes=bTrim?ceParseSegs(bTrim,{bold:true,italic:true,underline:true,link:true,code:true}):{text:'',entities:[]};
   let plainText='';const entities=[];
   if(titleRes.text&&bodyRes.text){
     plainText=titleRes.text+'\n\n'+bodyRes.text;
@@ -266,21 +294,21 @@ function renderTgPreviewHtml(plainText,entities){
   if(!text)return '';
   const ents=Array.isArray(entities)?entities:[];
   const opens={},closes={},ceByPos={};
-  const order={text_link:1,bold:2,italic:3,code:4};
+  const order={text_link:1,bold:2,italic:3,underline:4,code:5};
   ents.forEach(e=>{
     if(!e||e.offset<0||e.length<=0||e.offset+e.length>text.length)return;
     if(e.type==='custom_emoji'){
       if(!ceByPos[e.offset])ceByPos[e.offset]=e;
       return;
     }
-    if(e.type==='bold'||e.type==='italic'||e.type==='code'||e.type==='text_link'){
+    if(e.type==='bold'||e.type==='italic'||e.type==='underline'||e.type==='code'||e.type==='text_link'){
       const end=e.offset+e.length;
       (opens[e.offset]=opens[e.offset]||[]).push(e);
       (closes[end]=closes[end]||[]).push(e);
     }
   });
-  const openTag=e=>e.type==='bold'?'<b>':e.type==='italic'?'<i>':e.type==='code'?'<code>':'<a href="'+esc(e.url)+'">';
-  const closeTag=e=>e.type==='bold'?'</b>':e.type==='italic'?'</i>':e.type==='code'?'</code>':'</a>';
+  const openTag=e=>e.type==='bold'?'<b>':e.type==='italic'?'<i>':e.type==='underline'?'<u>':e.type==='code'?'<code>':'<a href="'+esc(e.url)+'">';
+  const closeTag=e=>e.type==='bold'?'</b>':e.type==='italic'?'</i>':e.type==='underline'?'</u>':e.type==='code'?'</code>':'</a>';
   let html='',i=0;
   while(i<=text.length){
     if(closes[i]){
@@ -650,58 +678,81 @@ function edMakeTokenHtml(id,emoji){
   const inner=ceMediaHtml(known,true);
   return '<span class="ce-ed-tok" contenteditable="false" data-ce-id="'+esc(sid)+'" data-ce-emoji="'+esc(em)+'">'+inner+'</span>';
 }
+let _edMutating=false,_edLastMarkup='',_edMutRaf=0;
+function edRichToHtml(src,opts){
+  const allowUnder=!!opts.underline;
+  let out='',i=0,justClosed=false,len=src.length;
+  while(i<len){
+    const ch=src[i];
+    if(ch==='\n'){out+='<br>';justClosed=false;i++;continue}
+    if(ch==='{'||ch==='!'||ch==='<'){
+      const ce=ceMatchAt(src,i);
+      if(ce){out+=edMakeTokenHtml(ce.id,ce.emoji);i+=ce.len;justClosed=true;continue}
+    }
+    if(opts.code&&ch==='`'){
+      const close=src.indexOf('`',i+1),nl=src.indexOf('\n',i+1);
+      if(close>i+1&&(nl===-1||close<nl)){
+        out+=esc(src.slice(i,close+1));
+        i=close+1;justClosed=true;continue;
+      }
+    }
+    if(opts.link&&ch==='['){
+      const lm=ceMatchLinkAt(src,i);
+      if(lm){
+        out+='['+edRichToHtml(lm.label,{bold:opts.bold,italic:opts.italic,underline:allowUnder,link:false,code:false})+']('+esc(lm.url)+')';
+        i+=lm.len;justClosed=true;continue;
+      }
+    }
+    if(opts.bold&&ch==='*'&&src[i+1]==='*'){
+      const close=ceFindBoldEnd(src,i+2);
+      if(close>i+2){
+        out+='<b>'+edRichToHtml(src.slice(i+2,close),{bold:false,italic:opts.italic,underline:allowUnder,link:opts.link,code:false})+'</b>';
+        i=close+2;justClosed=true;continue;
+      }
+    }
+    if(opts.italic&&ch==='*'&&src[i+1]!=='*'){
+      const prev=!justClosed&&i>0?src[i-1]:'';
+      if(!prev||!/[*\w]/.test(prev)){
+        const close=ceFindItalicEnd(src,i+1);
+        if(close>i+1){
+          out+='<i>'+edRichToHtml(src.slice(i+1,close),{bold:opts.bold,italic:false,underline:allowUnder,link:opts.link,code:false})+'</i>';
+          i=close+1;justClosed=true;continue;
+        }
+      }
+    }
+    if(allowUnder&&ch==='_'&&src[i+1]==='_'){
+      const prev=!justClosed&&i>0?src[i-1]:'';
+      if(!prev||!/[_\w]/.test(prev)){
+        const close=ceFindUnderEnd(src,i+2);
+        if(close>i+2){
+          out+='<u>'+edRichToHtml(src.slice(i+2,close),{bold:opts.bold,italic:opts.italic,underline:false,link:opts.link,code:false})+'</u>';
+          i=close+2;justClosed=true;continue;
+        }
+      }
+    }
+    out+=esc(ch);justClosed=false;i++;
+  }
+  return out;
+}
 function markupToEdHtml(str,singleLine){
   const s=String(str||'');
   if(!s)return '';
+  if(!singleLine){
+    return edRichToHtml(s.replace(/\r\n?/g,'\n'),{bold:true,italic:true,underline:true,link:true,code:true});
+  }
   const re=new RegExp(CE_TOKEN_RE.source,'g');
   let out='',last=0,m;
   while((m=re.exec(s))!==null){
     if(m.index>last){
-      let chunk=s.slice(last,m.index);
-      if(singleLine)chunk=chunk.replace(/[\r\n]+/g,' ');
-      out+=esc(chunk).replace(/\n/g,'<br>');
+      out+=esc(s.slice(last,m.index).replace(/[\r\n]+/g,' '));
     }
     const info=ceNormMatch(m);
     out+=edMakeTokenHtml(info.id,info.emoji);
     last=m.index+m[0].length;
   }
   if(last<s.length){
-    let tail=s.slice(last);
-    if(singleLine)tail=tail.replace(/[\r\n]+/g,' ');
-    out+=esc(tail).replace(/\n/g,'<br>');
+    out+=esc(s.slice(last).replace(/[\r\n]+/g,' '));
   }
-  return out;
-}
-function edNodeToMarkup(node){
-  if(!node)return '';
-  if(node.nodeType===3)return node.nodeValue||'';
-  if(node.nodeType!==1&&node.nodeType!==11)return '';
-  if(node.nodeType===1){
-    const tag=node.tagName.toLowerCase();
-    if(tag==='br')return '\n';
-    const ceId=node.getAttribute&&node.getAttribute('data-ce-id');
-    if(ceId&&(node.classList.contains('ce-ed-tok')||node.getAttribute('contenteditable')==='false')){
-      const em=node.getAttribute('data-ce-emoji')||'⭐';
-      return '{{'+em+'|'+ceId+'}}';
-    }
-    if(tag==='tg-emoji'){
-      const eid=(node.getAttribute('emoji-id')||'').trim();
-      const alt=(node.textContent||'').trim()||'⭐';
-      return /^-?\d{1,30}$/.test(eid)?'{{'+alt+'|'+eid+'}}':alt;
-    }
-    const isBlock=tag==='div'||tag==='p'||tag==='li'||tag==='h1'||tag==='h2'||tag==='h3'||tag==='h4'||tag==='h5'||tag==='h6'||tag==='blockquote';
-    let inner='';
-    for(let c=node.firstChild;c;c=c.nextSibling)inner+=edNodeToMarkup(c);
-    if(isBlock){
-      // Chrome/WebView кладёт пустую строку как <div><br></div>
-      if(inner==='\n')return '\n';
-      const prefix=(node.previousSibling&&!isBlockPrevNewline(node.previousSibling))?'\n':'';
-      return prefix+inner;
-    }
-    return inner;
-  }
-  let out='';
-  for(let c=node.firstChild;c;c=c.nextSibling)out+=edNodeToMarkup(c);
   return out;
 }
 function isBlockPrevNewline(prev){
@@ -713,18 +764,113 @@ function isBlockPrevNewline(prev){
   }
   return false;
 }
-function edToMarkup(root){
+function edApplyFmtStyle(node,inherited){
+  const st={b:inherited.b,i:inherited.i,u:inherited.u};
+  const tag=node.tagName.toLowerCase();
+  if(tag==='b'||tag==='strong')st.b=true;
+  if(tag==='i'||tag==='em')st.i=true;
+  if(tag==='u'||tag==='ins')st.u=true;
+  const css=(node.getAttribute&&node.getAttribute('style'))||'';
+  if(css){
+    css.split(';').forEach(decl=>{
+      const colon=decl.indexOf(':');
+      if(colon<0)return;
+      const prop=decl.slice(0,colon).trim().toLowerCase();
+      const val=decl.slice(colon+1).trim().toLowerCase();
+      if(prop==='font-weight'){
+        if(/^(bold|bolder|[6-9]00)$/.test(val))st.b=true;
+        else if(/^(normal|lighter|[1-5]00)$/.test(val))st.b=false;
+      }else if(prop==='font-style'){
+        if(/^(italic|oblique)\b/.test(val))st.i=true;
+        else if(/^normal\b/.test(val))st.i=false;
+      }else if(prop==='text-decoration'||prop==='text-decoration-line'){
+        if(/\bunderline\b/.test(val))st.u=true;
+        else if(/\bnone\b/.test(val))st.u=false;
+      }
+    });
+  }
+  return st;
+}
+function edCollectRuns(node,state,lines,plain){
+  if(!node)return;
+  if(node.nodeType===3){
+    const raw=(node.nodeValue||'').replace(/\u00a0/g,' ').replace(/\r\n?/g,'\n');
+    if(!raw)return;
+    const parts=raw.split('\n');
+    for(let k=0;k<parts.length;k++){
+      if(k>0)lines.push([]);
+      if(parts[k])lines[lines.length-1].push({text:parts[k],b:state.b,i:state.i,u:state.u});
+    }
+    return;
+  }
+  if(node.nodeType===11){
+    for(let c=node.firstChild;c;c=c.nextSibling)edCollectRuns(c,state,lines,plain);
+    return;
+  }
+  if(node.nodeType!==1)return;
+  const tag=node.tagName.toLowerCase();
+  if(tag==='br'){lines.push([]);return}
+  const ceId=node.getAttribute&&node.getAttribute('data-ce-id');
+  const isTok=ceId&&((node.classList&&node.classList.contains('ce-ed-tok'))||node.getAttribute('contenteditable')==='false');
+  if(isTok){
+    const em=node.getAttribute('data-ce-emoji')||'⭐';
+    lines[lines.length-1].push({text:'{{'+em+'|'+ceId+'}}',b:state.b,i:state.i,u:state.u});
+    return;
+  }
+  if(tag==='tg-emoji'){
+    const eid=(node.getAttribute('emoji-id')||'').trim();
+    const alt=(node.textContent||'').trim()||'⭐';
+    const tok=/^-?\d{1,30}$/.test(eid)?'{{'+alt+'|'+eid+'}}':alt;
+    lines[lines.length-1].push({text:tok,b:state.b,i:state.i,u:state.u});
+    return;
+  }
+  const nextState=plain?state:edApplyFmtStyle(node,state);
+  const isBlock=tag==='div'||tag==='p'||tag==='li'||tag==='h1'||tag==='h2'||tag==='h3'||tag==='h4'||tag==='h5'||tag==='h6'||tag==='blockquote';
+  if(isBlock){
+    // Chrome/WebKit кладёт пустую строку как <div><br></div>
+    const fc=node.firstChild;
+    const isEmptyBr=fc&&!fc.nextSibling&&fc.nodeType===1&&fc.tagName.toLowerCase()==='br';
+    if(isEmptyBr){lines.push([]);return}
+    if(node.previousSibling&&!isBlockPrevNewline(node.previousSibling))lines.push([]);
+  }
+  for(let c=node.firstChild;c;c=c.nextSibling)edCollectRuns(c,nextState,lines,plain);
+}
+function edSerializeLines(lines,plain){
+  return lines.map(rawRuns=>{
+    if(!rawRuns.length)return '';
+    const merged=[];
+    for(let k=0;k<rawRuns.length;k++){
+      const r=rawRuns[k];
+      const prev=merged.length?merged[merged.length-1]:null;
+      if(prev&&prev.b===r.b&&prev.i===r.i&&prev.u===r.u)prev.text+=r.text;
+      else merged.push({text:r.text,b:r.b,i:r.i,u:r.u});
+    }
+    return merged.map(r=>{
+      if(plain||(!r.b&&!r.i&&!r.u))return r.text;
+      const m=r.text.match(/^([ \t]*)([\s\S]*?)([ \t]*)$/);
+      let core=m[2];
+      if(!core)return r.text;
+      if(r.u&&!(core.length>4&&core.startsWith('__')&&core.endsWith('__')))core='__'+core+'__';
+      if(r.i&&!(core.length>2&&core.startsWith('*')&&core.endsWith('*')&&!core.startsWith('**')))core='*'+core+'*';
+      if(r.b&&!(core.length>4&&core.startsWith('**')&&core.endsWith('**')))core='**'+core+'**';
+      return m[1]+core+m[3];
+    }).join('');
+  }).join('\n');
+}
+function edToMarkup(root,opts){
   if(!root)return '';
   if(typeof root.value==='string')return root.value;
-  let out='';
-  for(let c=root.firstChild;c;c=c.nextSibling)out+=edNodeToMarkup(c);
-  out=out.replace(/\u00a0/g,' ').replace(/\r\n?/g,'\n');
+  const plain=!!(opts&&opts.plain);
+  const lines=[[]];
+  const base={b:false,i:false,u:false};
+  for(let c=root.firstChild;c;c=c.nextSibling)edCollectRuns(c,base,lines,plain);
+  const out=edSerializeLines(lines,plain);
   if(out==='\n')return '';
   return out;
 }
 function upGetTitle(){
   const el=$('#uTitle');if(!el)return '';
-  return edToMarkup(el).replace(/[\r\n]+/g,' ');
+  return edToMarkup(el,{plain:true}).replace(/[\r\n]+/g,' ');
 }
 function upGetText(){
   const el=$('#uText');if(!el)return '';
@@ -739,24 +885,31 @@ function upSetTitle(val){
 function upSetText(val){
   const el=$('#uText');if(!el)return;
   if(typeof el.value==='string'){el.value=val||'';return}
-  el.innerHTML=markupToEdHtml(val||'',false);
-  ceBindMediaFallback(el);
+  _edMutating=true;
+  try{
+    el.innerHTML=markupToEdHtml(val||'',false);
+    ceBindMediaFallback(el);
+    _edLastMarkup=upGetText();
+  }finally{_edMutating=false}
 }
 function upRefreshEditorEmojis(){
-  ['uTitle','uText'].forEach(id=>{
-    const el=$('#'+id);if(!el)return;
-    el.querySelectorAll('.ce-ed-tok[data-ce-id]').forEach(tok=>{
-      const ceId=tok.getAttribute('data-ce-id');
-      const em=tok.getAttribute('data-ce-emoji')||'⭐';
-      const known=CE.byId[ceId];
-      if(!known)return;
-      if(tok.dataset.ceHydrated==='1'&&tok.dataset.ceVer===(known.file_unique_id||known.file_id))return;
-      tok.innerHTML=ceMediaHtml(known,true);
-      tok.dataset.ceHydrated='1';
-      tok.dataset.ceVer=known.file_unique_id||known.file_id||'';
+  _edMutating=true;
+  try{
+    ['uTitle','uText'].forEach(id=>{
+      const el=$('#'+id);if(!el)return;
+      el.querySelectorAll('.ce-ed-tok[data-ce-id]').forEach(tok=>{
+        const ceId=tok.getAttribute('data-ce-id');
+        const em=tok.getAttribute('data-ce-emoji')||'⭐';
+        const known=CE.byId[ceId];
+        if(!known)return;
+        if(tok.dataset.ceHydrated==='1'&&tok.dataset.ceVer===(known.file_unique_id||known.file_id))return;
+        tok.innerHTML=ceMediaHtml(known,true);
+        tok.dataset.ceHydrated='1';
+        tok.dataset.ceVer=known.file_unique_id||known.file_id||'';
+      });
+      ceBindMediaFallback(el);
     });
-    ceBindMediaFallback(el);
-  });
+  }finally{_edMutating=false}
 }
 function edCleanEmpty(el){
   if(!el||typeof el.value==='string')return;
@@ -1041,31 +1194,35 @@ function edInsertMarkup(el,markup,caretBack){
   const single=el.id==='uTitle';
   const r=edRestoreRange(el);
   if(!r)return;
-  r.deleteContents();
-  const tmp=document.createElement('span');
-  tmp.innerHTML=markupToEdHtml(markup,single);
-  const frag=document.createDocumentFragment();
-  let lastNode=null;
-  while(tmp.firstChild){
-    lastNode=tmp.firstChild;
-    frag.appendChild(lastNode);
-  }
-  r.insertNode(frag);
-  ceBindMediaFallback(el);
-  if(lastNode){
-    if(caretBack&&lastNode.nodeType===3&&lastNode.nodeValue.length>=caretBack){
-      try{
-        const sel=window.getSelection();
-        const nr=document.createRange();
-        nr.setStart(lastNode,lastNode.nodeValue.length-caretBack);
-        nr.collapse(true);
-        if(!CE.open&&sel){sel.removeAllRanges();sel.addRange(nr)}
-        UP.range=nr.cloneRange();
-      }catch(_){edSetCaretAfter(lastNode,el)}
-    }else{
-      edSetCaretAfter(lastNode,el);
+  _edMutating=true;
+  try{
+    r.deleteContents();
+    const tmp=document.createElement('span');
+    tmp.innerHTML=markupToEdHtml(markup,single);
+    const frag=document.createDocumentFragment();
+    let lastNode=null;
+    while(tmp.firstChild){
+      lastNode=tmp.firstChild;
+      frag.appendChild(lastNode);
     }
-  }
+    r.insertNode(frag);
+    ceBindMediaFallback(el);
+    if(lastNode){
+      if(caretBack&&lastNode.nodeType===3&&lastNode.nodeValue.length>=caretBack){
+        try{
+          const sel=window.getSelection();
+          const nr=document.createRange();
+          nr.setStart(lastNode,lastNode.nodeValue.length-caretBack);
+          nr.collapse(true);
+          if(!CE.open&&sel){sel.removeAllRanges();sel.addRange(nr)}
+          UP.range=nr.cloneRange();
+        }catch(_){edSetCaretAfter(lastNode,el)}
+      }else{
+        edSetCaretAfter(lastNode,el);
+      }
+    }
+    if(el.id==='uText')_edLastMarkup=upGetText();
+  }finally{_edMutating=false}
   UP.token=null;
   if(!CE.open)el.focus();
   upPrev();
@@ -1078,14 +1235,18 @@ function ceInsertEmoji(id,emoji){
   if(!el)return;
   const r=edRestoreRange(el);
   if(!r)return;
-  r.deleteContents();
-  const tmp=document.createElement('span');
-  tmp.innerHTML=edMakeTokenHtml(id,emoji);
-  const tok=tmp.firstChild;
-  if(!tok)return;
-  r.insertNode(tok);
-  ceBindMediaFallback(tok);
-  edSetCaretAfter(tok,el);
+  _edMutating=true;
+  try{
+    r.deleteContents();
+    const tmp=document.createElement('span');
+    tmp.innerHTML=edMakeTokenHtml(id,emoji);
+    const tok=tmp.firstChild;
+    if(!tok)return;
+    r.insertNode(tok);
+    ceBindMediaFallback(tok);
+    edSetCaretAfter(tok,el);
+    if(el.id==='uText')_edLastMarkup=upGetText();
+  }finally{_edMutating=false}
   UP.token=null;
   hap();
   upPrev();
@@ -3453,18 +3614,42 @@ function buildRelPage(){
       '<div class="atts" id="uAtts"></div>'+
       '<label>Заголовок</label><div id="uTitle" class="ce-ed ce-ed-title" contenteditable="true" role="textbox" aria-label="Заголовок" data-placeholder="🚀 Вышло новое обновление!" spellcheck="true"></div>'+
       '<label>Текст</label>'+
-      '<div class="fmt-bar" id="uFmt"><button type="button" class="btn sm" data-fmt="b" aria-label="Жирный"><b>Ж</b></button><button type="button" class="btn sm" data-fmt="i" aria-label="Курсив"><i>К</i></button><button type="button" class="btn sm" data-fmt="code" aria-label="Код">&lt;/&gt;</button><button type="button" class="btn sm" data-fmt="link" aria-label="Вставить ссылку">🔗 Ссылка</button></div>'+
       '<div class="ce-ed-wrap">'+
         '<div id="uText" class="ce-ed ce-ed-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Текст" data-placeholder="Версия 1.5&#10;&#10;Что нового:&#10;• Добавлена новая функция&#10;• Улучшена скорость работы&#10;• Исправлены ошибки&#10;&#10;Спасибо, что пользуетесь нашим ботом! ❤️" spellcheck="true"></div>'+
-        '<button type="button" class="ce-fab" id="uCeBtn" data-ce="toggle" aria-expanded="false" aria-controls="uCePanel" aria-label="Эмодзи"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M8.5 14.5a4.2 4.2 0 0 0 7 0"/><circle cx="9" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r="1" fill="currentColor" stroke="none"/></svg></button>'+
+        '<div class="ce-ed-acts">'+
+          '<button type="button" class="ce-fab" data-fmt="code" aria-label="Код" title="Код"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></button>'+
+          '<button type="button" class="ce-fab" data-fmt="link" aria-label="Вставить ссылку" title="Ссылка"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>'+
+          '<button type="button" class="ce-fab" id="uCeBtn" data-ce="toggle" aria-expanded="false" aria-controls="uCePanel" aria-label="Эмодзи"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M8.5 14.5a4.2 4.2 0 0 0 7 0"/><circle cx="9" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r="1" fill="currentColor" stroke="none"/></svg></button>'+
+        '</div>'+
       '</div>'+
       '<div class="u-meta" id="uMeta"></div>'+
-      '<p class="hint" style="margin:6px 0 0">Форматирование: **жирный**, *курсив*, `код`, [ссылка](https://…)</p></div>'+
+      '<p class="hint" style="margin:6px 0 0">Выделите текст для жирного, курсива или подчёркивания · в углу: код, ссылка и эмодзи</p></div>'+
       '<h3>Предпросмотр</h3><div id="uPrev"></div>'+
       '<p class="hint" id="uCount"></p>'+
       '<div class="btns one"><button class="btn" data-u="test">Тест себе</button><button class="btn pri" data-u="send">Разослать всем</button></div>'+
       '<div id="uProg" style="margin-top:14px"></div>'+
       '<div class="uh-row"><h3>История рассылок</h3><button class="btn dan sm" id="uHistClear" data-u="bclear" hidden>Очистить</button></div><div id="uHist"></div>';
+    const te=$('#uText');
+    if(te&&typeof MutationObserver==='function'&&!te._ceFmtObs){
+      _edLastMarkup=upGetText();
+      const obs=new MutationObserver(()=>{
+        if(_edMutating||_edMutRaf)return;
+        _edMutRaf=requestAnimationFrame(()=>{
+          _edMutRaf=0;
+          if(_edMutating)return;
+          const cur=upGetText();
+          if(cur!==_edLastMarkup){
+            _edLastMarkup=cur;
+            edCleanEmpty(te);
+            UP.token=null;
+            upPrev();
+            upSaveDraftDebounced();
+          }
+        });
+      });
+      obs.observe(te,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['style']});
+      te._ceFmtObs=obs;
+    }
   }
   const relHost=$('#relPage');
   if(relHost&&!$('#uCeCaret')){
@@ -3708,6 +3893,7 @@ function htmlToMd(html){
     const st=(n.getAttribute&&n.getAttribute('style'))||'';
     const bold=tag==='b'||tag==='strong'||/^h[1-6]$/.test(tag)||/font-weight:\s*(bold|[6-9]00)/i.test(st);
     const ital=tag==='i'||tag==='em'||/font-style:\s*italic/i.test(st);
+    const under=(tag==='u'||tag==='ins'||/text-decoration(?:-line)?:\s*[^;]*\bunderline\b/i.test(st))&&!/text-decoration(?:-line)?:\s*none\b/i.test(st);
     if(tag==='a'){
       const href=(n.getAttribute('href')||'').trim();
       const label=t.replace(/\s+/g,' ').replace(/[\[\]]/g,'').trim();
@@ -3715,8 +3901,9 @@ function htmlToMd(html){
       return t;
     }
     if(tag==='code'||tag==='kbd'||tag==='tt'){const c=t.trim();return c&&c.indexOf('`')<0?'`'+c+'`':t}
-    if(bold&&!/font-weight:\s*(normal|400)/i.test(st))t=wrap(t,'**');
+    if(under)t=wrap(t,'__');
     if(ital)t=wrap(t,'*');
+    if(bold&&!/font-weight:\s*(normal|400)/i.test(st))t=wrap(t,'**');
     if(tag==='li')return '• '+t.trim()+'\n';
     if(tag==='p'||/^h[1-6]$/.test(tag))return t.trim()+'\n\n';
     if(tag==='div'||tag==='tr'||tag==='ul'||tag==='ol'||tag==='blockquote')return t.replace(/^\s+|\s+$/g,'')+'\n';
@@ -3795,6 +3982,11 @@ document.addEventListener('selectionchange',()=>{
   edSaveRange();
 });
 $('#relPage').addEventListener('pointerdown',e=>{
+  if(e.target.closest&&e.target.closest('[data-fmt]')){
+    edSaveRange();
+    e.preventDefault();
+    return;
+  }
   const el=_edHostOf(e.target);
   if(!el)return;
   _ceTap={x:e.clientX,y:e.clientY,t:Date.now(),el:el,pid:e.pointerId,moved:false};
@@ -3880,7 +4072,7 @@ $('#relPage').addEventListener('paste',e=>{
     edInsertMarkup(el,'['+selTxt.replace(/[\[\]]/g,'')+']('+trimmedPlain+')');
     return;
   }
-  if(html&&/<(a|b|strong|i|em|code|li|tg-emoji)\b|font-weight|font-style/i.test(html)){
+  if(html&&/<(a|b|strong|i|em|u|ins|code|li|tg-emoji)\b|font-weight|font-style|text-decoration/i.test(html)){
     const md=htmlToMd(html);
     if(md){edInsertMarkup(el,md);return}
   }
@@ -3922,9 +4114,11 @@ $('#relPage').addEventListener('click',async e=>{
   edInsertMarkup(ta,'['+label+']('+url.replace(/\)/g,'%29')+')');
 },true);
 $('#relPage').addEventListener('input',e=>{
-  if(e.target.id==='uTitle'||e.target.id==='uText'){
-    edCleanEmpty(e.target);
-    upTrackSel(e.target);
+  const edHost=_edHostOf(e.target);
+  if(edHost){
+    edCleanEmpty(edHost);
+    upTrackSel(edHost);
+    if(edHost.id==='uText')_edLastMarkup=upGetText();
     UP.token=null;
     upPrev();
     upSaveDraftDebounced();
