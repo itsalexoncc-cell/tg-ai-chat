@@ -41,7 +41,7 @@ export const MSG_PER_SEC = 25;      // запас от лимита Telegram (~3
 export const BATCH_DEFAULT = 20;    // пользователей за один вызов /run (укладывается в 50 подзапросов бесплатного плана)
 export const DEFAULT_CUSTOM_EMOJI_SET = "ruvchat";
 export const CUSTOM_EMOJI_SET_RE = /^[a-zA-Z0-9_]{1,64}$/;
-export const CUSTOM_EMOJI_ID_RE = /^\d{5,30}$/;
+export const CUSTOM_EMOJI_ID_RE = /^-?\d{1,30}$/;
 export const MAX_ENTITIES = 100;
 export const BROADCAST_DRAFT_KEY = "broadcast_draft";
 

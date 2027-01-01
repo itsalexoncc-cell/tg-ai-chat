@@ -29,7 +29,9 @@ export async function handleCustomEmojis(request, env, url, ctx) {
     if (p === "/admin/custom-emojis" && m === "GET") {
       const setName = url.searchParams.get("set") || DEFAULT_CUSTOM_EMOJI_SET;
       const state = await getEmojiPackState(env, setName);
-      return response(state);
+      const res = response(state);
+      res.headers.set("Cache-Control", "no-store");
+      return res;
     }
 
     if (p === "/admin/custom-emojis/import" && m === "POST") {
@@ -37,15 +39,19 @@ export async function handleCustomEmojis(request, env, url, ctx) {
       const setName = (body && body.set_name) || url.searchParams.get("set") || DEFAULT_CUSTOM_EMOJI_SET;
       const result = await importEmojiPack(env, setName);
       if (!result.ok) {
-        return response({
+        const res = response({
           ok: false,
           error: result.error,
           reason: result.reason,
           alternative: result.alternative,
           state: result.state
         }, result.status || 400);
+        res.headers.set("Cache-Control", "no-store");
+        return res;
       }
-      return response(result);
+      const res = response(result);
+      res.headers.set("Cache-Control", "no-store");
+      return res;
     }
 
     return response({ error: "Not found" }, 404);

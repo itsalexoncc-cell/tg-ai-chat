@@ -277,6 +277,17 @@ export async function importEmojiPack(env, rawSetName) {
   const botHint = buildBotHint(botInfo);
 
   const title = String(pack.title || setName).trim().slice(0, 120);
+  const prevRes = await env.DB.prepare("SELECT custom_emoji_id FROM custom_emojis WHERE set_name = ?").bind(setName).all();
+  const prevIds = new Set((prevRes && Array.isArray(prevRes.results) ? prevRes.results : []).map(r => String(r.custom_emoji_id)));
+  const newIdsSet = new Set(items.map(it => it.custom_emoji_id));
+  const addedIds = items.filter(it => !prevIds.has(it.custom_emoji_id)).map(it => it.custom_emoji_id);
+  let removedCount = 0;
+  for (const oldId of prevIds) {
+    if (!newIdsSet.has(oldId)) removedCount++;
+  }
+  const rawCount = rawStickers.length;
+  const skippedCount = Math.max(0, rawCount - items.length);
+
   const stmts = [
     env.DB.prepare("DELETE FROM custom_emojis WHERE set_name = ?").bind(setName),
     env.DB.prepare(
@@ -307,6 +318,12 @@ export async function importEmojiPack(env, rawSetName) {
   return {
     ok: true,
     imported: items.length,
+    prev_count: prevIds.size,
+    added_count: addedIds.length,
+    removed_count: removedCount,
+    added_ids: addedIds,
+    raw_count: rawCount,
+    skipped_count: skippedCount,
     set: state.set,
     items: state.items,
     limits: state.limits,

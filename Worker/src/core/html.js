@@ -4,7 +4,7 @@ export const escHtml = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;
    1. Канонический формат редактора: {{<emoji>|<id>}} (не содержит * ` [ ] ( ) < >, поэтому безопасно вкладывается внутрь bold/italic/link)
    2. MarkdownV2 формат Telegram:      ![<emoji>](tg://emoji?id=<id>)
    3. HTML формат Telegram:            <tg-emoji emoji-id="<id>"><emoji></tg-emoji> */
-export const CUSTOM_EMOJI_TOKEN_RE = /\{\{([^|{}\n]{0,32})\|(\d{5,30})\}\}|!\[([^\]\n]{0,32})\]\(tg:\/\/emoji\?id=(\d{5,30})\)|<tg-emoji\s+emoji-id=["'](\d{5,30})["']>([^<\n]{0,32})<\/tg-emoji>/g;
+export const CUSTOM_EMOJI_TOKEN_RE = /\{\{([^|{}\n]{0,32})\|(-?\d{1,30})\}\}|!\[([^\]\n]{0,32})\]\(tg:\/\/emoji\?id=(-?\d{1,30})\)|<tg-emoji\s+emoji-id=["'](-?\d{1,30})["']>([^<\n]{0,32})<\/tg-emoji>/g;
 
 const ALLOWED_ENTITY_TYPES = new Set([
   "bold",
@@ -320,7 +320,7 @@ export function sanitizeEntities(rawEntities, textLength) {
       item.url = url;
     } else if (type === "custom_emoji") {
       const id = String(e.custom_emoji_id || "").trim();
-      if (!/^\d{5,30}$/.test(id)) continue;
+      if (!/^-?\d{1,30}$/.test(id)) continue;
       item.custom_emoji_id = id;
     } else if (type === "pre" && typeof e.language === "string" && e.language.trim()) {
       item.language = e.language.trim().slice(0, 64);
