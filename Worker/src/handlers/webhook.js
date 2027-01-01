@@ -8,7 +8,7 @@ import { handlePreCheckoutQuery, handleSuccessfulPayment } from "./payments.js";
 
 const WELCOME_BONUS_FMT = String(WELCOME_BONUS_CREDITS).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 
-/* Webhook бота: /start (приветственный бонус 50 000 токенов + кнопка «Получить доступ»),
+/* Webhook бота: /start (приветственный бонус 50 000 токенов + кнопка «Получить подарок»),
    callback_query (заявка на бонус админу), my_chat_member (отслеживание блокировок).
    Включается, если задан секрет WEBHOOK_SECRET. */
 async function sendStartMessage(env, chatId, user) {
@@ -19,14 +19,14 @@ async function sendStartMessage(env, chatId, user) {
   const hasAccess = !!managed || (bal && Number(bal.total_granted) > 0);
 
   if (hasAccess) {
-    const lines = ["👋 <b>Добро пожаловать в VEYRA AI!</b>"];
+    const lines = ["👋 <b>Добро пожаловать в RuvChat!</b>"];
     if (bal) lines.push("", "Ваш баланс: <b>" + Number(bal.balance || 0).toLocaleString("ru-RU") + " токенов</b>");
     lines.push("", "Нажмите кнопку ниже, чтобы открыть приложение.");
     await tgCall(env, "sendMessage", {
       chat_id: chatId,
       text: lines.join("\n"),
       parse_mode: "HTML",
-      reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: appUrl } }]] }
+      reply_markup: { inline_keyboard: [[{ text: "Открыть RuvChat", web_app: { url: appUrl } }]] }
     });
     return;
   }
@@ -39,20 +39,18 @@ async function sendStartMessage(env, chatId, user) {
     await tgCall(env, "sendMessage", {
       chat_id: chatId,
       text: "🎁 <b>Заявка на приветственный бонус " + WELCOME_BONUS_FMT + " токенов уже отправлена!</b>\n\nКак только доступ будет готов, бот пришлёт его сюда в чат.",
-      parse_mode: "HTML",
-      reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: appUrl } }]] }
+      parse_mode: "HTML"
     });
     return;
   }
 
   await tgCall(env, "sendMessage", {
     chat_id: chatId,
-    text: "✨ <b>Добро пожаловать в VEYRA AI!</b>\n\nПолучи приветственный бонус — <b>" + WELCOME_BONUS_FMT + " токенов</b> (тариф <b>Basic</b>).\n\nНажми кнопку <b>«Получить доступ»</b> ниже, чтобы отправить заявку и получить персональную ссылку подключения.",
+    text: "✨ <b>Добро пожаловать в RuvChat!</b>\n\nПолучи приветственный бонус — <b>" + WELCOME_BONUS_FMT + " токенов</b> (тариф <b>Basic</b>).\n\nНажми кнопку <b>«Получить подарок»</b> ниже, чтобы отправить заявку и получить персональную ссылку подключения.",
     parse_mode: "HTML",
     reply_markup: {
       inline_keyboard: [
-        [{ text: "🎁 Получить доступ", callback_data: "claim_welcome_bonus" }],
-        [{ text: "Открыть VEYRA AI", web_app: { url: appUrl } }]
+        [{ text: "🎁 Получить подарок", callback_data: "claim_welcome_bonus" }]
       ]
     }
   });
@@ -119,7 +117,7 @@ async function handleWelcomeBonusClaim(env, cq) {
       message_id: cq.message.message_id,
       text: "✅ <b>Заявка на приветственный бонус " + WELCOME_BONUS_FMT + " токенов отправлена!</b>\n\nОжидайте — скоро бот пришлёт вам персональный доступ прямо в этот чат.",
       parse_mode: "HTML",
-      reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: appUrl } }]] }
+      reply_markup: { inline_keyboard: [] }
     });
   }
 }

@@ -526,7 +526,7 @@ export async function handleFinance(request, env, url) {
             chat_id: uid,
             text: "⚙️ <b>Настройки подключения обновлены!</b>" + preview + "\n\nИзменения уже применены — просто откройте приложение.",
             parse_mode: "HTML",
-            reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: getAppUrl(env) } }]] }
+            reply_markup: { inline_keyboard: [[{ text: "Открыть RuvChat", web_app: { url: getAppUrl(env) } }]] }
           });
         } catch {}
       }

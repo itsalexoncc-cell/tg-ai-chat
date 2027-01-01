@@ -83,7 +83,7 @@ export async function handleSuccessfulPayment(env, msg) {
     chat_id: targetUid,
     text: "✅ <b>Оплата прошла успешно!</b>\n\nНачислено: <b>+" + Number(row.credits).toLocaleString("ru-RU") + " токенов</b>" + tierLine + "\nТекущий баланс: <b>" + balLabel + " токенов</b>",
     parse_mode: "HTML",
-    reply_markup: { inline_keyboard: [[{ text: "Открыть VEYRA AI", web_app: { url: getAppUrl(env) } }]] }
+    reply_markup: { inline_keyboard: [[{ text: "Открыть RuvChat", web_app: { url: getAppUrl(env) } }]] }
   });
 
   const adminId = env.ADMIN_ID ? String(env.ADMIN_ID).trim() : "";
@@ -122,7 +122,7 @@ export async function handlePayments(request, env, url) {
         stars = calc.stars;
         pkgId = "tier:" + calc.tier + ":" + calc.tokens;
         title = calc.title + " · " + credits.toLocaleString("ru-RU") + " токенов";
-        description = "Пополнение баланса VEYRA AI (тариф " + calc.title + ") на " + credits.toLocaleString("ru-RU") + " токенов";
+        description = "Пополнение баланса RuvChat (тариф " + calc.title + ") на " + credits.toLocaleString("ru-RU") + " токенов";
         priceLabel = "tok. · " + calc.title;
       } else {
         // Обратная совместимость со старыми фиксированными пакетами
@@ -134,7 +134,7 @@ export async function handlePayments(request, env, url) {
         credits = pkg.credits;
         stars = pkg.stars;
         title = (pkg.title ? pkg.title + " · " : "") + Number(pkg.credits).toLocaleString("ru-RU") + " токенов";
-        description = "Пополнение баланса VEYRA AI на " + Number(pkg.credits).toLocaleString("ru-RU") + " токенов";
+        description = "Пополнение баланса RuvChat на " + Number(pkg.credits).toLocaleString("ru-RU") + " токенов";
       }
 
       const rate = await getStarUsdRate(env);
