@@ -1210,39 +1210,119 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   animation:none!important;
 }
 :root[data-android="1"] .m.a,
-:root[data-android="1"] .fade-in,
-:root[data-android="1"] .chat-tools.enter .ct-btn,
+:root[data-android="1"] .chat-tools.enter .ct-btn{
+  animation:none!important;
+  will-change:auto!important;
+}
+/* Лёгкие GPU-анимации (только opacity и transform) для плавного открытия на Android */
+@keyframes andFadeIn{
+  from{opacity:0}
+  to{opacity:1}
+}
+@keyframes andCardIn{
+  from{opacity:0;transform:scale(.96)}
+  to{opacity:1;transform:scale(1)}
+}
+:root[data-android="1"] .fade-in{
+  animation:andFadeIn .18s ease-out both!important;
+  will-change:auto!important;
+}
 :root[data-android="1"] #dlg.on:not(.context),
+:root[data-android="1"] #dlg2.on{
+  animation:andFadeIn .16s ease-out both!important;
+  will-change:auto!important;
+}
 :root[data-android="1"] #dlg.on:not(.context) .dcard,
-:root[data-android="1"] #dlg2.on,
 :root[data-android="1"] #dlg2.on .dcard,
 :root[data-android="1"] #dlg2.on .dcard.nt,
 :root[data-android="1"] #dlg.finance-dialog .dcard.fin-dialog,
 :root[data-android="1"] #dlg.context .dcard,
 :root[data-android="1"] #pop.on .pcard-main{
-  animation:none!important;
+  animation:andCardIn .18s cubic-bezier(.2,.85,.25,1) both!important;
   will-change:auto!important;
 }
-/* Ускоряем переходы выдвижных панелей и страниц на Android */
-:root[data-android="1"] #drawer,
-:root[data-android="1"] #scrim,
-:root[data-android="1"] #settings,
-:root[data-android="1"] #manual,
-:root[data-android="1"] #upd,
-:root[data-android="1"] #fbPage,
-:root[data-android="1"] #wallet,
-:root[data-android="1"] #finPage,
-:root[data-android="1"] #relPage,
-:root[data-android="1"] #voicePage,
-:root[data-android="1"] #voiceCfgPage,
-:root[data-android="1"] #routingTextPage,
-:root[data-android="1"] #imageCfgPage,
-:root[data-android="1"] #catalogPage,
-:root[data-android="1"] #tracePage,
-:root[data-android="1"] #userAdminPage,
-:root[data-android="1"] #memoryPage,
-:root[data-android="1"] #docViewer{
-  transition-duration:.16s!important;
+/* Плавные композитные переходы для бокового меню и всех 16 страниц на Android */
+:root[data-android="1"] #drawer{
+  transition:transform .24s cubic-bezier(.2,.85,.25,1)!important;
 }
-
-
+:root[data-android="1"] #scrim{
+  transition:opacity .22s ease!important;
+}
+:root[data-android="1"] #app #settings,
+:root[data-android="1"] #app #manual,
+:root[data-android="1"] #app #upd,
+:root[data-android="1"] #app #fbPage,
+:root[data-android="1"] #app #wallet,
+:root[data-android="1"] #app #finPage,
+:root[data-android="1"] #app #relPage,
+:root[data-android="1"] #app #voicePage,
+:root[data-android="1"] #app #voiceCfgPage,
+:root[data-android="1"] #app #routingTextPage,
+:root[data-android="1"] #app #imageCfgPage,
+:root[data-android="1"] #app #catalogPage,
+:root[data-android="1"] #app #tracePage,
+:root[data-android="1"] #app #userAdminPage,
+:root[data-android="1"] #app #memoryPage,
+:root[data-android="1"] #app #docViewer{
+  opacity:0;
+  transform:translate3d(22px,0,0);
+  visibility:hidden;
+  pointer-events:none;
+  contain:layout style;
+  transition:opacity .2s ease-out,transform .22s cubic-bezier(.2,.85,.25,1),visibility 0s linear .22s!important;
+}
+:root[data-android="1"] #app #settings.open,
+:root[data-android="1"] #app #manual.open,
+:root[data-android="1"] #app #upd.open,
+:root[data-android="1"] #app #fbPage.open,
+:root[data-android="1"] #app #wallet.open,
+:root[data-android="1"] #app #finPage.open,
+:root[data-android="1"] #app #relPage.open,
+:root[data-android="1"] #app #voicePage.open,
+:root[data-android="1"] #app #voiceCfgPage.open,
+:root[data-android="1"] #app #routingTextPage.open,
+:root[data-android="1"] #app #imageCfgPage.open,
+:root[data-android="1"] #app #catalogPage.open,
+:root[data-android="1"] #app #tracePage.open,
+:root[data-android="1"] #app #userAdminPage.open,
+:root[data-android="1"] #app #memoryPage.open,
+:root[data-android="1"] #app #docViewer.open{
+  opacity:1;
+  transform:translate3d(0,0,0);
+  visibility:visible;
+  pointer-events:auto;
+  transition:opacity .22s ease-out,transform .24s cubic-bezier(.2,.85,.25,1),visibility 0s linear 0s!important;
+}
+@media (prefers-reduced-motion:reduce){
+  :root[data-android="1"] .fade-in,
+  :root[data-android="1"] #dlg.on:not(.context),
+  :root[data-android="1"] #dlg2.on,
+  :root[data-android="1"] #dlg.on:not(.context) .dcard,
+  :root[data-android="1"] #dlg2.on .dcard,
+  :root[data-android="1"] #dlg2.on .dcard.nt,
+  :root[data-android="1"] #dlg.finance-dialog .dcard.fin-dialog,
+  :root[data-android="1"] #dlg.context .dcard,
+  :root[data-android="1"] #pop.on .pcard-main{
+    animation:none!important;
+  }
+  :root[data-android="1"] #drawer,
+  :root[data-android="1"] #scrim,
+  :root[data-android="1"] #app #settings,
+  :root[data-android="1"] #app #manual,
+  :root[data-android="1"] #app #upd,
+  :root[data-android="1"] #app #fbPage,
+  :root[data-android="1"] #app #wallet,
+  :root[data-android="1"] #app #finPage,
+  :root[data-android="1"] #app #relPage,
+  :root[data-android="1"] #app #voicePage,
+  :root[data-android="1"] #app #voiceCfgPage,
+  :root[data-android="1"] #app #routingTextPage,
+  :root[data-android="1"] #app #imageCfgPage,
+  :root[data-android="1"] #app #catalogPage,
+  :root[data-android="1"] #app #tracePage,
+  :root[data-android="1"] #app #userAdminPage,
+  :root[data-android="1"] #app #memoryPage,
+  :root[data-android="1"] #app #docViewer{
+    transition:none!important;
+  }
+}
