@@ -54,6 +54,10 @@ function normVoiceModelId(raw, fallback) {
   return VALID_VOICE_MODEL_RE.test(s) ? s : fallback;
 }
 
+function normDgSttId(raw) {
+  return /^deepgram:flux/i.test(String(raw || "")) ? "deepgram:nova-3" : raw;
+}
+
 function normVoiceCfg(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
   const num = (v, def, min, max) => {
@@ -61,8 +65,8 @@ function normVoiceCfg(raw) {
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
   };
   const ttsM = normVoiceModelId(o.tts_model, DEFAULT_CFG.tts_model);
-  const sttM = normVoiceModelId(o.stt_model, DEFAULT_CFG.stt_model);
-  const sttFb = normVoiceModelId(o.stt_fallback, DEFAULT_CFG.stt_fallback);
+  const sttM = normDgSttId(normVoiceModelId(o.stt_model, DEFAULT_CFG.stt_model));
+  const sttFb = normDgSttId(normVoiceModelId(o.stt_fallback, DEFAULT_CFG.stt_fallback));
   const ttsFb = normVoiceModelId(o.tts_fallback, DEFAULT_CFG.tts_fallback);
   const rawVid = typeof o.voice_id === "string" ? o.voice_id.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) : DEFAULT_FISH_VOICE;
   const rawDgV = typeof o.dg_voice === "string" ? o.dg_voice.trim() : DEFAULT_DG_VOICE;
@@ -368,19 +372,21 @@ export async function handleVoice(request, env, url, ctx) {
       };
       const effStt = pickStt();
       const wantDg = effStt.startsWith("deepgram:") || (effStt === "auto" && !!dgKey);
-      const wantGroq = !wantDg && (effStt === "auto" || /^whisper/i.test(effStt)) && !!groqKey;
+      let wantGroq = !wantDg && (effStt === "auto" || /^whisper/i.test(effStt)) && !!groqKey;
+      let dgErrRes = null;
 
       /* --- Deepgram STT --- */
       if (wantDg) {
-        if (!dgKey) return response({ error: "Ключ DEEPGRAM_API_KEY не задан", code: "not_configured" }, 503);
-        const dgSttModel = effStt.startsWith("deepgram:") ? (effStt.slice(9) || "nova-3") : "nova-3";
-        let bytes;
-        try { bytes = b64ToUint8(audioData); } catch {
-          return response({ error: "Некорректные аудиоданные", code: "bad_request" }, 400);
-        }
-        let up;
-        try {
-          up = await fetch("https://api.deepgram.com/v1/listen?model=" + encodeURIComponent(dgSttModel) + "&language=ru&smart_format=true", {
+        if (!dgKey) {
+          dgErrRes = response({ error: "Ключ DEEPGRAM_API_KEY не задан", code: "not_configured" }, 503);
+        } else {
+          let dgSttModel = effStt.startsWith("deepgram:") ? (effStt.slice(9) || "nova-3") : "nova-3";
+          if (/^flux/i.test(dgSttModel)) dgSttModel = "nova-3";
+          let bytes;
+          try { bytes = b64ToUint8(audioData); } catch {
+            return response({ error: "Некорректные аудиоданные", code: "bad_request" }, 400);
+          }
+          const callDg = (m) => fetch("https://api.deepgram.com/v1/listen?model=" + encodeURIComponent(m) + "&language=ru&smart_format=true", {
             method: "POST",
             headers: {
               Authorization: "Token " + dgKey,
@@ -388,33 +394,55 @@ export async function handleVoice(request, env, url, ctx) {
             },
             body: bytes
           });
-        } catch {
-          return response({ error: "Deepgram STT недоступен", code: "upstream" }, 502);
+          let up = null;
+          let dgNetErr = false;
+          try {
+            up = await callDg(dgSttModel);
+          } catch {
+            dgNetErr = true;
+          }
+          if ((!up || !up.ok) && dgSttModel !== "nova-3") {
+            try {
+              dgSttModel = "nova-3";
+              up = await callDg("nova-3");
+              dgNetErr = false;
+            } catch {
+              dgNetErr = true;
+              up = null;
+            }
+          }
+          if (up && up.ok) {
+            let transcript = "";
+            try {
+              const j = await up.json();
+              transcript = cleanSttText((j && j.results && j.results.channels && j.results.channels[0] && j.results.channels[0].alternatives && j.results.channels[0].alternatives[0] && j.results.channels[0].alternatives[0].transcript) || "");
+            } catch {}
+            if (cost > 0 && !chk.freeAdmin) {
+              const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, chk.freeMode, {
+                kind: "stt",
+                turnId,
+                provider: "voice-deepgram",
+                model: dgSttModel,
+                inUnits: Math.ceil(audioData.length / 1024),
+                outUnits: 0,
+                meta: Object.assign({ multiplier: cfg.multiplier }, chatId ? { chat_id: chatId } : {}, chatTitle ? { chat_title: chatTitle } : {})
+              });
+              if (ctx && ctx.waitUntil) ctx.waitUntil(p);
+              else await p;
+            }
+            return response({ text: transcript });
+          }
+          if (dgNetErr || !up) {
+            dgErrRes = response({ error: "Deepgram STT недоступен", code: "upstream" }, 502);
+          } else {
+            let errMsg = "Deepgram STT HTTP " + up.status;
+            try { const j = await up.json(); errMsg = j.err_msg || j.message || errMsg; } catch {}
+            dgErrRes = response({ error: errMsg, code: "upstream" }, up.status);
+          }
+          // Если настроены Groq или OpenRouter — мягко переключаемся на них вместо возврата ошибки
+          if (groqKey) wantGroq = true;
+          else if (!orKey) return dgErrRes;
         }
-        if (!up.ok) {
-          let errMsg = "Deepgram STT HTTP " + up.status;
-          try { const j = await up.json(); errMsg = j.err_msg || j.message || errMsg; } catch {}
-          return response({ error: errMsg, code: "upstream" }, up.status);
-        }
-        let transcript = "";
-        try {
-          const j = await up.json();
-          transcript = cleanSttText((j && j.results && j.results.channels && j.results.channels[0] && j.results.channels[0].alternatives && j.results.channels[0].alternatives[0] && j.results.channels[0].alternatives[0].transcript) || "");
-        } catch {}
-        if (cost > 0 && !chk.freeAdmin) {
-          const p = chargeVoiceCredits(env, a.userId, cost, chk.unlimited, chk.freeMode, {
-            kind: "stt",
-            turnId,
-            provider: "voice-deepgram",
-            model: dgSttModel,
-            inUnits: Math.ceil(audioData.length / 1024),
-            outUnits: 0,
-            meta: Object.assign({ multiplier: cfg.multiplier }, chatId ? { chat_id: chatId } : {}, chatTitle ? { chat_title: chatTitle } : {})
-          });
-          if (ctx && ctx.waitUntil) ctx.waitUntil(p);
-          else await p;
-        }
-        return response({ text: transcript });
       }
 
       /* --- Groq Whisper или OpenRouter STT --- */
@@ -424,7 +452,7 @@ export async function handleVoice(request, env, url, ctx) {
         try { bytes = b64ToUint8(audioData); } catch {
           return response({ error: "Некорректные аудиоданные", code: "bad_request" }, 400);
         }
-        modelName = effStt === "auto" ? "whisper-large-v3-turbo" : effStt;
+        modelName = (effStt === "auto" || /^deepgram:/i.test(effStt)) ? "whisper-large-v3-turbo" : effStt;
         providerName = "voice-groq";
         const form = new FormData();
         form.append("file", new Blob([bytes], { type: mimeMap[audioFmt] || "audio/webm" }), "audio." + (audioFmt || "webm"));
@@ -433,7 +461,7 @@ export async function handleVoice(request, env, url, ctx) {
         target = "https://api.groq.com/openai/v1/audio/transcriptions";
         init = { method: "POST", headers: { Authorization: "Bearer " + groqKey }, body: form };
       } else {
-        if (!orKey) return response({ error: "Ключ OPENROUTER_API_KEY не задан", code: "not_configured" }, 503);
+        if (!orKey) return dgErrRes || response({ error: "Ключ OPENROUTER_API_KEY не задан", code: "not_configured" }, 503);
         modelName = (effStt === "auto" || /^whisper|^deepgram:/i.test(effStt)) ? "fish-audio/transcribe-2-pro:free" : effStt;
         providerName = "voice-openrouter";
         const headers = { "Content-Type": "application/json", Authorization: "Bearer " + orKey };

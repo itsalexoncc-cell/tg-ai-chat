@@ -1762,7 +1762,7 @@ if(window.MutationObserver){
 try{document.documentElement.dataset.snowLayout=String(Math.floor(Math.random()*3))}catch(e){}
 function startSeasonFx(effect){
   effect=String(effect||'none').toLowerCase();
-  if(effect==='none'||(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)){
+  if(IS_ANDROID||effect==='none'||(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)){
     stopSeasonFx();return;
   }
   if(isAdminViewOpen()){

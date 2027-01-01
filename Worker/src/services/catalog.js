@@ -119,7 +119,7 @@ export const SEED_MODELS = [
   { id: "whisper-large-v3-turbo", provider: "groq", type: "stt", name: "Groq Whisper Large v3 Turbo", price_input: 0.00067, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "$0.04/час" } },
   { id: "whisper-large-v3", provider: "groq", type: "stt", name: "Groq Whisper Large v3", price_input: 0.00185, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "$0.111/час" } },
   { id: "deepgram:nova-3", provider: "deepgram", type: "stt", name: "Deepgram Nova-3", price_input: 0.0043, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "Низкая задержка, русский" } },
-  { id: "deepgram:flux-stt", provider: "deepgram", type: "stt", name: "Deepgram Flux STT", price_input: 0.0078, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "Разговорный STT" } },
+  { id: "deepgram:nova-2", provider: "deepgram", type: "stt", name: "Deepgram Nova-2", price_input: 0.0043, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"], note: "Стабильный STT, русский" } },
   { id: "fish-audio/transcribe-2-pro", provider: "openrouter", type: "stt", name: "Transcribe 2 Pro", price_input: 0.003, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
   { id: "openai/whisper-large-v3-turbo", provider: "openrouter", type: "stt", name: "Whisper Large v3 Turbo (OR)", price_input: 0.001, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
   { id: "openai/whisper-1", provider: "openrouter", type: "stt", name: "Whisper-1 (OR)", price_input: 0.006, price_output: 0, price_unit: "per_min", is_free: 0, meta: { input_modalities: ["audio"], output_modalities: ["text"] } },
@@ -289,6 +289,7 @@ export function normCoeffConfig(raw, legacyVoice) {
       else if (def.id === "tts" && typeof lv.tts_model === "string" && lv.tts_model.trim()) model = lv.tts_model.trim();
       else model = def.defaultModel;
     }
+    if (def.id === "stt" && /^deepgram:flux/i.test(model)) model = "deepgram:nova-3";
     const mode = rawSlot.mode === "manual" && model && model !== "auto"
       ? "manual"
       : (rawSlot.mode === "auto" || model === "auto" || !model ? "auto" : "manual");
@@ -299,6 +300,7 @@ export function normCoeffConfig(raw, legacyVoice) {
       else if (def.id === "tts" && typeof lv.tts_fallback === "string" && lv.tts_fallback.trim()) fallback = lv.tts_fallback.trim();
       else fallback = def.defaultFallback;
     }
+    if (def.id === "stt" && /^deepgram:flux/i.test(fallback)) fallback = "deepgram:nova-3";
     const max_price = normMaxPrice(rawSlot.max_price);
     slots[def.id] = { mode, model, fallback, max_price };
   }
