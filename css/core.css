@@ -18,7 +18,7 @@ svg{display:block}
 /* header */
 #top{display:flex;justify-content:space-between;align-items:center;
   padding:max(12px,var(--sat)) 16px 8px;flex:none}
-.circle{width:38px;height:38px;border-radius:50%;border:1px solid var(--border);display:grid;place-items:center;background:transparent}
+.circle{width:38px;height:38px;border-radius:50%;border:1px solid var(--border);display:grid;place-items:center;background:transparent;touch-action:manipulation}
 .pill{height:36px;padding:0 12px 0 16px;border-radius:30px;background:#fff;color:#121212;font-size:15px;font-weight:500;
   display:flex;align-items:center;gap:6px;max-width:62vw}
 .pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -149,14 +149,13 @@ svg{display:block}
 }
 
 /* drawer */
-#scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .25s;z-index:20}
+#scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .2s ease;z-index:20}
 #scrim.on{opacity:1;pointer-events:auto}
 #drawer{position:absolute;top:0;bottom:0;left:0;width:min(86vw,340px);background:#171717;z-index:24;
-  transform:translateX(-102%);visibility:hidden;pointer-events:none;isolation:isolate;
-  transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear .28s;display:flex;flex-direction:column;
+  transform:translate3d(-101%,0,0);pointer-events:none;isolation:isolate;
+  transition:transform .22s cubic-bezier(.22,1,.36,1);display:flex;flex-direction:column;
   padding-top:0;border-right:1px solid #262626}
-#drawer.open{transform:none;visibility:visible;pointer-events:auto;
-  transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear 0s}
+#drawer.open{transform:translate3d(0,0,0);pointer-events:auto}
 .dh{display:flex;gap:8px;padding:0 12px 8px}
 .search{flex:1;display:flex;align-items:center;gap:8px;background:#232323;border-radius:14px;padding:0 12px;height:42px;color:var(--muted)}
 .search input{flex:1;min-width:0;background:none;border:0;font-size:16px}

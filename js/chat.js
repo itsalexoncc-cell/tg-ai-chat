@@ -3690,33 +3690,55 @@ function collapseDrawerSearch(clearVal){
   if(head)head.classList.remove('searching');
   if(qEl&&document.activeElement===qEl){try{qEl.blur()}catch(e){}}
 }
-function openDrawer(){
-  if(dOpen)return;
-  dOpen=true;
-  if(_drawerResetTm){clearTimeout(_drawerResetTm);_drawerResetTm=0}
+let _drawerWarmed=false;
+function warmDrawer(){
+  if(_drawerWarmed)return;
+  _drawerWarmed=true;
   try{
-    collapseDrawerSearch(true);
     if(typeof renderDrawerProjects==='function')renderDrawerProjects();
     renderDrawer();
     syncDrawerWal(false,true);
   }catch(e){}
+  const dr=$('#drawer');
+  if(!dr||dOpen)return;
+  // Pre-paint inside visible viewport while #boot covers the screen so WebKit/Blink rasterizes the GPU layer ahead of time
+  dr.style.transition='none';
+  dr.style.opacity='0.001';
+  dr.style.transform='translate3d(0,0,0)';
+  requestAnimationFrame(()=>{
+    requestAnimationFrame(()=>{
+      dr.style.transform='';
+      dr.style.opacity='';
+      dr.style.transition='';
+    });
+  });
+}
+function openDrawer(){
+  if(dOpen)return;
+  dOpen=true;
+  if(_drawerResetTm){clearTimeout(_drawerResetTm);_drawerResetTm=0}
+  const qEl=$('#q'),sWrap=$('#drSearch');
+  if((sWrap&&sWrap.classList.contains('open'))||(qEl&&qEl.value))collapseDrawerSearch(true);
   const dr=$('#drawer'),sc=$('#scrim');
-  if(dr){
-    dr.style.visibility='visible';
-    void dr.offsetWidth;
-    dr.classList.add('open');
-    dr.style.visibility='';
-  }
+  if(dr)dr.classList.add('open');
   if(sc)sc.classList.add('on');
-  pushLayer(closeDrawer);
-  if(document.activeElement===inp)inp.blur();
-  if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{});
+  requestAnimationFrame(()=>{
+    if(!dOpen)return;
+    try{
+      if(typeof renderDrawerProjects==='function')renderDrawerProjects();
+      renderDrawer();
+      syncDrawerWal(false,true);
+    }catch(e){}
+    pushLayer(closeDrawer);
+    if(document.activeElement===inp)inp.blur();
+    if(!busy&&Date.now()-cloudSyncTs>20000&&typeof pullCloudSync==='function')pullCloudSync(false).catch(()=>{});
+  });
 }
 function closeDrawer(){
   if(!dOpen)return;
   dOpen=false;
   const dr=$('#drawer'),sc=$('#scrim');
-  if(dr){dr.style.visibility='';dr.classList.remove('open')}
+  if(dr)dr.classList.remove('open');
   if(sc)sc.classList.remove('on');
   popLayer(closeDrawer);
   const qEl=$('#q');
@@ -3726,7 +3748,7 @@ function closeDrawer(){
       _drawerResetTm=0;
       if(!dOpen)collapseDrawerSearch(true);
     },300);
-  }else{
+  }else if($('#drSearch')&&$('#drSearch').classList.contains('open')){
     collapseDrawerSearch(false);
   }
 }

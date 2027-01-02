@@ -222,7 +222,6 @@
   -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);
 }
 #drawer .search,#drawer .dr-search,#drawer .dr-wal,#drawer .btn,#drawer .dr-set-btn,#drawer .dr-new-pill{-webkit-backdrop-filter:none;backdrop-filter:none}
-#scrim{-webkit-backdrop-filter:blur(8px) saturate(140%);backdrop-filter:blur(8px) saturate(140%)}
 #dlg:not(.context),#dlg2{-webkit-backdrop-filter:blur(10px) saturate(150%);backdrop-filter:blur(10px) saturate(150%)}
 
 /* Карточки операций в модалке «История» и списке оплат */
@@ -477,6 +476,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 #toast{background:var(--flt-bg);color:var(--text);box-shadow:var(--flt-sh-lg);border-radius:999px;font-weight:500}
 :root[data-theme="light"] #toast{background:var(--flt-bg);color:var(--text)}
 #drawer,:root[data-theme="light"] #drawer{background:var(--flt-bg);box-shadow:var(--flt-sh-lg)}
+#drawer:not(.open),:root[data-theme="light"] #drawer:not(.open){box-shadow:none}
 /* Вырез в верхней рамке кнопки кошелька в боковом меню под подписью тарифа */
 .dr-wal.has-tier{
   box-shadow:0 1px 2px rgba(0,0,0,.36),0 4px 12px -6px rgba(0,0,0,.50);
@@ -1244,10 +1244,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 }
 /* Плавные композитные переходы для бокового меню и всех страниц на Android */
 :root[data-android="1"] #drawer{
-  transition:transform .24s cubic-bezier(.2,.85,.25,1),visibility 0s linear .24s!important;
-}
-:root[data-android="1"] #drawer.open{
-  transition:transform .24s cubic-bezier(.2,.85,.25,1),visibility 0s linear 0s!important;
+  transition:transform .2s cubic-bezier(.22,1,.36,1)!important;
 }
 :root[data-android="1"] #scrim{
   transition:opacity .22s ease!important;

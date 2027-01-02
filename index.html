@@ -7,10 +7,10 @@
 <title>AI Chat</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>(function(){try{var p=window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.platform;if(p==='android'||p==='android_x'||((!p||p==='unknown')&&/Android/i.test(navigator.userAgent||'')))document.documentElement.dataset.android='1';}catch(e){}})();</script>
-<link rel="stylesheet" href="css/core.css?v=39">
+<link rel="stylesheet" href="css/core.css?v=40">
 <link rel="stylesheet" href="css/components.css?v=91">
-<link rel="stylesheet" href="css/surfaces.css?v=88">
-<link rel="stylesheet" href="css/glass.css?v=66">
+<link rel="stylesheet" href="css/surfaces.css?v=89">
+<link rel="stylesheet" href="css/glass.css?v=67">
 </head>
 <body>
 <div id="app">
@@ -105,10 +105,15 @@
       <h2 id="projTitle">Проект</h2>
       <div class="sh-acts">
         <button type="button" class="ib" id="projEditBtn" aria-label="Настройки проекта"></button>
-        <button type="button" class="ib" id="projMoreBtn" aria-label="Меню проекта"></button>
       </div>
     </div>
     <div id="projBody"></div>
+    <div id="projBottom">
+      <div class="proj-composer">
+        <textarea id="projInp" rows="1" placeholder="Написать в проект…" enterkeyhint="send"></textarea>
+        <button type="button" class="proj-send" id="projSendBtn" aria-label="Отправить" disabled></button>
+      </div>
+    </div>
   </section>
 
   <section id="settings">
@@ -352,12 +357,12 @@
 <script defer src="js/docgen.js?v=3"></script>
 <script defer src="js/context.js?v=1"></script>
 <script defer src="js/widgets.js?v=2"></script>
-<script defer src="js/chat.js?v=111"></script>
-<script defer src="js/projects.js?v=1"></script>
+<script defer src="js/chat.js?v=112"></script>
+<script defer src="js/projects.js?v=2"></script>
 <script defer src="js/voice.js?v=22"></script>
 <script defer src="js/settings.js?v=86"></script>
 <script defer src="js/admin.js?v=93"></script>
 <script defer src="js/finance.js?v=62"></script>
-<script defer src="js/init.js?v=39"></script>
+<script defer src="js/init.js?v=40"></script>
 </body>
 </html>

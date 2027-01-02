@@ -125,11 +125,15 @@ function assignChatToProject(chat, projectId, silent) {
 }
 
 /* ---------- Блок «Проекты» в боковом меню (до 4 проектов) ---------- */
-function renderDrawerProjects() {
+let _drawerProjKey = '';
+function renderDrawerProjects(force) {
   const listEl = $('#projList');
   const cntEl = $('#allProjsCnt');
   if (!listEl) return;
   const all = sortedProjects();
+  const key = all.length + '|' + all.slice(0, 4).map(p => p.id + ':' + p.name + ':' + p.color + ':' + p.icon + ':' + projectChats(p.id).length).join('|');
+  if (!force && key === _drawerProjKey) return;
+  _drawerProjKey = key;
   if (cntEl) {
     if (all.length > 0) {
       cntEl.textContent = String(all.length);
@@ -139,13 +143,11 @@ function renderDrawerProjects() {
     }
   }
   if (!all.length) {
-    listEl.innerHTML =
-      '<button type="button" class="dr-proj-empty" data-new-proj="1">' +
-        ic('folderPlus', 16) +
-        '<span>Создать первый проект</span>' +
-      '</button>';
+    listEl.innerHTML = '';
+    listEl.hidden = true;
     return;
   }
+  listEl.hidden = false;
   const top4 = all.slice(0, 4);
   listEl.innerHTML = top4.map(p => {
     const cnt = projectChats(p.id).length;
@@ -185,8 +187,7 @@ function renderProjectsPage() {
       '<div class="proj-empty">' +
         '<div class="proj-empty-ic">' + ic('folderPlus', 26) + '</div>' +
         '<b>Нет проектов</b>' +
-        '<p>Создайте проект, чтобы группировать чаты по теме и задавать общие инструкции для ИИ.</p>' +
-        '<button type="button" class="btn pri" data-pa="new">Создать проект</button>' +
+        '<p>Нажмите «+ Проект» вверху, чтобы группировать чаты по теме и задавать инструкции для ИИ.</p>' +
       '</div>';
     return;
   }
@@ -238,9 +239,16 @@ function renderProjectsPage() {
 function openProjectPage(id) {
   const p = getProject(id);
   if (!p) return;
+  const changed = activeProjectId !== String(p.id);
   activeProjectId = String(p.id);
   const pg = $('#projectPage');
   if (!pg) return;
+  if (changed) {
+    const ta = $('#projInp');
+    const sb = $('#projSendBtn');
+    if (ta) { ta.value = ''; ta.style.height = 'auto'; ta.style.overflowY = 'hidden'; }
+    if (sb) sb.disabled = true;
+  }
   renderProjectPage();
   if (!pg.classList.contains('open')) {
     pg.classList.add('open');
@@ -269,80 +277,37 @@ function renderProjectPage() {
   const p = getProject(activeProjectId);
   const titleEl = $('#projTitle');
   const body = $('#projBody');
+  const ta = $('#projInp');
   if (!p || !body) return;
   if (titleEl) {
     titleEl.innerHTML =
       '<span class="proj-hdr-dot" style="background:' + hexAlpha(p.color, 0.2) + ';color:' + esc(p.color) + '">' + ic(p.icon || 'folder', 13) + '</span>' +
       '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(p.name) + '</span>';
   }
+  if (ta) ta.placeholder = 'Написать в «' + p.name + '»…';
   const chats = projectChats(p.id);
-  const instHtml =
-    '<button type="button" class="proj-inst-card" data-pact="inst">' +
-      '<span class="proj-inst-ic">' + ic('pen', 16) + '</span>' +
-      '<span class="proj-inst-body">' +
-        '<b>' + (p.instructions ? 'Инструкции проекта' : 'Добавить инструкции для ИИ') + '</b>' +
-        '<span>' + esc(p.instructions || 'Задайте стиль ответов, роль или контекст, который будет применяться ко всем чатам в этом проекте.') + '</span>' +
-      '</span>' +
-    '</button>';
-
-  const chatsHtml = chats.length
-    ? '<div class="proj-chat-list">' + chats.map(c => {
-        const cnt = Array.isArray(c.messages) ? c.messages.length : 0;
-        return '<div class="proj-chat" data-cid="' + esc(c.id) + '">' +
-          '<div class="proj-chat-body">' +
-            '<div class="proj-chat-t">' + esc(c.title || 'Новый чат') + '</div>' +
-            '<div class="proj-chat-s">' + esc(chatSnippet(c)) + '</div>' +
-            '<div class="proj-chat-m">' + esc(fmtProjTime(c.updated)) + (cnt ? (' · ' + cnt + ' сообщ.') : '') + '</div>' +
-          '</div>' +
-          '<button type="button" class="ib" data-cmore="' + esc(c.id) + '" aria-label="Меню">' + ic('dots', 18) + '</button>' +
-        '</div>';
-      }).join('') + '</div>'
-    : '<div class="noc" style="padding:26px 12px">В этом проекте пока нет чатов.<br>Напишите сообщение выше или добавьте существующие чаты.</div>';
-
-  body.innerHTML =
-    '<div class="proj-composer">' +
-      '<textarea id="projInp" rows="1" placeholder="Новый чат в проекте «' + esc(p.name) + '»…" enterkeyhint="send"></textarea>' +
-      '<button type="button" class="proj-send" id="projSendBtn" aria-label="Отправить" disabled>' + ic('up', 20) + '</button>' +
-    '</div>' +
-    '<div class="proj-acts-row">' +
-      '<button type="button" class="btn" data-pact="new">' + ic('chatBubble', 16) + '<span>Новый чат</span></button>' +
-      '<button type="button" class="btn" data-pact="add">' + ic('plus', 16) + '<span>Добавить чаты</span></button>' +
-    '</div>' +
-    instHtml +
-    '<div class="proj-sec-lbl"><span>Чаты проекта</span><span>' + chats.length + '</span></div>' +
-    chatsHtml;
-
-  const ta = $('#projInp');
-  const sb = $('#projSendBtn');
-  if (ta && sb) {
-    const syncBtn = () => {
-      ta.style.height = 'auto';
-      ta.style.height = Math.min(ta.scrollHeight, 110) + 'px';
-      ta.style.overflowY = ta.scrollHeight > 110 ? 'auto' : 'hidden';
-      sb.disabled = !ta.value.trim();
-    };
-    const startWithMsg = () => {
-      const txt = ta.value.trim();
-      if (!txt) return;
-      stopGen();
-      newChat(p.id);
-      closeProjectPage();
-      closeProjectsPage();
-      inp.value = txt;
-      if (typeof autosize === 'function') autosize();
-      if (typeof updateComposer === 'function') updateComposer();
-      hap();
-      send();
-    };
-    ta.addEventListener('input', syncBtn);
-    ta.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        startWithMsg();
-      }
-    });
-    sb.addEventListener('click', startWithMsg);
+  if (!chats.length) {
+    body.innerHTML =
+      '<div class="proj-empty">' +
+        '<div class="proj-empty-ic" style="background:' + hexAlpha(p.color, 0.16) + ';color:' + esc(p.color) + '">' + ic(p.icon || 'folder', 26) + '</div>' +
+        '<b>' + esc(p.name) + '</b>' +
+        '<p>Напишите сообщение ниже, чтобы начать новый чат в этом проекте.</p>' +
+      '</div>';
+    return;
   }
+  body.innerHTML =
+    '<div class="proj-sec-lbl"><span>Чаты проекта</span><span>' + chats.length + '</span></div>' +
+    '<div class="proj-chat-list">' + chats.map(c => {
+      const cnt = Array.isArray(c.messages) ? c.messages.length : 0;
+      return '<div class="proj-chat" data-cid="' + esc(c.id) + '">' +
+        '<div class="proj-chat-body">' +
+          '<div class="proj-chat-t">' + esc(c.title || 'Новый чат') + '</div>' +
+          '<div class="proj-chat-s">' + esc(chatSnippet(c)) + '</div>' +
+          '<div class="proj-chat-m">' + esc(fmtProjTime(c.updated)) + (cnt ? (' · ' + cnt + ' сообщ.') : '') + '</div>' +
+        '</div>' +
+        '<button type="button" class="ib" data-cmore="' + esc(c.id) + '" aria-label="Меню">' + ic('dots', 18) + '</button>' +
+      '</div>';
+    }).join('') + '</div>';
 }
 
 /* ---------- Модалки создания / редактирования / перемещения ---------- */
@@ -562,86 +527,6 @@ function openMoveChatProjectModal(chat) {
   };
 }
 
-function openAddChatsToProjectModal(proj) {
-  if (!proj) return;
-  const pid = String(proj.id);
-  const candidates = (Array.isArray(S.chats) ? S.chats : [])
-    .filter(c => c && String(c.projectId || '') !== pid)
-    .sort((a, b) => (Number(b.updated) || 0) - (Number(a.updated) || 0));
-  if (!candidates.length) {
-    toast('Все чаты уже в этом проекте');
-    return;
-  }
-  const d = $('#dlg');
-  const selected = new Set();
-  d.classList.remove('context');
-  d.innerHTML =
-    '<div class="dcard proj-ed" role="dialog" aria-modal="true">' +
-      '<h4>Добавить чаты</h4>' +
-      '<p style="margin-bottom:8px">В проект «' + esc(proj.name) + '»</p>' +
-      '<div class="proj-pick-list">' +
-        candidates.map(c => {
-          const other = c.projectId ? getProject(c.projectId) : null;
-          return '<label class="proj-chk-row">' +
-            '<input type="checkbox" data-ac="' + esc(c.id) + '">' +
-            '<span class="pc-info">' +
-              '<b>' + esc(c.title || 'Новый чат') + '</b>' +
-              '<small>' + esc(other ? ('Проект: ' + other.name) : fmtProjTime(c.updated)) + '</small>' +
-            '</span>' +
-          '</label>';
-        }).join('') +
-      '</div>' +
-      '<div class="drow">' +
-        '<button type="button" class="btn" data-ap="cancel">Отмена</button>' +
-        '<button type="button" class="btn pri" id="projAddConfirm" data-ap="ok" disabled>Добавить</button>' +
-      '</div>' +
-    '</div>';
-  d.classList.add('on');
-  const confirmBtn = $('#projAddConfirm');
-  const close = () => {
-    d.classList.remove('on');
-    d.innerHTML = '';
-    d.onclick = null;
-    d.onchange = null;
-    popLayer(close);
-  };
-  pushLayer(close);
-  d.onchange = e => {
-    const inp = e.target;
-    if (!inp || !inp.dataset || !inp.dataset.ac) return;
-    if (inp.checked) selected.add(inp.dataset.ac);
-    else selected.delete(inp.dataset.ac);
-    if (confirmBtn) {
-      confirmBtn.disabled = selected.size === 0;
-      confirmBtn.textContent = selected.size ? ('Добавить (' + selected.size + ')') : 'Добавить';
-    }
-  };
-  d.onclick = e => {
-    if (e.target === d) return close();
-    const b = e.target.closest('[data-ap]');
-    if (!b) return;
-    if (b.dataset.ap === 'cancel') return close();
-    if (b.dataset.ap === 'ok' && selected.size) {
-      const now = Date.now();
-      const moved = [];
-      (S.chats || []).forEach(c => {
-        if (c && selected.has(String(c.id))) {
-          c.projectId = pid;
-          c.updated = now;
-          moved.push(c);
-        }
-      });
-      proj.updated = now;
-      close();
-      saveProjectsState();
-      moved.forEach(c => {
-        if (c.messages && c.messages.length && typeof syncPushChat === 'function') syncPushChat(c);
-      });
-      toast('Добавлено чатов: ' + moved.length);
-    }
-  };
-}
-
 /* ---------- Инициализация и обработчики событий ---------- */
 (function initProjectsUi() {
   const newProjBtn = $('#btnNewProj');
@@ -650,14 +535,48 @@ function openAddChatsToProjectModal(proj) {
   const projsBack = $('#projsBack');
   const projBack = $('#projBack');
   const projEditBtn = $('#projEditBtn');
-  const projMoreBtn = $('#projMoreBtn');
+  const projSendBtn = $('#projSendBtn');
+  const projInp = $('#projInp');
   if (newProjBtn) newProjBtn.innerHTML = ic('plus', 15);
   if (allProjsIc) allProjsIc.innerHTML = ic('grid', 15);
   if (allProjsChev) allProjsChev.innerHTML = ic('next', 15);
   if (projsBack) projsBack.innerHTML = ic('back', 24);
   if (projBack) projBack.innerHTML = ic('back', 24);
   if (projEditBtn) projEditBtn.innerHTML = ic('edit', 18);
-  if (projMoreBtn) projMoreBtn.innerHTML = ic('dots', 20);
+  if (projSendBtn) projSendBtn.innerHTML = ic('up', 20);
+
+  if (projInp && projSendBtn) {
+    const syncProjBtn = () => {
+      projInp.style.height = 'auto';
+      projInp.style.height = Math.min(projInp.scrollHeight, 110) + 'px';
+      projInp.style.overflowY = projInp.scrollHeight > 110 ? 'auto' : 'hidden';
+      projSendBtn.disabled = !projInp.value.trim();
+    };
+    const startProjMsg = () => {
+      const p = getProject(activeProjectId);
+      const txt = projInp.value.trim();
+      if (!p || !txt) return;
+      projInp.value = '';
+      syncProjBtn();
+      stopGen();
+      newChat(p.id);
+      closeProjectPage();
+      closeProjectsPage();
+      inp.value = txt;
+      if (typeof autosize === 'function') autosize();
+      if (typeof updateComposer === 'function') updateComposer();
+      hap();
+      send();
+    };
+    projInp.addEventListener('input', syncProjBtn);
+    projInp.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        startProjMsg();
+      }
+    });
+    projSendBtn.addEventListener('click', startProjMsg);
+  }
 
   if (newProjBtn) {
     newProjBtn.addEventListener('click', async () => {
@@ -677,15 +596,7 @@ function openAddChatsToProjectModal(proj) {
   }
   const projListEl = $('#projList');
   if (projListEl) {
-    projListEl.addEventListener('click', async e => {
-      if (e.target.closest('[data-new-proj]')) {
-        const created = await openProjectEditor(null);
-        if (created) {
-          if (typeof closeDrawer === 'function') closeDrawer();
-          openProjectPage(created.id);
-        }
-        return;
-      }
+    projListEl.addEventListener('click', e => {
       const btn = e.target.closest('[data-pid]');
       if (!btn) return;
       if (typeof closeDrawer === 'function') closeDrawer();
@@ -706,11 +617,6 @@ function openAddChatsToProjectModal(proj) {
   const projsBody = $('#projsBody');
   if (projsBody) {
     projsBody.addEventListener('click', async e => {
-      if (e.target.closest('[data-pa="new"]')) {
-        const created = await openProjectEditor(null);
-        if (created) openProjectPage(created.id);
-        return;
-      }
       const more = e.target.closest('[data-pmore]');
       if (more) {
         e.stopPropagation();
@@ -741,64 +647,12 @@ function openAddChatsToProjectModal(proj) {
       if (p) openProjectEditor(p);
     });
   }
-  if (projMoreBtn) {
-    projMoreBtn.addEventListener('click', async () => {
-      const p = getProject(activeProjectId);
-      if (!p) return;
-      const d = $('#dlg');
-      d.innerHTML = '<div class="dcard" style="padding:10px">' +
-        '<button class="pi" data-r="edit">' + ic('edit', 18) + '<span style="flex:1;margin-left:10px">Редактировать проект</span></button>' +
-        '<button class="pi" data-r="add">' + ic('plus', 18) + '<span style="flex:1;margin-left:10px">Добавить чаты</span></button>' +
-        '<button class="pi" data-r="del" style="color:#ff8a8a">' + ic('trash', 18) + '<span style="flex:1;margin-left:10px">Удалить проект</span></button>' +
-      '</div>';
-      d.classList.add('context', 'on');
-      positionContextMenu(projMoreBtn);
-      const act = await new Promise(res => {
-        const done = v => { d.classList.remove('on', 'context'); d.innerHTML = ''; d.onclick = null; popLayer(cancel); res(v); };
-        const cancel = () => done(null);
-        pushLayer(cancel);
-        d.onclick = ev => {
-          if (ev.target === d) return done(null);
-          const b = ev.target.closest('[data-r]');
-          if (b) done(b.dataset.r);
-        };
-      });
-      if (act === 'edit') openProjectEditor(p);
-      else if (act === 'add') openAddChatsToProjectModal(p);
-      else if (act === 'del') {
-        const ok = await dialog({
-          title: 'Удалить проект?',
-          text: 'Проект «' + p.name + '» будет удалён. Все чаты внутри сохранятся в общем списке.',
-          ok: 'Удалить',
-          danger: true
-        });
-        if (ok) { deleteProject(p.id); toast('Проект удалён'); }
-      }
-    });
-  }
 
   const projBody = $('#projBody');
   if (projBody) {
     projBody.addEventListener('click', async e => {
       const p = getProject(activeProjectId);
       if (!p) return;
-      const pactEl = e.target.closest('[data-pact]');
-      if (pactEl) {
-        const act = pactEl.dataset.pact;
-        if (act === 'new') {
-          stopGen();
-          newChat(p.id);
-          closeProjectPage();
-          closeProjectsPage();
-          hap();
-          setTimeout(() => { try { inp.focus(); } catch (err) {} }, 120);
-        } else if (act === 'add') {
-          openAddChatsToProjectModal(p);
-        } else if (act === 'inst') {
-          openProjectEditor(p, { focusInstructions: true });
-        }
-        return;
-      }
       const cmore = e.target.closest('[data-cmore]');
       if (cmore) {
         e.stopPropagation();
