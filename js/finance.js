@@ -230,6 +230,7 @@ function renderFin(){
         '<div class="fin-ledger">'+
           '<div class="fin-row"><div class="fin-row-l">Выручка (Telegram Stars)<small>'+s.paid_count+' опл. · '+s.paying_users+' покуп.'+(s.paid_count?' · ср. чек '+s.avg_check_stars+' ⭐':'')+'</small></div><div class="fin-row-r pos">+'+fmtUsd(s.revenue_usd)+' ('+fmtCr(s.revenue_stars)+' ⭐)</div></div>'+
           '<div class="fin-row"><div class="fin-row-l">Расходы API<small>'+esc(costHint)+'</small></div><div class="fin-row-r'+(s.api_cost_usd>0?' neg':'')+'">'+(s.api_cost_usd>0?'−':'')+fmtUsd(s.api_cost_usd)+'</div></div>'+
+          (s.project_memory?'<div class="fin-row"><div class="fin-row-l">Память проектов<small>'+esc((Number(s.project_memory.ai_calls)||0)+' вызов. ИИ · '+fmt((Number(s.project_memory.prompt_tokens)||0)+(Number(s.project_memory.completion_tokens)||0))+' ток.')+'</small></div><div class="fin-row-r'+(s.project_memory.cost_usd>0?' neg':'')+'">'+(s.project_memory.cost_usd>0?'−':'')+fmtUsd(s.project_memory.cost_usd)+'</div></div>':'')+
           '<div class="fin-row"><div class="fin-row-l">Курс и списание<small>Базовая ставка 1:1 по токенам</small></div><div class="fin-row-r">1 ⭐ = $'+s.star_usd_rate+'</div></div>'+
         '</div>'+
       '</div>');

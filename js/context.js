@@ -584,6 +584,59 @@
     } catch (e) {}
   }
 
+  const PROJ_CTX_MAX_TOKENS = 8000;
+  const SEARCH_STOP_WORDS = new Set([
+    "что", "это", "как", "где", "когда", "почему", "зачем", "какой", "какая", "какие",
+    "который", "которая", "которые", "меня", "мне", "мной", "мой", "моя", "моё", "мои",
+    "тебя", "тебе", "твой", "твоя", "твое", "наш", "наша", "наши", "ваш", "ваша", "ваши",
+    "или", "для", "про", "при", "под", "над", "без", "уже", "еще", "ещё", "тоже", "так",
+    "вот", "тут", "там", "если", "чтобы", "было", "будет", "быть", "есть", "нет", "очень",
+    "просто", "нужно", "надо", "можно", "хочу", "могу", "давай", "пожалуйста", "спасибо",
+    "расскажи", "подскажи", "скажи", "помоги", "сделай", "покажи", "напиши", "найди",
+    "the", "and", "for", "that", "this", "with", "from", "have", "has", "had", "not", "but",
+    "you", "your", "are", "was", "were", "can", "will", "would", "could", "should", "about",
+    "into", "just", "like", "what", "when", "where", "which", "who", "how", "why", "tell", "help"
+  ]);
+
+  function tokenizeForSearch(text) {
+    const s = String(text || "").toLowerCase();
+    const out = new Set();
+    const raw = s.replace(/[^а-яёa-z0-9._-]+/gi, " ").split(" ");
+    for (let i = 0; i < raw.length; i++) {
+      const w = raw[i];
+      if (!w) continue;
+      const clean = w.replace(/^[._-]+|[._-]+$/g, "");
+      if (!clean) continue;
+      if (/^\d{2,}$/.test(clean)) {
+        out.add(clean);
+        continue;
+      }
+      if (clean.length < 3 || SEARCH_STOP_WORDS.has(clean)) continue;
+      if (/[._-]/.test(clean) && clean.length >= 4) {
+        out.add(clean);
+        const parts = clean.split(/[._-]+/);
+        for (let j = 0; j < parts.length; j++) {
+          const p = parts[j];
+          if (p.length >= 3 && !SEARCH_STOP_WORDS.has(p)) {
+            out.add(p.length >= 6 ? p.slice(0, 5) : p);
+          }
+        }
+        continue;
+      }
+      out.add(clean.length >= 6 ? clean.slice(0, 5) : clean);
+    }
+    return out;
+  }
+
+  function textOverlapRatio(a, b) {
+    const ta = a instanceof Set ? a : tokenizeForSearch(a);
+    const tb = b instanceof Set ? b : tokenizeForSearch(b);
+    if (!ta.size || !tb.size) return 0;
+    let inter = 0;
+    ta.forEach(t => { if (tb.has(t)) inter++; });
+    return inter / Math.min(ta.size, tb.size);
+  }
+
   root.ContextEngine = {
     SLIDING_WINDOW_MIN,
     SLIDING_WINDOW_MAX,
@@ -591,8 +644,11 @@
     SUMMARIZE_TOKEN_THRESHOLD,
     SUMMARIZE_MSG_THRESHOLD,
     ROUTER_RECENT_MSGS,
+    PROJ_CTX_MAX_TOKENS,
     estimateTextTokens,
     estimateMessagesTokens,
+    tokenizeForSearch,
+    textOverlapRatio,
     sanitizeStaticSystemPrompt,
     sanitizeHistoryText,
     getDocRefFromMsg,

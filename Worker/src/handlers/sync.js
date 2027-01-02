@@ -9,6 +9,7 @@ import { decryptKey, encryptKey } from "../core/crypto.js";
 import { logErr, response } from "../core/http.js";
 import { rateLimited } from "../core/rateLimit.js";
 import { ensureSchema } from "../db/schema.js";
+import { buildCompactChatDigest } from "../services/memory.js";
 import { sanitizeStoredWidget } from "../services/widgets.js";
 
 /* =====================================================================
@@ -174,7 +175,9 @@ export function sanitizeSyncChat(raw) {
     serialized = JSON.stringify(chat);
   }
   if (serialized.length > SYNC_CHAT_MAX) return null;
-  return { id, updated, serialized };
+  const projectId = chat.projectId || "";
+  const digest = projectId ? buildCompactChatDigest(chat) : null;
+  return { id, updated, serialized, projectId, msgCount: chat.messages.length, digest };
 }
 
 export async function handleSync(request, env, url) {
@@ -277,29 +280,68 @@ export async function handleSync(request, env, url) {
 
       const encrypted = await Promise.all(cleanList.map(async c => {
         const enc = await encryptKey(c.serialized, env.ENCRYPTION_SECRET);
-        return { id: c.id, updated: c.updated, payload: enc.encrypted_key, iv: enc.iv };
+        let digEnc = null;
+        if (c.projectId && c.digest) {
+          digEnc = await encryptKey(JSON.stringify(c.digest), env.ENCRYPTION_SECRET);
+        }
+        return {
+          id: c.id,
+          updated: c.updated,
+          projectId: c.projectId || "",
+          msgCount: Math.max(0, Number(c.msgCount) || 0),
+          payload: enc.encrypted_key,
+          iv: enc.iv,
+          digEnc
+        };
       }));
 
       const now = Date.now();
-      const ops = encrypted.map(c =>
-        env.DB.prepare(`
-          INSERT INTO user_chats (telegram_user_id, chat_id, payload, iv, updated_at, deleted)
-          VALUES (?, ?, ?, ?, ?, 0)
-          ON CONFLICT(telegram_user_id, chat_id) DO UPDATE SET
-            payload = excluded.payload,
-            iv = excluded.iv,
-            updated_at = excluded.updated_at,
-            deleted = 0
-          WHERE excluded.updated_at >= user_chats.updated_at
-        `).bind(uid, c.id, c.payload, c.iv, c.updated)
-      );
+      const ops = [];
+      for (const c of encrypted) {
+        ops.push(
+          env.DB.prepare(`
+            INSERT INTO user_chats (telegram_user_id, chat_id, project_id, payload, iv, updated_at, deleted)
+            VALUES (?, ?, ?, ?, ?, ?, 0)
+            ON CONFLICT(telegram_user_id, chat_id) DO UPDATE SET
+              project_id = excluded.project_id,
+              payload = excluded.payload,
+              iv = excluded.iv,
+              updated_at = excluded.updated_at,
+              deleted = 0
+            WHERE excluded.updated_at >= user_chats.updated_at
+          `).bind(uid, c.id, c.projectId, c.payload, c.iv, c.updated)
+        );
+        if (c.projectId && c.digEnc) {
+          ops.push(
+            env.DB.prepare(`
+              INSERT INTO project_chat_digests (user_id, project_id, chat_id, payload, iv, msg_count, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(user_id, chat_id) DO UPDATE SET
+                project_id = excluded.project_id,
+                payload = excluded.payload,
+                iv = excluded.iv,
+                msg_count = excluded.msg_count,
+                updated_at = excluded.updated_at
+              WHERE excluded.updated_at >= project_chat_digests.updated_at
+            `).bind(uid, c.projectId, c.id, c.digEnc.encrypted_key, c.digEnc.iv, c.msgCount, c.updated)
+          );
+        } else {
+          ops.push(
+            env.DB.prepare("DELETE FROM project_chat_digests WHERE user_id = ? AND chat_id = ?").bind(uid, c.id)
+          );
+        }
+      }
       ops.push(
         env.DB.prepare("DELETE FROM user_chats WHERE telegram_user_id = ? AND deleted = 1 AND updated_at < ?")
           .bind(uid, now - SYNC_TOMBSTONE_TTL),
         env.DB.prepare(
           "DELETE FROM user_chats WHERE telegram_user_id = ? AND deleted = 0 AND chat_id NOT IN (" +
           "SELECT chat_id FROM user_chats WHERE telegram_user_id = ? AND deleted = 0 ORDER BY updated_at DESC LIMIT ?)"
-        ).bind(uid, uid, SYNC_MAX_CHATS)
+        ).bind(uid, uid, SYNC_MAX_CHATS),
+        env.DB.prepare(
+          "DELETE FROM project_chat_digests WHERE user_id = ? AND chat_id NOT IN (" +
+          "SELECT chat_id FROM user_chats WHERE telegram_user_id = ? AND deleted = 0)"
+        ).bind(uid, uid)
       );
       await env.DB.batch(ops);
       return response({ ok: true, saved: encrypted.length, server_time: now });
@@ -310,9 +352,10 @@ export async function handleSync(request, env, url) {
       const now = Date.now();
       await env.DB.batch([
         env.DB.prepare(
-          "UPDATE user_chats SET deleted = 1, payload = '', iv = '', updated_at = ? WHERE telegram_user_id = ? AND deleted = 0"
+          "UPDATE user_chats SET deleted = 1, project_id = '', payload = '', iv = '', updated_at = ? WHERE telegram_user_id = ? AND deleted = 0"
         ).bind(now, uid),
-        env.DB.prepare("DELETE FROM chat_summaries WHERE user_id = ?").bind(uid)
+        env.DB.prepare("DELETE FROM chat_summaries WHERE user_id = ?").bind(uid),
+        env.DB.prepare("DELETE FROM project_chat_digests WHERE user_id = ?").bind(uid)
       ]);
       return response({ ok: true, updated_at: now });
     }
@@ -324,15 +367,17 @@ export async function handleSync(request, env, url) {
       const now = Date.now();
       await env.DB.batch([
         env.DB.prepare(`
-          INSERT INTO user_chats (telegram_user_id, chat_id, payload, iv, updated_at, deleted)
-          VALUES (?, ?, '', '', ?, 1)
+          INSERT INTO user_chats (telegram_user_id, chat_id, project_id, payload, iv, updated_at, deleted)
+          VALUES (?, ?, '', '', '', ?, 1)
           ON CONFLICT(telegram_user_id, chat_id) DO UPDATE SET
+            project_id = '',
             payload = '',
             iv = '',
             updated_at = excluded.updated_at,
             deleted = 1
         `).bind(uid, chatId, now),
-        env.DB.prepare("DELETE FROM chat_summaries WHERE user_id = ? AND chat_id = ?").bind(uid, chatId)
+        env.DB.prepare("DELETE FROM chat_summaries WHERE user_id = ? AND chat_id = ?").bind(uid, chatId),
+        env.DB.prepare("DELETE FROM project_chat_digests WHERE user_id = ? AND chat_id = ?").bind(uid, chatId)
       ]);
       return response({ ok: true, updated_at: now });
     }

@@ -45,7 +45,7 @@ export async function handleFinance(request, env, url) {
 
     const buildStats = async (days) => {
       const since = days > 0 ? Date.now() - days * 86400000 : 0;
-      const [starRate, pw, realPay, usage, bals] = await Promise.all([
+      const [starRate, pw, realPay, usage, bals, pmu] = await Promise.all([
         getStarUsdRate(env),
         getProviderWallet(env),
         env.DB.prepare(
@@ -56,7 +56,10 @@ export async function handleFinance(request, env, url) {
         ).bind(since).first(),
         env.DB.prepare(
           "SELECT COUNT(*) AS users, COALESCE(SUM(CASE WHEN COALESCE(unlimited, 0) = 1 THEN 0 ELSE balance END), 0) AS bal, COALESCE(SUM(total_granted), 0) AS granted, COALESCE(SUM(total_spent), 0) AS spent FROM user_balances"
-        ).first()
+        ).first(),
+        env.DB.prepare(
+          "SELECT COUNT(*) AS ops, COALESCE(SUM(CASE WHEN engine = 'cloud' THEN 1 ELSE 0 END), 0) AS ai_calls, COALESCE(SUM(prompt_tokens), 0) AS pin, COALESCE(SUM(completion_tokens), 0) AS pout, COALESCE(SUM(cost_usd), 0) AS cost FROM project_memory_usage WHERE created_at >= ?"
+        ).bind(since).first().catch(() => null)
       ]);
 
       let spentSinceSet = 0;
@@ -101,7 +104,14 @@ export async function handleFinance(request, env, url) {
         wallet_users: Number(bals && bals.users) || 0,
         total_balances: Number(bals && bals.bal) || 0,
         total_granted_all: Number(bals && bals.granted) || 0,
-        total_spent_all: Number(bals && bals.spent) || 0
+        total_spent_all: Number(bals && bals.spent) || 0,
+        project_memory: {
+          ops: Number(pmu && pmu.ops) || 0,
+          ai_calls: Number(pmu && pmu.ai_calls) || 0,
+          prompt_tokens: Number(pmu && pmu.pin) || 0,
+          completion_tokens: Number(pmu && pmu.pout) || 0,
+          cost_usd: Number((Number(pmu && pmu.cost) || 0).toFixed(6))
+        }
       };
     };
 

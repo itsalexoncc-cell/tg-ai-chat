@@ -1859,15 +1859,14 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 .proj-chat-list{display:flex;flex-direction:column;gap:8px}
 .proj-chat{
   display:flex;align-items:center;gap:10px;
-  padding:12px 10px 12px 14px;border-radius:20px;
+  min-height:54px;padding:10px 10px 10px 18px;border-radius:999px;
   background:var(--flt-bg);box-shadow:var(--flt-sh-sm);
   cursor:pointer;transition:transform .14s ease;
 }
 .proj-chat:active{transform:scale(.985)}
 .proj-chat-body{flex:1;min-width:0}
 .proj-chat-t{font-size:14.5px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.proj-chat-s{font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
-.proj-chat-m{font-size:11.5px;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
+.proj-chat-m{font-size:12px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .proj-chat .ib{width:34px;height:34px;color:var(--muted);flex:none}
 
 /* Модалки проекта */
@@ -1917,56 +1916,68 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
 }
 :root[data-tg-csa="1"] .top-proj-pill:active{transform:translate(-50%,-50%) scale(.96)}
 
-/* Страница файлов и общего контекста проекта */
+/* Страница файлов и общего контекста проекта (квадраты в 3 колонки) */
 .pf-sec-lbl{
   display:flex;align-items:center;justify-content:space-between;gap:8px;
   font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;
-  color:var(--muted);margin:14px 4px 8px;
+  color:var(--muted);margin:14px 4px 10px;
 }
 .pf-sec-lbl:first-child{margin-top:4px}
-.pf-card{margin-bottom:4px;border-radius:22px;background:var(--flt-bg);box-shadow:var(--flt-sh-sm)}
-.pf-sum-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;min-width:0}
-.pf-badge{
-  font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px;flex:none;
-  background:var(--sel-bg);color:var(--acc);letter-spacing:.01em;
+.pf-grid{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;
 }
-.pf-sum-meta{
-  flex:1;min-width:0;font-size:12px;color:var(--muted);
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font-variant-numeric:tabular-nums;
-}
-.pf-sum-ta{min-height:132px;max-height:300px}
-.pf-list{display:flex;flex-direction:column;gap:8px}
-.pf-row{
-  display:flex;align-items:center;gap:10px;
-  padding:10px 10px 10px 12px;border-radius:18px;
+.pf-tile{
+  position:relative;aspect-ratio:1/1;min-width:0;min-height:0;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:8px 6px;border-radius:20px;
   background:var(--flt-bg);box-shadow:var(--flt-sh-sm);
+  text-align:center;cursor:pointer;overflow:hidden;
+  transition:transform .14s ease;
 }
-.pf-ic{
+.pf-tile:active{transform:scale(.96)}
+.pf-tile.is-sum{box-shadow:var(--sel-sh)}
+.pf-tile-body{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  width:100%;min-width:0;
+}
+.pf-tile-ic{
   width:34px;height:34px;border-radius:11px;flex:none;
   display:grid;place-items:center;
   background:var(--flt-btn);color:var(--acc);
 }
-.pf-info{flex:1;min-width:0;cursor:pointer}
-.pf-info b{
-  display:block;font-size:14px;font-weight:600;color:var(--text);
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+.pf-tile.is-sum .pf-tile-ic{background:var(--sel-bg);color:var(--acc)}
+.pf-tile-ext{
+  font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+  padding:1px 6px;border-radius:999px;background:var(--deb-bg);color:var(--muted);
+  max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
-.pf-info span{
-  display:block;font-size:12px;color:var(--muted);margin-top:2px;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+.pf-tile.is-sum .pf-tile-ext{background:var(--sel-bg);color:var(--acc)}
+.pf-tile-name{
+  font-size:12px;font-weight:600;color:var(--text);line-height:1.25;width:100%;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  overflow:hidden;word-break:break-word;
+}
+.pf-tile-meta{
+  font-size:10.5px;color:var(--muted);max-width:100%;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   font-variant-numeric:tabular-nums;
+}
+.pf-tile-del{
+  position:absolute;top:6px;right:6px;width:22px;height:22px;
+  border-radius:50%;border:0;padding:0;
+  background:var(--flt-btn);color:var(--muted);
+  display:grid;place-items:center;z-index:2;
+}
+.pf-tile-del:active{background:var(--dan-bg);color:var(--danger)}
+.pf-badge{
+  font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px;flex:none;
+  background:var(--sel-bg);color:var(--acc);letter-spacing:.01em;
 }
 .pf-ic-btn{
   width:32px;height:32px;border-radius:50%;flex:none;
   display:grid;place-items:center;color:var(--muted);
 }
 .pf-ic-btn:active{background:rgba(127,127,127,.16);color:var(--text)}
-.pf-empty{
-  padding:14px 16px;border-radius:18px;
-  background:var(--flt-bg);box-shadow:var(--flt-sh-sm);
-  font-size:13px;line-height:1.45;color:var(--muted);
-}
 .pf-add-btn{
   display:inline-flex;align-items:center;gap:4px;
   height:26px;padding:0 10px 0 8px;border:0;border-radius:999px;
@@ -1978,7 +1989,17 @@ button.ufile{border:0;border-radius:999px;padding:9px 15px;background:var(--flt-
   margin:8px 0 4px;padding:12px;border-radius:14px;
   background:var(--deb-bg);box-shadow:var(--deb-sh);
   font-size:12.5px;line-height:1.45;color:var(--text);
-  white-space:pre-wrap;word-break:break-word;max-height:54vh;overflow:auto;
+  white-space:pre-wrap;word-break:break-word;max-height:50vh;overflow:auto;
+}
+.pf-ro-note{
+  font-size:12px;line-height:1.4;color:var(--muted);margin:6px 2px 0;
+}
+.pf-mem-stats{
+  display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 10px;
+  font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;
+}
+.pf-mem-stats span{
+  padding:2px 8px;border-radius:999px;background:var(--deb-bg);
 }
 .chat-proj-hint{font-size:12px;color:var(--muted);margin-top:2px;text-align:center}
 .empty-in{display:flex;flex-direction:column;align-items:center;gap:8px}

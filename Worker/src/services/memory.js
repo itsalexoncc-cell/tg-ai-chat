@@ -1,8 +1,9 @@
 import { getProviderSecret, hasProviderSecret } from "../config/secrets.js";
 import { decryptKey, encryptKey } from "../core/crypto.js";
 import { logErr } from "../core/http.js";
+import { getProviderWallet } from "./billingConfig.js";
 import { getCoefficientsConfig, listCatalogModels } from "./catalog.js";
-import { sanitizeSnippetText } from "./context.js";
+import { estimateTextTokens, sanitizeSnippetText } from "./context.js";
 import { getUserCredits, normTierId } from "./credits.js";
 import { isNativeDecisionApiModel, pickModelForSlot } from "./routing.js";
 
@@ -885,5 +886,454 @@ export async function summarizeWithCloud(env, userId, managed, isAdmin, messages
     model: "local",
     provider: "local",
     engine: "local"
+  };
+}
+
+/* =====================================================================
+   ЭКОНОМНАЯ ПАМЯТЬ ПРОЕКТОВ (D1-индекс без AI, delta-резюме, учёт расхода)
+   ===================================================================== */
+
+const TRIVIAL_MSG_RE = /^(?:привет|здравствуй(?:те)?|хай|ку|добр(?:ое|ый|ой)\s+(?:утро|день|вечер)|ок(?:ей)?|окей|ладно|понял(?:а)?|ясно|хорошо|супер|класс|отлично|спасибо(?:\s+большое)?|благодарю|пока|до\s+свидания|да|нет|ага|угу|\+|thanks|thank\s+you|ok|okay|hi|hello|hey|bye|sure|got\s+it)[!.,?\s👍🙏]*$/i;
+const REVISION_MARKER_RE = /(?:передумал|изменил|изменили|теперь\s+вместо|вместо\s+|обновил|обновили|отменил|отменили|перешли\s+на|заменил|заменили|исправил|решили\s+иначе|уточнени|поправк|switched\s+to|changed\s+to|instead\s+of|updated\s+to|cancelled|canceled|replaced\s+with)/i;
+const PROJ_SUMMARY_MAX_CHARS = 2600;
+
+function tokenizeProjectQuery(text) {
+  const s = String(text || "").toLowerCase();
+  const out = new Set();
+  const raw = s.replace(/[^а-яёa-z0-9._-]+/gi, " ").split(" ");
+  for (const w of raw) {
+    if (!w) continue;
+    const clean = w.replace(/^[._-]+|[._-]+$/g, "");
+    if (!clean) continue;
+    if (/^\d{2,}$/.test(clean)) {
+      out.add(clean);
+      continue;
+    }
+    if (clean.length < 3 || STOP_WORDS.has(clean)) continue;
+    if (/[._-]/.test(clean) && clean.length >= 4) {
+      out.add(clean);
+      clean.split(/[._-]+/).forEach(p => {
+        if (p.length >= 3 && !STOP_WORDS.has(p)) {
+          out.add(p.length >= 6 ? p.slice(0, 5) : p);
+        }
+      });
+      continue;
+    }
+    out.add(clean.length >= 6 ? clean.slice(0, 5) : clean);
+  }
+  return out;
+}
+
+function isTrivialProjText(text) {
+  const s = String(text || "").trim();
+  if (!s) return true;
+  if (s.length <= 3) return true;
+  if (s.length <= 42 && TRIVIAL_MSG_RE.test(s)) return true;
+  return false;
+}
+
+function fmtShortDateRu(ts) {
+  const n = Number(ts) || 0;
+  if (!n) return "";
+  const d = new Date(n);
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  return dd + "." + mm;
+}
+
+/* Детерминированный компактный дайджест чата проекта (0 AI-вызовов, хранится в project_chat_digests) */
+export function buildCompactChatDigest(chatObj) {
+  if (!chatObj || typeof chatObj !== "object") return null;
+  const title = sanitizeSnippetText(chatObj.title || "Диалог", 100);
+  const summary = sanitizeSnippetText(chatObj.summary || "", 500);
+  const msgs = Array.isArray(chatObj.messages) ? chatObj.messages : [];
+  const freq = new Map();
+  const addFreq = (str, w) => {
+    for (const tok of tokenizeProjectQuery(str)) {
+      freq.set(tok, (freq.get(tok) || 0) + w);
+    }
+  };
+  addFreq(title, 3);
+  if (summary) addFreq(summary, 2);
+
+  const candidates = [];
+  const baseTs = Number(chatObj.updated) || Date.now();
+  for (let i = 0; i < msgs.length; i++) {
+    const m = msgs[i];
+    if (!m || typeof m !== "object") continue;
+    const rawTxt = typeof m.content === "string" ? m.content : "";
+    const clean = sanitizeSnippetText(rawTxt, 180);
+    if (!clean || isTrivialProjText(clean)) continue;
+    const role = m.role === "assistant" ? "a" : "u";
+    const ts = Number(m.timestamp) || Math.max(0, baseTs - (msgs.length - 1 - i) * 60000);
+    const rev = REVISION_MARKER_RE.test(clean);
+    const sal = (role === "u" ? 2 : 1) + (rev ? 4 : 0) + (/\d/.test(clean) ? 1.5 : 0) + (clean.length > 40 ? 1 : 0) + (i / Math.max(1, msgs.length));
+    addFreq(clean, role === "u" ? 1.4 : 0.7);
+    candidates.push({ r: role, ts, x: clean, sal, idx: i });
+  }
+
+  candidates.sort((a, b) => b.sal - a.sal || b.idx - a.idx);
+  const ex = candidates.slice(0, 10)
+    .sort((a, b) => a.idx - b.idx)
+    .map(c => ({ r: c.r, ts: c.ts, x: c.x }));
+
+  const k = Array.from(freq.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 40)
+    .map(e => e[0]);
+
+  return { t: title, s: summary, k, ex };
+}
+
+/* Поиск по истории чатов проекта в D1 БЕЗ обращения к AI (BM25-подобный IDF + свежесть + маркеры изменений) */
+export async function searchProjectChatsD1(env, userId, projectId, query, excludeChatId = "", opts = {}) {
+  const pid = String(projectId || "").trim();
+  const qTokens = tokenizeProjectQuery(query);
+  if (!pid || !qTokens.size) return { text: "", chats: [] };
+  const maxChars = Math.max(300, Math.min(Number(opts.maxChars) || 1400, 4000));
+  const limitChats = Math.max(1, Math.min(Number(opts.limit) || 4, 6));
+  const coveredTokens = opts.coveredTokens instanceof Set ? opts.coveredTokens : null;
+
+  try {
+    const docs = [];
+    const digRes = await env.DB.prepare(
+      "SELECT chat_id, payload, iv, updated_at FROM project_chat_digests WHERE user_id = ? AND project_id = ? AND chat_id != ? ORDER BY updated_at DESC LIMIT 60"
+    ).bind(userId, pid, String(excludeChatId || "")).all();
+
+    const digRows = (digRes && digRes.results) || [];
+    if (digRows.length > 0) {
+      for (const r of digRows) {
+        try {
+          const d = JSON.parse(await decryptKey(r.payload, r.iv, env.ENCRYPTION_SECRET));
+          if (!d || typeof d !== "object") continue;
+          const kwSet = new Set(Array.isArray(d.k) ? d.k : []);
+          const titleToks = tokenizeProjectQuery(d.t || "");
+          const sumToks = tokenizeProjectQuery(d.s || "");
+          const allToks = new Set([...kwSet, ...titleToks, ...sumToks]);
+          docs.push({
+            id: r.chat_id,
+            title: String(d.t || "Чат"),
+            summary: String(d.s || ""),
+            excerpts: Array.isArray(d.ex) ? d.ex : [],
+            updated_at: Number(r.updated_at) || 0,
+            titleToks,
+            sumToks,
+            allToks
+          });
+        } catch {}
+      }
+    } else {
+      // Fallback для чатов, синхронизированных до появления project_chat_digests
+      const chRes = await env.DB.prepare(
+        "SELECT chat_id, payload, iv, updated_at FROM user_chats WHERE telegram_user_id = ? AND deleted = 0 AND (project_id = ? OR project_id = '') AND chat_id != ? ORDER BY updated_at DESC LIMIT 35"
+      ).bind(userId, pid, String(excludeChatId || "")).all();
+      for (const r of ((chRes && chRes.results) || [])) {
+        try {
+          const obj = JSON.parse(await decryptKey(r.payload, r.iv, env.ENCRYPTION_SECRET));
+          if (!obj || String(obj.projectId || "") !== pid) continue;
+          const d = buildCompactChatDigest(obj);
+          if (!d) continue;
+          const kwSet = new Set(d.k || []);
+          const titleToks = tokenizeProjectQuery(d.t || "");
+          const sumToks = tokenizeProjectQuery(d.s || "");
+          docs.push({
+            id: r.chat_id,
+            title: d.t,
+            summary: d.s,
+            excerpts: d.ex,
+            updated_at: Number(r.updated_at) || Number(obj.updated) || 0,
+            titleToks,
+            sumToks,
+            allToks: new Set([...kwSet, ...titleToks, ...sumToks])
+          });
+        } catch {}
+      }
+    }
+
+    if (!docs.length) return { text: "", chats: [] };
+
+    // IDF по всем чатам проекта (редкие/точные термины получают больший вес)
+    const N = docs.length;
+    const idf = new Map();
+    for (const tok of qTokens) {
+      let df = 0;
+      for (const d of docs) if (d.allToks.has(tok)) df++;
+      if (df > 0) idf.set(tok, Math.log(1 + (N - df + 0.5) / (df + 0.5)));
+    }
+    if (!idf.size) return { text: "", chats: [] };
+
+    const now = Date.now();
+    const ranked = [];
+    for (const d of docs) {
+      let chatScore = 0;
+      for (const tok of qTokens) {
+        const w = idf.get(tok);
+        if (!w) continue;
+        if (d.titleToks.has(tok)) chatScore += 3.0 * w;
+        if (d.sumToks.has(tok)) chatScore += 2.0 * w;
+        if (d.allToks.has(tok)) chatScore += 1.2 * w;
+      }
+      const matchedEx = [];
+      for (const ex of d.excerpts) {
+        if (!ex || !ex.x) continue;
+        const eToks = tokenizeProjectQuery(ex.x);
+        if (!eToks.size) continue;
+        let hitW = 0, hits = 0;
+        for (const tok of qTokens) {
+          const w = idf.get(tok);
+          if (w && eToks.has(tok)) { hitW += w; hits++; }
+        }
+        if (hits === 0) continue;
+        // Дедупликация с тем, что уже есть в резюме проекта
+        if (coveredTokens && coveredTokens.size >= 3) {
+          let ov = 0;
+          for (const t of eToks) if (coveredTokens.has(t)) ov++;
+          if (ov / Math.max(1, eToks.size) >= 0.72) continue;
+        }
+        const exTs = Number(ex.ts) || d.updated_at;
+        const ageDays = Math.max(0, (now - exTs) / 86400000);
+        const recBoost = 1 + 0.35 * Math.exp(-ageDays / 30);
+        const isRev = REVISION_MARKER_RE.test(ex.x);
+        matchedEx.push({
+          role: ex.r === "a" ? "ИИ" : "Пользователь",
+          ts: exTs,
+          text: ex.x,
+          isRev,
+          score: hitW * recBoost * (isRev ? 1.35 : 1)
+        });
+      }
+      if (chatScore <= 0 && !matchedEx.length) continue;
+      const docAgeDays = Math.max(0, (now - d.updated_at) / 86400000);
+      const docRecBoost = 1 + 0.25 * Math.exp(-docAgeDays / 30);
+      const topExSum = matchedEx.sort((a, b) => b.score - a.score || b.ts - a.ts).slice(0, 2).reduce((s, e) => s + e.score, 0);
+      ranked.push({
+        id: d.id,
+        title: d.title,
+        updated_at: d.updated_at,
+        score: (chatScore + topExSum * 1.4) * docRecBoost,
+        excerpts: matchedEx.slice(0, 2),
+        summary: d.summary
+      });
+    }
+
+    if (!ranked.length) return { text: "", chats: [] };
+    ranked.sort((a, b) => b.score - a.score || b.updated_at - a.updated_at);
+
+    const lines = [];
+    const usedChats = [];
+    let used = 0;
+    const header = "[Релевантные выдержки из истории чатов проекта:]\n";
+    used += header.length;
+
+    for (const c of ranked.slice(0, limitChats)) {
+      const parts = [];
+      const dateStr = fmtShortDateRu(c.updated_at);
+      if (c.excerpts.length) {
+        c.excerpts.forEach(ex => {
+          const tag = (fmtShortDateRu(ex.ts) ? ("[" + fmtShortDateRu(ex.ts) + (ex.isRev ? ", актуально" : "") + "] ") : (ex.isRev ? "[актуально] " : ""));
+          parts.push(tag + ex.role + ": " + ex.text);
+        });
+      } else if (c.summary) {
+        parts.push(c.summary.slice(0, 220));
+      }
+      if (!parts.length) continue;
+      const entry = "«" + c.title + "»" + (dateStr ? " (" + dateStr + ")" : "") + ": " + parts.join(" | ");
+      if (used + entry.length + 2 > maxChars) {
+        const rem = maxChars - used - 2;
+        if (!lines.length && rem > 60) {
+          lines.push(entry.slice(0, rem - 1).trimEnd() + "…");
+          usedChats.push({ id: c.id, title: c.title });
+        }
+        break;
+      }
+      lines.push(entry);
+      used += entry.length + 2;
+      usedChats.push({ id: c.id, title: c.title });
+    }
+
+    if (!lines.length) return { text: "", chats: [] };
+    return { text: header + lines.join("\n"), chats: usedChats };
+  } catch (e) {
+    logErr("memory.searchProjectChatsD1", e);
+    return { text: "", chats: [] };
+  }
+}
+
+/* Оценка стоимости операции памяти по каталогу цен (fallback — wallet cost_per_1m_usd) */
+export async function estimateMemoryOpCostUsd(env, modelId, promptTokens, completionTokens) {
+  const pin = Math.max(0, Number(promptTokens) || 0);
+  const pout = Math.max(0, Number(completionTokens) || 0);
+  if (!pin && !pout) return 0;
+  try {
+    const models = await listCatalogModels(env);
+    const key = normalizeModelIdOnly(modelId);
+    const found = (models || []).find(m => m && String(m.id || "").toLowerCase() === key);
+    if (found) {
+      if (found.is_free) return 0;
+      const pIn = Math.max(0, Number(found.price_input) || 0);
+      const pOut = Math.max(0, Number(found.price_output) || 0);
+      if (pIn > 0 || pOut > 0) {
+        return Number(((pin * pIn + pout * pOut) / 1e6).toFixed(8));
+      }
+    }
+    const pw = await getProviderWallet(env);
+    const rate = Math.max(0, Number(pw && pw.cost_per_1m_usd) || 0);
+    return Number((((pin + pout) * rate) / 1e6).toFixed(8));
+  } catch {
+    return 0;
+  }
+}
+
+/* Отдельный учёт расходов на память проектов (НЕ смешивается с обычными AI-запросами в usage_logs) */
+export async function logProjectMemoryUsage(env, rec) {
+  if (!env || !env.DB || !rec) return;
+  try {
+    await env.DB.prepare(
+      "INSERT INTO project_memory_usage (id, user_id, project_id, operation, engine, provider, model, prompt_tokens, completion_tokens, cost_usd, cached, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
+      crypto.randomUUID(),
+      String(rec.userId || ""),
+      String(rec.projectId || "").slice(0, 80),
+      String(rec.operation || "project_summary_delta").slice(0, 60),
+      String(rec.engine || "local").slice(0, 20),
+      String(rec.provider || "").slice(0, 40),
+      String(rec.model || "").slice(0, 120),
+      Math.max(0, Math.round(Number(rec.promptTokens) || 0)),
+      Math.max(0, Math.round(Number(rec.completionTokens) || 0)),
+      Math.max(0, Number(rec.costUsd) || 0),
+      rec.cached ? 1 : 0,
+      Date.now()
+    ).run();
+  } catch (e) {
+    logErr("memory.logProjectMemoryUsage", e);
+  }
+}
+
+/* Локальное инкрементальное объединение дельты с существующим резюме проекта (0 AI-вызовов) */
+export function mergeProjectSummaryLocal(prevSummary, deltaItems, maxLen = 2200) {
+  const existing = String(prevSummary || "")
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
+  const out = existing.slice();
+  const seen = existing.map(l => l.toLowerCase());
+
+  const list = Array.isArray(deltaItems) ? deltaItems : [];
+  for (const item of list) {
+    const raw = typeof item === "string" ? item : (item && item.content) || "";
+    const clean = sanitizeSnippetText(raw, 200);
+    if (!clean || isTrivialProjText(clean)) continue;
+    const line = clean.startsWith("-") ? clean : ("- " + clean);
+    const low = line.toLowerCase();
+    if (seen.some(s => s === low || isDuplicateFact(s, low))) continue;
+    out.push(line);
+    seen.push(low);
+  }
+  if (!out.length) return "";
+  let joined = out.join("\n");
+  while (joined.length > maxLen && out.length > 2) {
+    const dropIdx = out.findIndex(l => !l.startsWith("#"));
+    if (dropIdx >= 0) out.splice(dropIdx, 1);
+    else out.shift();
+    joined = out.join("\n");
+  }
+  return joined.length > maxLen ? joined.slice(0, maxLen - 1).trimEnd() + "…" : joined;
+}
+
+/* Инкрементальное обновление резюме проекта через дешёвую LLM (только дельта новых сведений + учёт в project_memory_usage) */
+export async function summarizeProjectDeltaWithCloud(env, userId, managed, isAdmin, opts = {}) {
+  const projectId = String(opts.projectId || "").slice(0, 80);
+  const projectName = String(opts.projectName || "Проект").slice(0, 80);
+  const cleanPrev = String(opts.prevSummary || "").trim().slice(0, PROJ_SUMMARY_MAX_CHARS);
+  const list = (Array.isArray(opts.deltaMessages) ? opts.deltaMessages : [])
+    .filter(m => m && typeof m.content === "string" && m.content.trim())
+    .map(m => ({
+      role: m.role === "assistant" ? "assistant" : "user",
+      content: sanitizeSnippetText(m.content, 500)
+    }))
+    .filter(m => m.content && !isTrivialProjText(m.content));
+
+  if (!list.length) {
+    return { summary: cleanPrev, unchanged: true, model: "local", provider: "local", engine: "local", usage: { prompt_tokens: 0, completion_tokens: 0, cost_usd: 0 } };
+  }
+
+  if (isAdmin || managed) {
+    const sysMsg =
+      "Ты обновляешь компактное резюме проекта «" + projectName + "» на русском языке (максимум 1800 символов). " +
+      "Сохрани неизменившиеся важные пункты из текущего резюме. " +
+      "Обнови/замени устаревшие или противоречащие решения новыми. " +
+      "Добавь ТОЛЬКО устойчивые факты, решения, требования, имена файлов и открытые задачи. " +
+      "Игнорируй приветствия, воду, повторы и временные детали. " +
+      "Используй краткие разделы: ## Цель, ## Решения и факты, ## Задачи. " +
+      "Если в новых сообщениях нет значимых изменений для резюме — ответь строго одним словом: NO_CHANGES";
+
+    const deltaText = list.map(m => (m.role === "assistant" ? "Ассистент: " : "Пользователь: ") + m.content).join("\n").slice(0, 3600);
+    const userMsg = (cleanPrev ? ("ТЕКУЩЕЕ РЕЗЮМЕ:\n" + cleanPrev + "\n\n") : "") + "НОВЫЕ СООБЩЕНИЯ (ДЕЛЬТА):\n" + deltaText;
+
+    const llmRes = await callFastSystemLlmDetailed(env, userId, managed, isAdmin, sysMsg, userMsg, 420, 6500, {
+      purpose: "summarize",
+      excludeModel: opts.excludeModel ? String(opts.excludeModel) : "",
+      preferredModels: Array.isArray(opts.preferredModels) ? opts.preferredModels : []
+    });
+
+    if (llmRes && llmRes.text) {
+      const u = llmRes.usage || {};
+      const pin = Math.max(0, Math.round(Number(u.prompt_tokens != null ? u.prompt_tokens : u.promptTokenCount) || estimateTextTokens(sysMsg + "\n" + userMsg)));
+      const pout = Math.max(0, Math.round(Number(u.completion_tokens != null ? u.completion_tokens : u.candidatesTokenCount) || estimateTextTokens(llmRes.text)));
+      const costUsd = await estimateMemoryOpCostUsd(env, llmRes.model || "", pin, pout);
+      await logProjectMemoryUsage(env, {
+        userId,
+        projectId,
+        operation: "project_summary_delta",
+        engine: "cloud",
+        provider: llmRes.provider || "",
+        model: llmRes.model || "cloud",
+        promptTokens: pin,
+        completionTokens: pout,
+        costUsd
+      });
+      const rawOut = llmRes.text.trim();
+      if (/^NO_CHANGES[.!]?$/i.test(rawOut)) {
+        return {
+          summary: cleanPrev,
+          unchanged: true,
+          model: llmRes.model || "cloud",
+          provider: llmRes.provider || "",
+          engine: "cloud",
+          usage: { prompt_tokens: pin, completion_tokens: pout, cost_usd: costUsd }
+        };
+      }
+      if (rawOut.length >= 16) {
+        return {
+          summary: rawOut.slice(0, PROJ_SUMMARY_MAX_CHARS),
+          unchanged: false,
+          model: llmRes.model || "cloud",
+          provider: llmRes.provider || "",
+          engine: "cloud",
+          usage: { prompt_tokens: pin, completion_tokens: pout, cost_usd: costUsd }
+        };
+      }
+    }
+  }
+
+  const localMerged = mergeProjectSummaryLocal(cleanPrev, list, 2200);
+  await logProjectMemoryUsage(env, {
+    userId,
+    projectId,
+    operation: "project_summary_local",
+    engine: "local",
+    provider: "local",
+    model: "local",
+    promptTokens: 0,
+    completionTokens: 0,
+    costUsd: 0
+  });
+  return {
+    summary: localMerged,
+    unchanged: localMerged === cleanPrev,
+    model: "local",
+    provider: "local",
+    engine: "local",
+    usage: { prompt_tokens: 0, completion_tokens: 0, cost_usd: 0 }
   };
 }
