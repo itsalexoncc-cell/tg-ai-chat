@@ -271,27 +271,19 @@ function actHtml(m,last){
     (m&&m.content?'<button data-act="dl" aria-label="Скачать ответ">'+ic('download',18)+'</button>':'')+
     (last?'<button data-act="regen" aria-label="Повторить">'+ic('refresh',18)+'</button>':'')+'</div>';
 }
-function chatProjPillHtml(p){
-  const bg=(typeof hexAlpha==='function')?hexAlpha(p.color,0.18):'rgba(59,130,246,.16)';
-  return '<button type="button" class="chat-proj-pill" data-open-proj="'+esc(p.id)+'">'+
-    '<span class="cp-ic" style="background:'+bg+';color:'+esc(p.color)+'">'+ic(p.icon||'folder',13)+'</span>'+
-    '<span class="cp-n">'+esc(p.name)+'</span>'+
-  '</button>';
-}
 function renderMsgs(){
   const c=cur;
   const proj=(c&&c.projectId&&typeof getProject==='function')?getProject(c.projectId):null;
 
   if(!c.messages.length&&!errMsg){
     box.innerHTML='<div class="empty"><div class="empty-in">'+
-      (proj?chatProjPillHtml(proj):'')+
       '<div class="empty-t">Чем могу помочь?</div>'+
       (proj&&proj.instructions?'<div class="chat-proj-hint">Инструкции проекта активны</div>':'')+
     '</div></div>';
     return;
   }
 
-  box.innerHTML=(proj?'<div class="chat-proj-bar">'+chatProjPillHtml(proj)+'</div>':'')+c.messages.map((m,i)=>{
+  box.innerHTML=c.messages.map((m,i)=>{
     if(m.role==='user'){
   const time=m.timestamp
     ?new Date(m.timestamp).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})
@@ -697,6 +689,9 @@ function finishGen(g){
     const isByok=!(g.pid==='managed'||isAdminServerProv(g.pid));
     scheduleMemoryExtract(chat,g.lastUserText,msg.content||'',isByok);
     scheduleChatSummarize(chat,isByok,(g.proxyProv||g.pid)+'|'+g.model);
+    if(chat&&chat.projectId&&typeof scheduleProjectSummarize==='function'){
+      scheduleProjectSummarize(chat.projectId,chat,isByok,(g.proxyProv||g.pid)+'|'+g.model);
+    }
   }
 
   if(cur!==chat)return;
@@ -1014,7 +1009,23 @@ function syncTopTier(){}
 function renderTop(){
   $('#modelName').textContent=modelLabel(cur.model);
   syncWebBtn();
+  const pBtn=$('#topProjBtn');
+  if(pBtn){
+    const proj=(cur&&cur.projectId&&typeof getProject==='function')?getProject(cur.projectId):null;
+    if(proj){
+      const bg=(typeof hexAlpha==='function')?hexAlpha(proj.color,0.18):'rgba(59,130,246,.16)';
+      pBtn.innerHTML='<span class="cp-ic" style="background:'+bg+';color:'+esc(proj.color)+'">'+ic(proj.icon||'folder',13)+'</span><span class="cp-n">'+esc(proj.name)+'</span>';
+      pBtn.dataset.openProj=proj.id;
+      pBtn.hidden=false;
+    }else{
+      pBtn.hidden=true;
+      pBtn.removeAttribute('data-open-proj');
+    }
+  }
 }
+if($('#topProjBtn'))$('#topProjBtn').addEventListener('click',function(){
+  if(this.dataset.openProj&&typeof openProjectPage==='function')openProjectPage(this.dataset.openProj);
+});
 function renderAll(){renderTop();renderMsgs();updateComposer()}
 
 /* ---------- static icons ---------- */
@@ -2562,6 +2573,13 @@ async function generate(opts){
         chat.summary=memRes.summary;
         chat.summaryCovered=g.summaryCovered;
       }
+    }
+    if(chat&&chat.projectId&&typeof buildProjectContextBlock==='function'){
+      try{
+        const projCtx=await buildProjectContextBlock(chat.projectId,chat.id);
+        if(signal.aborted)return;
+        if(projCtx)g.pastContext=[projCtx,g.pastContext].filter(Boolean).join('\n\n').trim();
+      }catch(e){}
     }
     if(!g.sysImgGen){
       const CE=window.ContextEngine;

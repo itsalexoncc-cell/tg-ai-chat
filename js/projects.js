@@ -47,12 +47,18 @@ function saveProjectsState(touchChat) {
   }
   renderDrawerProjects();
   if (typeof renderDrawer === 'function') renderDrawer(true);
+  if (typeof renderTop === 'function') renderTop();
   const projsPg = $('#projectsPage');
   if (projsPg && projsPg.classList.contains('open')) renderProjectsPage();
   const projPg = $('#projectPage');
   if (projPg && projPg.classList.contains('open')) {
     if (activeProjectId && getProject(activeProjectId)) renderProjectPage();
     else closeProjectPage();
+  }
+  const pfPg = $('#projFilesPage');
+  if (pfPg && pfPg.classList.contains('open')) {
+    if (activeProjectId && getProject(activeProjectId)) renderProjectFilesPage();
+    else closeProjectFilesPage();
   }
   if (typeof renderMsgs === 'function' && cur && !busy) renderMsgs();
 }
@@ -89,6 +95,16 @@ function deleteProject(id) {
   const p = getProject(id);
   if (!p) return false;
   const pid = String(p.id);
+  if (Array.isArray(p.files) && p.files.length && typeof fileDel === 'function') {
+    const fids = [];
+    p.files.forEach(f => {
+      if (f && f.id) {
+        fids.push(f.id);
+        if (typeof txtKey === 'function') fids.push(txtKey(f.id));
+      }
+    });
+    if (fids.length) fileDel(fids);
+  }
   const affected = [];
   (Array.isArray(S.chats) ? S.chats : []).forEach(c => {
     if (c && String(c.projectId || '') === pid) {
@@ -153,7 +169,7 @@ function renderDrawerProjects(force) {
     const cnt = projectChats(p.id).length;
     const bg = hexAlpha(p.color, 0.16);
     return '<button type="button" class="dr-proj" data-pid="' + esc(p.id) + '">' +
-      '<span class="dr-proj-ic" style="background:' + bg + ';color:' + esc(p.color) + '">' + ic(p.icon || 'folder', 14) + '</span>' +
+      '<span class="dr-proj-ic" style="background:' + bg + ';color:' + esc(p.color) + '">' + ic(p.icon || 'folder', 16) + '</span>' +
       '<span class="dr-proj-n">' + esc(p.name) + '</span>' +
       (cnt ? '<span class="dr-proj-c">' + cnt + '</span>' : '') +
     '</button>';
@@ -527,6 +543,419 @@ function openMoveChatProjectModal(chat) {
   };
 }
 
+/* ---------- Общая сводка по чатам проекта и файлы проекта ---------- */
+const _projSumInFlight = new Set();
+let _projSumDirty = false;
+let _projSumSaved = '';
+
+function buildLocalProjectSummary(proj, excludeChatId) {
+  if (!proj) return '';
+  const all = projectChats(proj.id).filter(c => {
+    if (!c) return false;
+    if (excludeChatId && String(c.id) === String(excludeChatId)) return false;
+    return Array.isArray(c.messages) && c.messages.length > 0;
+  }).slice(0, 12);
+  if (!all.length) return '';
+  const sections = [];
+  all.forEach(c => {
+    const lines = [];
+    const title = String(c.title || 'Без названия').replace(/\s+/g, ' ').trim();
+    const sum = String(c.summary || '').trim();
+    if (sum) {
+      lines.push(sum.length > 420 ? sum.slice(0, 419).trimEnd() + '…' : sum);
+    } else {
+      const msgs = c.messages.filter(m => m && (m.content || (m.attachments && m.attachments.length) || (m.files && m.files.length) || m.docRef));
+      const picked = msgs.length > 6 ? msgs.slice(0, 2).concat(msgs.slice(-4)) : msgs;
+      picked.forEach(m => {
+        const role = m.role === 'assistant' ? 'ИИ' : 'Пользователь';
+        const txt = String(m.content || '').replace(/\s+/g, ' ').trim();
+        if (txt) lines.push('- ' + role + ': ' + (txt.length > 140 ? txt.slice(0, 139).trimEnd() + '…' : txt));
+      });
+    }
+    const fNames = [];
+    c.messages.forEach(m => {
+      if (m && m.docRef && m.docRef.title) fNames.push(m.docRef.title);
+      [].concat((m && m.attachments) || [], (m && m.files) || []).forEach(a => {
+        if (a && a.name) fNames.push(a.name);
+      });
+    });
+    const uniqFiles = Array.from(new Set(fNames)).slice(0, 6);
+    if (uniqFiles.length) lines.push('- Файлы: ' + uniqFiles.join(', '));
+    if (lines.length) sections.push('### ' + title + '\n' + lines.join('\n'));
+  });
+  const joined = sections.join('\n\n').trim();
+  return joined.length > 3200 ? joined.slice(0, 3199).trimEnd() + '…' : joined;
+}
+
+function collectProjectTranscriptForAI(proj) {
+  const chats = projectChats(proj.id).filter(c => c && Array.isArray(c.messages) && c.messages.length > 0).slice(0, 12);
+  const out = [];
+  chats.forEach(c => {
+    const t = String(c.title || 'Без названия').trim();
+    const parts = [];
+    if (c.summary) {
+      parts.push('Резюме чата: ' + c.summary.slice(0, 500));
+    } else {
+      const tail = c.messages.slice(-6);
+      tail.forEach(m => {
+        const txt = String((m && m.content) || '').replace(/\s+/g, ' ').trim();
+        if (!txt) return;
+        parts.push((m.role === 'assistant' ? 'Ассистент' : 'Пользователь') + ': ' + txt.slice(0, 220));
+      });
+    }
+    if (parts.length) out.push({ role: 'user', content: ('Чат «' + t + '»:\n' + parts.join('\n')).slice(0, 900) });
+  });
+  return out;
+}
+
+async function rebuildProjectSummary(proj, allowAI) {
+  if (!proj) return '';
+  const pid = String(proj.id);
+  const local = buildLocalProjectSummary(proj);
+  let finalSum = local;
+  if (allowAI) {
+    const transcript = collectProjectTranscriptForAI(proj);
+    if (transcript.length > 0) {
+      try {
+        const sysMsg = 'Сделай единую краткую фактическую сводку по всем чатам проекта «' + proj.name + '» на русском языке (до 2000 символов). Группируй по темам, сохраняй ключевые факты, цели, принятые решения, названия файлов и открытые задачи. Без вступлений и воды.';
+        if (tg && tg.initData && typeof isAvail === 'function' && isAvail('managed')) {
+          const r = await cloudJson('POST', '/memory/summarize', {
+            chat_id: 'proj_' + pid,
+            prev_summary: String(proj.summary || '').slice(0, 800),
+            covered_count: transcript.length,
+            messages: transcript,
+            is_byok: false
+          });
+          if (r && r.ok && r.summary && r.summary.trim().length >= 20) {
+            finalSum = r.summary.trim().slice(0, 3200);
+          }
+        } else if (window.ContextEngine && typeof ContextEngine.pickBackgroundSummaryModel === 'function' && typeof callByokSummarize === 'function') {
+          const pick = ContextEngine.pickBackgroundSummaryModel((cur && cur.model) || S.lastModel || '');
+          if (pick && pick.byokCandidate) {
+            const txt = transcript.map(x => x.content).join('\n\n').slice(0, 5000);
+            const aiSum = await callByokSummarize(pick.byokCandidate, sysMsg, txt);
+            if (aiSum && aiSum.length >= 20) finalSum = aiSum.trim().slice(0, 3200);
+          }
+        }
+      } catch (e) {}
+    }
+  }
+  const live = getProject(pid);
+  if (live) {
+    live.summary = finalSum;
+    live.summaryUpdated = Date.now();
+    if (typeof save === 'function') save();
+    const pfPg = $('#projFilesPage');
+    if (pfPg && pfPg.classList.contains('open') && String(activeProjectId) === pid && !_projSumDirty) {
+      renderProjectFilesPage();
+    }
+  }
+  return finalSum;
+}
+
+function scheduleProjectSummarize(pid, triggerChat, isByok, activeModelSpec) {
+  if (!pid) return;
+  const proj = getProject(pid);
+  if (!proj || proj.summaryAuto === false) return;
+  const key = String(proj.id);
+  if (_projSumInFlight.has(key)) return;
+  // Мгновенно обновляем локальную сводку, чтобы следующий чат сразу видел свежие факты
+  const quick = buildLocalProjectSummary(proj);
+  if (quick) {
+    proj.summary = quick;
+    proj.summaryUpdated = Date.now();
+    if (typeof saveLocalOnly === 'function') saveLocalOnly();
+  }
+  const allChats = projectChats(key);
+  const totalMsgs = allChats.reduce((n, c) => n + ((c && Array.isArray(c.messages)) ? c.messages.length : 0), 0);
+  if (totalMsgs < 4) return;
+  _projSumInFlight.add(key);
+  setTimeout(async () => {
+    try {
+      const live = getProject(key);
+      if (!live || live.summaryAuto === false) return;
+      const transcript = collectProjectTranscriptForAI(live);
+      if (!transcript.length) return;
+      const sysMsg = 'Сделай единую краткую фактическую сводку по всем чатам проекта «' + live.name + '» на русском языке (до 2000 символов). Сохрани ключевые факты, цели, принятые решения, названия файлов и открытые задачи.';
+      let newSum = '';
+      if (isByok && window.ContextEngine && typeof callByokSummarize === 'function') {
+        const pick = ContextEngine.pickBackgroundSummaryModel(activeModelSpec || (cur && cur.model) || '');
+        if (pick && pick.byokCandidate) {
+          const txt = transcript.map(x => x.content).join('\n\n').slice(0, 5000);
+          newSum = await callByokSummarize(pick.byokCandidate, sysMsg, txt);
+        }
+      } else if (!isByok && tg && tg.initData) {
+        const r = await cloudJson('POST', '/memory/summarize', {
+          chat_id: 'proj_' + key,
+          prev_summary: String(live.summary || '').slice(0, 800),
+          covered_count: transcript.length,
+          messages: transcript,
+          exclude_model: String(activeModelSpec || ''),
+          is_byok: false
+        });
+        if (r && r.ok && r.summary) newSum = r.summary;
+      }
+      if (newSum && newSum.trim().length >= 20) {
+        live.summary = newSum.trim().slice(0, 3200);
+        live.summaryUpdated = Date.now();
+        if (typeof save === 'function') save();
+        const pfPg = $('#projFilesPage');
+        if (pfPg && pfPg.classList.contains('open') && String(activeProjectId) === key && !_projSumDirty) {
+          renderProjectFilesPage();
+        }
+      }
+    } catch (e) {}
+    finally { _projSumInFlight.delete(key); }
+  }, 800);
+}
+
+async function buildProjectContextBlock(pid, currentChatId) {
+  const proj = getProject(pid);
+  if (!proj) return '';
+  const blocks = [];
+  const otherChats = projectChats(proj.id).filter(c => c && String(c.id) !== String(currentChatId || '') && Array.isArray(c.messages) && c.messages.length > 0);
+  const newestOtherTs = otherChats.reduce((mx, c) => Math.max(mx, Number(c.updated) || 0), 0);
+  let sumText = String(proj.summary || '').trim();
+  if ((!sumText && otherChats.length) || (otherChats.length && newestOtherTs > (Number(proj.summaryUpdated) || 0) && proj.summaryAuto !== false)) {
+    const fresh = buildLocalProjectSummary(proj, currentChatId);
+    if (fresh) sumText = fresh;
+  }
+  if (sumText) {
+    blocks.push('[Общий контекст проекта «' + proj.name + '» — сводка по всем чатам проекта:]\n' + sumText);
+  }
+  const pFiles = Array.isArray(proj.files) ? proj.files : [];
+  if (pFiles.length) {
+    const BUDGET = 12000;
+    let used = 0;
+    const fParts = [];
+    for (const f of pFiles) {
+      if (!f || !f.id || used >= BUDGET) break;
+      let txt = '';
+      try {
+        if (typeof fileGetTextBlob === 'function') {
+          const tb = await fileGetTextBlob(f);
+          if (tb && typeof blobText === 'function') txt = await blobText(tb);
+        }
+        if (!txt && typeof fileGet === 'function' && typeof txtKey === 'function') {
+          const tb2 = await fileGet(txtKey(f.id));
+          if (tb2 && typeof blobText === 'function') txt = await blobText(tb2);
+        }
+      } catch (e) {}
+      if (txt && txt.trim()) {
+        const rem = BUDGET - used;
+        const slice = txt.trim().slice(0, rem);
+        fParts.push('--- ' + f.name + ' ---\n' + slice);
+        used += slice.length;
+      }
+    }
+    if (fParts.length) {
+      blocks.push('[Файлы проекта «' + proj.name + '»:]\n' + fParts.join('\n\n'));
+    }
+  }
+  return blocks.join('\n\n').trim();
+}
+
+/* ---------- Страница «Файлы и контекст проекта» (#projFilesPage) ---------- */
+function syncProjSumSaveBtn() {
+  const b = $('#projSumSaveBtn');
+  if (b) b.disabled = !_projSumDirty;
+}
+
+function openProjectFilesPage(pid) {
+  const p = getProject(pid || activeProjectId);
+  if (!p) return;
+  activeProjectId = String(p.id);
+  const pg = $('#projFilesPage');
+  if (!pg) return;
+  _projSumDirty = false;
+  syncProjSumSaveBtn();
+  renderProjectFilesPage();
+  if (!pg.classList.contains('open')) {
+    pg.classList.add('open');
+    pushLayer(closeProjectFilesPage);
+  }
+}
+
+function closeProjectFilesPage() {
+  const pg = $('#projFilesPage');
+  if (!pg || !pg.classList.contains('open')) return;
+  pg.classList.remove('open');
+  popLayer(closeProjectFilesPage);
+  _projSumDirty = false;
+  syncProjSumSaveBtn();
+}
+
+function collectProjectChatFiles(proj) {
+  const out = [];
+  const seen = new Set();
+  projectChats(proj.id).forEach(c => {
+    const msgs = Array.isArray(c.messages) ? c.messages : [];
+    msgs.forEach(m => {
+      if (!m) return;
+      if (m.docRef && m.docRef.title) {
+        const key = 'doc:' + (m.docRef.id || m.docRef.title) + ':' + c.id;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push({ id: m.docRef.fileId || m.docRef.id || '', name: m.docRef.title, size: m.docRef.size || 0, kind: 'doc', chatId: c.id, chatTitle: c.title || 'Чат' });
+        }
+      }
+      [].concat(m.attachments || [], m.files || []).forEach(a => {
+        if (!a || !a.id) return;
+        const key = 'f:' + a.id;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push({ id: a.id, name: a.name || 'file', size: a.size || 0, kind: a.kind || 'file', type: a.type || '', chatId: c.id, chatTitle: c.title || 'Чат' });
+        }
+      });
+    });
+  });
+  return out;
+}
+
+function renderProjectFilesPage() {
+  const p = getProject(activeProjectId);
+  const body = $('#projFilesBody');
+  if (!p || !body) return;
+  const chatsCnt = projectChats(p.id).length;
+  const pFiles = Array.isArray(p.files) ? p.files : [];
+  const chatFiles = collectProjectChatFiles(p);
+  const sumVal = String(p.summary || '');
+  _projSumSaved = sumVal;
+  const updLabel = p.summaryUpdated ? fmtProjTime(p.summaryUpdated) : 'ещё не обновлялась';
+
+  const sumHtml =
+    '<div class="gb mem-box pf-card">' +
+      '<div class="pf-sum-head">' +
+        '<span class="pf-badge">summary.md</span>' +
+        '<span class="pf-sum-meta">' + pluralChats(chatsCnt) + ' · ' + esc(updLabel) + '</span>' +
+        (sumVal ? '<button type="button" class="ib pf-ic-btn" data-pfa="copy-sum" aria-label="Копировать сводку">' + ic('copy', 16) + '</button>' : '') +
+      '</div>' +
+      '<textarea id="projSumEd" class="mem-textarea pf-sum-ta" placeholder="Общая сводка по всем чатам проекта формируется автоматически по мере общения и передаётся в каждый чат проекта. Вы также можете отредактировать её вручную.">' + esc(sumVal) + '</textarea>' +
+      '<div class="mem-save-row"><span>Автообновление после ответов ИИ</span><span>' + sumVal.length + ' / 3500</span></div>' +
+    '</div>';
+
+  const pFilesHtml = pFiles.length
+    ? pFiles.map(f =>
+        '<div class="pf-row" data-pfid="' + esc(f.id) + '">' +
+          '<span class="pf-ic">' + ic(f.kind === 'image' ? 'img' : 'file', 17) + '</span>' +
+          '<div class="pf-info" data-pfa="view-pf">' +
+            '<b>' + esc(f.name) + '</b>' +
+            '<small>' + esc(typeof fmtSize === 'function' ? fmtSize(f.size) : (f.size + ' Б')) + (f.chars ? (' · ' + f.chars + ' симв.') : '') + '</small>' +
+          '</div>' +
+          '<button type="button" class="ib pf-ic-btn" data-pfa="del-pf" aria-label="Удалить файл">' + ic('trash', 16) + '</button>' +
+        '</div>'
+      ).join('')
+    : '<div class="pf-empty">Добавьте документы, заметки или код — их текст автоматически учитывается во всех чатах проекта.</div>';
+
+  const cFilesHtml = chatFiles.length
+    ? '<div class="pf-sec-lbl"><span>Файлы из чатов проекта</span><span>' + chatFiles.length + '</span></div>' +
+      '<div class="pf-list">' +
+      chatFiles.map(f =>
+        '<div class="pf-row" data-cid="' + esc(f.chatId) + '">' +
+          '<span class="pf-ic">' + ic(f.kind === 'image' ? 'img' : 'file', 17) + '</span>' +
+          '<div class="pf-info" data-pfa="open-chat">' +
+            '<b>' + esc(f.name) + '</b>' +
+            '<small>' + esc(f.chatTitle) + (f.size ? (' · ' + (typeof fmtSize === 'function' ? fmtSize(f.size) : (f.size + ' Б'))) : '') + '</small>' +
+          '</div>' +
+        '</div>'
+      ).join('') +
+      '</div>'
+    : '';
+
+  body.innerHTML =
+    '<div class="pf-sec-lbl"><span>Общий контекст проекта</span></div>' +
+    sumHtml +
+    '<div class="pf-sec-lbl"><span>Файлы проекта (' + pFiles.length + '/20)</span><button type="button" class="pf-add-btn" data-pfa="add-file">' + ic('plus', 14) + '<span>Добавить</span></button></div>' +
+    '<div class="pf-list">' + pFilesHtml + '</div>' +
+    cFilesHtml;
+}
+
+async function handleProjectFilesUpload(fileList) {
+  const p = getProject(activeProjectId);
+  if (!p || !fileList || !fileList.length) return;
+  if (!Array.isArray(p.files)) p.files = [];
+  let added = 0;
+  for (const f of Array.from(fileList)) {
+    if (p.files.length >= 20) { toast('Максимум 20 файлов в проекте'); break; }
+    try {
+      let r = null;
+      if (typeof prepareFile === 'function') r = await prepareFile(f);
+      const id = 'pf_' + uid();
+      let chars = 0;
+      if (r && r.blob && typeof fileSave === 'function') {
+        await fileSave(id, r.blob);
+      } else if (typeof fileSave === 'function') {
+        await fileSave(id, f);
+      }
+      if (r && typeof r.text === 'string' && r.text.trim() && typeof fileSaveText === 'function') {
+        await fileSaveText(id, r.text);
+        chars = r.text.length;
+      } else if ((f.type && f.type.startsWith('text/')) || /\.(txt|md|json|csv|js|ts|py|html|css|xml|yaml|yml|log|sql)$/i.test(f.name || '')) {
+        const txt = await f.text();
+        if (txt && txt.trim() && typeof fileSaveText === 'function') {
+          await fileSaveText(id, txt);
+          chars = txt.length;
+        }
+      }
+      p.files.unshift({
+        id: id,
+        name: String(f.name || 'file').slice(0, 160),
+        kind: (r && r.kind) || ((f.type && f.type.startsWith('image/')) ? 'image' : 'text'),
+        type: String((r && r.type) || f.type || '').slice(0, 80),
+        size: Math.max(0, Math.round(Number((r && r.size) || f.size) || 0)),
+        added: Date.now(),
+        chars: chars
+      });
+      added++;
+    } catch (e) {
+      toast('Не удалось добавить «' + (f.name || 'файл') + '»');
+    }
+  }
+  if (added > 0) {
+    p.updated = Date.now();
+    saveProjectsState();
+    toast(added === 1 ? 'Файл добавлен в проект' : ('Добавлено файлов: ' + added));
+  }
+}
+
+async function previewProjectFile(pf) {
+  if (!pf || !pf.id) return;
+  let txt = '';
+  try {
+    if (typeof fileGetTextBlob === 'function') {
+      const tb = await fileGetTextBlob(pf);
+      if (tb && typeof blobText === 'function') txt = await blobText(tb);
+    }
+    if (!txt && typeof fileGet === 'function' && typeof txtKey === 'function') {
+      const tb2 = await fileGet(txtKey(pf.id));
+      if (tb2 && typeof blobText === 'function') txt = await blobText(tb2);
+    }
+  } catch (e) {}
+  const d = $('#dlg');
+  d.classList.remove('context');
+  d.innerHTML =
+    '<div class="dcard proj-ed" role="dialog" aria-modal="true">' +
+      '<h4>' + esc(pf.name) + '</h4>' +
+      (txt
+        ? '<pre class="pf-preview">' + esc(txt.slice(0, 8000)) + (txt.length > 8000 ? '\n…' : '') + '</pre>'
+        : '<p>Текстовое предпросмотр недоступно для этого файла.</p>') +
+      '<div class="drow">' +
+        (txt ? '<button type="button" class="btn" data-pfv="copy">Копировать</button>' : '') +
+        '<button type="button" class="btn pri" data-pfv="close">Закрыть</button>' +
+      '</div>' +
+    '</div>';
+  d.classList.add('on');
+  const close = () => { d.classList.remove('on'); d.innerHTML = ''; d.onclick = null; popLayer(close); };
+  pushLayer(close);
+  d.onclick = e => {
+    if (e.target === d) return close();
+    const b = e.target.closest('[data-pfv]');
+    if (!b) return;
+    if (b.dataset.pfv === 'copy' && typeof copyText === 'function') copyText(txt);
+    else close();
+  };
+}
+
 /* ---------- Инициализация и обработчики событий ---------- */
 (function initProjectsUi() {
   const newProjBtn = $('#btnNewProj');
@@ -534,15 +963,22 @@ function openMoveChatProjectModal(chat) {
   const allProjsChev = $('#allProjsChev');
   const projsBack = $('#projsBack');
   const projBack = $('#projBack');
-  const projEditBtn = $('#projEditBtn');
+  const projTitle = $('#projTitle');
+  const projFilesBtn = $('#projFilesBtn');
+  const projFilesBack = $('#projFilesBack');
+  const projSumSaveBtn = $('#projSumSaveBtn');
+  const projSumRefreshBtn = $('#projSumRefreshBtn');
+  const projFileInp = $('#projFileInp');
   const projSendBtn = $('#projSendBtn');
   const projInp = $('#projInp');
   if (newProjBtn) newProjBtn.innerHTML = ic('plus', 15);
-  if (allProjsIc) allProjsIc.innerHTML = ic('grid', 15);
+  if (allProjsIc) allProjsIc.innerHTML = ic('grid', 17);
   if (allProjsChev) allProjsChev.innerHTML = ic('next', 15);
   if (projsBack) projsBack.innerHTML = ic('back', 24);
   if (projBack) projBack.innerHTML = ic('back', 24);
-  if (projEditBtn) projEditBtn.innerHTML = ic('edit', 18);
+  if (projFilesBtn) projFilesBtn.innerHTML = ic('file', 18);
+  if (projFilesBack) projFilesBack.innerHTML = ic('back', 24);
+  if (projSumRefreshBtn) projSumRefreshBtn.innerHTML = ic('refresh', 19);
   if (projSendBtn) projSendBtn.innerHTML = ic('up', 20);
 
   if (projInp && projSendBtn) {
@@ -606,6 +1042,7 @@ function openMoveChatProjectModal(chat) {
 
   if (projsBack) projsBack.addEventListener('click', closeProjectsPage);
   if (projBack) projBack.addEventListener('click', closeProjectPage);
+  if (projFilesBack) projFilesBack.addEventListener('click', closeProjectFilesPage);
 
   const projsAdd = $('#projsAddBtn');
   if (projsAdd) {
@@ -641,10 +1078,100 @@ function openMoveChatProjectModal(chat) {
     });
   }
 
-  if (projEditBtn) {
-    projEditBtn.addEventListener('click', () => {
+  if (projTitle) {
+    projTitle.addEventListener('click', () => {
       const p = getProject(activeProjectId);
       if (p) openProjectEditor(p);
+    });
+  }
+  if (projFilesBtn) {
+    projFilesBtn.addEventListener('click', () => {
+      if (activeProjectId) openProjectFilesPage(activeProjectId);
+    });
+  }
+  if (projSumSaveBtn) {
+    projSumSaveBtn.addEventListener('click', () => {
+      const p = getProject(activeProjectId);
+      const ed = $('#projSumEd');
+      if (!p || !ed) return;
+      p.summary = ed.value.trim().slice(0, 3500);
+      p.summaryUpdated = Date.now();
+      _projSumDirty = false;
+      _projSumSaved = p.summary;
+      syncProjSumSaveBtn();
+      if (typeof save === 'function') save();
+      toast('Сводка проекта сохранена');
+    });
+  }
+  if (projSumRefreshBtn) {
+    projSumRefreshBtn.addEventListener('click', async () => {
+      const p = getProject(activeProjectId);
+      if (!p) return;
+      projSumRefreshBtn.classList.add('spin');
+      try {
+        _projSumDirty = false;
+        syncProjSumSaveBtn();
+        await rebuildProjectSummary(p, true);
+        toast('Сводка проекта обновлена');
+      } finally {
+        projSumRefreshBtn.classList.remove('spin');
+      }
+    });
+  }
+  if (projFileInp) {
+    projFileInp.addEventListener('change', async () => {
+      if (projFileInp.files && projFileInp.files.length) {
+        await handleProjectFilesUpload(projFileInp.files);
+      }
+      projFileInp.value = '';
+    });
+  }
+  const pfBody = $('#projFilesBody');
+  if (pfBody) {
+    pfBody.addEventListener('input', e => {
+      if (e.target && e.target.id === 'projSumEd') {
+        _projSumDirty = e.target.value !== _projSumSaved;
+        syncProjSumSaveBtn();
+      }
+    });
+    pfBody.addEventListener('click', async e => {
+      const p = getProject(activeProjectId);
+      if (!p) return;
+      const actEl = e.target.closest('[data-pfa]');
+      if (!actEl) return;
+      const act = actEl.dataset.pfa;
+      if (act === 'copy-sum') {
+        if (typeof copyText === 'function') copyText(p.summary || '');
+      } else if (act === 'add-file') {
+        if (projFileInp) projFileInp.click();
+      } else if (act === 'view-pf') {
+        const row = actEl.closest('[data-pfid]');
+        const pf = row && Array.isArray(p.files) ? p.files.find(x => String(x.id) === String(row.dataset.pfid)) : null;
+        if (pf) previewProjectFile(pf);
+      } else if (act === 'del-pf') {
+        const row = actEl.closest('[data-pfid]');
+        const fid = row ? String(row.dataset.pfid) : '';
+        if (!fid) return;
+        p.files = (p.files || []).filter(x => String(x.id) !== fid);
+        if (typeof fileDel === 'function') fileDel(typeof txtKey === 'function' ? [fid, txtKey(fid)] : [fid]);
+        p.updated = Date.now();
+        saveProjectsState();
+        toast('Файл удалён');
+      } else if (act === 'open-chat') {
+        const row = actEl.closest('[data-cid]');
+        const chat = row ? S.chats.find(c => String(c.id) === String(row.dataset.cid)) : null;
+        if (chat) {
+          stopGen();
+          keepSpaceChat = null;
+          cur = chat;
+          errMsg = '';
+          closeProjectFilesPage();
+          closeProjectPage();
+          closeProjectsPage();
+          renderAll();
+          stick = true;
+        }
+      }
     });
   }
 

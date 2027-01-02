@@ -641,7 +641,22 @@ function normProject(raw){
   const instructions=typeof raw.instructions==='string'?raw.instructions.trim().slice(0,2500):'';
   const created=Math.max(0,Number(raw.created)||Date.now());
   const updated=Math.max(created,Number(raw.updated)||created);
-  return {id:id,name:name,color:color,icon:icon,instructions:instructions,created:created,updated:updated};
+  const summary=typeof raw.summary==='string'?raw.summary.trim().slice(0,3500):'';
+  const summaryUpdated=Math.max(0,Number(raw.summaryUpdated)||0);
+  const summaryAuto=raw.summaryAuto!==false;
+  const files=Array.isArray(raw.files)?raw.files.slice(0,20).map(f=>{
+    if(!f||typeof f!=='object'||!f.id)return null;
+    return {
+      id:String(f.id).trim().slice(0,80),
+      name:String(f.name||'file').trim().slice(0,160),
+      kind:String(f.kind||'text').trim().slice(0,20),
+      type:String(f.type||'').trim().slice(0,80),
+      size:Math.max(0,Math.round(Number(f.size)||0)),
+      added:Math.max(0,Number(f.added)||Date.now()),
+      chars:Math.max(0,Math.round(Number(f.chars)||0))
+    };
+  }).filter(Boolean):[];
+  return {id:id,name:name,color:color,icon:icon,instructions:instructions,created:created,updated:updated,summary:summary,summaryUpdated:summaryUpdated,summaryAuto:summaryAuto,files:files};
 }
 S.projects=S.projects.map(normProject).filter(Boolean).slice(0,60);
 function getProject(id){

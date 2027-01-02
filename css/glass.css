@@ -185,7 +185,7 @@
 :root #app{background:var(--amb),var(--bg)}
 :root[data-theme] #settings,:root[data-theme] #manual,:root[data-theme] #upd,
 :root[data-theme] #fbPage,:root[data-theme] #wallet,:root[data-theme] #finPage,
-:root[data-theme] #projectsPage,:root[data-theme] #projectPage,
+:root[data-theme] #projectsPage,:root[data-theme] #projectPage,:root[data-theme] #projFilesPage,
 :root[data-theme] #boot{background:var(--amb),var(--bg)}
 
 /* Типографика и табличные числа */
@@ -991,44 +991,37 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 }
 
 /* =====================================================================
-   ОПТИМИЗАЦИЯ ПРОИЗВОДИТЕЛЬНОСТИ ТОЛЬКО ДЛЯ ANDROID WEBVIEW
+   MATERIAL DESIGN РЕЖИМ ТОЛЬКО ДЛЯ ANDROID WEBVIEW
    Все правила строго ограничены :root[data-android="1"] — на iOS ничего не меняется.
    ===================================================================== */
-@keyframes wordSettleLite{
-  from{opacity:0;transform:translateY(3px)}
-  to{opacity:1;transform:none}
-}
-:root[data-android="1"] .word-in{
-  will-change:auto;
-  animation:wordSettleLite .2s cubic-bezier(.2,.7,.2,1) both;
+:root[data-android="1"] *,
+:root[data-android="1"] *::before,
+:root[data-android="1"] *::after{
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
 }
 :root[data-android="1"] #msgs{
   contain:layout style;
 }
-/* Убираем тяжёлую связку backdrop-filter + mask-image поверх прокручиваемых списков */
+/* Плотные Material-градиенты затухания вместо blur + mask-image */
 :root[data-android="1"] #top::before{
-  -webkit-backdrop-filter:none!important;
-  backdrop-filter:none!important;
   -webkit-mask-image:none!important;
   mask-image:none!important;
-  background:linear-gradient(to bottom,var(--bg) 52%,transparent)!important;
+  background:linear-gradient(to bottom,var(--bg) 62%,transparent)!important;
 }
-:root[data-android="1"] #bottom::before{
-  -webkit-backdrop-filter:none!important;
-  backdrop-filter:none!important;
+:root[data-android="1"] #bottom::before,
+:root[data-android="1"] #projBottom::before{
   -webkit-mask-image:none!important;
   mask-image:none!important;
-  background:linear-gradient(to top,var(--bg) 72%,transparent)!important;
+  background:linear-gradient(to top,var(--bg) 78%,transparent)!important;
 }
 :root[data-android="1"] .sh::before,
 :root[data-android="1"] #fbPage .fb-sticky::before,
 :root[data-android="1"] #finPage .fin-sticky::before,
 :root[data-android="1"] #relPage .rel-sticky::before{
-  -webkit-backdrop-filter:none!important;
-  backdrop-filter:none!important;
   -webkit-mask-image:none!important;
   mask-image:none!important;
-  background:linear-gradient(to bottom,var(--bg) 76%,transparent)!important;
+  background:linear-gradient(to bottom,var(--bg) 78%,transparent)!important;
 }
 :root[data-android="1"] #upd .sh::before,
 :root[data-android="1"] #fbPage .fb-sticky::before,
@@ -1041,61 +1034,102 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root[data-android="1"] #catalogPage .sh::before,
 :root[data-android="1"] #tracePage .sh::before,
 :root[data-android="1"] #userAdminPage .sh::before{
-  background:linear-gradient(to bottom,var(--base-bg) 76%,transparent)!important;
+  background:linear-gradient(to bottom,var(--base-bg) 78%,transparent)!important;
 }
-/* Отключаем дорогой backdrop-filter на оверлеях, шапках и кнопках */
-:root[data-android="1"] .sh > .ib,
-:root[data-android="1"] .sh h2,
-:root[data-android="1"] .sh .tsw,
-:root[data-android="1"] #scrim,
-:root[data-android="1"] .ce-panel,
-:root[data-android="1"] .aimg-edit-btn,
-:root[data-android="1"] .img-paint-lbl,
-:root[data-android="1"] .img-ed-bg,
-:root[data-android="1"] .img-ed-pill,
-:root[data-android="1"] .img-ed-close,
-:root[data-android="1"] .img-ed-cap,
-:root[data-android="1"] #dlg.context .dcard{
-  -webkit-backdrop-filter:none!important;
-  backdrop-filter:none!important;
+/* Непрозрачные фоны всех экранов (без прозрачности, паттернов и ambient-свечения) */
+:root[data-android="1"] #app,
+:root[data-android="1"] #settings,
+:root[data-android="1"] #manual,
+:root[data-android="1"] #wallet,
+:root[data-android="1"] #projectsPage,
+:root[data-android="1"] #projectPage,
+:root[data-android="1"] #projFilesPage,
+:root[data-android="1"] #memoryPage,
+:root[data-android="1"] #docViewer,
+:root[data-android="1"] #boot{
+  background-image:none!important;
+  background-color:var(--bg)!important;
+}
+:root[data-android="1"] #drawer{
+  background-image:none!important;
+  background-color:var(--surface)!important;
 }
 :root[data-android="1"] #scrim{
-  background:rgba(0,0,0,.48);
+  background:rgba(0,0,0,.52);
 }
 :root[data-android="1"][data-theme="light"] #scrim{
-  background:rgba(15,23,42,.22);
+  background:rgba(15,23,42,.32);
 }
-/* В сезонных и Liquid Glass темах уплотняем поверхности вместо blur на Android */
-:root[data-android="1"][data-season]{
-  --glass-blur:none!important;
-  --flt-bg:linear-gradient(150deg,#2f3244,#23253a);
-  --flt-bg-hi:linear-gradient(150deg,#363a4e,#292c40);
-  --flt-btn:linear-gradient(150deg,#3d4158,#2f3248);
+:root[data-android="1"] #dlg:not(.context),
+:root[data-android="1"] #dlg2{
+  background:rgba(0,0,0,.54)!important;
 }
-:root[data-android="1"][data-season][data-theme="light"]{
-  --glass-blur:none!important;
-  --flt-bg:linear-gradient(150deg,#fbfcff,#eef1fa);
-  --flt-bg-hi:linear-gradient(150deg,#fff,#f0f3fb);
-  --flt-btn:linear-gradient(150deg,#fff,#f3f5fc);
+:root[data-android="1"][data-theme="light"] #dlg:not(.context),
+:root[data-android="1"][data-theme="light"] #dlg2{
+  background:rgba(15,23,42,.34)!important;
 }
-:root[data-android="1"][data-season]:not([data-admin-open="1"]) #dlg.context .dcard{
-  background:var(--flt-bg)!important;
-  -webkit-backdrop-filter:none!important;
-  backdrop-filter:none!important;
+/* Чистые непрозрачные карточки, пузыри сообщений и блоки кода */
+:root[data-android="1"] .m.u .b{
+  background:var(--pri-bg)!important;
+  color:#fff!important;
+  box-shadow:none!important;
 }
-/* Голосовой оверлей на Android без полноэкранного blur и без filter:blur(24px) */
+:root[data-android="1"] .code{
+  background:var(--deb-bg)!important;
+  border:1px solid var(--border)!important;
+}
+:root[data-android="1"] .code .ch{
+  background:var(--flt-bg-hi)!important;
+}
 :root[data-android="1"] #voiceOverlay{
-  -webkit-backdrop-filter:none!important;
-  backdrop-filter:none!important;
-  background:radial-gradient(circle at 50% 42%,#24304e,#0b0d12 72%);
-}
-:root[data-android="1"][data-theme="light"] #voiceOverlay{
-  background:radial-gradient(circle at 50% 42%,#93c5fd,#dbeafe 68%,#ecf3fc 100%);
+  background:var(--bg)!important;
 }
 :root[data-android="1"] .vo-cloud-aura{
   filter:none!important;
   width:296px;
   height:186px;
+}
+/* Скрываем декоративные сезонные псевдоэлементы (снег, лепестки, листья, капли, блики) */
+:root[data-android="1"] #top .pill::before,
+:root[data-android="1"] #top .pill::after,
+:root[data-android="1"] #top .circle::after,
+:root[data-android="1"] #bottom .composer::before,
+:root[data-android="1"] #bottom .sc::before,
+:root[data-android="1"] #bottom .sc::after,
+:root[data-android="1"] #bottom .send::after,
+:root[data-android="1"] #drawer .search::before,
+:root[data-android="1"] #drawer .dr-wal::before,
+:root[data-android="1"] #drawer .dr-wal .dr-topup::before,
+:root[data-android="1"] #drawer .dr-wal .dr-topup::after,
+:root[data-android="1"] #settings .uc::before,
+:root[data-android="1"] #settings .manbtn::before,
+:root[data-android="1"] #settings .manbtn::after,
+:root[data-android="1"] #settings .gb::before,
+:root[data-android="1"] #settings .btn::before,
+:root[data-android="1"] #settings .btn::after,
+:root[data-android="1"] #settings .sh > .ib::after,
+:root[data-android="1"] #manual .pv::before,
+:root[data-android="1"] #manual .btn::before,
+:root[data-android="1"] #manual .btn::after,
+:root[data-android="1"] #manual .sh > .ib::after,
+:root[data-android="1"] #wallet .wal-hero::before,
+:root[data-android="1"] #wallet .uc::before,
+:root[data-android="1"] #wallet .pkg::before,
+:root[data-android="1"] #wallet .gb::before,
+:root[data-android="1"] #wallet .btn::before,
+:root[data-android="1"] #wallet .btn::after,
+:root[data-android="1"] #wallet .pkg-st::before,
+:root[data-android="1"] #wallet .pkg-st::after,
+:root[data-android="1"] #wallet .sh > .ib::after,
+:root[data-android="1"] #pop .pcard::before,
+:root[data-android="1"] #dlg:not(.context) .dcard::before,
+:root[data-android="1"] #dlg2 .dcard::before,
+:root[data-android="1"] #dlg .btn::before,
+:root[data-android="1"] #dlg .btn::after,
+:root[data-android="1"] #dlg2 .btn::before,
+:root[data-android="1"] #dlg2 .btn::after{
+  content:none!important;
+  display:none!important;
 }
 /* Убираем filter:brightness(...) на :active на Android */
 :root[data-android="1"] .circle:active,
@@ -1111,59 +1145,180 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root[data-android="1"] #seasonFx{
   display:none!important;
 }
-/* Упрощаем фоновые градиенты и многослойные размытые тени на Android */
+/* Базовые Material Design 3 тени и границы на Android (без ambient-свечения) */
 :root[data-android="1"]{
   --amb:none;
   --base-amb:none;
-  --flt-sh:var(--rim);
-  --flt-sh-sm:var(--rim);
-  --flt-sh-lg:inset 0 0 0 1px rgba(255,255,255,.12);
-  --pri-sh:inset 0 1px 0 rgba(255,255,255,.2);
-  --sel-sh:inset 0 0 0 1px rgba(59,130,246,.5);
-  --dan-sh:inset 0 0 0 1px rgba(248,113,113,.35);
-  --deb-sh:inset 0 0 0 1px rgba(255,255,255,.1);
-  --base-flt-sh:var(--base-rim);
-  --base-flt-sh-sm:var(--base-rim);
-  --base-flt-sh-lg:inset 0 0 0 1px rgba(255,255,255,.12);
-  --base-pri-sh:inset 0 1px 0 rgba(255,255,255,.2);
-  --base-sel-sh:inset 0 0 0 1px rgba(59,130,246,.5);
-  --base-dan-sh:inset 0 0 0 1px rgba(248,113,113,.35);
-  --base-deb-sh:inset 0 0 0 1px rgba(255,255,255,.1);
+  --pat:none;
+  --glass-blur:none!important;
+  --rim:inset 0 0 0 1px var(--border);
+  --flt-sh:0 1px 2px rgba(0,0,0,.32),var(--rim);
+  --flt-sh-sm:0 1px 2px rgba(0,0,0,.24),var(--rim);
+  --flt-sh-lg:0 8px 24px rgba(0,0,0,.44),inset 0 0 0 1px var(--border);
+  --pri-sh:0 1px 2px rgba(0,0,0,.28);
+  --sel-sh:inset 0 0 0 1px var(--acc);
+  --dan-sh:inset 0 0 0 1px rgba(248,113,113,.38);
+  --deb-sh:inset 0 0 0 1px var(--border);
+  --base-flt-sh:0 1px 2px rgba(0,0,0,.32),var(--base-rim);
+  --base-flt-sh-sm:0 1px 2px rgba(0,0,0,.24),var(--base-rim);
+  --base-flt-sh-lg:0 8px 24px rgba(0,0,0,.44),inset 0 0 0 1px var(--base-border);
+  --base-pri-sh:0 1px 2px rgba(0,0,0,.28);
+  --base-sel-sh:inset 0 0 0 1px var(--base-acc);
+  --base-dan-sh:inset 0 0 0 1px rgba(248,113,113,.38);
+  --base-deb-sh:inset 0 0 0 1px var(--base-border);
 }
 :root[data-android="1"][data-theme="light"]{
   --amb:none;
   --base-amb:none;
-  --flt-sh:inset 0 0 0 1px var(--border);
-  --flt-sh-sm:inset 0 0 0 1px var(--border);
-  --flt-sh-lg:inset 0 0 0 1px #cbd5e1;
-  --pri-sh:inset 0 1px 0 rgba(255,255,255,.18);
-  --sel-sh:inset 0 0 0 1px #93c5fd;
+  --pat:none;
+  --glass-blur:none!important;
+  --rim:inset 0 0 0 1px var(--border);
+  --flt-sh:0 1px 3px rgba(15,23,42,.08),var(--rim);
+  --flt-sh-sm:0 1px 2px rgba(15,23,42,.06),var(--rim);
+  --flt-sh-lg:0 8px 24px rgba(15,23,42,.14),inset 0 0 0 1px var(--border);
+  --pri-sh:0 1px 2px rgba(15,23,42,.14);
+  --sel-sh:inset 0 0 0 1px var(--acc);
   --dan-sh:inset 0 0 0 1px #fecaca;
-  --deb-sh:inset 0 0 0 1px #cbd5e1;
-  --base-flt-sh:inset 0 0 0 1px var(--base-border);
-  --base-flt-sh-sm:inset 0 0 0 1px var(--base-border);
-  --base-flt-sh-lg:inset 0 0 0 1px #cbd5e1;
-  --base-pri-sh:inset 0 1px 0 rgba(255,255,255,.18);
-  --base-sel-sh:inset 0 0 0 1px #93c5fd;
+  --deb-sh:inset 0 0 0 1px var(--border);
+  --base-flt-sh:0 1px 3px rgba(15,23,42,.08),var(--base-rim);
+  --base-flt-sh-sm:0 1px 2px rgba(15,23,42,.06),var(--base-rim);
+  --base-flt-sh-lg:0 8px 24px rgba(15,23,42,.14),inset 0 0 0 1px var(--base-border);
+  --base-pri-sh:0 1px 2px rgba(15,23,42,.14);
+  --base-sel-sh:inset 0 0 0 1px var(--base-acc);
   --base-dan-sh:inset 0 0 0 1px #fecaca;
-  --base-deb-sh:inset 0 0 0 1px #cbd5e1;
+  --base-deb-sh:inset 0 0 0 1px var(--base-border);
 }
+/* Непрозрачные Material Design 3 палитры для всех тем (сохраняют цветовое оформление) */
 :root[data-android="1"][data-season]{
+  --glass-blur:none!important;
+  --amb:none;
+  --pat:none;
   --sn-sh:none;
   --sk-sh:none;
   --au-sh:none;
   --ea-sh:none;
   --so-sh:none;
+  --bg:#121318;
+  --surface:#1a1c24;
+  --card:#1e212b;
+  --card2:#1a1c24;
+  --border:#2e3342;
+  --line:#2e3342;
+  --fade:#121318;
+  --flt-bg:#1e212b;
+  --flt-bg-hi:#242834;
+  --flt-btn:#2a2f3d;
+  --deb-bg:#15171e;
+  --sel-bg:#1e3252;
+  --pri-bg:#2563eb;
+  --dan-bg:#3b1f24;
 }
-:root[data-android="1"] .m.u .b{
-  box-shadow:none!important;
+:root[data-android="1"][data-season][data-theme="light"]{
+  --bg:#edf0f7;
+  --surface:#f7f8fc;
+  --card:#ffffff;
+  --card2:#f4f6fb;
+  --border:#d5dbe6;
+  --line:#d5dbe6;
+  --fade:#edf0f7;
+  --flt-bg:#ffffff;
+  --flt-bg-hi:#ffffff;
+  --flt-btn:#e8ecf4;
+  --deb-bg:#e8ecf4;
+  --sel-bg:#dbeafe;
+  --pri-bg:#2563eb;
+  --dan-bg:#fee2e2;
+}
+/* Liquid Glass -> Material */
+:root[data-android="1"][data-season="liquid-glass"]{
+  --bg:#121212;--surface:#1b1b1d;--card:#212124;--card2:#1b1b1d;--border:#303036;--line:#303036;--fade:#121212;
+  --acc:#0a84ff;--flt-bg:#212124;--flt-bg-hi:#28282c;--flt-btn:#303036;--deb-bg:#18181b;--sel-bg:#152c47;--pri-bg:#0a84ff;--dan-bg:#3b1d20;
+}
+:root[data-android="1"][data-season="liquid-glass"][data-theme="light"]{
+  --bg:#d6d9e4;--surface:#e8ebf2;--card:#ffffff;--card2:#f2f4f8;--border:#c5cad8;--line:#c5cad8;--fade:#d6d9e4;
+  --acc:#0a84ff;--flt-bg:#ffffff;--flt-bg-hi:#ffffff;--flt-btn:#e6e9f2;--deb-bg:#e6e9f2;--sel-bg:#dcebff;--pri-bg:#0a84ff;--dan-bg:#fee2e2;
+}
+/* Winter -> Material */
+:root[data-android="1"][data-season="winter"]{
+  --bg:#0b1322;--surface:#121d31;--card:#17243b;--card2:#121d31;--border:#263959;--line:#263959;--fade:#0b1322;
+  --acc:#38bdf8;--flt-bg:#17243b;--flt-bg-hi:#1d2e4a;--flt-btn:#243859;--deb-bg:#101a2c;--sel-bg:#12334d;--pri-bg:#0284c7;--dan-bg:#381e2a;
+}
+:root[data-android="1"][data-season="winter"][data-theme="light"]{
+  --bg:#d8e6f5;--surface:#e9f1fa;--card:#f8fbff;--card2:#edf4fc;--border:#bfd2e8;--line:#bfd2e8;--fade:#d8e6f5;
+  --acc:#0284c7;--flt-bg:#f8fbff;--flt-bg-hi:#ffffff;--flt-btn:#e2edf8;--deb-bg:#e2edf8;--sel-bg:#d5ebfc;--pri-bg:#0284c7;--dan-bg:#fee2e2;
+}
+/* Sakura -> Material */
+:root[data-android="1"][data-season="sakura"]{
+  --bg:#190f18;--surface:#241623;--card:#2b1b29;--card2:#241623;--border:#442c41;--line:#442c41;--fade:#190f18;
+  --acc:#f472b6;--flt-bg:#2b1b29;--flt-bg-hi:#342132;--flt-btn:#3d273b;--deb-bg:#1f131e;--sel-bg:#47203a;--pri-bg:#db2777;--dan-bg:#3f1b26;
+}
+:root[data-android="1"][data-season="sakura"][data-theme="light"]{
+  --bg:#f8eef2;--surface:#fcf5f8;--card:#ffffff;--card2:#faf0f4;--border:#e8ced8;--line:#e8ced8;--fade:#f8eef2;
+  --acc:#db2777;--flt-bg:#ffffff;--flt-bg-hi:#ffffff;--flt-btn:#f3e3e9;--deb-bg:#f3e3e9;--sel-bg:#fce1ee;--pri-bg:#db2777;--dan-bg:#fee2e2;
+}
+/* Autumn -> Material */
+:root[data-android="1"][data-season="autumn"]{
+  --bg:#161211;--surface:#211b19;--card:#27201e;--card2:#211b19;--border:#3f332e;--line:#3f332e;--fade:#161211;
+  --acc:#f59e0b;--flt-bg:#27201e;--flt-bg-hi:#302724;--flt-btn:#392f2b;--deb-bg:#1c1715;--sel-bg:#422c14;--pri-bg:#d97706;--dan-bg:#3d1f1e;
+}
+:root[data-android="1"][data-season="autumn"][data-theme="light"]{
+  --bg:#f2e8dc;--surface:#f8f2ea;--card:#fffdf9;--card2:#f5ede2;--border:#dfcdb9;--line:#dfcdb9;--fade:#f2e8dc;
+  --acc:#c2410c;--flt-bg:#fffdf9;--flt-bg-hi:#ffffff;--flt-btn:#ede0d0;--deb-bg:#ede0d0;--sel-bg:#fae3cf;--pri-bg:#c2410c;--dan-bg:#fee2e2;
+}
+/* Halloween -> Material */
+:root[data-android="1"][data-season="halloween"]{
+  --bg:#0d0a14;--surface:#171222;--card:#1d172b;--card2:#171222;--border:#322847;--line:#322847;--fade:#0d0a14;
+  --acc:#ff7518;--flt-bg:#1d172b;--flt-bg-hi:#241d35;--flt-btn:#2d2442;--deb-bg:#120e1c;--sel-bg:#3d2218;--pri-bg:#ea580c;--dan-bg:#3d1924;
+}
+:root[data-android="1"][data-season="halloween"][data-theme="light"]{
+  --bg:#e6e0ef;--surface:#f1edf7;--card:#fbfaff;--card2:#eee8f5;--border:#cec3df;--line:#cec3df;--fade:#e6e0ef;
+  --acc:#ea580c;--flt-bg:#fbfaff;--flt-bg-hi:#ffffff;--flt-btn:#e2d9ef;--deb-bg:#e2d9ef;--sel-bg:#fde5d6;--pri-bg:#ea580c;--dan-bg:#fee2e2;
+}
+/* Easter -> Material */
+:root[data-android="1"][data-season="easter"]{
+  --bg:#141422;--surface:#1d1d30;--card:#23233a;--card2:#1d1d30;--border:#38385a;--line:#38385a;--fade:#141422;
+  --acc:#a78bfa;--flt-bg:#23233a;--flt-bg-hi:#2b2b46;--flt-btn:#333352;--deb-bg:#181828;--sel-bg:#302754;--pri-bg:#7c3aed;--dan-bg:#3c1f2c;
+}
+:root[data-android="1"][data-season="easter"][data-theme="light"]{
+  --bg:#edf2fa;--surface:#f5f8fd;--card:#ffffff;--card2:#f0f4fb;--border:#d2dceb;--line:#d2dceb;--fade:#edf2fa;
+  --acc:#7c3aed;--flt-bg:#ffffff;--flt-bg-hi:#ffffff;--flt-btn:#e4eaf6;--deb-bg:#e4eaf6;--sel-bg:#ebe2fe;--pri-bg:#7c3aed;--dan-bg:#fee2e2;
+}
+/* Solstice -> Material */
+:root[data-android="1"][data-season="solstice"]{
+  --bg:#101722;--surface:#182231;--card:#1e2a3c;--card2:#182231;--border:#30425c;--line:#30425c;--fade:#101722;
+  --acc:#fb7185;--flt-bg:#1e2a3c;--flt-bg-hi:#253349;--flt-btn:#2d3d56;--deb-bg:#141d2a;--sel-bg:#47222e;--pri-bg:#e11d48;--dan-bg:#3f1d28;
+}
+:root[data-android="1"][data-season="solstice"][data-theme="light"]{
+  --bg:#ebf3f4;--surface:#f4f9fa;--card:#ffffff;--card2:#eef5f6;--border:#cbdde0;--line:#cbdde0;--fade:#ebf3f4;
+  --acc:#f43f5e;--flt-bg:#ffffff;--flt-bg-hi:#ffffff;--flt-btn:#e0ecee;--deb-bg:#e0ecee;--sel-bg:#ffe1e7;--pri-bg:#e11d48;--dan-bg:#fee2e2;
+}
+:root[data-android="1"][data-season]:not([data-admin-open="1"]) #dlg.context .dcard{
+  background:var(--flt-bg)!important;
 }
 :root[data-android="1"] .dr-wal.has-tier::after{
   -webkit-mask-image:none!important;
   mask-image:none!important;
 }
-/* Отключаем бесконечные анимации, glow и text-shadow у бейджей тарифов и иконок */
-:root[data-android="1"] .tier-bh .bh-shape-glow{
+/* Отключаем ВСЕ анимации тем, появления текста/элементов и декоративные эффекты на Android */
+:root[data-android="1"] .word-in{
+  animation:none!important;
+  filter:none!important;
+  will-change:auto!important;
+}
+:root[data-android="1"] .img-paint-glow,
+:root[data-android="1"] .img-paint-sweep,
+:root[data-android="1"] .img-paint-strokes span,
+:root[data-android="1"] .aimg.img-reveal,
+:root[data-android="1"] .img-ed-frame.revealed img,
+:root[data-android="1"] .sw-block.sw-enter .sw-card,
+:root[data-android="1"] .sw-block.sw-enter .sw-card > *,
+:root[data-android="1"] .sw-block.sw-enter .sw-caption{
+  animation:none!important;
+  will-change:auto!important;
+}
+:root[data-android="1"] .tier-bh .bh-shape-glow,
+:root[data-android="1"] .tier-ultra .tw-sp,
+:root[data-android="1"] .tier-ultra .tw-glow{
   display:none!important;
   animation:none!important;
 }
@@ -1171,13 +1326,6 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   animation:none!important;
   filter:none!important;
   will-change:auto!important;
-}
-:root[data-android="1"] .tier-ultra .tw-sp{
-  display:none!important;
-  animation:none!important;
-}
-:root[data-android="1"] .tier-ultra .tw-glow{
-  display:none!important;
 }
 :root[data-android="1"] .tier-pro .tw-extrude,
 :root[data-android="1"] .tier-ultra .tw-extrude{
@@ -1187,7 +1335,6 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root[data-android="1"] .th-dot.swatch svg{
   filter:none!important;
 }
-/* В голосовом оверлее оставляем один статичный слой облака (пульсация через scale остаётся) */
 :root[data-android="1"] .vo-cf{
   animation:none!important;
 }
@@ -1200,7 +1347,6 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root[data-android="1"] .vo-cloud-fallback{
   animation:none!important;
 }
-/* Отключаем дорогие анимации появления, скелетон-блик и grid-transition на Android */
 :root[data-android="1"] .pvw,
 :root[data-android="1"] .general-panel,
 :root[data-android="1"] .sr-panel{
@@ -1215,7 +1361,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   animation:none!important;
   will-change:auto!important;
 }
-/* Лёгкие GPU-анимации (только opacity и transform) для плавного открытия на Android */
+/* Оставляем ТОЛЬКО плавную анимацию открытия окон, модалок, бокового меню и страниц */
 @keyframes andFadeIn{
   from{opacity:0}
   to{opacity:1}
@@ -1225,7 +1371,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   to{opacity:1;transform:scale(1)}
 }
 :root[data-android="1"] .fade-in{
-  animation:andFadeIn .18s ease-out both!important;
+  animation:none!important;
   will-change:auto!important;
 }
 :root[data-android="1"] #dlg.on:not(.context),
@@ -1242,7 +1388,6 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   animation:andCardIn .18s cubic-bezier(.2,.85,.25,1) both!important;
   will-change:auto!important;
 }
-/* Плавные композитные переходы для бокового меню и всех страниц на Android */
 :root[data-android="1"] #drawer{
   transition:transform .2s cubic-bezier(.22,1,.36,1)!important;
 }
@@ -1266,6 +1411,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root[data-android="1"] #app #memoryPage,
 :root[data-android="1"] #app #projectsPage,
 :root[data-android="1"] #app #projectPage,
+:root[data-android="1"] #app #projFilesPage,
 :root[data-android="1"] #app #docViewer{
   opacity:0;
   transform:translate3d(22px,0,0);
@@ -1291,6 +1437,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root[data-android="1"] #app #memoryPage.open,
 :root[data-android="1"] #app #projectsPage.open,
 :root[data-android="1"] #app #projectPage.open,
+:root[data-android="1"] #app #projFilesPage.open,
 :root[data-android="1"] #app #docViewer.open{
   opacity:1;
   transform:translate3d(0,0,0);
@@ -1299,7 +1446,6 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   transition:opacity .22s ease-out,transform .24s cubic-bezier(.2,.85,.25,1),visibility 0s linear 0s!important;
 }
 @media (prefers-reduced-motion:reduce){
-  :root[data-android="1"] .fade-in,
   :root[data-android="1"] #dlg.on:not(.context),
   :root[data-android="1"] #dlg2.on,
   :root[data-android="1"] #dlg.on:not(.context) .dcard,
@@ -1329,6 +1475,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   :root[data-android="1"] #app #memoryPage,
   :root[data-android="1"] #app #projectsPage,
   :root[data-android="1"] #app #projectPage,
+  :root[data-android="1"] #app #projFilesPage,
   :root[data-android="1"] #app #docViewer{
     transition:none!important;
   }

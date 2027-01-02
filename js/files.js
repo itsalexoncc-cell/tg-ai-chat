@@ -257,6 +257,7 @@ async function gcFiles(){   // удаляет файлы, не привязан�
   try{
     const used=new Set();
     S.chats.forEach(c=>(c.messages||[]).forEach(m=>msgFileIds(m).forEach(id=>{used.add(id);used.add(txtKey(id))})));
+    (Array.isArray(S.projects)?S.projects:[]).forEach(p=>(p&&Array.isArray(p.files)?p.files:[]).forEach(f=>{if(f&&f.id){used.add(f.id);used.add(txtKey(f.id))}}));
     const db=await idb();
     const keys=await new Promise((res,rej)=>{const q=db.transaction('files').objectStore('files').getAllKeys();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>rej(q.error)});
     await fileDel(keys.filter(k=>!used.has(k)));

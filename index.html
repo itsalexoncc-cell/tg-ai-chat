@@ -9,8 +9,8 @@
 <script>(function(){try{var p=window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.platform;if(p==='android'||p==='android_x'||((!p||p==='unknown')&&/Android/i.test(navigator.userAgent||'')))document.documentElement.dataset.android='1';}catch(e){}})();</script>
 <link rel="stylesheet" href="css/core.css?v=40">
 <link rel="stylesheet" href="css/components.css?v=91">
-<link rel="stylesheet" href="css/surfaces.css?v=89">
-<link rel="stylesheet" href="css/glass.css?v=67">
+<link rel="stylesheet" href="css/surfaces.css?v=90">
+<link rel="stylesheet" href="css/glass.css?v=68">
 </head>
 <body>
 <div id="app">
@@ -18,6 +18,7 @@
     <div class="top-l">
       <button class="circle" id="btnMenu" aria-label="Чаты"></button>
     </div>
+    <button type="button" class="top-proj-pill" id="topProjBtn" hidden aria-label="Открыть проект"></button>
     <button class="pill" id="btnModel"><span id="modelName">Модель</span><i id="pchev"></i></button>
   </header>
 
@@ -102,9 +103,9 @@
   <section id="projectPage" aria-label="Проект">
     <div class="sh">
       <button type="button" class="ib" id="projBack" aria-label="Назад"></button>
-      <h2 id="projTitle">Проект</h2>
+      <button type="button" class="proj-title-btn" id="projTitle" aria-label="Редактировать проект">Проект</button>
       <div class="sh-acts">
-        <button type="button" class="ib" id="projEditBtn" aria-label="Настройки проекта"></button>
+        <button type="button" class="ib" id="projFilesBtn" aria-label="Файлы и контекст проекта"></button>
       </div>
     </div>
     <div id="projBody"></div>
@@ -115,6 +116,19 @@
       </div>
     </div>
   </section>
+
+  <section id="projFilesPage" aria-label="Файлы и контекст проекта">
+    <div class="sh">
+      <button type="button" class="ib" id="projFilesBack" aria-label="Назад"></button>
+      <h2>Файлы и контекст</h2>
+      <div class="sh-acts">
+        <button type="button" class="btn pri sm sh-save" id="projSumSaveBtn" disabled>Сохранить</button>
+        <button type="button" class="ib" id="projSumRefreshBtn" aria-label="Обновить сводку"></button>
+      </div>
+    </div>
+    <div id="projFilesBody"></div>
+  </section>
+  <input type="file" id="projFileInp" hidden multiple>
 
   <section id="settings">
     <div class="sh"><button class="ib" id="setBack" aria-label="Назад"></button><h2>Настройки</h2><div class="tsw" id="themeSw"><span class="ico sun" id="icSun" aria-label="Светлая тема"></span><button class="sw" id="themeToggle" role="switch" aria-checked="true" aria-label="Тёмная тема"><i></i></button><span class="ico moon" id="icMoon" aria-label="Тёмная тема"></span></div></div>
@@ -352,15 +366,15 @@
 <input type="file" id="upFile" hidden multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4">
 <input type="file" id="file" hidden multiple>
 
-<script defer src="js/core.js?v=97"></script>
-<script defer src="js/files.js?v=6"></script>
+<script defer src="js/core.js?v=98"></script>
+<script defer src="js/files.js?v=7"></script>
 <script defer src="js/docgen.js?v=3"></script>
 <script defer src="js/context.js?v=1"></script>
 <script defer src="js/widgets.js?v=2"></script>
-<script defer src="js/chat.js?v=112"></script>
-<script defer src="js/projects.js?v=2"></script>
+<script defer src="js/chat.js?v=113"></script>
+<script defer src="js/projects.js?v=3"></script>
 <script defer src="js/voice.js?v=22"></script>
-<script defer src="js/settings.js?v=86"></script>
+<script defer src="js/settings.js?v=87"></script>
 <script defer src="js/admin.js?v=93"></script>
 <script defer src="js/finance.js?v=62"></script>
 <script defer src="js/init.js?v=40"></script>
