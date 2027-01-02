@@ -230,6 +230,7 @@ function renderFin(){
         '<div class="fin-ledger">'+
           '<div class="fin-row"><div class="fin-row-l">Выручка (Telegram Stars)<small>'+s.paid_count+' опл. · '+s.paying_users+' покуп.'+(s.paid_count?' · ср. чек '+s.avg_check_stars+' ⭐':'')+'</small></div><div class="fin-row-r pos">+'+fmtUsd(s.revenue_usd)+' ('+fmtCr(s.revenue_stars)+' ⭐)</div></div>'+
           '<div class="fin-row"><div class="fin-row-l">Расходы API<small>'+esc(costHint)+'</small></div><div class="fin-row-r'+(s.api_cost_usd>0?' neg':'')+'">'+(s.api_cost_usd>0?'−':'')+fmtUsd(s.api_cost_usd)+'</div></div>'+
+          (s.project_memory?'<div class="fin-row"><div class="fin-row-l">Память проектов<small>'+esc((Number(s.project_memory.ai_calls)||0)+' вызов. ИИ · '+fmt((Number(s.project_memory.prompt_tokens)||0)+(Number(s.project_memory.completion_tokens)||0))+' ток.')+'</small></div><div class="fin-row-r'+(s.project_memory.cost_usd>0?' neg':'')+'">'+(s.project_memory.cost_usd>0?'−':'')+fmtUsd(s.project_memory.cost_usd)+'</div></div>':'')+
           '<div class="fin-row"><div class="fin-row-l">Курс и списание<small>Базовая ставка 1:1 по токенам</small></div><div class="fin-row-r">1 ⭐ = $'+s.star_usd_rate+'</div></div>'+
         '</div>'+
       '</div>');
@@ -1038,7 +1039,7 @@ function uaHeroHtml(){
   const isInf=!!Number(u.unlimited)||normTier(u.assigned_tier||u.tier)==='infinity';
   const assigned=isInf?'infinity':normTier(u.assigned_tier||u.tier||'basic');
   const dispTier=isInf?'infinity':normTier(u.tier||(Number(u.balance)>0?assigned:'free'));
-  const freeActive=!isInf&&(!!u.free_active||assigned==='free'||Number(u.balance)<=0);
+  const freeActive=mode==='managed'&&!isInf&&(!!u.free_active||assigned==='free'||Number(u.balance)<=0);
   const modeLbl=mode==='managed'?'системный API':(mode==='byok'?'свой API':'без доступа');
   const sub=[u.username?'@'+String(u.username).replace(/^@/,''):'','ID '+UA.uid,modeLbl].filter(Boolean).join(' · ');
   const freeDayRem=u.free_daily_remaining!=null?Number(u.free_daily_remaining):FREE_DAILY_LIMIT;

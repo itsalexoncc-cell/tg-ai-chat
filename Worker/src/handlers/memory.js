@@ -14,6 +14,7 @@ import {
   getChatSummary,
   getMemorySettings,
   listMemories,
+  mergeProjectSummaryLocal,
   needsCrossChatContext,
   normCategory,
   normFactText,
@@ -21,8 +22,10 @@ import {
   saveChatSummary,
   saveMemorySettings,
   searchPastChats,
+  searchProjectChatsD1,
   selectRelevantFacts,
   summarizeLocal,
+  summarizeProjectDeltaWithCloud,
   summarizeWithCloud,
   updateMemory,
   upsertMemories
@@ -99,6 +102,8 @@ export async function handleMemory(request, env, url) {
       const body = await readJson(request) || {};
       const query = String(body.query || "").slice(0, 2000);
       const chatId = String(body.chat_id || "").slice(0, 80);
+      const projectId = String(body.project_id || "").trim().slice(0, 80);
+      const projectSearchNeeded = !!body.project_search_needed;
       const forceCross = !!body.force_cross_chat;
 
       const [settings, allFacts, sumObj] = await Promise.all([
@@ -112,7 +117,29 @@ export async function handleMemory(request, env, url) {
 
       let pastContext = "";
       let pastChats = [];
-      if (settings.cross_chat && (forceCross || needsCrossChatContext(query))) {
+      let projectHistoryContext = "";
+      let projectHistoryChats = [];
+
+      if (projectId) {
+        // Внутри проекта ищем по индексу D1 этого проекта (0 AI-вызовов), не сканируя чужие чаты
+        if (projectSearchNeeded) {
+          const coveredArr = Array.isArray(body.project_covered_terms)
+            ? body.project_covered_terms.slice(0, 80).map(x => String(x || "").trim().toLowerCase()).filter(Boolean)
+            : [];
+          const foundProj = await searchProjectChatsD1(env, uid, projectId, query, chatId, {
+            maxChars: 1400,
+            limit: 4,
+            coveredTokens: coveredArr.length ? new Set(coveredArr) : null
+          });
+          projectHistoryContext = foundProj.text;
+          projectHistoryChats = foundProj.chats;
+        }
+        if (settings.cross_chat && forceCross) {
+          const found = await searchPastChats(env, uid, query, chatId, 2);
+          pastContext = found.text;
+          pastChats = found.chats;
+        }
+      } else if (settings.cross_chat && (forceCross || needsCrossChatContext(query))) {
         const found = await searchPastChats(env, uid, query, chatId, 3);
         pastContext = found.text;
         pastChats = found.chats;
@@ -128,7 +155,9 @@ export async function handleMemory(request, env, url) {
         summary: sumObj ? sumObj.summary : "",
         summary_covered: sumObj ? sumObj.covered_count : 0,
         past_context: pastContext,
-        past_chats: pastChats
+        past_chats: pastChats,
+        project_history_context: projectHistoryContext,
+        project_history_chats: projectHistoryChats
       });
     }
 
@@ -176,20 +205,60 @@ export async function handleMemory(request, env, url) {
       return response({ ok: true, saved });
     }
 
-    // POST /memory/summarize — сжатие старых сообщений диалога в резюме и сохранение в D1
+    // POST /memory/summarize — сжатие старых сообщений диалога или delta-обновление резюме проекта
     if (p === "/memory/summarize" && m === "POST") {
       if (await rateLimited(env, "memsum:" + uid)) return response({ error: "Слишком много запросов. Подождите немного.", code: "rate" }, 429);
       const body = await readJson(request) || {};
       const chatId = String(body.chat_id || "").trim().slice(0, 80);
       if (!/^[\w-]{4,80}$/.test(chatId)) return response({ error: "Некорректный chat_id" }, 400);
-      const prevSummary = String(body.prev_summary || "").slice(0, 1200);
+      const isProjectScope = body.scope === "project";
+      const prevSummary = String(body.prev_summary || "").slice(0, isProjectScope ? 2600 : 1200);
       const coveredCount = Math.max(0, Math.round(Number(body.covered_count) || 0));
-      const messages = Array.isArray(body.messages) ? body.messages.slice(0, 40) : [];
+      const messages = Array.isArray(body.messages) ? body.messages.slice(0, isProjectScope ? 24 : 40) : [];
       if (!messages.length) return response({ error: "Нет сообщений для сжатия" }, 400);
       const excludeModel = typeof body.exclude_model === "string" ? body.exclude_model.trim().slice(0, 140) : "";
       const preferredModels = Array.isArray(body.preferred_models)
         ? body.preferred_models.slice(0, 6).map(x => String(x || "").trim().slice(0, 140)).filter(Boolean)
         : [];
+
+      if (isProjectScope) {
+        const projectId = String(body.project_id || chatId.replace(/^proj_/, "")).trim().slice(0, 80);
+        const projectName = String(body.project_name || "Проект").trim().slice(0, 80);
+        let pRes;
+        if (body.is_byok) {
+          const merged = mergeProjectSummaryLocal(prevSummary, messages, 2200);
+          pRes = { summary: merged, unchanged: merged === prevSummary, model: "local", provider: "local", engine: "local", usage: { prompt_tokens: 0, completion_tokens: 0, cost_usd: 0 } };
+        } else {
+          const managed = isAdmin ? null : await loadManaged(env, uid);
+          if (isAdmin || managed) {
+            pRes = await summarizeProjectDeltaWithCloud(env, uid, managed, isAdmin, {
+              projectId,
+              projectName,
+              prevSummary,
+              deltaMessages: messages,
+              excludeModel,
+              preferredModels
+            });
+          } else {
+            const merged = mergeProjectSummaryLocal(prevSummary, messages, 2200);
+            pRes = { summary: merged, unchanged: merged === prevSummary, model: "local", provider: "local", engine: "local", usage: { prompt_tokens: 0, completion_tokens: 0, cost_usd: 0 } };
+          }
+        }
+        const sumOut = String((pRes && pRes.summary) || "").trim();
+        if (sumOut) {
+          await saveChatSummary(env, uid, chatId, { summary: sumOut.slice(0, 1200), covered_count: coveredCount });
+        }
+        return response({
+          ok: true,
+          summary: sumOut,
+          unchanged: !!(pRes && pRes.unchanged),
+          covered_count: coveredCount,
+          model: (pRes && pRes.model) || "local",
+          provider: (pRes && pRes.provider) || "local",
+          engine: (pRes && pRes.engine) || "local",
+          usage: (pRes && pRes.usage) || { prompt_tokens: 0, completion_tokens: 0, cost_usd: 0 }
+        });
+      }
 
       let summary = "";
       let usedModel = "local";

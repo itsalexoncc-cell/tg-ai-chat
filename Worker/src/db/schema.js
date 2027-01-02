@@ -3,7 +3,7 @@ import { logErr } from "../core/http.js";
 /* ---------- схема БД (создаётся автоматически при первом обращении) ---------- */
 let schemaReady = false;
 let schemaPromise = null;
-const SCHEMA_MARKER_KEY = "schema_v30";
+const SCHEMA_MARKER_KEY = "schema_v31";
 
 async function initSchema(env) {
   // Быстрый путь: если миграции уже выполнены в этой БД — один лёгкий SELECT вместо 40+ запросов на каждом холодном старте
@@ -41,8 +41,13 @@ async function initSchema(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS user_keys (telegram_user_id TEXT NOT NULL, provider TEXT NOT NULL, encrypted_key TEXT NOT NULL, iv TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (telegram_user_id, provider))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS setup_redemptions (code TEXT NOT NULL, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (code, user_id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS user_state (telegram_user_id TEXT PRIMARY KEY, payload TEXT NOT NULL, iv TEXT NOT NULL, updated_at INTEGER NOT NULL)"),
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_chats (telegram_user_id TEXT NOT NULL, chat_id TEXT NOT NULL, payload TEXT NOT NULL, iv TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (telegram_user_id, chat_id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS user_chats (telegram_user_id TEXT NOT NULL, chat_id TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', payload TEXT NOT NULL, iv TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (telegram_user_id, chat_id))"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_chats_user_time ON user_chats (telegram_user_id, updated_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS project_chat_digests (user_id TEXT NOT NULL, project_id TEXT NOT NULL, chat_id TEXT NOT NULL, payload TEXT NOT NULL, iv TEXT NOT NULL, msg_count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, chat_id))"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_proj_digests_user_proj ON project_chat_digests (user_id, project_id, updated_at DESC)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS project_memory_usage (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', operation TEXT NOT NULL, engine TEXT NOT NULL, provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, cached INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_pmu_user_time ON project_memory_usage (user_id, created_at DESC)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_pmu_time ON project_memory_usage (created_at DESC)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS system_models (id TEXT PRIMARY KEY, provider TEXT NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', price_input REAL NOT NULL DEFAULT 0, price_output REAL NOT NULL DEFAULT 0, price_unit TEXT NOT NULL DEFAULT '1m_tokens', price_sort REAL NOT NULL DEFAULT 0, is_free INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active', source TEXT NOT NULL DEFAULT 'seed', price_manual INTEGER NOT NULL DEFAULT 0, meta TEXT NOT NULL DEFAULT '{}', last_seen_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_system_models_type_status ON system_models (type, status, price_sort)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_system_models_provider ON system_models (provider, type)"),
@@ -65,7 +70,7 @@ async function initSchema(env) {
       "INSERT OR IGNORE INTO users (telegram_user_id) SELECT DISTINCT telegram_user_id FROM user_keys"
     ).run();
   } catch {}
-  // миграции для уже существующей таблицы setup_codes / user_balances / payments / broadcasts
+  // миграции для уже существующей таблицы setup_codes / user_balances / payments / broadcasts / user_chats
   const alters = [
     "ALTER TABLE setup_codes ADD COLUMN target_user_id TEXT",
     "ALTER TABLE setup_codes ADD COLUMN request_id TEXT",
@@ -80,9 +85,11 @@ async function initSchema(env) {
     "ALTER TABLE user_balances ADD COLUMN img_edit_day_count INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE payments ADD COLUMN tier TEXT",
     "ALTER TABLE broadcasts ADD COLUMN plain_text TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE broadcasts ADD COLUMN entities TEXT NOT NULL DEFAULT '[]'"
+    "ALTER TABLE broadcasts ADD COLUMN entities TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE user_chats ADD COLUMN project_id TEXT NOT NULL DEFAULT ''"
   ];
   await Promise.all(alters.map(sql => env.DB.prepare(sql).run().catch(() => {})));
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_chats_user_proj ON user_chats (telegram_user_id, project_id, updated_at DESC)").run().catch(() => {});
   // однократная очистка старых записей балансов @itsalexon и @tvoipupsik8 и синхронизация total_granted
   try {
     const cleaned = await env.DB.prepare("SELECT value FROM app_config WHERE key = 'cleanup_v14_legacy_balances'").first();

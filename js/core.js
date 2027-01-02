@@ -641,9 +641,28 @@ function normProject(raw){
   const instructions=typeof raw.instructions==='string'?raw.instructions.trim().slice(0,2500):'';
   const created=Math.max(0,Number(raw.created)||Date.now());
   const updated=Math.max(created,Number(raw.updated)||created);
-  const summary=typeof raw.summary==='string'?raw.summary.trim().slice(0,3500):'';
+  const summary=typeof raw.summary==='string'?raw.summary.trim().slice(0,2800):'';
   const summaryUpdated=Math.max(0,Number(raw.summaryUpdated)||0);
   const summaryAuto=raw.summaryAuto!==false;
+  const summaryVersion=Math.max(0,Math.round(Number(raw.summaryVersion)||0));
+  const summaryHash=typeof raw.summaryHash==='string'?raw.summaryHash.slice(0,64):'';
+  const summaryAiUpdated=Math.max(0,Number(raw.summaryAiUpdated)||0);
+  const summaryDirtyMsgs=Math.max(0,Math.round(Number(raw.summaryDirtyMsgs)||0));
+  const summaryDirtyChars=Math.max(0,Math.round(Number(raw.summaryDirtyChars)||0));
+  const summaryPending=Array.isArray(raw.summaryPending)?raw.summaryPending.slice(-12).map(x=>{
+    if(!x||typeof x!=='object')return null;
+    const u=typeof x.u==='string'?x.u.trim().slice(0,380):'';
+    const a=typeof x.a==='string'?x.a.trim().slice(0,380):'';
+    if(!u&&!a)return null;
+    return {
+      cid:String(x.cid||'').trim().slice(0,80),
+      ct:String(x.ct||'').trim().slice(0,80),
+      u:u,
+      a:a,
+      ts:Math.max(0,Number(x.ts)||Date.now()),
+      sal:Math.max(0,Number(x.sal)||0)
+    };
+  }).filter(Boolean):[];
   const files=Array.isArray(raw.files)?raw.files.slice(0,20).map(f=>{
     if(!f||typeof f!=='object'||!f.id)return null;
     return {
@@ -656,9 +675,47 @@ function normProject(raw){
       chars:Math.max(0,Math.round(Number(f.chars)||0))
     };
   }).filter(Boolean):[];
-  return {id:id,name:name,color:color,icon:icon,instructions:instructions,created:created,updated:updated,summary:summary,summaryUpdated:summaryUpdated,summaryAuto:summaryAuto,files:files};
+  return {
+    id:id,name:name,color:color,icon:icon,instructions:instructions,created:created,updated:updated,
+    summary:summary,summaryUpdated:summaryUpdated,summaryAuto:summaryAuto,
+    summaryVersion:summaryVersion,summaryHash:summaryHash,summaryAiUpdated:summaryAiUpdated,
+    summaryDirtyMsgs:summaryDirtyMsgs,summaryDirtyChars:summaryDirtyChars,summaryPending:summaryPending,
+    files:files
+  };
+}
+function normProjectMemoryUsage(raw){
+  const r=(raw&&typeof raw==='object')?raw:{};
+  const byProject={};
+  if(r.byProject&&typeof r.byProject==='object'){
+    Object.keys(r.byProject).slice(0,60).forEach(k=>{
+      const p=r.byProject[k];
+      if(!p||typeof p!=='object')return;
+      byProject[k]={
+        promptTokens:Math.max(0,Math.round(Number(p.promptTokens)||0)),
+        completionTokens:Math.max(0,Math.round(Number(p.completionTokens)||0)),
+        costUsd:Math.max(0,Number(p.costUsd)||0),
+        aiCalls:Math.max(0,Math.round(Number(p.aiCalls)||0)),
+        localOps:Math.max(0,Math.round(Number(p.localOps)||0)),
+        cacheHits:Math.max(0,Math.round(Number(p.cacheHits)||0)),
+        skippedUpdates:Math.max(0,Math.round(Number(p.skippedUpdates)||0)),
+        savedTokensEst:Math.max(0,Math.round(Number(p.savedTokensEst)||0))
+      };
+    });
+  }
+  return {
+    promptTokens:Math.max(0,Math.round(Number(r.promptTokens)||0)),
+    completionTokens:Math.max(0,Math.round(Number(r.completionTokens)||0)),
+    costUsd:Math.max(0,Number(r.costUsd)||0),
+    aiCalls:Math.max(0,Math.round(Number(r.aiCalls)||0)),
+    localOps:Math.max(0,Math.round(Number(r.localOps)||0)),
+    cacheHits:Math.max(0,Math.round(Number(r.cacheHits)||0)),
+    skippedUpdates:Math.max(0,Math.round(Number(r.skippedUpdates)||0)),
+    savedTokensEst:Math.max(0,Math.round(Number(r.savedTokensEst)||0)),
+    byProject:byProject
+  };
 }
 S.projects=S.projects.map(normProject).filter(Boolean).slice(0,60);
+S.projectMemoryUsage=normProjectMemoryUsage(S.projectMemoryUsage);
 function getProject(id){
   if(!id||!Array.isArray(S.projects))return null;
   const k=String(id);
@@ -700,7 +757,12 @@ function extractCloudSettings(){
     if(c.by&&Object.keys(c.by).length)o.by=c.by;
     if(Object.keys(o).length)provs[p.id]=o;
   });
-  const projs=(Array.isArray(S.projects)?S.projects:[]).map(normProject).filter(Boolean).slice(0,60);
+  const projs=(Array.isArray(S.projects)?S.projects:[]).map(p=>{
+    const np=normProject(p);
+    if(!np)return null;
+    delete np.summaryPending;
+    return np;
+  }).filter(Boolean).slice(0,60);
   const chatProjects={};
   const projIds=new Set(projs.map(p=>p.id));
   (Array.isArray(S.chats)?S.chats:[]).forEach(c=>{

@@ -502,51 +502,86 @@ function scheduleMemoryExtract(chat,userText,assistantText,isByok){
   },200);
 }
 const _sumInFlight=new Set();
-async function callByokSummarize(cand,sysMsg,userMsg){
-  if(!cand||!cand.pid||!cand.model)return '';
+async function callByokSummarizeDetailed(cand,sysMsg,userMsg,maxTokens){
+  if(!cand||!cand.pid||!cand.model)return null;
   const pr=PROV[cand.pid],cfg=S.providers&&S.providers[cand.pid];
-  if(!pr||!cfg||!cfg.key||pr.audioOnly||pr.searchOnly)return '';
+  if(!pr||!cfg||!cfg.key||pr.audioOnly||pr.searchOnly)return null;
   const bUrl=(cfg.base||pr.base||'').replace(/\/+$/,'');
-  if(!bUrl)return '';
+  if(!bUrl)return null;
+  const maxOut=Math.max(120,Math.min(Number(maxTokens)||320,600));
   const ctrl=new AbortController();
   const tm=setTimeout(()=>{try{ctrl.abort()}catch(e){}},8000);
+  const CE=window.ContextEngine;
+  const estIn=()=>CE?CE.estimateTextTokens(sysMsg+'\n'+userMsg):Math.ceil((sysMsg.length+userMsg.length)/3);
+  const estOut=t=>CE?CE.estimateTextTokens(t):Math.ceil(String(t||'').length/3);
   try{
     if(pr.type==='oai'){
       const r=await fetch(bUrl+'/chat/completions',{
         method:'POST',signal:ctrl.signal,
         headers:{'Content-Type':'application/json',Authorization:'Bearer '+cfg.key},
-        body:JSON.stringify({model:cand.model,temperature:0.1,max_tokens:320,messages:[{role:'system',content:sysMsg},{role:'user',content:userMsg}]})
+        body:JSON.stringify({model:cand.model,temperature:0.1,max_tokens:maxOut,messages:[{role:'system',content:sysMsg},{role:'user',content:userMsg}]})
       });
-      if(!r.ok)return '';
+      if(!r.ok)return null;
       const j=await r.json();
-      return String((j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'').trim();
+      const text=String((j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'').trim();
+      if(!text)return null;
+      const u=j.usage||{};
+      return {
+        text:text,
+        promptTokens:Math.max(0,Math.round(Number(u.prompt_tokens)||estIn())),
+        completionTokens:Math.max(0,Math.round(Number(u.completion_tokens)||estOut(text))),
+        model:cand.model,
+        provider:cand.pid
+      };
     }
     if(pr.type==='gemini'){
-      const genCfg={temperature:0.1,maxOutputTokens:320};
+      const genCfg={temperature:0.1,maxOutputTokens:maxOut};
       if(/gemini-2\.5|gemini-3/i.test(cand.model))genCfg.thinkingConfig={thinkingBudget:0};
       const r=await fetch(bUrl+'/models/'+encodeURIComponent(cand.model)+':generateContent?key='+encodeURIComponent(cfg.key),{
         method:'POST',signal:ctrl.signal,
         headers:{'Content-Type':'application/json'},
         body:JSON.stringify({systemInstruction:{parts:[{text:sysMsg}]},contents:[{role:'user',parts:[{text:userMsg}]}],generationConfig:genCfg})
       });
-      if(!r.ok)return '';
+      if(!r.ok)return null;
       const j=await r.json();
       const pts=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[];
-      return pts.filter(x=>x&&x.text&&!x.thought).map(x=>x.text).join(' ').trim();
+      const text=pts.filter(x=>x&&x.text&&!x.thought).map(x=>x.text).join(' ').trim();
+      if(!text)return null;
+      const u=j.usageMetadata||{};
+      return {
+        text:text,
+        promptTokens:Math.max(0,Math.round(Number(u.promptTokenCount)||estIn())),
+        completionTokens:Math.max(0,Math.round(Number(u.candidatesTokenCount)||estOut(text))),
+        model:cand.model,
+        provider:cand.pid
+      };
     }
     if(pr.type==='anthropic'){
       const r=await fetch(bUrl+'/v1/messages',{
         method:'POST',signal:ctrl.signal,
         headers:{'Content-Type':'application/json','x-api-key':cfg.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-        body:JSON.stringify({model:cand.model,max_tokens:320,system:sysMsg,messages:[{role:'user',content:userMsg}]})
+        body:JSON.stringify({model:cand.model,max_tokens:maxOut,system:sysMsg,messages:[{role:'user',content:userMsg}]})
       });
-      if(!r.ok)return '';
+      if(!r.ok)return null;
       const j=await r.json();
-      return String((j.content&&j.content[0]&&j.content[0].text)||'').trim();
+      const text=String((j.content&&j.content[0]&&j.content[0].text)||'').trim();
+      if(!text)return null;
+      const u=j.usage||{};
+      return {
+        text:text,
+        promptTokens:Math.max(0,Math.round(Number(u.input_tokens)||estIn())),
+        completionTokens:Math.max(0,Math.round(Number(u.output_tokens)||estOut(text))),
+        model:cand.model,
+        provider:cand.pid
+      };
     }
   }catch(e){}
   finally{clearTimeout(tm)}
-  return '';
+  return null;
+}
+async function callByokSummarize(cand,sysMsg,userMsg){
+  const res=await callByokSummarizeDetailed(cand,sysMsg,userMsg,320);
+  return res?res.text:'';
 }
 function scheduleChatSummarize(chat,isByok,activeModelSpec){
   if(!chat||!Array.isArray(chat.messages))return;
@@ -690,7 +725,7 @@ function finishGen(g){
     scheduleMemoryExtract(chat,g.lastUserText,msg.content||'',isByok);
     scheduleChatSummarize(chat,isByok,(g.proxyProv||g.pid)+'|'+g.model);
     if(chat&&chat.projectId&&typeof scheduleProjectSummarize==='function'){
-      scheduleProjectSummarize(chat.projectId,chat,isByok,(g.proxyProv||g.pid)+'|'+g.model);
+      scheduleProjectSummarize(chat.projectId,chat,isByok,(g.proxyProv||g.pid)+'|'+g.model,{userText:g.lastUserText,assistantText:msg.content||''});
     }
   }
 
@@ -2159,9 +2194,21 @@ async function generate(opts){
       g.traceSummary.created_at=g.traceStart;
       trEv('request_received',{seq:1,operation:opts.voice?'voice_turn':(opts.tool?('tool:'+opts.tool):'chat_message'),meta:{selected:chat.model||''}});
     }
+    const projSearchNeeded=(chat&&chat.projectId&&typeof shouldNeedD1ProjectSearch==='function')
+      ?shouldNeedD1ProjectSearch(chat.projectId,chat.id,lastText,chat.messages.slice(0,n))
+      :false;
+    const projCovered=(chat&&chat.projectId&&projSearchNeeded&&typeof getProjectSummaryCoveredTerms==='function')
+      ?getProjectSummaryCoveredTerms(chat.projectId)
+      :[];
+    const memPayload={query:lastText.slice(0,1800),chat_id:String(chat.id||'')};
+    if(chat&&chat.projectId){
+      memPayload.project_id=String(chat.projectId);
+      memPayload.project_search_needed=!!projSearchNeeded;
+      if(projCovered.length)memPayload.project_covered_terms=projCovered;
+    }
     const memP=(tg&&tg.initData&&!opts.voice)
       ?Promise.race([
-        cloudJson('POST','/memory/context',{query:lastText.slice(0,1800),chat_id:String(chat.id||'')}).catch(()=>null),
+        cloudJson('POST','/memory/context',memPayload).catch(()=>null),
         new Promise(r=>setTimeout(()=>r(null),1600))
       ])
       :Promise.resolve(null);
@@ -2576,7 +2623,12 @@ async function generate(opts){
     }
     if(chat&&chat.projectId&&typeof buildProjectContextBlock==='function'){
       try{
-        const projCtx=await buildProjectContextBlock(chat.projectId,chat.id);
+        const projCtx=await buildProjectContextBlock(chat.projectId,chat.id,{
+          query:lastText,
+          currentMsgs:chat.messages.slice(0,n),
+          existingContextText:[g.memoryPrompt,g.chatSummary].filter(Boolean).join('\n'),
+          d1HistoryContext:(memRes&&memRes.project_history_context)||''
+        });
         if(signal.aborted)return;
         if(projCtx)g.pastContext=[projCtx,g.pastContext].filter(Boolean).join('\n\n').trim();
       }catch(e){}
@@ -3603,7 +3655,7 @@ function walRingHtml(pct,valTxt,label,cls,compactLbl){
 function syncDrawerWal(force,skipComposer){
   if(!skipComposer&&typeof updateComposer==='function')updateComposer();
   const b=$('#btnDrawerWal');if(!b)return;
-  const c=S.providers.managed,cr=(typeof WAL==='object'&&WAL&&WAL.data)||c.credits,show=!isAdmin&&(isAvail('managed')||(cr&&cr.enabled));
+  const c=S.providers.managed,cr=(typeof WAL==='object'&&WAL&&WAL.data)||c.credits,show=!isAdmin&&(isAvail('managed')||!!(cr&&cr.enabled&&(cr.unlimited||Number(cr.balance)>0)));
   const topEl=b.querySelector('.dr-topup');
   const hasTopIc=!!(topEl&&topEl.firstChild);
   if(!show){
