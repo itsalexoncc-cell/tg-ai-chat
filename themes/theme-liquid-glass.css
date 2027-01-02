@@ -1,78 +1,354 @@
 /* @theme-name: Liquid Glass */
-/* @theme-desc: Полупрозрачное стекло, блики, градиенты */
+/* @theme-desc: Преломление, линза, стеклянные блики */
 /* @theme-effect: none */
 /* @theme-accent: #0a84ff */
 /* @theme-order: -1 */
 /* @theme-dates: Всегда */
 
 /* =====================================================================
-   LIQUID GLASS (iOS 26) — дополнительная стеклянная тема
+   LIQUID GLASS SHADER — оптическое стекло с линзовым преломлением
+   Основано на WebGL-шейдере roundedBox (pow 6.0):
+   - rb1: прозрачное оптическое тело линзы с мягким размытием
+   - rb2: чёткий зеркальный бевел (rim highlight) по контуру
+   - rb3: внутренний каустический отблеск снизу/по краям
+   - directional gradient + iMouse-отклик блика (--lg-lx, --lg-ly)
+   В Chromium дополнительно подключаются процедурные SVG-фильтры
+   преломления с хроматической дисперсией ([data-lg-svg="1"]).
    ===================================================================== */
+
 :root{
-  --bg:#121212;
+  --bg:#0b0e18;
+  --surface:#101424;
+  --card:#14192c;
+  --card2:#101424;
+  --border:rgba(255,255,255,.16);
+  --line:rgba(255,255,255,.14);
+  --text:#f5f7ff;
+  --muted:#a6b0cc;
   --acc:#0a84ff;
-  --glass-blur:blur(11px) saturate(170%) brightness(1.04);
+  --lg-lx:24%;
+  --lg-ly:0%;
+
+  /* Чёткое оптическое стекло (вместо мутного размытия) */
+  --glass-blur:blur(5px) saturate(195%) contrast(1.06) brightness(1.08);
+  --fade:rgba(11,14,24,.30);
+
+  /* Резервный фон aurora/ribbon, когда WebGL отключён (или на подстраницах) */
   --amb:
-    radial-gradient(60% 38% at 12% 6%,rgba(94,92,230,.50),transparent 72%),
-    radial-gradient(52% 34% at 96% 26%,rgba(10,132,255,.38),transparent 72%),
-    radial-gradient(62% 40% at 8% 62%,rgba(191,90,242,.26),transparent 74%),
-    radial-gradient(55% 36% at 92% 92%,rgba(48,209,88,.20),transparent 72%),
-    radial-gradient(50% 30% at 40% 100%,rgba(255,159,10,.16),transparent 72%);
-  --fade:rgba(14,14,22,.55);
+    linear-gradient(128deg,transparent 14%,rgba(50,215,255,.14) 28%,rgba(10,132,255,.04) 40%,transparent 52%),
+    linear-gradient(148deg,transparent 46%,rgba(191,90,242,.13) 60%,rgba(94,92,230,.04) 72%,transparent 84%),
+    radial-gradient(62% 38% at 12% 6%,rgba(94,92,230,.52),transparent 72%),
+    radial-gradient(54% 34% at 96% 24%,rgba(10,132,255,.42),transparent 72%),
+    radial-gradient(60% 40% at 8% 62%,rgba(191,90,242,.30),transparent 74%),
+    radial-gradient(52% 36% at 92% 90%,rgba(48,209,88,.24),transparent 72%),
+    radial-gradient(50% 30% at 42% 100%,rgba(50,215,255,.26),transparent 72%);
 
-  --flt-bg:linear-gradient(150deg,rgba(255,255,255,.13),rgba(255,255,255,.04) 45%,rgba(255,255,255,.08)),linear-gradient(rgba(24,26,40,.30),rgba(24,26,40,.30));
-  --flt-bg-hi:linear-gradient(150deg,rgba(255,255,255,.16),rgba(255,255,255,.05) 45%,rgba(255,255,255,.10)),linear-gradient(rgba(24,26,40,.20),rgba(24,26,40,.20));
-  --flt-btn:linear-gradient(150deg,rgba(255,255,255,.18),rgba(255,255,255,.06) 45%,rgba(255,255,255,.12)),linear-gradient(rgba(24,26,40,.16),rgba(24,26,40,.16));
-  --sel-bg:linear-gradient(150deg,rgba(64,150,240,.44),rgba(20,100,220,.24)),linear-gradient(rgba(24,26,40,.3),rgba(24,26,40,.3));
-  --pri-bg:linear-gradient(160deg,rgba(70,150,235,.92),rgba(24,108,220,.88));
-  --dan-bg:linear-gradient(150deg,rgba(255,92,92,.42),rgba(220,50,60,.28)),linear-gradient(rgba(24,26,40,.3),rgba(24,26,40,.3));
-  --deb-bg:linear-gradient(rgba(0,0,0,.34),rgba(0,0,0,.22));
+  /* Кристаллические полупрозрачные поверхности с верхним бликом и нижней каустикой */
+  --flt-bg:
+    radial-gradient(120% 90% at var(--lg-lx,24%) var(--lg-ly,0%),rgba(255,255,255,.22),rgba(255,255,255,.04) 42%,transparent 70%),
+    linear-gradient(180deg,rgba(255,255,255,.16) 0%,rgba(255,255,255,.03) 34%,rgba(255,255,255,.01) 66%,rgba(140,205,255,.11) 100%),
+    linear-gradient(rgba(16,22,40,.22),rgba(12,16,30,.18));
+  --flt-bg-hi:
+    radial-gradient(120% 90% at var(--lg-lx,24%) var(--lg-ly,0%),rgba(255,255,255,.26),rgba(255,255,255,.05) 44%,transparent 72%),
+    linear-gradient(180deg,rgba(255,255,255,.20) 0%,rgba(255,255,255,.04) 36%,rgba(255,255,255,.02) 66%,rgba(140,205,255,.13) 100%),
+    linear-gradient(rgba(20,28,52,.18),rgba(14,19,36,.15));
+  --flt-btn:
+    radial-gradient(120% 95% at var(--lg-lx,24%) var(--lg-ly,0%),rgba(255,255,255,.28),rgba(255,255,255,.06) 45%,transparent 72%),
+    linear-gradient(180deg,rgba(255,255,255,.22) 0%,rgba(255,255,255,.06) 42%,rgba(140,210,255,.12) 100%),
+    linear-gradient(rgba(26,34,58,.18),rgba(18,24,44,.15));
+  --sel-bg:
+    radial-gradient(120% 90% at 22% 0%,rgba(120,205,255,.42),transparent 65%),
+    linear-gradient(160deg,rgba(36,138,255,.42),rgba(10,96,230,.24)),
+    linear-gradient(rgba(16,22,40,.22),rgba(16,22,40,.22));
+  --pri-bg:
+    radial-gradient(110% 85% at 25% 0%,rgba(175,224,255,.55),transparent 58%),
+    linear-gradient(175deg,rgba(56,154,255,.90) 0%,rgba(10,112,238,.86) 62%,rgba(8,88,204,.90) 100%);
+  --dan-bg:
+    radial-gradient(110% 85% at 24% 0%,rgba(255,180,180,.28),transparent 60%),
+    linear-gradient(165deg,rgba(255,82,92,.40),rgba(216,42,56,.26)),
+    linear-gradient(rgba(20,16,28,.24),rgba(20,16,28,.24));
+  --deb-bg:linear-gradient(180deg,rgba(4,8,18,.34),rgba(10,16,32,.20));
 
-  --rim:inset 0 0 0 .5px rgba(255,255,255,.10),inset 1px 1px 1px -.5px rgba(255,255,255,.26),inset -1px -1px 1px -.5px rgba(255,255,255,.10),inset 0 0 14px -9px rgba(255,255,255,.08);
-  --flt-sh:0 14px 34px -12px rgba(0,0,0,.6),0 3px 10px -2px rgba(0,0,0,.32),var(--rim);
-  --flt-sh-sm:0 8px 20px -8px rgba(0,0,0,.55),0 2px 6px -1px rgba(0,0,0,.28),var(--rim);
-  --flt-sh-lg:0 28px 64px -16px rgba(0,0,0,.7),0 8px 24px -6px rgba(0,0,0,.4),var(--rim);
-  --sel-sh:0 6px 16px -10px rgba(10,132,255,.28),var(--rim);
-  --pri-sh:0 8px 20px -10px rgba(10,132,255,.32),inset 0 0 0 .5px rgba(255,255,255,.18),inset 1px 1px 1px -.5px rgba(255,255,255,.4),inset -1px -1px 1px -.5px rgba(255,255,255,.15),inset 0 -8px 14px -8px rgba(0,40,120,.4);
-  --dan-sh:0 8px 20px -8px rgba(220,50,60,.5),var(--rim);
-  --deb-sh:inset 0 1px 3px rgba(0,0,0,.5),inset 0 0 0 .5px rgba(255,255,255,.10),0 .5px 0 rgba(255,255,255,.08);
+  /* rb2 зеркальный бевел + лёгкие хроматические грани + внутренняя каустика */
+  --rim:
+    inset 0 0 0 .5px rgba(255,255,255,.22),
+    inset 0 1px 0 0 rgba(255,255,255,.48),
+    inset 1.5px 0 2px -1px rgba(130,210,255,.28),
+    inset -1.5px 0 2px -1px rgba(210,150,255,.24),
+    inset 0 -1px 0 0 rgba(255,255,255,.22),
+    inset 0 -10px 18px -12px rgba(140,210,255,.20),
+    0 0 0 .5px rgba(255,255,255,.08);
+  --flt-sh:
+    0 16px 38px -14px rgba(0,0,0,.62),
+    0 4px 12px -3px rgba(0,0,0,.32),
+    var(--rim);
+  --flt-sh-sm:
+    0 10px 24px -10px rgba(0,0,0,.56),
+    0 2px 7px -2px rgba(0,0,0,.28),
+    var(--rim);
+  --flt-sh-lg:
+    0 30px 72px -18px rgba(0,0,0,.72),
+    0 10px 26px -8px rgba(0,0,0,.40),
+    var(--rim);
+  --sel-sh:
+    0 8px 20px -10px rgba(10,132,255,.38),
+    var(--rim);
+  --pri-sh:
+    0 10px 24px -10px rgba(10,132,255,.45),
+    inset 0 0 0 .5px rgba(255,255,255,.30),
+    inset 0 1px 0 0 rgba(255,255,255,.62),
+    inset 1px 0 2px -1px rgba(175,230,255,.42),
+    inset -1px 0 2px -1px rgba(185,170,255,.30),
+    inset 0 -1px 0 0 rgba(190,230,255,.28),
+    inset 0 -9px 16px -8px rgba(0,40,128,.42);
+  --dan-sh:0 8px 22px -9px rgba(220,50,60,.48),var(--rim);
+  --deb-sh:
+    inset 0 1.5px 4px rgba(0,0,0,.42),
+    inset 0 0 0 .5px rgba(255,255,255,.14),
+    0 .5px 0 rgba(255,255,255,.18);
 }
 
 :root[data-theme="light"]{
-  --bg:#d6d9e4;
-  --fade:rgba(214,217,228,.6);
+  --bg:#dfe6f5;
+  --surface:#eef3fc;
+  --card:#f4f7fd;
+  --card2:#eef3fc;
+  --border:rgba(15,23,42,.12);
+  --line:rgba(15,23,42,.11);
+  --text:#0c1222;
+  --muted:#47546b;
   --acc:#0a84ff;
-  --glass-blur:blur(11px) saturate(165%);
+  --fade:rgba(223,230,245,.34);
+
+  --glass-blur:blur(5px) saturate(190%) contrast(1.04) brightness(1.06);
   --amb:
-    radial-gradient(60% 38% at 12% 6%,rgba(120,118,255,.26),transparent 72%),
-    radial-gradient(52% 34% at 96% 26%,rgba(10,132,255,.22),transparent 72%),
-    radial-gradient(62% 40% at 8% 62%,rgba(214,120,255,.20),transparent 74%),
-    radial-gradient(55% 36% at 92% 92%,rgba(60,210,120,.18),transparent 72%),
-    radial-gradient(50% 30% at 40% 100%,rgba(255,170,40,.18),transparent 72%);
+    linear-gradient(128deg,transparent 14%,rgba(10,132,255,.14) 28%,rgba(50,215,255,.04) 40%,transparent 52%),
+    linear-gradient(148deg,transparent 46%,rgba(191,90,242,.12) 60%,rgba(94,92,230,.04) 72%,transparent 84%),
+    radial-gradient(62% 38% at 12% 6%,rgba(10,132,255,.26),transparent 72%),
+    radial-gradient(54% 34% at 96% 24%,rgba(94,92,230,.22),transparent 72%),
+    radial-gradient(60% 40% at 8% 62%,rgba(50,215,255,.24),transparent 74%),
+    radial-gradient(52% 36% at 92% 90%,rgba(191,90,242,.18),transparent 72%),
+    radial-gradient(50% 30% at 42% 100%,rgba(255,179,64,.20),transparent 72%);
 
-  --flt-bg:linear-gradient(150deg,rgba(255,255,255,.55),rgba(255,255,255,.26) 45%,rgba(255,255,255,.40));
-  --flt-bg-hi:linear-gradient(150deg,rgba(255,255,255,.60),rgba(255,255,255,.30) 45%,rgba(255,255,255,.44));
-  --flt-btn:linear-gradient(150deg,rgba(255,255,255,.68),rgba(255,255,255,.36) 45%,rgba(255,255,255,.52));
-  --sel-bg:linear-gradient(150deg,rgba(64,156,255,.42),rgba(10,110,240,.22)),linear-gradient(rgba(255,255,255,.3),rgba(255,255,255,.3));
-  --dan-bg:linear-gradient(150deg,rgba(255,92,92,.28),rgba(220,50,60,.16)),linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55));
-  --deb-bg:linear-gradient(rgba(110,112,140,.18),rgba(110,112,140,.10));
+  --flt-bg:
+    radial-gradient(120% 90% at var(--lg-lx,24%) var(--lg-ly,0%),rgba(255,255,255,.72),rgba(255,255,255,.22) 44%,transparent 72%),
+    linear-gradient(180deg,rgba(255,255,255,.58) 0%,rgba(255,255,255,.22) 38%,rgba(255,255,255,.18) 68%,rgba(255,255,255,.40) 100%);
+  --flt-bg-hi:
+    radial-gradient(120% 90% at var(--lg-lx,24%) var(--lg-ly,0%),rgba(255,255,255,.80),rgba(255,255,255,.26) 44%,transparent 74%),
+    linear-gradient(180deg,rgba(255,255,255,.64) 0%,rgba(255,255,255,.26) 38%,rgba(255,255,255,.22) 68%,rgba(255,255,255,.44) 100%);
+  --flt-btn:
+    radial-gradient(120% 95% at var(--lg-lx,24%) var(--lg-ly,0%),rgba(255,255,255,.86),rgba(255,255,255,.32) 46%,transparent 74%),
+    linear-gradient(180deg,rgba(255,255,255,.72) 0%,rgba(255,255,255,.34) 45%,rgba(255,255,255,.48) 100%);
+  --sel-bg:
+    radial-gradient(120% 90% at 22% 0%,rgba(255,255,255,.55),transparent 62%),
+    linear-gradient(160deg,rgba(56,156,255,.42),rgba(10,112,240,.22)),
+    linear-gradient(rgba(255,255,255,.28),rgba(255,255,255,.28));
+  --dan-bg:
+    radial-gradient(110% 85% at 24% 0%,rgba(255,255,255,.50),transparent 62%),
+    linear-gradient(160deg,rgba(255,92,92,.30),rgba(220,50,60,.16)),
+    linear-gradient(rgba(255,255,255,.44),rgba(255,255,255,.44));
+  --deb-bg:linear-gradient(180deg,rgba(92,108,142,.18),rgba(110,126,160,.10));
 
-  --rim:inset 0 0 0 .5px rgba(255,255,255,.5),inset 1px 1px 1px -.5px rgba(255,255,255,.6),inset -1px -1px 1px -.5px rgba(255,255,255,.35),inset 0 0 12px -9px rgba(255,255,255,.4),0 0 0 .5px rgba(30,41,59,.07);
-  --flt-sh:0 14px 34px -14px rgba(30,41,59,.28),0 3px 10px -3px rgba(30,41,59,.12),var(--rim);
-  --flt-sh-sm:0 8px 20px -10px rgba(30,41,59,.28),0 2px 6px -2px rgba(30,41,59,.12),var(--rim);
-  --flt-sh-lg:0 28px 60px -18px rgba(30,41,59,.38),0 8px 22px -8px rgba(30,41,59,.18),var(--rim);
-  --sel-sh:0 6px 16px -10px rgba(10,132,255,.26),var(--rim);
-  --dan-sh:0 8px 20px -10px rgba(220,50,60,.4),var(--rim);
-  --deb-sh:inset 0 1px 2px rgba(30,41,59,.16),inset 0 0 0 .5px rgba(30,41,59,.06),0 .5px 0 rgba(255,255,255,.85);
+  --rim:
+    inset 0 0 0 .5px rgba(255,255,255,.82),
+    inset 0 1.25px 0 0 rgba(255,255,255,.96),
+    inset 1.5px 0 2px -1px rgba(100,190,255,.36),
+    inset -1.5px 0 2px -1px rgba(195,140,255,.26),
+    inset 0 -1px 0 0 rgba(255,255,255,.78),
+    inset 0 -10px 18px -12px rgba(255,255,255,.75),
+    0 0 0 .5px rgba(15,23,42,.10);
+  --flt-sh:
+    0 16px 36px -14px rgba(24,38,68,.26),
+    0 4px 12px -3px rgba(24,38,68,.12),
+    var(--rim);
+  --flt-sh-sm:
+    0 10px 22px -10px rgba(24,38,68,.24),
+    0 2px 7px -2px rgba(24,38,68,.11),
+    var(--rim);
+  --flt-sh-lg:
+    0 30px 64px -18px rgba(24,38,68,.34),
+    0 10px 24px -8px rgba(24,38,68,.16),
+    var(--rim);
+  --sel-sh:
+    0 8px 18px -10px rgba(10,132,255,.28),
+    var(--rim);
+  --dan-sh:0 8px 20px -10px rgba(220,50,60,.36),var(--rim);
+  --deb-sh:
+    inset 0 1.5px 3px rgba(24,38,68,.14),
+    inset 0 0 0 .5px rgba(24,38,68,.07),
+    0 .5px 0 rgba(255,255,255,.92);
 }
 
-:root[data-theme] .m.u .b{
-  background:linear-gradient(150deg,rgba(70,150,235,.74),rgba(24,108,220,.68));
+/* ===== WebGL Liquid Glass Shader canvas behind chat ===== */
+#lgShaderCanvas{
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  z-index:0;
+  pointer-events:none;
+  display:block;
+}
+:root[data-season="liquid-glass"][data-lg-gl="1"]:not([data-admin-open="1"]):not([data-android="1"]) #app{
+  background:transparent;
+}
+:root[data-season="liquid-glass"]:not([data-admin-open="1"]):not([data-android="1"]) #msgs{
+  z-index:1;
+}
+
+/* Облегчаем верхний/нижний фейд, чтобы чат проходил под кнопками и преломлялся */
+:root[data-season="liquid-glass"]:not([data-admin-open="1"]):not([data-android="1"]) #top::before{
+  background:linear-gradient(to bottom,var(--fade),transparent);
+  -webkit-backdrop-filter:blur(4px);
+  backdrop-filter:blur(4px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 32%,transparent);
+  mask-image:linear-gradient(to bottom,#000 32%,transparent);
+}
+:root[data-season="liquid-glass"]:not([data-admin-open="1"]):not([data-android="1"]) #bottom::before{
+  background:linear-gradient(to top,var(--fade) 42%,transparent);
+  -webkit-backdrop-filter:blur(4px);
+  backdrop-filter:blur(4px);
+  -webkit-mask-image:linear-gradient(to top,#000 40%,transparent);
+  mask-image:linear-gradient(to top,#000 40%,transparent);
+}
+
+/* ===== Пузырь пользователя: сапфировая жидкая линза ===== */
+:root[data-season="liquid-glass"]:not([data-admin-open="1"]) .m.u .b{
+  background:
+    radial-gradient(115% 85% at 22% 0%,rgba(190,232,255,.46),transparent 54%),
+    linear-gradient(168deg,rgba(54,152,255,.80) 0%,rgba(12,110,236,.72) 58%,rgba(14,82,202,.76) 100%);
   color:#fff;
   border:0;
-  box-shadow:0 10px 22px -12px rgba(10,132,255,.28),inset 0 0 0 .5px rgba(255,255,255,.18),inset 1px 1px 1px -.5px rgba(255,255,255,.4),inset -1px -1px 1px -.5px rgba(255,255,255,.15);
+  box-shadow:
+    0 12px 26px -12px rgba(10,132,255,.42),
+    inset 0 0 0 .5px rgba(255,255,255,.32),
+    inset 0 1px 0 0 rgba(255,255,255,.62),
+    inset 1.5px 0 2px -1px rgba(155,225,255,.40),
+    inset -1.5px 0 2px -1px rgba(200,165,255,.28),
+    inset 0 -1px 0 0 rgba(190,232,255,.26);
 }
 
 :root[data-theme="light"] .btn.dan{
   color:#c4262e;
+}
+
+/* ===== Код-блоки: ровный фон внутри <pre> без полосатой подсветки строк ===== */
+:root[data-season="liquid-glass"]:not([data-admin-open="1"]) .m.a .b .code pre code{
+  background:transparent!important;
+  border:0!important;
+  padding:0!important;
+}
+
+/* ===== Контекстное меню, пикер моделей и окна: чёткая читаемость + линзовый край ===== */
+:root[data-season="liquid-glass"]:not([data-admin-open="1"]):not([data-android="1"]) #drawer{
+  background-color:rgba(12,16,30,.54);
+  background-image:
+    radial-gradient(120% 80% at var(--lg-lx,24%) var(--lg-ly,0%),rgba(255,255,255,.16),transparent 55%),
+    linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.02) 45%,rgba(140,205,255,.08));
+  -webkit-backdrop-filter:blur(18px) saturate(180%) brightness(1.05);
+  backdrop-filter:blur(18px) saturate(180%) brightness(1.05);
+}
+:root[data-season="liquid-glass"][data-theme="light"]:not([data-admin-open="1"]):not([data-android="1"]) #drawer{
+  background-color:rgba(244,248,255,.68);
+  background-image:
+    radial-gradient(120% 80% at var(--lg-lx,24%) var(--lg-ly,0%),rgba(255,255,255,.62),transparent 55%),
+    linear-gradient(180deg,rgba(255,255,255,.46),rgba(255,255,255,.20) 45%,rgba(255,255,255,.38));
+}
+:root[data-season="liquid-glass"]:not([data-admin-open="1"]):not([data-android="1"]) .pcard,
+:root[data-season="liquid-glass"]:not([data-admin-open="1"]):not([data-android="1"]) .dcard,
+:root[data-season="liquid-glass"]:not([data-admin-open="1"]):not([data-android="1"]) #dlg.context .dcard{
+  background-color:rgba(14,18,34,.68);
+  background-image:
+    radial-gradient(120% 85% at 22% 0%,rgba(255,255,255,.18),transparent 52%),
+    linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.03) 40%,rgba(140,205,255,.08));
+  -webkit-backdrop-filter:blur(22px) saturate(190%) brightness(1.06);
+  backdrop-filter:blur(22px) saturate(190%) brightness(1.06);
+  box-shadow:var(--flt-sh-lg);
+}
+:root[data-season="liquid-glass"][data-theme="light"]:not([data-admin-open="1"]):not([data-android="1"]) .pcard,
+:root[data-season="liquid-glass"][data-theme="light"]:not([data-admin-open="1"]):not([data-android="1"]) .dcard,
+:root[data-season="liquid-glass"][data-theme="light"]:not([data-admin-open="1"]):not([data-android="1"]) #dlg.context .dcard{
+  background-color:rgba(244,248,255,.76);
+  background-image:
+    radial-gradient(120% 85% at 22% 0%,rgba(255,255,255,.72),transparent 54%),
+    linear-gradient(180deg,rgba(255,255,255,.56),rgba(255,255,255,.26) 42%,rgba(255,255,255,.46));
+  -webkit-backdrop-filter:blur(22px) saturate(185%) brightness(1.04);
+  backdrop-filter:blur(22px) saturate(185%) brightness(1.04);
+}
+:root[data-season="liquid-glass"]:not([data-admin-open="1"]) .pcard .pg{
+  color:rgba(220,230,252,.72);
+}
+:root[data-season="liquid-glass"][data-theme="light"]:not([data-admin-open="1"]) .pcard .pg{
+  color:rgba(30,41,59,.68);
+}
+
+/* ===== Настоящее SVG-преломление (Chromium/Blink, не Safari/Android) ===== */
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .composer,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .sc,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .btn,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .sh h2,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .sh .tsw,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) #toast,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .manbtn,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .search,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .fb-tab,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .fin-tab,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .fb-chip,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .fb-type,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .web-hint{
+  -webkit-backdrop-filter:url(#lg-pill);
+  backdrop-filter:url(#lg-pill);
+}
+
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .circle,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .sh > .ib,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .send,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .psub-back{
+  -webkit-backdrop-filter:url(#lg-circle);
+  backdrop-filter:url(#lg-circle);
+}
+
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .uc,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .pv,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .gb,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .tier-card,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .pkg,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .dr-wal,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .code{
+  -webkit-backdrop-filter:url(#lg-card);
+  backdrop-filter:url(#lg-card);
+}
+
+/* Оверлеи (#drawer, .pcard, .dcard): матовая линза #lg-frosted для читаемости текста */
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) #drawer,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .pcard,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) .dcard,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) #dlg.context .dcard{
+  -webkit-backdrop-filter:url(#lg-frosted) blur(10px) saturate(165%);
+  backdrop-filter:url(#lg-frosted) blur(10px) saturate(165%);
+}
+
+/* Внутри #drawer не накладываем стекло поверх стекла */
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) #drawer .search,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) #drawer .dr-wal,
+:root[data-season="liquid-glass"][data-lg-svg="1"]:not([data-admin-open="1"]):not([data-android="1"]) #drawer .btn{
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+}
+
+/* Уменьшение прозрачности */
+@media (prefers-reduced-transparency:reduce){
+  :root[data-season="liquid-glass"]{
+    --glass-blur:none;
+    --flt-bg:linear-gradient(160deg,#1e2438,#161b2c);
+    --flt-bg-hi:linear-gradient(160deg,#252c44,#1b2135);
+    --flt-btn:linear-gradient(160deg,#2b334e,#20263d);
+  }
+  :root[data-season="liquid-glass"][data-theme="light"]{
+    --glass-blur:none;
+    --flt-bg:linear-gradient(160deg,#f8faff,#eaf0fb);
+    --flt-bg-hi:linear-gradient(160deg,#fff,#edf2fc);
+    --flt-btn:linear-gradient(160deg,#fff,#f1f5fd);
+  }
+  #lgShaderCanvas{display:none!important}
 }
