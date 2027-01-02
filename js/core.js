@@ -597,7 +597,6 @@ function applyTheme(){
   const sw=document.getElementById('themeToggle');
   if(sw){sw.setAttribute('aria-checked',String(currentTheme!=='light'));sw.setAttribute('aria-label',currentTheme==='light'?'Светлая тема':'Тёмная тема')}
   syncTgChrome();
-  if(typeof syncLiquidGlassShader==='function')syncLiquidGlassShader();
 }
 if(window.MutationObserver){
   const tgChromeObs=new MutationObserver(syncTgChrome);
@@ -1751,7 +1750,6 @@ function syncAdminThemeScope(){
     startSeasonFx(activeSeason.effect);
   }
   if(prev!==open)syncTgChrome();
-  if(typeof syncLiquidGlassShader==='function')syncLiquidGlassShader();
 }
 if(window.MutationObserver){
   const adminThemeObs=new MutationObserver(syncAdminThemeScope);
@@ -2167,7 +2165,6 @@ function applySeasonalTheme(theme,persist){
     startSeasonFx(activeSeason.effect);
     setTimeout(syncTgChrome,120);
   }
-  if(typeof syncLiquidGlassShader==='function')syncLiquidGlassShader();
   if(typeof renderThemesAdmin==='function')renderThemesAdmin();
 }
 // Мгновенно применяем закэшированную сезонную тему при запуске (до ответа /config)

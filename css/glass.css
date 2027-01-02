@@ -640,7 +640,6 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   pointer-events:none;z-index:70;opacity:.85;
 }
 #seasonFx[hidden]{display:none!important}
-#lgShaderCanvas[hidden]{display:none!important}
 
 /* Карточки выбора сезонного оформления в Панели управления */
 .th-list{display:flex;flex-direction:column;gap:10px;margin:4px 0 6px}
@@ -963,12 +962,6 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root[data-admin-open="1"] #seasonFx{
   opacity:0!important;
   visibility:hidden!important;
-}
-:root[data-admin-open="1"] #lgShaderCanvas,
-:root[data-android="1"] #lgShaderCanvas{
-  opacity:0!important;
-  visibility:hidden!important;
-  display:none!important;
 }
 
 /* Контекстные меню («три точки» у чата, действия под сообщением) в стеклянных и сезонных темах:
