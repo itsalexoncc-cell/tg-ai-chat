@@ -169,6 +169,7 @@ try{tg&&tg.onEvent&&tg.onEvent('viewportChanged',()=>kbFix())}catch(e){}
   }
   if(!failed)startBgPreload();   // сеть — самое долгое: стартуем фоновую подгрузку сразу после синхронизации ключей, пока идёт анимация экрана загрузки
   newChat();
+  if(typeof renderDrawerProjects==='function')renderDrawerProjects();
   if(typeof renderDrawer==='function')renderDrawer();
   if(typeof syncDrawerWal==='function')syncDrawerWal(false,true);
   if(failed){bootHide(true);return}   // не удалось связаться с облаком — не считаем пользователя новым

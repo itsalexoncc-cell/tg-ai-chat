@@ -185,6 +185,7 @@
 :root #app{background:var(--amb),var(--bg)}
 :root[data-theme] #settings,:root[data-theme] #manual,:root[data-theme] #upd,
 :root[data-theme] #fbPage,:root[data-theme] #wallet,:root[data-theme] #finPage,
+:root[data-theme] #projectsPage,:root[data-theme] #projectPage,
 :root[data-theme] #boot{background:var(--amb),var(--bg)}
 
 /* Типографика и табличные числа */
@@ -220,7 +221,7 @@
 .sh > .ib,.sh h2,.sh .tsw,#toast,.send,.webbtn.on{
   -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);
 }
-#drawer .search,#drawer .dr-wal,#drawer .btn{-webkit-backdrop-filter:none;backdrop-filter:none}
+#drawer .search,#drawer .dr-search,#drawer .dr-wal,#drawer .btn,#drawer .dr-set-btn,#drawer .dr-new-pill{-webkit-backdrop-filter:none;backdrop-filter:none}
 #scrim{-webkit-backdrop-filter:blur(8px) saturate(140%);backdrop-filter:blur(8px) saturate(140%)}
 #dlg:not(.context),#dlg2{-webkit-backdrop-filter:blur(10px) saturate(150%);backdrop-filter:blur(10px) saturate(150%)}
 
@@ -382,16 +383,16 @@
 }
 
 /* Главные кнопки — капсулы с контрастным акцентом */
-.btn,.fb-type,.fb-tab,.fin-tab,.fin-actbtn,.pkg-st,.dr-wal .dr-topup,.nt-btns .btn,.cn-b,.err button{
+.btn,.fb-type,.fb-tab,.fin-tab,.fin-actbtn,.pkg-st,.dr-wal .dr-topup,.dr-new-pill,.nt-btns .btn,.cn-b,.err button{
   border-radius:999px;font-weight:600;
 }
-.pill,.send:not(:disabled),.btn.pri,.fb-type.on,.fb-chip.on,.fb-tab.on,.fin-tab.on,.pkg-st,.dr-wal .dr-topup,
+.pill,.send:not(:disabled),.btn.pri,.fb-type.on,.fb-chip.on,.fb-tab.on,.fin-tab.on,.pkg-st,.dr-wal .dr-topup,.dr-new-pill,
 :root[data-theme="light"] .pill,:root[data-theme="light"] .send:not(:disabled),:root[data-theme="light"] .btn.pri,
 :root[data-theme="light"] .fb-type.on,:root[data-theme="light"] .fb-chip.on,:root[data-theme="light"] .fb-tab.on,
-:root[data-theme="light"] .fin-tab.on,:root[data-theme="light"] .pkg-st,:root[data-theme="light"] .dr-wal .dr-topup{
+:root[data-theme="light"] .fin-tab.on,:root[data-theme="light"] .pkg-st,:root[data-theme="light"] .dr-wal .dr-topup,:root[data-theme="light"] .dr-new-pill{
   background:var(--pri-bg);box-shadow:var(--pri-sh);color:#fff!important;text-shadow:none}
 :root[data-season] .pill,:root[data-season] .send:not(:disabled),:root[data-season] .btn.pri,
-:root[data-season] .fb-type.on,:root[data-season] .fb-chip.on,:root[data-season] .pkg-st,:root[data-season] .dr-wal .dr-topup{
+:root[data-season] .fb-type.on,:root[data-season] .fb-chip.on,:root[data-season] .pkg-st,:root[data-season] .dr-wal .dr-topup,:root[data-season] .dr-new-pill{
   text-shadow:0 1px 1px rgba(0,40,120,.25)}
 .btn.dan,:root[data-theme="light"] .btn.dan{background:var(--dan-bg);box-shadow:var(--dan-sh)}
 .btn.dan{color:#fca5a5}
@@ -1241,9 +1242,12 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   animation:andCardIn .18s cubic-bezier(.2,.85,.25,1) both!important;
   will-change:auto!important;
 }
-/* Плавные композитные переходы для бокового меню и всех 16 страниц на Android */
+/* Плавные композитные переходы для бокового меню и всех страниц на Android */
 :root[data-android="1"] #drawer{
-  transition:transform .24s cubic-bezier(.2,.85,.25,1)!important;
+  transition:transform .24s cubic-bezier(.2,.85,.25,1),visibility 0s linear .24s!important;
+}
+:root[data-android="1"] #drawer.open{
+  transition:transform .24s cubic-bezier(.2,.85,.25,1),visibility 0s linear 0s!important;
 }
 :root[data-android="1"] #scrim{
   transition:opacity .22s ease!important;
@@ -1263,6 +1267,8 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root[data-android="1"] #app #tracePage,
 :root[data-android="1"] #app #userAdminPage,
 :root[data-android="1"] #app #memoryPage,
+:root[data-android="1"] #app #projectsPage,
+:root[data-android="1"] #app #projectPage,
 :root[data-android="1"] #app #docViewer{
   opacity:0;
   transform:translate3d(22px,0,0);
@@ -1286,6 +1292,8 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
 :root[data-android="1"] #app #tracePage.open,
 :root[data-android="1"] #app #userAdminPage.open,
 :root[data-android="1"] #app #memoryPage.open,
+:root[data-android="1"] #app #projectsPage.open,
+:root[data-android="1"] #app #projectPage.open,
 :root[data-android="1"] #app #docViewer.open{
   opacity:1;
   transform:translate3d(0,0,0);
@@ -1322,6 +1330,8 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset
   :root[data-android="1"] #app #tracePage,
   :root[data-android="1"] #app #userAdminPage,
   :root[data-android="1"] #app #memoryPage,
+  :root[data-android="1"] #app #projectsPage,
+  :root[data-android="1"] #app #projectPage,
   :root[data-android="1"] #app #docViewer{
     transition:none!important;
   }

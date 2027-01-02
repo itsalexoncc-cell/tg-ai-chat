@@ -149,13 +149,14 @@ svg{display:block}
 }
 
 /* drawer */
-#scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .25s;z-index:20;will-change:opacity}
+#scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .25s;z-index:20}
 #scrim.on{opacity:1;pointer-events:auto}
-#drawer{position:absolute;top:0;bottom:0;left:0;width:min(86vw,340px);background:#171717;z-index:21;
-  transform:translate3d(-102%,0,0);transition:transform .28s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;
-  padding-top:max(12px,var(--sat));border-right:1px solid #262626;
-  will-change:transform;contain:layout style;-webkit-backface-visibility:hidden;backface-visibility:hidden}
-#drawer.open{transform:translate3d(0,0,0)}
+#drawer{position:absolute;top:0;bottom:0;left:0;width:min(86vw,340px);background:#171717;z-index:24;
+  transform:translateX(-102%);visibility:hidden;pointer-events:none;isolation:isolate;
+  transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear .28s;display:flex;flex-direction:column;
+  padding-top:0;border-right:1px solid #262626}
+#drawer.open{transform:none;visibility:visible;pointer-events:auto;
+  transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear 0s}
 .dh{display:flex;gap:8px;padding:0 12px 8px}
 .search{flex:1;display:flex;align-items:center;gap:8px;background:#232323;border-radius:14px;padding:0 12px;height:42px;color:var(--muted)}
 .search input{flex:1;min-width:0;background:none;border:0;font-size:16px}

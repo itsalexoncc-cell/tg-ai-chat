@@ -240,7 +240,14 @@ const I={
  wave:'<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>',
  micOff:'<path d="M9 5a3 3 0 0 1 6 0v5a3 3 0 0 1-.4 1.5M19 10v1a7 7 0 0 1-1.6 4.5M5 10v1a7 7 0 0 0 11 5.7M12 18v4M8 22h8M3 3l18 18"/>',
  vol:'<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/>',
- phoneOff:'<path d="M10.7 13.3a16 16 0 0 0 4 4l1.8-1.8a1.5 1.5 0 0 1 1.6-.3c1 .4 2 .6 3.1.7a1.5 1.5 0 0 1 1.3 1.5v2.8a1.5 1.5 0 0 1-1.6 1.5A19.5 19.5 0 0 1 3 4.1 1.5 1.5 0 0 1 4.5 2.5h2.8a1.5 1.5 0 0 1 1.5 1.3c.1 1.1.3 2.1.7 3.1a1.5 1.5 0 0 1-.3 1.6L7.4 10.3"/><path d="M15 3l6 6M21 3l-6 6"/>'
+ phoneOff:'<path d="M10.7 13.3a16 16 0 0 0 4 4l1.8-1.8a1.5 1.5 0 0 1 1.6-.3c1 .4 2 .6 3.1.7a1.5 1.5 0 0 1 1.3 1.5v2.8a1.5 1.5 0 0 1-1.6 1.5A19.5 19.5 0 0 1 3 4.1 1.5 1.5 0 0 1 4.5 2.5h2.8a1.5 1.5 0 0 1 1.5 1.3c.1 1.1.3 2.1.7 3.1a1.5 1.5 0 0 1-.3 1.6L7.4 10.3"/><path d="M15 3l6 6M21 3l-6 6"/>',
+ chatBubble:'<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z"/>',
+ folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+ folderPlus:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 11v6M9 14h6"/>',
+ briefcase:'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+ rocket:'<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09Z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2Z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>',
+ palette:'<circle cx="13.5" cy="6.5" r=".8" fill="currentColor" stroke="none"/><circle cx="17.5" cy="10.5" r=".8" fill="currentColor" stroke="none"/><circle cx="8.5" cy="7.5" r=".8" fill="currentColor" stroke="none"/><circle cx="6.5" cy="12.5" r=".8" fill="currentColor" stroke="none"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9Z"/>',
+ grid:'<rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/>'
 };
 const ic=(n,s)=>{s=s||22;return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+I[n]+'</svg>'};
 
@@ -371,8 +378,10 @@ const VOICE_SYSTEM_ADDON='Ты сейчас в живом голосовом з�
 const sysPrompt=()=>{
   const base=remoteSystem!==null?remoteSystem:DEFAULT_SYSTEM;
   const u=(S.system||'').trim();
+  const proj=(typeof cur==='object'&&cur&&cur.projectId&&typeof getProject==='function')?getProject(cur.projectId):null;
+  const pi=(proj&&proj.instructions&&proj.instructions.trim())?('Инструкции проекта «'+proj.name+'»:\n'+proj.instructions.trim()):'';
   const v=voiceMode?VOICE_SYSTEM_ADDON:'';
-  return [base,u,v].filter(Boolean).join('\n\n').trim();
+  return [base,u,pi,v].filter(Boolean).join('\n\n').trim();
 };
 /* ---------- Система контекста и памяти (D1, привязка к пользователю) ---------- */
 const MEM_CAT_LABELS={profile:'Профиль',preference:'Предпочтения',style:'Стиль общения',task:'Задачи',detail:'Детали'};
@@ -614,11 +623,37 @@ function setTheme(t){
 }
 let S=null;
 try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}
-S=Object.assign({providers:{},chats:[],system:'',maxTokens:4096,lastModel:'',caps:{},webOn:{},deletedChats:{},byokRouting:normByokRouting(),settingsUpdated:0,cloudSyncedAt:0},S||{});
+S=Object.assign({providers:{},chats:[],projects:[],system:'',maxTokens:4096,lastModel:'',caps:{},webOn:{},deletedChats:{},byokRouting:normByokRouting(),settingsUpdated:0,cloudSyncedAt:0},S||{});
 S.byokRouting=normByokRouting(S.byokRouting);
+if(!Array.isArray(S.projects))S.projects=[];
 if(!S.caps||typeof S.caps!=='object')S.caps={};
 if(!S.webOn||typeof S.webOn!=='object')S.webOn={};
 if(!S.deletedChats||typeof S.deletedChats!=='object')S.deletedChats={};
+const PROJECT_COLORS=['#3b82f6','#8b5cf6','#ec4899','#f97316','#eab308','#22c55e','#06b6d4','#64748b'];
+const PROJECT_ICONS=['folder','code','book','briefcase','th_stars','rocket','palette','lang'];
+function normProject(raw){
+  if(!raw||typeof raw!=='object')return null;
+  const id=String(raw.id||'').trim().slice(0,80);
+  if(!id)return null;
+  const name=String(raw.name||'Проект').trim().slice(0,60)||'Проект';
+  const color=PROJECT_COLORS.indexOf(raw.color)>=0?raw.color:PROJECT_COLORS[0];
+  const icon=PROJECT_ICONS.indexOf(raw.icon)>=0?raw.icon:PROJECT_ICONS[0];
+  const instructions=typeof raw.instructions==='string'?raw.instructions.trim().slice(0,2500):'';
+  const created=Math.max(0,Number(raw.created)||Date.now());
+  const updated=Math.max(created,Number(raw.updated)||created);
+  return {id:id,name:name,color:color,icon:icon,instructions:instructions,created:created,updated:updated};
+}
+S.projects=S.projects.map(normProject).filter(Boolean).slice(0,60);
+function getProject(id){
+  if(!id||!Array.isArray(S.projects))return null;
+  const k=String(id);
+  return S.projects.find(p=>p&&String(p.id)===k)||null;
+}
+function projectChats(pid){
+  if(!pid||!Array.isArray(S.chats))return [];
+  const k=String(pid);
+  return S.chats.filter(c=>c&&String(c.projectId||'')===k).sort((a,b)=>(Number(b.updated)||0)-(Number(a.updated)||0));
+}
 PROVIDERS.forEach(p=>{S.providers[p.id]=Object.assign({key:'',base:'',name:'',limit:0,used:{in:0,out:0},by:{}},S.providers[p.id]||{})});
 /* ---------- полная облачная синхронизация (настройки, модели, текстовая история чатов) ---------- */
 let cloudSyncReady=false,cloudSyncTs=0,cloudSyncInflight=null,lastSettingsSnap='',settingsSyncT=0;
@@ -650,6 +685,12 @@ function extractCloudSettings(){
     if(c.by&&Object.keys(c.by).length)o.by=c.by;
     if(Object.keys(o).length)provs[p.id]=o;
   });
+  const projs=(Array.isArray(S.projects)?S.projects:[]).map(normProject).filter(Boolean).slice(0,60);
+  const chatProjects={};
+  const projIds=new Set(projs.map(p=>p.id));
+  (Array.isArray(S.chats)?S.chats:[]).forEach(c=>{
+    if(c&&c.id&&c.projectId&&projIds.has(String(c.projectId)))chatProjects[String(c.id)]=String(c.projectId);
+  });
   return {
     v:1,
     providers:provs,
@@ -658,7 +699,9 @@ function extractCloudSettings(){
     lastModel:S.lastModel||'',
     webOn:S.webOn&&typeof S.webOn==='object'?S.webOn:{},
     byokRouting:normByokRouting(S.byokRouting),
-    theme:currentTheme
+    theme:currentTheme,
+    projects:projs,
+    chatProjects:chatProjects
   };
 }
 function settingsFingerprint(){
@@ -666,6 +709,7 @@ function settingsFingerprint(){
 }
 function hasMeaningfulLocalSettings(){
   if((S.system||'').trim()||(S.maxTokens&&S.maxTokens!==4096))return true;
+  if(Array.isArray(S.projects)&&S.projects.length>0)return true;
   if(S.webOn&&Object.keys(S.webOn).length)return true;
   if(S.byokRouting&&S.byokRouting.enabled)return true;
   return VISIBLE.some(p=>{
@@ -706,6 +750,18 @@ function applyCloudSettings(cs,ts){
   if(typeof cs.lastModel==='string')S.lastModel=cs.lastModel;
   S.webOn=(cs.webOn&&typeof cs.webOn==='object')?Object.assign({},cs.webOn):{};
   S.byokRouting=normByokRouting(cs.byokRouting);
+  if(Array.isArray(cs.projects)){
+    S.projects=cs.projects.map(normProject).filter(Boolean).slice(0,60);
+    if(cs.chatProjects&&typeof cs.chatProjects==='object'){
+      const validPids=new Set(S.projects.map(p=>p.id));
+      (Array.isArray(S.chats)?S.chats:[]).forEach(c=>{
+        if(!c||!c.id)return;
+        const mapped=cs.chatProjects[String(c.id)];
+        if(mapped&&validPids.has(String(mapped)))c.projectId=String(mapped);
+        else if(c.projectId&&!validPids.has(String(c.projectId)))delete c.projectId;
+      });
+    }
+  }
   if((cs.theme==='light'||cs.theme==='dark')&&cs.theme!==currentTheme){
     currentTheme=cs.theme;
     try{localStorage.setItem(THEME_KEY,currentTheme)}catch(e){}
@@ -783,6 +839,7 @@ function cleanChatForCloud(c){
     return o;
   });
   const out={id:String(c.id),title:String(c.title||'Новый чат').slice(0,120),model:String(c.model||''),updated:Number(c.updated)||Date.now(),messages:msgs};
+  if(c.projectId)out.projectId=String(c.projectId).slice(0,80);
   if(typeof c.summary==='string'&&c.summary.trim())out.summary=c.summary.trim().slice(0,1200);
   if(Number(c.summaryCovered)>0)out.summaryCovered=Math.round(Number(c.summaryCovered));
   if(c.tokenStats&&typeof c.tokenStats==='object'){
@@ -913,6 +970,7 @@ async function pullCloudSync(isBoot){
       S.chats.forEach(c=>{if(c&&c.id)localMap.set(String(c.id),c)});
 
       // Применяем пришедшие с сервера чаты
+      const remoteChatProjects=(remoteSettings&&remoteSettings.chatProjects&&typeof remoteSettings.chatProjects==='object')?remoteSettings.chatProjects:null;
       remoteMap.forEach((rc,id)=>{
         const ldt=Number(S.deletedChats[id])||0;
         const rUpd=Number(rc.updated)||0;
@@ -920,8 +978,10 @@ async function pullCloudSync(isBoot){
         if(busy&&cur&&String(cur.id)===id)return;
         const lc=localMap.get(id);
         const rMsgs=Array.isArray(rc.messages)?rc.messages:[];
+        const rPid=(typeof rc.projectId==='string'&&rc.projectId.trim())?rc.projectId.trim():(remoteChatProjects&&remoteChatProjects[id]?String(remoteChatProjects[id]).trim():'');
         if(!lc){
           const added={id:id,title:rc.title||'Новый чат',model:rc.model||'',updated:rUpd,messages:rMsgs};
+          if(rPid)added.projectId=rPid;
           if(typeof rc.summary==='string'&&rc.summary)added.summary=rc.summary;
           if(Number(rc.summaryCovered)>0)added.summaryCovered=Math.round(Number(rc.summaryCovered));
           if(rc.tokenStats&&typeof rc.tokenStats==='object')added.tokenStats=rc.tokenStats;
@@ -935,6 +995,8 @@ async function pullCloudSync(isBoot){
             lc.model=rc.model||lc.model;
             lc.updated=rUpd;
             lc.messages=rMsgs;
+            if(rPid)lc.projectId=rPid;
+            else if(remoteTs>localTs)delete lc.projectId;
             if(typeof rc.summary==='string'&&rc.summary)lc.summary=rc.summary;
             if(Number(rc.summaryCovered)>0)lc.summaryCovered=Math.round(Number(rc.summaryCovered));
             if(rc.tokenStats&&typeof rc.tokenStats==='object')lc.tokenStats=rc.tokenStats;
@@ -988,6 +1050,9 @@ async function pullCloudSync(isBoot){
         else if(curUpdated&&!busy&&typeof renderMsgs==='function')renderMsgs();
         if(uiChanged&&typeof renderTop==='function')renderTop();
         if((chatsChanged||uiChanged)&&typeof renderDrawer==='function')renderDrawer();
+        if((chatsChanged||uiChanged)&&typeof renderDrawerProjects==='function')renderDrawerProjects();
+        if((chatsChanged||uiChanged)&&$('#projectsPage')&&$('#projectsPage').classList.contains('open')&&typeof renderProjectsPage==='function')renderProjectsPage();
+        if((chatsChanged||uiChanged)&&$('#projectPage')&&$('#projectPage').classList.contains('open')&&typeof renderProjectPage==='function')renderProjectPage();
         if(uiChanged&&typeof popOpen!=='undefined'&&popOpen&&typeof closePicker==='function'&&typeof openPicker==='function'){closePicker();openPicker()}
         if(uiChanged&&$('#settings')&&$('#settings').classList.contains('open')&&typeof renderSettings==='function')renderSettings();
         if(uiChanged&&$('#manual')&&$('#manual').classList.contains('open')&&typeof renderProvs==='function')renderProvs();
@@ -1226,9 +1291,10 @@ const splitM=s=>{const i=(s||'').indexOf('|');return i<0?['','']:[s.slice(0,i),s
 const modelLabel=s=>{if(s==='managed|auto')return 'Авто';const m=splitM(s)[1];if(!m)return 'Выбрать модель';if(m==='auto')return 'Авто';const t=m.split('/').pop();return t.length>20?t.slice(0,19)+'…':t};
 
 let cur=null,busy=false,abortC=null,errMsg='',rec=null;
-function newChat(){
+function newChat(projectId){
   const a=avail();
   cur={id:uid(),title:'Новый чат',model:a.includes(S.lastModel)?S.lastModel:(a[0]||''),messages:[],updated:Date.now()};
+  if(projectId&&getProject(projectId))cur.projectId=String(projectId);
   errMsg='';renderAll();
   if(typeof syncDrawerSel==='function')syncDrawerSel();
 }

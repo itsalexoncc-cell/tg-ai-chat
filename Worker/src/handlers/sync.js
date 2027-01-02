@@ -156,6 +156,9 @@ export function sanitizeSyncChat(raw) {
     messages.push(msg);
   }
   const chat = { id, title, model, updated, messages };
+  if (typeof raw.projectId === "string" && /^[\w-]{4,80}$/.test(raw.projectId.trim())) {
+    chat.projectId = raw.projectId.trim();
+  }
   if (typeof raw.summary === "string" && raw.summary.trim()) {
     chat.summary = stripBase64FromText(raw.summary.trim()).slice(0, 1200);
   }
