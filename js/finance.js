@@ -1039,7 +1039,7 @@ function uaHeroHtml(){
   const isInf=!!Number(u.unlimited)||normTier(u.assigned_tier||u.tier)==='infinity';
   const assigned=isInf?'infinity':normTier(u.assigned_tier||u.tier||'basic');
   const dispTier=isInf?'infinity':normTier(u.tier||(Number(u.balance)>0?assigned:'free'));
-  const freeActive=!isInf&&(!!u.free_active||assigned==='free'||Number(u.balance)<=0);
+  const freeActive=mode==='managed'&&!isInf&&(!!u.free_active||assigned==='free'||Number(u.balance)<=0);
   const modeLbl=mode==='managed'?'системный API':(mode==='byok'?'свой API':'без доступа');
   const sub=[u.username?'@'+String(u.username).replace(/^@/,''):'','ID '+UA.uid,modeLbl].filter(Boolean).join(' · ');
   const freeDayRem=u.free_daily_remaining!=null?Number(u.free_daily_remaining):FREE_DAILY_LIMIT;

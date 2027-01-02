@@ -448,8 +448,9 @@ function renderUsage(){
   const own=VISIBLE.filter(p=>{const c=S.providers[p.id];return isAvail(p.id)||c.used.in+c.used.out>0});
   const mCr=(typeof WAL==='object'&&WAL&&WAL.data)||S.providers.managed.credits;
   const isInf=!!(mCr&&mCr.unlimited);
+  const hasSystemWallet=isAvail('managed')||isInf||(!!(mCr&&mCr.enabled)&&Number(mCr.balance)>0);
   const activeTier=typeof getActiveTier==='function'?getActiveTier():'basic';
-  const tierHtml=!isInf&&typeof tierBadgeHtml==='function'?tierBadgeHtml(activeTier,'sz-sm'):'';
+  const tierHtml=(hasSystemWallet&&!isInf&&typeof tierBadgeHtml==='function')?tierBadgeHtml(activeTier,'sz-sm'):'';
   const walBtn=isAdmin?'':'<button class="manbtn wal-btn" data-act="openwal"><span class="wal-mid"><span class="wal-ic-o">'+ic('wallet',20)+'</span><span>Кошелёк</span>'+tierHtml+'</span><span class="chev">'+ic('next',18)+'</span></button>';
   const ownHtml=own.map(p=>{
     const c=S.providers[p.id],tot=c.used.in+c.used.out;
@@ -1218,7 +1219,10 @@ function renderWallet(){
   const activeTier=normTier(cr.unlimited?'infinity':(cr.tier||getActiveTier()));
   const isInf=!!cr.unlimited||activeTier==='infinity';
   const bal=Math.max(0,Number(cr.balance)||0),gr=Math.max(bal,Number(cr.total_granted)||0);
-  const freeActive=!isInf&&(!!cr.free_active||activeTier==='free'||bal<=0);
+  const hasManaged=isAvail('managed');
+  const hasSystemWallet=hasManaged||isInf||(!!(cr&&cr.enabled)&&bal>0);
+  const hasOwnApi=VISIBLE.some(p=>!p.audioOnly&&!p.searchOnly&&isAvail(p.id));
+  const freeActive=hasManaged&&!isInf&&(!!cr.free_active||activeTier==='free'||bal<=0);
   const freeDayLim=Math.max(1,Number(cr.free_daily_limit)||FREE_DAILY_LIMIT);
   const freeWeekLim=Math.max(1,Number(cr.free_weekly_limit)||FREE_WEEKLY_LIMIT);
   const freeDayRem=cr.free_daily_remaining!=null?Math.max(0,Number(cr.free_daily_remaining)||0):freeDayLim;
@@ -1229,34 +1233,41 @@ function renderWallet(){
   const freeExhausted=freeActive&&(freeDayRem<=0||freeWeekRem<=0);
   const pc=isInf?100:(gr>0?Math.min(100,bal/gr*100):0);
 
-  const heroHtml=freeActive
-    ?'<div class="uc wal-hero wal-hero-free">'+
-       '<div class="wal-hero-tier">'+tierBadgeHtml('free','sz-hero')+'</div>'+
-       '<div class="wal-lbl">Бесплатный тариф</div>'+
-       '<div class="wal-free-bars">'+
-         '<div class="wal-free-bar-item">'+
-           '<div class="wal-free-bar-hd"><span class="wal-free-k" aria-label="Дневной лимит">D</span><b class="wal-free-pct">'+dPct+'%</b></div>'+
-           '<div class="bar"><i class="'+barTone(dPct)+'" style="width:'+dPct+'%"></i></div>'+
-         '</div>'+
-         '<div class="wal-free-bar-item">'+
-           '<div class="wal-free-bar-hd"><span class="wal-free-k" aria-label="Недельный лимит">W</span><b class="wal-free-pct">'+wPct+'%</b></div>'+
-           '<div class="bar"><i class="'+barTone(wPct)+'" style="width:'+wPct+'%"></i></div>'+
-         '</div>'+
-       '</div>'+
-       (freeExhausted?'<div class="wal-zero">Лимит тарифа Free исчерпан — пополните баланс или дождитесь обновления лимита.</div>':'')+
+  const heroHtml=!hasSystemWallet
+    ?'<div class="uc wal-hero wal-hero-nosys">'+
+       '<div class="wal-lbl">Системный доступ не подключён</div>'+
+       '<div class="wal-nosys-desc">'+(hasOwnApi
+         ?'Вы используете собственный API-ключ — тарифы и лимиты кошелька не применяются.'
+         :'Подключите системный доступ ниже или пополните баланс через Telegram Stars, чтобы пользоваться встроенными моделями.')+'</div>'+
      '</div>'
-    :'<div class="uc wal-hero">'+
-       (!isInf?'<div class="wal-hero-tier">'+tierBadgeHtml(activeTier,'sz-hero')+'</div>':'')+
-       '<div class="wal-lbl">Текущий баланс</div>'+
-       '<div class="wal-num'+(isInf?' inf':'')+'">'+(isInf?'∞':fmtCr(bal))+'<span class="wal-vc">tok.</span></div>'+
-       '<div class="wal-unit">'+(isInf?'Токены · Бесконечность':'Токены')+'</div>'+
-       '<div class="wal-sub"><span>'+(isInf?'Лимит: без ограничений':'Начислено: '+fmtCr(cr.total_granted))+'</span><span>Потрачено: '+fmtCr(cr.total_spent)+'</span></div>'+
-       (isInf||gr>0?'<div class="bar" style="margin-top:12px"><i class="'+(!isInf&&(pc<15||bal<=0)?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>':'')+
-     '</div>';
+    :(freeActive
+      ?'<div class="uc wal-hero wal-hero-free">'+
+         '<div class="wal-hero-tier">'+tierBadgeHtml('free','sz-hero')+'</div>'+
+         '<div class="wal-lbl">Бесплатный тариф</div>'+
+         '<div class="wal-free-bars">'+
+           '<div class="wal-free-bar-item">'+
+             '<div class="wal-free-bar-hd"><span class="wal-free-k" aria-label="Дневной лимит">D</span><b class="wal-free-pct">'+dPct+'%</b></div>'+
+             '<div class="bar"><i class="'+barTone(dPct)+'" style="width:'+dPct+'%"></i></div>'+
+           '</div>'+
+           '<div class="wal-free-bar-item">'+
+             '<div class="wal-free-bar-hd"><span class="wal-free-k" aria-label="Недельный лимит">W</span><b class="wal-free-pct">'+wPct+'%</b></div>'+
+             '<div class="bar"><i class="'+barTone(wPct)+'" style="width:'+wPct+'%"></i></div>'+
+           '</div>'+
+         '</div>'+
+         (freeExhausted?'<div class="wal-zero">Лимит тарифа Free исчерпан — пополните баланс или дождитесь обновления лимита.</div>':'')+
+       '</div>'
+      :'<div class="uc wal-hero">'+
+         (!isInf?'<div class="wal-hero-tier">'+tierBadgeHtml(activeTier,'sz-hero')+'</div>':'')+
+         '<div class="wal-lbl">Текущий баланс</div>'+
+         '<div class="wal-num'+(isInf?' inf':'')+'">'+(isInf?'∞':fmtCr(bal))+'<span class="wal-vc">tok.</span></div>'+
+         '<div class="wal-unit">'+(isInf?'Токены · Бесконечность':'Токены')+'</div>'+
+         '<div class="wal-sub"><span>'+(isInf?'Лимит: без ограничений':'Начислено: '+fmtCr(cr.total_granted))+'</span><span>Потрачено: '+fmtCr(cr.total_spent)+'</span></div>'+
+         (isInf||gr>0?'<div class="bar" style="margin-top:12px"><i class="'+(!isInf&&(pc<15||bal<=0)?'low':'')+'" style="width:'+pc.toFixed(1)+'%"></i></div>':'')+
+       '</div>');
 
-  const quickHtml=(isAvail('managed')||!isAdmin)
+  const quickHtml=(hasManaged||!isAdmin)
     ?'<h3>Системное подключение</h3><div class="gb">'+
-       (isAvail('managed')
+       (hasManaged
          ?'<p class="hint" style="margin:0">Активно системное подключение ('+esc(provName('managed'))+').</p>'+
           '<div class="btns" style="margin-top:10px"><button class="btn dan" data-w="resetmanaged" style="width:100%;text-align:center">Сбросить системное подключение</button></div>'
          :'<button class="btn" data-w="claimbonus" style="width:100%;text-align:center">Получить доступ</button>'+
@@ -1264,12 +1275,17 @@ function renderWallet(){
      '</div>'
     :'';
 
+  const showHist=hasSystemWallet||WAL.loading||(d&&Array.isArray(d.transactions)&&d.transactions.length>0);
+  const histHtml=showHist
+    ?'<h3 id="walHistHead">История операций</h3>'+(WAL.loading&&!d?'<div class="hint" style="text-align:center">Загрузка истории…</div>':renderTxList(d&&d.transactions,{adminDelete:false}))
+    :'';
+
   el.innerHTML=
     heroHtml+
     '<h3>Пополнить через Telegram Stars</h3>'+renderTierAccordion(false)+
     '<p class="hint">Токены зачисляются автоматически сразу после подтверждения оплаты в Telegram Stars.</p>'+
     quickHtml+
-    '<h3 id="walHistHead">История операций</h3>'+(WAL.loading&&!d?'<div class="hint" style="text-align:center">Загрузка истории…</div>':renderTxList(d&&d.transactions,{adminDelete:false}));
+    histHtml;
 
   if(WAL.scrollHist){
     WAL.scrollHist=false;

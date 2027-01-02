@@ -158,7 +158,7 @@ export async function handleFinance(request, env, url) {
         const hasSystem = hasManaged || (hasWallet && (bal > 0 || isInf || totalGranted > 0));
         const accessMode = hasSystem ? "managed" : (hasByok ? "byok" : "none");
         const assignedTier = isInf ? "infinity" : rawTier;
-        const freeActive = !isInf && (assignedTier === "free" || bal <= 0);
+        const freeActive = hasSystem && !isInf && (assignedTier === "free" || bal <= 0);
         const fq = computeFreeQuota(r, now, freeLimits);
         return {
           user_id: r.user_id,

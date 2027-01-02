@@ -3655,7 +3655,7 @@ function walRingHtml(pct,valTxt,label,cls,compactLbl){
 function syncDrawerWal(force,skipComposer){
   if(!skipComposer&&typeof updateComposer==='function')updateComposer();
   const b=$('#btnDrawerWal');if(!b)return;
-  const c=S.providers.managed,cr=(typeof WAL==='object'&&WAL&&WAL.data)||c.credits,show=!isAdmin&&(isAvail('managed')||(cr&&cr.enabled));
+  const c=S.providers.managed,cr=(typeof WAL==='object'&&WAL&&WAL.data)||c.credits,show=!isAdmin&&(isAvail('managed')||!!(cr&&cr.enabled&&(cr.unlimited||Number(cr.balance)>0)));
   const topEl=b.querySelector('.dr-topup');
   const hasTopIc=!!(topEl&&topEl.firstChild);
   if(!show){
