@@ -149,40 +149,31 @@ function assignChatToProject(chat, projectId, silent) {
   }
 }
 
-/* ---------- Блок «Проекты» в боковом меню (до 4 проектов) ---------- */
+/* ---------- Блок «Проекты» в боковом меню (сетка 2×3: до 5 проектов + «Все проекты») ---------- */
 let _drawerProjKey = '';
 function renderDrawerProjects(force) {
   const listEl = $('#projList');
-  const cntEl = $('#allProjsCnt');
   if (!listEl) return;
   const all = sortedProjects();
-  const key = all.length + '|' + all.slice(0, 4).map(p => p.id + ':' + p.name + ':' + p.color + ':' + p.icon + ':' + projectChats(p.id).length).join('|');
+  const key = all.length + '|' + all.slice(0, 5).map(p => p.id + ':' + p.name + ':' + p.color + ':' + p.icon).join('|');
   if (!force && key === _drawerProjKey) return;
   _drawerProjKey = key;
-  if (cntEl) {
-    if (all.length > 0) {
-      cntEl.textContent = String(all.length);
-      cntEl.hidden = false;
-    } else {
-      cntEl.hidden = true;
-    }
-  }
-  if (!all.length) {
-    listEl.innerHTML = '';
-    listEl.hidden = true;
-    return;
-  }
-  listEl.hidden = false;
-  const top4 = all.slice(0, 4);
-  listEl.innerHTML = top4.map(p => {
-    const cnt = projectChats(p.id).length;
+  const top5 = all.slice(0, 5);
+  const tiles = top5.map(p => {
     const bg = hexAlpha(p.color, 0.16);
-    return '<button type="button" class="dr-proj" data-pid="' + esc(p.id) + '">' +
-      '<span class="dr-proj-ic" style="background:' + bg + ';color:' + esc(p.color) + '">' + ic(p.icon || 'folder', 16) + '</span>' +
+    return '<button type="button" class="dr-proj-tile" data-pid="' + esc(p.id) + '">' +
+      '<span class="dr-proj-ic" style="background:' + bg + ';color:' + esc(p.color) + '">' + ic(p.icon || 'folder', 18) + '</span>' +
       '<span class="dr-proj-n">' + esc(p.name) + '</span>' +
-      (cnt ? '<span class="dr-proj-c">' + cnt + '</span>' : '') +
     '</button>';
-  }).join('');
+  });
+  tiles.push(
+    '<button type="button" class="dr-proj-tile is-all" data-all-projs="1">' +
+      '<span class="dr-proj-ic">' + ic('grid', 18) + '</span>' +
+      '<span class="dr-proj-n">Все проекты</span>' +
+    '</button>'
+  );
+  listEl.hidden = false;
+  listEl.innerHTML = tiles.join('');
 }
 
 /* ---------- Страница «Все проекты» (#projectsPage) ---------- */
@@ -231,15 +222,13 @@ function renderProjectsPage() {
         const lastTs = chats.length ? Math.max(p.updated || 0, chats[0].updated || 0) : (p.updated || 0);
         const desc = p.instructions ? p.instructions : 'Без инструкций';
         return '<div class="proj-card" data-pid="' + esc(p.id) + '">' +
-          '<div class="proj-card-ic" style="background:' + hexAlpha(p.color, 0.16) + ';color:' + esc(p.color) + '">' + ic(p.icon || 'folder', 20) + '</div>' +
-          '<div class="proj-card-main">' +
-            '<div class="proj-card-top">' +
-              '<span class="proj-card-name">' + esc(p.name) + '</span>' +
-              '<button type="button" class="proj-card-more" data-pmore="' + esc(p.id) + '" aria-label="Меню">' + ic('dots', 18) + '</button>' +
-            '</div>' +
-            '<div class="proj-card-desc">' + esc(desc) + '</div>' +
-            '<div class="proj-card-meta"><span>' + pluralChats(chats.length) + '</span>' + (lastTs ? '<span>· ' + esc(fmtProjTime(lastTs)) + '</span>' : '') + '</div>' +
+          '<div class="proj-card-head">' +
+            '<div class="proj-card-ic" style="background:' + hexAlpha(p.color, 0.16) + ';color:' + esc(p.color) + '">' + ic(p.icon || 'folder', 22) + '</div>' +
+            '<button type="button" class="proj-card-more" data-pmore="' + esc(p.id) + '" aria-label="Меню">' + ic('dots', 18) + '</button>' +
           '</div>' +
+          '<div class="proj-card-name">' + esc(p.name) + '</div>' +
+          '<div class="proj-card-desc">' + esc(desc) + '</div>' +
+          '<div class="proj-card-meta"><span>' + pluralChats(chats.length) + '</span>' + (lastTs ? '<span>· ' + esc(fmtProjTime(lastTs)) + '</span>' : '') + '</div>' +
         '</div>';
       }).join('') + '</div>'
     : '<div class="noc">Ничего не найдено</div>';
@@ -1685,8 +1674,6 @@ async function previewProjectFile(pf) {
 /* ---------- Инициализация и обработчики событий ---------- */
 (function initProjectsUi() {
   const newProjBtn = $('#btnNewProj');
-  const allProjsIc = $('#allProjsIc');
-  const allProjsChev = $('#allProjsChev');
   const projsBack = $('#projsBack');
   const projBack = $('#projBack');
   const projTitle = $('#projTitle');
@@ -1697,8 +1684,6 @@ async function previewProjectFile(pf) {
   const projSendBtn = $('#projSendBtn');
   const projInp = $('#projInp');
   if (newProjBtn) newProjBtn.innerHTML = ic('plus', 15);
-  if (allProjsIc) allProjsIc.innerHTML = ic('grid', 17);
-  if (allProjsChev) allProjsChev.innerHTML = ic('next', 15);
   if (projsBack) projsBack.innerHTML = ic('back', 24);
   if (projBack) projBack.innerHTML = ic('back', 24);
   if (projFilesBtn) projFilesBtn.innerHTML = ic('file', 18);
@@ -1748,16 +1733,15 @@ async function previewProjectFile(pf) {
       }
     });
   }
-  const allBtn = $('#btnAllProjs');
-  if (allBtn) {
-    allBtn.addEventListener('click', () => {
-      if (typeof closeDrawer === 'function') closeDrawer();
-      openProjectsPage();
-    });
-  }
   const projListEl = $('#projList');
   if (projListEl) {
     projListEl.addEventListener('click', e => {
+      const allTile = e.target.closest('[data-all-projs]');
+      if (allTile) {
+        if (typeof closeDrawer === 'function') closeDrawer();
+        openProjectsPage();
+        return;
+      }
       const btn = e.target.closest('[data-pid]');
       if (!btn) return;
       if (typeof closeDrawer === 'function') closeDrawer();
